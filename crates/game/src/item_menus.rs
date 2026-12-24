@@ -725,7 +725,8 @@ impl ItemsView {
         let mut items = Vec::new();
         if let Some(chest) = v.chest() {
             let mut wares = cx.rt.inventory(chest);
-            wares.items.remove(&gold);
+            let for_sale = cx.rt.for_sale(&v);
+            wares.items.retain(|f, _| for_sale.contains_key(f));
             items = menu_items(
                 &mut self.catalog,
                 cx.world,
@@ -1511,6 +1512,8 @@ mod tests {
             .rt
             .vendor_of(bid(MERCHANT_REF))
             .map(|v| (v, "Merchant".into()));
+        // In the chest but not on the merchant's list: not shown.
+        cx.rt.add_item(bid(MERCHANT_CHEST), bid(GEM), 1);
         let (items, info, barter) = view.barter_lists(&mut cx);
         // The chest's wares without its gold, then the player's sword
         // (the gem the merchant does not buy; gold is never listed).

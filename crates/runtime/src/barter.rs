@@ -13,26 +13,37 @@
 //!
 //! An actor trades through a faction it belongs to that has the vendor
 //! flag (`FACT` `DATA` 0x4000): the faction's merchant chest (`VENC`, a
-//! placed container) holds what the vendor sells, and the gold in it is
-//! the vendor's gold. What the vendor buys: items with a keyword in the
-//! faction's `VEND` form list (with `VENV`'s "not in list", items with
-//! none of them); stolen items only when it buys stolen goods (the
-//! fences). Gold itself is not traded. Not done (#487): the chest's
-//! items not on the list are not for sale (CK wiki "Faction"); here the
-//! whole chest is. TODO(unverified): an actor in several vendor factions
-//! trades through the first that has a chest.
+//! placed container) holds what the vendor sells. It buys and sells items
+//! with a keyword in the faction's `VEND` form list (with `VENV`'s "not in
+//! list", items with none of them); what else its chest holds is not for
+//! sale (CK wiki "Faction"; UESP "Skyrim:Orgnar": his chest's recipes are
+//! not offered). The vanilla data has such goods: spell tomes and
+//! enchanted jewelry at blacksmiths, a dozen ingredients without keywords
+//! at apothecaries (UESP "Skyrim:Merchants"). Only the chest is sold, not
+//! what the vendor carries. Stolen items it buys only when it buys stolen
+//! goods (the fences). Gold itself is not traded. TODO(unverified): an
+//! actor in several vendor factions trades through the first that has a
+//! chest.
+//!
+//! The vendor's gold is the gold in its chest and its own (UESP
+//! "Skyrim:Merchants": "their personal pocket change is added to the
+//! merchant-specific gold"), where the Investor perk's dialogue puts what
+//! the player invests. It pays its own first. TODO(unverified): the order.
 //!
 //! # Services
 //!
 //! `GetOffersServicesNow` (the condition that decides whether the
 //! barter, training, repair and other service topics are offered) is
-//! true for an actor in a vendor faction that is open: the game hour is
-//! within the faction's `VENV` hours (UESP "Mod File Format/FACT",
-//! xEdit) and the actor is where its `PLVD` vendor location says
-//! (in a cell, or within the `VENV` radius of a reference; the other
-//! location kinds are not checked). A dead actor offers nothing.
-//! Not done (#487): the CK wiki's "GetOffersServicesNow" asks whether the
-//! actor's current package offers services; no package is read here.
+//! true for an actor whose current package has the "Offers Services" flag
+//! (`PKDT` 0x1; CK wiki "GetOffersServicesNow", xEdit), and for one in a
+//! vendor faction that is open: the game hour is within the faction's
+//! `VENV` hours (UESP "Mod File Format/FACT", xEdit) and the actor is
+//! where its `PLVD` vendor location says (in a cell, or within the `VENV`
+//! radius of a reference; the other location kinds are not checked). A
+//! dead actor offers nothing. The package alone is not enough for vanilla:
+//! most vendors (Belethor, Arcadia, Hulda among them) have no package with
+//! the flag, and their topics ask this condition. TODO(unverified): that a
+//! flagged package also counts outside a member's faction hours.
 //! TODO(unverified): that the hours' end is exclusive and that equal
 //! hours mean all day (vanilla's Bannered Mare faction has 0 and 0 and no
 //! cell) are readings of the data.
@@ -59,10 +70,13 @@
 //! (a test on the vanilla data pins it).
 //!
 //! The Merchant perk (the ability sets [`BYPASS_KEYWORDS`] on the player,
-//! "Can sell any type of item to any kind of merchant") makes every
-//! vendor buy any playable item, but still no gold and no stolen goods
-//! from a vendor that refuses them. The Fence perk's
-//! `BypassVendorStolenCheck` and the Investor perk's gold are not done.
+//! "Can sell any type of item to any kind of merchant") makes every vendor
+//! trade in any playable item, both ways (UESP "Skyrim:Merchants": the
+//! perk makes more items available for purchase), but still no gold and no
+//! stolen goods to a vendor that refuses them. The Fence perk (its ability
+//! sets [`BYPASS_STOLEN`]) makes every vendor buy stolen goods: its
+//! description says invested ones only, UESP "Skyrim:Speech" reports any
+//! merchant as a confirmed bug.
 //!
 //! Only the player's Speech counts: the vendor's own skills do not
 //! (UESP "Skyrim:Speech": the base rate is "based solely on your Speech
@@ -72,7 +86,7 @@
 //!
 //! # Trades
 //!
-//! Buying moves the items from the chest to the player and the price in
+//! Buying moves the items for sale from the chest to the player and the price in
 //! gold the other way; the player must have it. Selling moves them from
 //! the player to the chest and the price back, but never more gold than
 //! the vendor has: the menu warns first (a "raw deal"). Stolen items stay
@@ -103,7 +117,7 @@ use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
 use sky_records::social::FACT_VENDOR;
-use sky_records::{Fact, RecordView};
+use sky_records::{Fact, Pack, RecordView};
 
 use crate::natives::lock;
 use crate::runtime::Runtime;
@@ -121,6 +135,11 @@ pub const SPEECH: &str = "speechcraft";
 /// The actor value the Merchant perk's ability (`PerkMerchantEffect`) sets
 /// on the player: vendors buy any item, whatever their list says.
 pub const BYPASS_KEYWORDS: &str = "bypassvendorkeywordcheck";
+/// The actor value the Fence perk sets on the player: vendors buy stolen
+/// goods.
+pub const BYPASS_STOLEN: &str = "bypassvendorstolencheck";
+/// The `PKDT` general flag of a package that offers services (xEdit).
+const PACKAGE_OFFERS_SERVICES: u32 = 0x1;
 /// The cheapest a vendor sells: this × the value.
 const MIN_BUY: f32 = 1.05;
 /// The dearest a vendor buys: this × the value.
@@ -321,6 +340,8 @@ impl BarterSnapshot {
 pub(crate) struct BarterData {
     settings: Option<BarterSettings>,
     factions: HashMap<GlobalFormId, Option<Arc<VendorFaction>>>,
+    /// Whether a package offers services, read from its record once.
+    services: HashMap<GlobalFormId, bool>,
     /// Game day each chest was last filled (saved).
     pub(crate) restocked: BTreeMap<GlobalFormId, f64>,
     /// The player's skill experience (saved).
@@ -444,14 +465,44 @@ impl State {
         first.map(|faction| Vendor { actor, faction })
     }
 
-    /// `GetOffersServicesNow`: whether `actor` is in a vendor faction
-    /// whose hours include the game hour and is at its place (see the
-    /// module docs). None while there is no clock.
+    /// Whether `package`'s flags say it offers services.
+    fn package_offers_services(&mut self, package: GlobalFormId) -> bool {
+        if let Some(&offers) = self.barter.services.get(&package) {
+            return offers;
+        }
+        let offers = self
+            .world
+            .with_record(package, |info, body| {
+                if info.signature.0 != *b"PACK" {
+                    return false;
+                }
+                let general = Pack::decode(body, info.localized)
+                    .ok()
+                    .and_then(|p| p.general);
+                general.is_some_and(|g| g.flags & PACKAGE_OFFERS_SERVICES != 0)
+            })
+            .and_then(Result::ok)
+            .unwrap_or(false);
+        if self.barter.services.len() < crate::actors::MAX_ENTRIES {
+            self.barter.services.insert(package, offers);
+        }
+        offers
+    }
+
+    /// `GetOffersServicesNow`: whether `actor`'s current package offers
+    /// services, or it is in a vendor faction whose hours include the game
+    /// hour and is at its place (see the module docs). None while there is
+    /// no clock and the package does not say.
     pub fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
-        let hour = self.game_hour()?;
         if self.is_dead(actor).unwrap_or(false) {
             return Some(false);
         }
+        if let Some(&package) = self.actors.packages.get(&actor)
+            && self.package_offers_services(package)
+        {
+            return Some(true);
+        }
+        let hour = self.game_hour()?;
         for (faction, _) in self.actor_factions(actor) {
             let Some(def) = self.vendor_faction(faction) else {
                 continue;
@@ -522,18 +573,31 @@ impl State {
         form: GlobalFormId,
         stolen: bool,
     ) -> bool {
-        if form == self.gold_form() || (stolen && !vendor.faction.buys_stolen) {
+        if stolen && !vendor.faction.buys_stolen && !self.player_bypasses(BYPASS_STOLEN) {
             return false;
         }
-        if !self.item_info(form).is_some_and(|i| i.playable) {
-            return false;
-        }
+        self.trades_in(vendor, list, form)
+    }
+
+    /// Whether a perk set the actor value `name` on the player.
+    fn player_bypasses(&mut self, name: &str) -> bool {
         let player = self.player;
         self.ensure_abilities(player);
-        if self
-            .av_get(player, BYPASS_KEYWORDS)
-            .is_some_and(|v| v > 0.0)
-        {
+        self.av_get(player, name).is_some_and(|v| v > 0.0)
+    }
+
+    /// Whether `vendor` trades in `form` at all, either way: a playable
+    /// item its list allows (any with the Merchant perk), never gold.
+    fn trades_in(
+        &mut self,
+        vendor: &Vendor,
+        list: Option<&[GlobalFormId]>,
+        form: GlobalFormId,
+    ) -> bool {
+        if form == self.gold_form() || !self.item_info(form).is_some_and(|i| i.playable) {
+            return false;
+        }
+        if self.player_bypasses(BYPASS_KEYWORDS) {
             return true;
         }
         let in_list = list.is_some_and(|list| {
@@ -541,6 +605,18 @@ impl State {
             kws.iter().any(|k| list.contains(k))
         });
         in_list != vendor.faction.not_in_list
+    }
+
+    /// What of `vendor`'s chest is for sale (see the module docs): how
+    /// many of each, the chest filled or not.
+    pub fn for_sale(&mut self, vendor: &Vendor) -> BTreeMap<GlobalFormId, u32> {
+        let Some(chest) = vendor.chest() else {
+            return BTreeMap::new();
+        };
+        let list = self.vendor_list(vendor);
+        let mut wares = self.inventory(chest).items;
+        wares.retain(|&form, n| *n > 0 && self.trades_in(vendor, list.as_deref(), form));
+        wares
     }
 
     /// The prices the player gets from `vendor` now.
@@ -566,10 +642,29 @@ impl State {
         }
     }
 
-    /// The gold in `vendor`'s chest.
+    /// What `vendor` can pay with: the gold in its chest and its own.
     pub fn vendor_gold(&mut self, vendor: &Vendor) -> u32 {
+        let Some(chest) = vendor.chest() else {
+            return 0;
+        };
         let gold = self.gold_form();
-        vendor.chest().map_or(0, |c| self.item_count(c, gold))
+        let own = self.peek_count(vendor.actor, &[gold]);
+        let own = u32::try_from(own).unwrap_or(u32::MAX);
+        self.item_count(chest, gold).saturating_add(own)
+    }
+
+    /// `vendor` pays the player up to `price`: its own gold first, so that
+    /// what a perk put there is spent and the chest's comes back with the
+    /// next restock. TODO(unverified): the order.
+    fn vendor_pays(&mut self, vendor: &Vendor, chest: GlobalFormId, price: u32) -> u32 {
+        let gold = self.gold_form();
+        let player = self.player;
+        let mut paid = 0;
+        if price > 0 && self.peek_count(vendor.actor, &[gold]) > 0 {
+            self.fill_inventory(vendor.actor);
+            paid = self.transfer(vendor.actor, player, gold, price);
+        }
+        paid + self.transfer(chest, player, gold, price - paid)
     }
 
     /// The vendor's chest, filled from its record the first time and
@@ -618,6 +713,10 @@ impl State {
         let stock = self.item_count(chest, form);
         if stock == 0 || form == gold {
             return Trade::Nothing;
+        }
+        let list = self.vendor_list(vendor);
+        if !self.trades_in(vendor, list.as_deref(), form) {
+            return Trade::Refused;
         }
         let n = count.min(stock).min(self.item_count(player, gold) / each);
         if n == 0 {
@@ -698,10 +797,9 @@ impl State {
         if n == 0 {
             return Trade::Refused;
         }
-        let gold = self.gold_form();
         let moved = self.transfer(player, chest, form, n);
         let price = prices.sell_price(info.value).saturating_mul(moved);
-        let paid = self.transfer(chest, player, gold, price);
+        let paid = self.vendor_pays(vendor, chest, price);
         self.award_speech(info.value.max(0) as f32 * moved as f32);
         Trade::Done {
             count: moved,
@@ -755,6 +853,11 @@ impl Runtime {
         lock(&self.shared).stock_vendor(vendor)
     }
 
+    /// What of `vendor`'s chest is for sale.
+    pub fn for_sale(&mut self, vendor: &Vendor) -> BTreeMap<GlobalFormId, u32> {
+        lock(&self.shared).for_sale(vendor)
+    }
+
     /// Whether `vendor` buys `form` (stolen or not).
     pub fn vendor_buys(&mut self, vendor: &Vendor, form: GlobalFormId, stolen: bool) -> bool {
         lock(&self.shared).vendor_buys(vendor, form, stolen)
@@ -777,7 +880,7 @@ impl Runtime {
         lock(&self.shared).barter_prices(vendor)
     }
 
-    /// The gold in `vendor`'s chest.
+    /// What `vendor` can pay with.
     pub fn vendor_gold(&mut self, vendor: &Vendor) -> u32 {
         lock(&self.shared).vendor_gold(vendor)
     }
