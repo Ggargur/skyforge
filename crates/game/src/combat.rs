@@ -78,10 +78,11 @@
 //! The brain ([`Combat::think`]): an actor fights the nearest one within
 //! [`DETECT_RADIUS`] (the player: once detected) its `Aggression`
 //! attacks on sight (CK: aggressive,
-//! enemies; very aggressive, enemies and neutrals; frenzied, anyone but
-//! allies and friends: [`attacks_on_sight`]), else joins the fight of the
-//! nearest one its `Assistance` helps ([`helps`]); anyone hit fights
-//! back. Without a target a block, stagger or flight ends. The runtime's
+//! enemies; very aggressive, enemies and neutrals; frenzied, anyone:
+//! [`attacks_on_sight`]), else joins the fight of the nearest one its
+//! `Assistance` helps ([`helps`]); who is which is by relationship, else
+//! by faction ([`sky_runtime::regard`], friendly fire too); anyone hit
+//! fights back. Without a target a block, stagger or flight ends. The runtime's
 //! combat targets are the record of who fights whom: one changed from
 //! outside the brain (a loaded save) is taken over, and an actor that
 //! stops running leaves combat. It draws its weapon (the
@@ -136,6 +137,7 @@ use sky_physics::Gait;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::{Hit, HitOutcome, NAMES};
 use sky_runtime::magic::{Cast, MagicItem};
+pub use sky_runtime::regard::attacks_on_sight;
 use sky_runtime::traps::{ObjectShot, TrapHit};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
@@ -203,17 +205,6 @@ pub const LOSE_RADIUS: f32 = 4096.0;
 pub const FLIER_LOSE_FACTOR: f32 = 3.0;
 /// Seconds between an actor's looks for enemies.
 pub const DETECT_EVERY: f32 = 1.0;
-/// Blows of the player a teammate takes outside a fight before it turns on
-/// it (`iAllyHitNonCombatAllowed`, CK wiki "Friendly Fire"; in a fight an
-/// ally never does: its limit of 1000 counts as none).
-pub const ALLY_HITS_ALLOWED: u32 = 3;
-/// Seconds after which a counted blow is forgotten, each on its own
-/// (`fFriendHitTimer`, the same page: "a friendly hit expires after this
-/// amount of time").
-pub const FRIEND_HIT_TIMER: f32 = 10.0;
-/// A blow sooner than this after the last one does not count
-/// (`fFriendMinimumLastHitTime`, the same page).
-pub const FRIEND_HIT_GAP: f32 = 0.5;
 /// Seconds into a swing it hits, without a graph.
 pub const SWING_HIT: f32 = 0.4;
 /// Longest a swing lasts (a graph that never raises `attackStop`).
@@ -289,7 +280,7 @@ pub const MAX_ARROWS: usize = 256;
 pub const ARROW_ID: u64 = 1 << 62;
 /// `BOD2` armor type of clothing.
 const CLOTHING: u32 = 2;
-use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
+use sky_records::social::{REACTION_ALLY, REACTION_FRIEND, REACTION_NEUTRAL};
 /// The `Block` actor value.
 const BLOCK: &str = "block";
 
@@ -572,18 +563,6 @@ pub fn shoots_at(can_shoot: bool, has_melee: bool, in_hand: Option<bool>, dist: 
     }
 }
 
-/// Whether an actor of `aggression` attacks on sight one it regards with
-/// `reaction` (CK: 1 aggressive, enemies; 2 very aggressive, enemies and
-/// neutrals; 3 frenzied, anyone; here anyone but allies and friends).
-pub fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
-    match aggression as i32 {
-        i32::MIN..=0 => false,
-        1 => reaction == REACTION_ENEMY,
-        2 => matches!(reaction, REACTION_ENEMY | REACTION_NEUTRAL),
-        _ => !matches!(reaction, REACTION_ALLY | REACTION_FRIEND),
-    }
-}
-
 /// Whether an actor of `assistance` helps one it regards with `reaction`
 /// in a fight (CK: 0 helps nobody, 1 allies, 2 friends and allies).
 pub fn helps(assistance: f32, reaction: u32) -> bool {
@@ -842,9 +821,6 @@ pub struct Fighter {
     pause: f32,
     /// Seconds to the next look for enemies.
     look_in: f32,
-    /// A teammate's: the seconds since each of the last counted blows of
-    /// the player, as many as turn it on the player.
-    friend_hits: [f32; ALLY_HITS_ALLOWED as usize + 1],
     /// The player has struck it: its friends may take its side, until
     /// it is told to stop fighting or puts its weapon away. Not saved:
     /// after a load nobody new joins for it unless the runtime's saved
@@ -938,7 +914,6 @@ impl Fighter {
             timer: 0.0,
             pause: 0.5,
             look_in,
-            friend_hits: [FRIEND_HIT_TIMER; ALLY_HITS_ALLOWED as usize + 1],
             struck_by_player: false,
             calm: 0.0,
             stagger_owed: false,
@@ -1838,7 +1813,7 @@ impl Combat {
         detection::mood(&stance, || {
             let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
             aggression >= 1.0
-                && attacks_on_sight(aggression, rt.actor_reaction(id, player))
+                && attacks_on_sight(aggression, rt.regard(id, player))
                 && !rt.magic_flags(id).calmed
                 && !rt.is_bleeding_out(id)
         })
@@ -2076,6 +2051,7 @@ impl Combat {
         self.give_knocks(ai);
         self.age_summons(rt, dt);
         rt.regenerate(dt);
+        rt.age_friend_hits(dt);
         let player_dead = rt.is_dead(player_id);
         if player_dead {
             self.player.blocking = false;
@@ -2250,7 +2226,6 @@ impl Combat {
             fighter.timer += dt;
             fighter.pause -= dt;
             fighter.look_in -= dt;
-            fighter.friend_hits.iter_mut().for_each(|age| *age += dt);
             fighter.sense_in -= dt;
             fighter.arrest_in -= dt;
             fighter.aim_in -= dt;
@@ -3221,7 +3196,7 @@ impl Combat {
                 if best.is_some_and(|(b, _)| b <= d) {
                     continue;
                 }
-                if frenzied || attacks_on_sight(aggression, rt.actor_reaction(id, o)) {
+                if frenzied || attacks_on_sight(aggression, rt.regard(id, o)) {
                     best = Some((d, o));
                 }
             }
@@ -3254,9 +3229,7 @@ impl Combat {
                 continue;
             }
             // Never against its own allies and friends.
-            if helps(assistance, rt.actor_reaction(id, friend))
-                && !helps(2.0, rt.actor_reaction(id, foe))
-            {
+            if helps(assistance, rt.regard(id, friend)) && !helps(2.0, rt.regard(id, foe)) {
                 best = Some((d, foe));
             }
         }
@@ -3278,7 +3251,7 @@ impl Combat {
     ) -> bool {
         let hostile = |who: GlobalFormId| {
             let aggression = rt.actor_value(who, "aggression").unwrap_or(0.0);
-            attacks_on_sight(aggression, rt.actor_reaction(who, player))
+            attacks_on_sight(aggression, rt.regard(who, player))
         };
         struck.contains(&friend) || rt.was_assaulted(friend) || hostile(friend) || hostile(id)
     }
@@ -4584,12 +4557,11 @@ impl Combat {
                     .get(&s.attacker)
                     .is_some_and(|f| f.target.is_some() && f.target != Some(s.target))
                 && matches!(
-                    rt.actor_reaction(s.target, s.attacker),
+                    rt.regard(s.target, s.attacker),
                     REACTION_ALLY | REACTION_FRIEND
                 );
-            let stray = stray || self.forgives(rt, s.attacker, s.target);
             // The target fights back; a power attack or a bash staggers it.
-            let f = self.provoke_unless(s.attacker, s.target, stray);
+            let f = self.answer(rt, s.attacker, s.target, stray);
             let staggers = match s.kind {
                 BlowKind::Melee => s.power,
                 BlowKind::Bash => true,
@@ -4819,7 +4791,7 @@ impl Combat {
         fights: &[(GlobalFormId, GlobalFormId)],
     ) -> bool {
         let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
-        if attacks_on_sight(aggression, rt.actor_reaction(id, player)) {
+        if attacks_on_sight(aggression, rt.regard(id, player)) {
             return false;
         }
         let assistance = rt.actor_value(id, "assistance").unwrap_or(0.0);
@@ -4827,7 +4799,7 @@ impl Combat {
             foe == player
                 && friend != id
                 && rt.was_assaulted(friend)
-                && helps(assistance, rt.actor_reaction(id, friend))
+                && helps(assistance, rt.regard(id, friend))
         })
     }
 
@@ -4890,41 +4862,49 @@ impl Combat {
     /// A hostile spell of `attacker` reached `target`: it fights back. A
     /// spell's area that catches a friend or an ally of the caster starts
     /// no fight between them.
-    fn provoke(&mut self, rt: &Runtime, attacker: GlobalFormId, target: GlobalFormId, area: bool) {
-        let stray = area
-            && matches!(
-                rt.actor_reaction(target, attacker),
-                REACTION_ALLY | REACTION_FRIEND
-            );
-        let stray = stray || self.forgives(rt, attacker, target);
-        self.provoke_unless(attacker, target, stray);
+    fn provoke(
+        &mut self,
+        rt: &mut Runtime,
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+        area: bool,
+    ) {
+        let stray = area && matches!(rt.regard(target, attacker), REACTION_ALLY | REACTION_FRIEND);
+        rt.count_friend_hit(attacker, target);
+        self.answer(rt, attacker, target, stray);
     }
 
-    /// Whether `target`, a teammate, takes this blow of `attacker`, the
-    /// player, without turning on it: always in a fight, else the first
-    /// [`ALLY_HITS_ALLOWED`] within [`FRIEND_HIT_TIMER`] (CK wiki
-    /// "Friendly Fire"; `IgnoreFriendlyHits` takes them all).
-    fn forgives(&mut self, rt: &Runtime, attacker: GlobalFormId, target: GlobalFormId) -> bool {
-        if attacker != rt.player() || !rt.is_player_teammate(target) {
-            return false;
+    /// `target` was struck by `attacker`. A friend or an ally of the
+    /// player takes its counted blows ([`Runtime::forgives`]) and, past
+    /// them, turns on it even from another foe. So does at once a neutral
+    /// one the player strikes that would not have started on it (CK wiki
+    /// "Friendly Fire", <https://ck.uesp.net/wiki/Friendly_Fire>: in or
+    /// out of combat). Anyone else fights back unless it fights someone
+    /// already (or the hit was `stray`).
+    fn answer(
+        &mut self,
+        rt: &Runtime,
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+        stray: bool,
+    ) -> &mut Fighter {
+        let forgiven = rt.forgives(target, attacker);
+        // A summon never fights its caster.
+        let mine = self
+            .summoned
+            .iter()
+            .any(|s| s.creature == target && s.caster == attacker);
+        let f = self.provoke_unless(attacker, target, stray || forgiven.is_some());
+        let neutral = || {
+            let aggression = rt.actor_value(target, "aggression").unwrap_or(0.0);
+            attacker == rt.player()
+                && rt.regard(target, attacker) == REACTION_NEUTRAL
+                && !attacks_on_sight(aggression, REACTION_NEUTRAL)
+        };
+        if forgiven == Some(false) || (forgiven.is_none() && !stray && !mine && neutral()) {
+            f.target = Some(attacker);
         }
-        let fighting = rt.combat_target(target).is_some_and(|t| t != attacker);
-        if fighting || rt.ignores_friendly_hits(target) {
-            return true;
-        }
-        let look = self.rng.range(0.0, DETECT_EVERY);
-        let f = self
-            .fighters
-            .entry(target)
-            .or_insert_with(|| Fighter::new(look));
-        let since = f.friend_hits.iter().copied().fold(f32::MAX, f32::min);
-        if since >= FRIEND_HIT_GAP
-            && let Some(oldest) = f.friend_hits.iter_mut().max_by(|a, b| a.total_cmp(b))
-        {
-            *oldest = 0.0;
-        }
-        let live = f.friend_hits.iter().filter(|a| **a < FRIEND_HIT_TIMER);
-        live.count() <= ALLY_HITS_ALLOWED as usize
+        f
     }
 
     /// Takes the graph events `actor` owes (a shout's `shoutStart` and
@@ -5240,7 +5220,9 @@ mod tests {
 
     #[test]
     fn aggression_picks_whom_an_actor_attacks_on_sight() {
-        use sky_records::social::{REACTION_ALLY, REACTION_FRIEND, REACTION_NEUTRAL};
+        use sky_records::social::{
+            REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL,
+        };
         let all = [
             REACTION_NEUTRAL,
             REACTION_ENEMY,
@@ -5258,13 +5240,15 @@ mod tests {
         assert_eq!(attacked(1.0), [REACTION_ENEMY]);
         // Very aggressive (vanilla bandits): enemies and neutrals.
         assert_eq!(attacked(2.0), [REACTION_NEUTRAL, REACTION_ENEMY]);
-        // Frenzied: anyone but allies and friends.
-        assert_eq!(attacked(3.0), [REACTION_NEUTRAL, REACTION_ENEMY]);
+        // Frenzied: anyone, friends and allies too.
+        assert_eq!(attacked(3.0).len(), 4);
     }
 
     #[test]
     fn assistance_picks_whom_an_actor_helps() {
-        use sky_records::social::{REACTION_ALLY, REACTION_FRIEND, REACTION_NEUTRAL};
+        use sky_records::social::{
+            REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL,
+        };
         // Helps nobody.
         assert!(!helps(0.0, REACTION_ALLY));
         // Helps allies.

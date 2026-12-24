@@ -284,7 +284,7 @@ A cell resets when the player has been away from it for
 (720) when it was cleared (UESP "Skyrim:Leveling", the Creation Kit wiki
 "Encounter Zone"; the values are `Skyrim.esm`'s). A cell is cleared here
 when every placed actor that would attack the player on sight (its
-aggression and its factions' reaction, as combat has it; in the vanilla
+aggression and how it regards the player, as combat has it; in the vanilla
 data the draugr and the bandits do so by aggression, not by an enemy
 faction) was dead as the player left; there is at least one.
 `TODO(unverified)`: the original flags the location as cleared by its own
@@ -420,7 +420,8 @@ from before load as they did.
 The player's level, its experience, the perk points and the kept levels
 are saved in the `PROG` section. Saves made before it load at level 1.
 When the player left each cell (the game hour and whether it was cleared)
-is saved in the `RSET` section; a save without it loads with no cell left,
+is saved in the `RSET` section, with the cells `Cell.Reset` flagged; a save
+without it loads with no cell left,
 so none resets until the player leaves it.
 
 ## Barter

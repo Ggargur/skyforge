@@ -612,6 +612,9 @@ impl Queries for KillQueries<'_> {
     fn form_list(&mut self, list: GlobalFormId) -> Option<Vec<GlobalFormId>> {
         self.inner.form_list(list)
     }
+    fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
+        self.inner.friend_hits(actor)
+    }
     fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
         self.inner.relationship_rank(a, b)
     }

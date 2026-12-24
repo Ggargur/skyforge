@@ -1468,6 +1468,12 @@ fn an_enchanted_item_answers_as_what_it_was_made_from() {
     assert!(rt.set_equipped(me, cuirass, true));
     assert_eq!(rt.hands_of(me), [None, Some(sword)]);
     assert_eq!(rt.equipped_item_type(me, HAND_RIGHT), 1);
+    // `GetGoldValue`: the base's value, without the enchantment's.
+    let base = rt.item_info(g(SWORD)).unwrap().value;
+    assert!(rt.item_info(sword).unwrap().value > base);
+    let made = ObjRef::new(form_handle(sword), "Form");
+    let gold = call(&mut rt, made, "GetGoldValue", vec![]);
+    assert!(matches!(gold, Value::Int(v) if v == base), "{gold:?}");
 
     let player = || ObjRef::new(form_handle(me), "Actor");
     let form = |f| Value::Object(ObjRef::new(form_handle(g(f)), "Form"));

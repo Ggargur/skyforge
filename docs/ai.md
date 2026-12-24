@@ -595,6 +595,27 @@ that Hulda walks from the ground floor to an upstairs bed, opening the inner
 door on the way. `a_walking_capsule_climbs_steep_stairs` (in `sky-ai`) checks
 the stair step on a synthetic staircase.
 
+## Who fights whom
+
+How one actor regards another ([`regard`](../crates/runtime/src/regard.rs))
+is their relationship when there is one (a script's rank, else a `RELA`),
+else their factions (CK wiki
+[Relationship](https://ck.uesp.net/wiki/Relationship)): lover and ally are
+an ally, confidant and friend a friend, acquaintance, rival and foe neutral,
+enemy and archnemesis an enemy. A quest alias's truce still holds over an
+unfriendly relationship (`TODO(unverified)`). `Aggression` picks whom it
+attacks on sight (frenzied: anyone), `Assistance` whom it helps.
+
+A friend or ally of the player takes its blows as CK wiki
+[Friendly Fire](https://ck.uesp.net/wiki/Friendly_Fire) says, by the load
+order's six settings: in the masters an ally any number in a fight and 3
+outside one, a friend 4 in a fight (the page's default is 3) and none
+outside one, each blow forgotten after 10 s and at most one counted in
+0.5 s. Of the blows a fight lets an ally take only the last counts, during
+the fight and after it. `IgnoreFriendlyHits` takes them all, `GetFriendHit`
+reads the count, and the count is not saved. A neutral one that would not have
+attacked the player turns on it at once, even from another foe.
+
 ## Followers
 
 A follower is an actor the player's quest made a teammate
@@ -614,8 +635,8 @@ follows the player: vanilla's `DialogueFollower` and its
   stays, and so does a teammate that does not follow (quests make some of
   escorts and stand-ins).
 - It takes on whoever fights the player or another teammate and never
-  starts on them (an ally of the player: CK wiki "SetPlayerTeammate"). The player's blows do not turn it in a fight; outside
-  one it takes three within ten seconds (CK wiki "Friendly Fire").
+  starts on them (an ally of the player: CK wiki "SetPlayerTeammate"), and
+  takes the player's blows as an ally does ([above](#who-fights-whom)).
 - Conditions `GetPlayerTeammate` and `GetPlayerTeammateCount` tell, which
   offers the follower's own topics.
 - **Trading.** "I need to trade some things with you" calls

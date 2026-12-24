@@ -85,7 +85,7 @@ dropped and reported.
   the guards put in the evidence chest for it, what of it was worn, the
   jail clothes given (section
   `CRIM`, the sentence appended at its end, then the gear and the days
-  after it, with no version bump: a save from before the sentence serves
+  after it, and after those the cells `Cell.SetPublic` changed, with no version bump: a save from before the sentence serves
   none, one from before the gear wears nothing again and takes no clothes
   off; the days of the sentence served last that older saves end with are
   read and not used, and an older build skips what it does not know);
@@ -101,8 +101,8 @@ dropped and reported.
   a save without it loads at level 1 with nothing kept; see
   [Progression](progression.md);
 - cell resets: the game hour each cell the player left was left at and
-  whether it was cleared, and the references a reset started over that
-  still wait for `OnReset` (section `RSET`); a save without it loads with
+  whether it was cleared, the references a reset started over that
+  still wait for `OnReset` and the cells `Cell.Reset` flagged (section `RSET`); a save without it loads with
   no cell left, so none resets until the player leaves it; see
   [Progression](progression.md#resets);
 - crafting: the effects known of each ingredient, the enchantments known,

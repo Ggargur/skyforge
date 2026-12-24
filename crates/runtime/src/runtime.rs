@@ -188,6 +188,8 @@ impl Runtime {
         let mut state = State::new(world);
         // Read once here: never in a frame.
         state.actors.settings = crate::actor_values::AvSettings::from_world(&state.world);
+        state.actors.friend_hits.settings =
+            crate::regard::FriendHitSettings::from_world(&state.world);
         state.magic =
             crate::magic::MagicData::new(crate::magic::MagicSettings::from_world(&state.world));
         state.shouts =
@@ -990,6 +992,12 @@ impl Runtime {
                 lock(&self.shared).stop_quest(q);
             }
         }
+        lock(&self.shared).dialogue.fragment_targets.retain(|f| {
+            matches!(
+                self.vm.stack_status(f.0),
+                Some(StackStatus::Running | StackStatus::Suspended | StackStatus::Waiting)
+            )
+        });
         lock(&self.shared).release_scenes(|id| {
             matches!(
                 self.vm.stack_status(StackId(id)),
@@ -2270,6 +2278,11 @@ impl Runtime {
     /// The guard that asks for the player's arrest.
     pub fn arresting(&self) -> Option<GlobalFormId> {
         lock(&self.shared).arresting()
+    }
+
+    /// Whether a script made `cell` public (`Cell.SetPublic`).
+    pub fn made_public(&self, cell: GlobalFormId) -> bool {
+        lock(&self.shared).made_public(cell)
     }
 
     /// Whether the player is where it may not be.

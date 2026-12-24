@@ -83,7 +83,7 @@
 //! does not link into a cell (or the script's `abRealJail = false`) is
 //! served at once; that all but the gold goes to the evidence chest.
 
-use crate::cell_resets::attacks_on_sight;
+use crate::regard::attacks_on_sight;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -108,6 +108,8 @@ pub const MAX_WITNESSES: usize = 64;
 pub const MAX_BOUNTY: u32 = 100_000_000;
 /// Crime events kept until the game takes them.
 pub const MAX_CRIME_EVENTS: usize = 256;
+/// Cells `Cell.SetPublic` can keep; the game's scripts name a few dozen.
+pub const MAX_PUBLIC_CELLS: usize = 1024;
 /// Detection pairs kept at most.
 pub const MAX_DETECTIONS: usize = 65_536;
 /// The gold form (`Gold001`), in `Skyrim.esm`.
@@ -492,6 +494,8 @@ pub struct CrimeSnapshot {
     pub resisting: Vec<GlobalFormId>,
     /// Actors the player attacked first, sorted.
     pub assaulted: Vec<GlobalFormId>,
+    /// Cells scripts made public (true) or private, sorted.
+    pub publics: Vec<(GlobalFormId, bool)>,
 }
 
 #[derive(Default)]
@@ -539,6 +543,8 @@ pub(crate) struct CrimeData {
     arresting: Option<GlobalFormId>,
     /// Whether being in a cell is a trespass, as its record says.
     cells: HashMap<GlobalFormId, bool>,
+    /// The cells scripts made public or private (`Cell.SetPublic`).
+    publics: BTreeMap<GlobalFormId, bool>,
 }
 
 impl CrimeData {
@@ -581,6 +587,7 @@ impl CrimeData {
             arresting: _,
             // Records again; the player's factions may have changed.
             cells: _,
+            publics,
         } = self;
         let rows = |m: &BTreeMap<GlobalFormId, Bounty>| {
             m.iter()
@@ -596,6 +603,7 @@ impl CrimeData {
             crimes: crimes.clone(),
             resisting: resisting.iter().copied().collect(),
             assaulted: assaulted.iter().copied().collect(),
+            publics: publics.iter().map(|(&c, &p)| (c, p)).collect(),
         }
     }
 }
@@ -621,6 +629,12 @@ impl State {
         c.trespassing = false;
         c.arresting = None;
         c.cells.clear();
+        c.publics.clear();
+        for &(cell, public) in snap.publics.iter().take(MAX_PUBLIC_CELLS) {
+            if self.form_type(cell) == "Cell" {
+                self.crime.publics.insert(cell, public);
+            }
+        }
         let bounty = |v: u32, n: u32| Bounty {
             violent: v.min(MAX_BOUNTY),
             nonviolent: n.min(MAX_BOUNTY),
@@ -817,13 +831,30 @@ impl State {
             && self.private_cell(cell)
     }
 
+    /// `Cell.SetPublic`.
+    pub(crate) fn set_cell_public(&mut self, cell: GlobalFormId, public: bool) {
+        let publics = &mut self.crime.publics;
+        if publics.len() < MAX_PUBLIC_CELLS || publics.contains_key(&cell) {
+            publics.insert(cell, public);
+            self.crime.cells.remove(&cell);
+        }
+    }
+
+    /// Whether a script made `cell` public.
+    pub fn made_public(&self, cell: GlobalFormId) -> bool {
+        self.crime.publics.get(&cell) == Some(&true)
+    }
+
     /// Whether interior `cell` is private to the player: someone owns it
-    /// (`XOWN`), it is no public area, and the owner is neither the
+    /// (`XOWN`), it is no public area (the record's flag, or what
+    /// `Cell.SetPublic` made of it), and the owner is neither the
     /// player nor a faction it is in. Read once a cell.
     pub fn private_cell(&mut self, cell: GlobalFormId) -> bool {
         if let Some(t) = self.crime.cells.get(&cell) {
             return *t;
         }
+        // What a script set stands for the record's public area flag.
+        let set = self.crime.publics.get(&cell).copied();
         let world = self.world.clone();
         let order = world.load_order();
         let owner = world
@@ -834,7 +865,7 @@ impl State {
                 let c = sky_records::Cell::decode(body, info.localized).ok()?;
                 let flags = c.flags.unwrap_or(0);
                 if flags & sky_records::world::CELL_INTERIOR == 0
-                    || flags & sky_records::world::CELL_PUBLIC_AREA != 0
+                    || set.unwrap_or(flags & sky_records::world::CELL_PUBLIC_AREA != 0)
                 {
                     return None;
                 }
@@ -984,7 +1015,7 @@ impl State {
         let aggression = self.av_get(actor, "aggression").unwrap_or(0.0);
         aggression >= 1.0
             && !self.magic_flags(actor).calmed
-            && attacks_on_sight(aggression, self.actor_reaction(actor, self.player))
+            && attacks_on_sight(aggression, self.regard(actor, self.player))
     }
 
     fn push_crime_event(&mut self, e: CrimeEvent) {

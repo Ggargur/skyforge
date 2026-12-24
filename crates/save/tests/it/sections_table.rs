@@ -289,6 +289,7 @@ fn full_save() -> SaveGame {
             outfit: vec![(f(35), 1)],
         }),
         days_in_jail: 3,
+        publics: vec![(f(31), true)],
     };
     // `CTRL`
     rt.controls = sky_runtime::player_controls::ControlsState {
@@ -653,7 +654,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CART", 1, 46, 0x9c491746214c9cda),
     (*b"CHAR", 1, 32, 0xf9c5930ce15273ad),
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
-    (*b"CRIM", 1, 75, 0xdd397a0e384098d3),
+    (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
     (*b"DLOG", 1, 20, 0x0de3ff711fd34e5a),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),

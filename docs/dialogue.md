@@ -71,6 +71,12 @@ Choices not confirmed by a public source (`TODO(unverified)` in the code): the t
 the head limits and the signs of the lip file's head angles, and how the emotion value
 scales the morph.
 
+`Actor.GetDialogueTarget` is the player for the actor in the conversation,
+and a scene line's target for its speaker, while the line is said and its
+fragments run (a goodbye's end fragment runs after the conversation closed).
+It is None on the player (CK wiki "GetDialogueTarget - Actor"). Who an
+actor's own lines (hellos, idle chatter) are said to is not kept.
+
 ## Service topics
 
 A vendor's barter line, a trainer's, a smith's: each is a topic whose response is behind
@@ -125,13 +131,13 @@ and `GetItemCount` (read from the inventories, which it was not). `IsGuard`, `Is
 `IsWeaponOut`, `IsSneaking` and `GetCurrentTime` were already evaluated. Added since: `IsRaining`, `IsSnowing` and
 `IsPleasant` (the classification of the current weather, the flags of its `WTHR` `DATA`, as `Weather.GetClassification` reads them; unknown
 while no weather shows or it has no class flag), `GetHealthPercentage` (health over its maximum),
-`GetPCInFaction` (the player's membership, whoever the subject is) and `GetLocked` (a lock that
-is shut). Not verified: the original may read the weather the player stands under (indoors
+`GetPCInFaction` (the player's membership, whoever the subject is), `GetLocked` (a lock that
+is shut) and `GetFriendHit` ([friendly fire](ai.md#who-fights-whom)). Not verified: the original may read the weather the player stands under (indoors
 too) instead of the current one. Still unknown to the evaluator (a response behind
 them is not said), by the number of `INFO`s of the masters that use them: `GetTrespassWarningLevel`
 48 (no trespass warnings are modelled), `GetShouldAttack` 44, `GetInContainer` 39,
 `SpellHasKeyword` 37, `GetIsGhost` 33, `HasAssociationType` 31, `IsInFavorState` 26,
-`GetFriendHit` 24, `GetGroupMemberCount` 24, `GetIsFlying` 24, `IsScenePlaying` 23,
+`GetGroupMemberCount` 24, `GetIsFlying` 24, `IsScenePlaying` 23,
 `IsSmallBump` 22, `IsMoving` 18, `GetFactionRelation` 17, `GetQuestVariable` 12 and about twenty more with a handful each.
 
 ## Ambient lines
@@ -147,7 +153,7 @@ runtime keeps timers for each. The lines are the subtypes the masters give actor
 | `NOTC`, `COTN` | the actor turns to fighting the player, and back |
 | `ATCK` | `fCombatDialogueAttackMinElapsedTime` to `...Max...` (5 to 10 s) while it fights the player |
 | `TAUT` | `fCombatDialogueTauntMinElapsedTime` to `...Max...` (10 to 30 s) while it fights the player |
-| `NOTA` | an enemy of the player (by factions) starts to notice it and does not fight yet |
+| `NOTA` | an enemy of the player starts to notice it and does not fight yet |
 | `ALIL` | while alert, every `fCombatDetectionDialogueIdleMinElapsedTime` to `...Max...` (10 to 25 s) |
 | `ALTC`, `ALTN` | the alert actor starts to fight the player, or stops noticing it |
 | `COLO` | an actor fighting the player has not sensed it for 5 s |
@@ -165,7 +171,7 @@ line of any kind, and the randomness inside each interval.
 
 The detection lines follow a mood the game works out for each actor
 ([`Combat::mood`](../crates/game/src/combat.rs), [`detection::mood`](../crates/game/src/combat/detection.rs)):
-*alert* is an actor that would fight the player on sight (factions and aggression), has not
+*alert* is an actor that would fight the player on sight ([ai.md](ai.md#who-fights-whom)), has not
 detected it yet, and is given something to notice: what light, noise and line of sight add over
 the rest level (`fSneakBaseValue` and the skills) covers half of the way to detection
 (`detection::noticing`, so a hidden, motionless player alerts nobody); *lost* is an actor that

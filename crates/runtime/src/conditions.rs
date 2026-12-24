@@ -578,6 +578,9 @@ impl Queries for StateQueries<'_> {
     fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
         self.st.relationship_rank(a, b).unwrap_or(0)
     }
+    fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
+        self.st.friend_hit_count(actor)
+    }
     fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
         self.st.voice_type(actor)
     }
@@ -764,6 +767,28 @@ impl State {
         });
         self.lookups.locations.insert(location, info.clone());
         Some(info)
+    }
+
+    /// `GetRefTypeAliveCount`: the references of `ref_type` in the
+    /// location's `LCSR` list that are enabled and not dead. The list
+    /// names those placed in the location's cells (all but one of the
+    /// masters' 11,587 entries), whatever location they persist with
+    /// (`XLCN`).
+    pub(crate) fn ref_type_alive(
+        &mut self,
+        location: GlobalFormId,
+        ref_type: GlobalFormId,
+    ) -> usize {
+        let Some(lists) = self.location_info(location) else {
+            return 0;
+        };
+        let mut alive = 0;
+        for &(_, r) in lists.special.iter().filter(|(t, _)| *t == ref_type) {
+            if self.reference(r).is_some_and(|r| !r.dead) && !self.is_disabled(r) {
+                alive += 1;
+            }
+        }
+        alive
     }
 
     /// The merged lists of a location; None when `location` is not a

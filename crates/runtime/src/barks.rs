@@ -23,7 +23,7 @@
 //! relationship rank ("Friendly Fire",
 //! <https://ck.uesp.net/wiki/Friendly_Fire>, for the player), which wins
 //! over the factions ("Relationship",
-//! <https://ck.uesp.net/wiki/Relationship>); at rank 0, one by faction.
+//! <https://ck.uesp.net/wiki/Relationship>); without one, by faction.
 //! TODO(unverified): that the flag works the same between others, for
 //! friends by faction, and for the player's teammates. "Package Flags"'s
 //! "Reaction to player actions"
@@ -89,9 +89,9 @@ use sky_records::social::{REACTION_ALLY, REACTION_FRIEND};
 
 use crate::actor_values::{Hit, HitOutcome};
 use crate::ambient::MAX_LINES;
-use crate::cell_resets::attacks_on_sight;
 use crate::crime::CrimeKind;
 use crate::dialogue::{SayFor, SayStage};
+use crate::regard::attacks_on_sight;
 use crate::state::State;
 
 /// Witnesses of one crime that say a line, at most.
@@ -282,9 +282,9 @@ impl State {
     }
 
     /// Whether `subtype` is the `HIT_` line for friendly fire its victim's
-    /// package forbids: a blow of a friend or an ally (by relationship,
-    /// else by faction) or, of the player, on a teammate, that the victim
-    /// does not fight.
+    /// package forbids: a blow of one it regards as friend or ally
+    /// ([`State::regard`]) or, of the player, on a teammate, that the
+    /// victim does not fight.
     fn silent_friend(&mut self, h: &Hit, subtype: [u8; 4]) -> bool {
         let Some(attacker) = h.attacker.filter(|_| subtype == SUBTYPE_HIT) else {
             return false;
@@ -292,14 +292,11 @@ impl State {
         if self.combat_target(h.target) == Some(attacker) {
             return false;
         }
-        let rank = self.relationship_rank(h.target, attacker).unwrap_or(0);
         let friend = (attacker == self.player && self.is_teammate(h.target))
-            || rank > 0
-            || (rank == 0
-                && matches!(
-                    self.actor_reaction(h.target, attacker),
-                    REACTION_ALLY | REACTION_FRIEND
-                ));
+            || matches!(
+                self.regard(h.target, attacker),
+                REACTION_ALLY | REACTION_FRIEND
+            );
         friend && !self.package_allows(h.target, interrupt::FRIENDLY_FIRE_COMMENTS)
     }
 
@@ -310,7 +307,7 @@ impl State {
             return true;
         }
         let aggression = self.av_get(actor, "aggression").unwrap_or(0.0);
-        aggression >= 1.0 && attacks_on_sight(aggression, self.actor_reaction(actor, player))
+        aggression >= 1.0 && attacks_on_sight(aggression, self.regard(actor, player))
     }
 
     /// The victim's `subtype` line, if it has one: it takes the place of
