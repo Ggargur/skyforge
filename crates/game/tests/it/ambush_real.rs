@@ -19,14 +19,7 @@ fn walker(yaw: f32) -> Option<Walker> {
     let data = data_dir()?;
     let start = Vec3::new(6650.0, -8620.0, -2560.0);
     let cell = "BleakFallsBarrow01";
-    Some(Walker::cell(
-        &data,
-        cell,
-        start,
-        yaw,
-        30,
-        Difficulty::Adept,
-    ))
+    Some(Walker::cell(&data, cell, start, yaw, 30, Difficulty::Adept))
 }
 
 /// Whether `id` is aggressive, whether its ambush is over, and whether it
@@ -89,7 +82,11 @@ fn one_struck_before_its_delay_is_over_wakes_at_once() {
         b.r.step(&Input::act(Act::Attack));
         b.run(1.0);
     }
-    let health = b.r.session.runtime().expect("scripts").actor_value(DRAUGR[1], "Health");
+    let health =
+        b.r.session
+            .runtime()
+            .expect("scripts")
+            .actor_value(DRAUGR[1], "Health");
     eprintln!("draugr health {health:?}");
     let (_, over, fights) = state(&b, DRAUGR[1]);
     assert!(over && fights, "{over} {fights}");

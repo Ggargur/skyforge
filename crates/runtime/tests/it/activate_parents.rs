@@ -95,7 +95,10 @@ fn activated() -> Func {
 }
 
 fn woken(rt: &Runtime, id: u32) -> i32 {
-    match rt.vm().get_variable(form_handle(gid(id)), "Sleeper", "woken") {
+    match rt
+        .vm()
+        .get_variable(form_handle(gid(id)), "Sleeper", "woken")
+    {
         Some(Value::Int(n)) => n,
         other => panic!("{id:X}: {other:?}"),
     }

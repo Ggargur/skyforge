@@ -123,12 +123,14 @@ impl Runtime {
                 .and_then(|r| r.ok())
                 .unwrap_or(false)
         });
-        ids.extend(self.attached.keys().filter_map(|&h| {
-            match crate::handle::handle_target(h) {
-                crate::handle::Target::Form(id) => Some(id),
-                _ => None,
-            }
-        }));
+        ids.extend(
+            self.attached
+                .keys()
+                .filter_map(|&h| match crate::handle::handle_target(h) {
+                    crate::handle::Target::Form(id) => Some(id),
+                    _ => None,
+                }),
+        );
         ids.sort_unstable();
         ids.dedup();
         for id in ids {
@@ -149,7 +151,10 @@ impl Runtime {
             missing.retain(|s| !have.iter().any(|n| n.eq_ignore_ascii_case(&s.name)));
             for s in missing {
                 if self.vm.attach(handle, &s.name).is_ok() {
-                    self.attached.entry(handle).or_default().push(s.name.clone());
+                    self.attached
+                        .entry(handle)
+                        .or_default()
+                        .push(s.name.clone());
                     self.fill_properties(handle, std::slice::from_ref(&s));
                     self.vm.send_event_to(handle, &s.name, "OnInit", vec![]);
                 }
