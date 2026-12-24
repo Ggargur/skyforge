@@ -257,6 +257,9 @@ struct Follower {
     /// Jumps made because it was caught, and frames left of backing off.
     caught: u32,
     back: u32,
+    /// Where Ralof was, and frames he has stood close by while it waited.
+    leader_was: glam::Vec3,
+    waited: u32,
 }
 
 impl Follower {
@@ -314,6 +317,16 @@ impl Follower {
         let near = if inside { 30.0 } else { 90.0 };
         let go = r.session.player_controls().movement
             && (to.truncate().length() > near || (!inside && self.at + 1 < self.trail.len()));
+        // No actor walks through the player: one who stands in Ralof's way
+        // on the stairs or at the door steps back.
+        let leader = position(r, alias(r, RALOF));
+        let close = leader.distance(here - glam::Vec3::Z * 120.0) < 150.0;
+        let stands = !go && close && leader.distance(self.leader_was) < 5.0;
+        self.waited = if stands { self.waited + 1 } else { 0 };
+        self.leader_was = leader;
+        if self.waited > 450 {
+            (self.waited, self.back) = (0, 30);
+        }
         let mut input = Input::default();
         if go != self.forward {
             self.forward = go;
