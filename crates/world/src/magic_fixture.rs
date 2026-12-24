@@ -188,6 +188,8 @@ pub struct Effect<'a> {
     pub skill: i32,
     pub associated: u32,
     pub projectile: u32,
+    /// The `EXPL` it goes off as.
+    pub explosion: u32,
     /// The `DUAL` and the dual casting scale.
     pub dual: (u32, f32),
     pub casting: u32,
@@ -213,6 +215,7 @@ pub fn mgef(e: &Effect<'_>) -> Vec<u8> {
     put(64, e.archetype.to_le_bytes());
     put(68, e.actor_value.to_le_bytes());
     put(72, e.projectile.to_le_bytes());
+    put(76, e.explosion.to_le_bytes());
     put(80, e.casting.to_le_bytes());
     put(84, e.delivery.to_le_bytes());
     put(88, e.second.0.to_le_bytes());

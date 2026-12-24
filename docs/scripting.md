@@ -284,9 +284,11 @@ its +Y axis, with the damage of the weapon and the ammo and the weapon's
 enchantment (the darts' poison). It flies as an arrow does, except that it
 passes through its own port; no one is blamed for what it hits, so there is
 no crime and nobody turns hostile. A shot with no damage and no enchantment
-(the dust that plates and traps drop) is not fired. Nor is one whose
-projectile has the explosion flag (`PROJ` `DATA` 0x2, the catapults' shots):
-explosions of projectiles are not done.
+is not fired, unless its projectile
+has the explosion flag (`PROJ` `DATA` 0x2: ballista bolts, catapult shots),
+whose [explosion](combat.md#explosions) then does the harm, if any: the
+dust that plates and traps drop flags `FXdustProjectileTiny`, `Sm` and `Med`,
+so it is fired too.
 
 **Traps that cast a spell.** `Spell.Cast` and `RemoteCast` with an object as
 the source (CK wiki "Cast - Spell", "RemoteCast - Spell": flame statues) send
@@ -304,10 +306,11 @@ when the gem's base is one of the six filled gems of the list
 `trapSoulGems`, and the gems placed on them are `DummySoulGem`, which is not
 in it. How the original arms them is not known.
 
-Not done (issue #478): the soul gem traps; flame pillars, whose script
-places explosions, which hurt nobody here; `InterruptCast` on an actor;
+Not done (issue #478): the soul gem traps; the flames of the flame pillars,
+which do not move here, so nothing touches them in play (a touch sent by
+hand places their explosion); `InterruptCast` on an actor;
 `Weapon.Fire` from an actor;
-the Dwemer ballistae and the crossbow traps have not been played; falling
+the crossbow traps have not been played; falling
 rocks and other traps that are loose bodies; the push of others than the
 player; blocking a trap or a dart; models whose graph plays the NIF's own
 sequences do not move; models that move by themselves stand still until sent

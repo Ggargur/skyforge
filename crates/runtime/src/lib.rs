@@ -428,6 +428,8 @@ pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
 mod error;
+mod explosions;
+pub use explosions::Explosion;
 pub mod fall;
 pub mod favor;
 pub mod favorites;

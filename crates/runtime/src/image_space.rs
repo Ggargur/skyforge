@@ -326,6 +326,14 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
 }
 
 impl Runtime {
+    /// `id.Apply()` for the game itself; nothing when `id` is no `IMAD`.
+    pub fn apply_modifier(&mut self, id: GlobalFormId) {
+        let mut st = lock(&self.shared);
+        if let Ok(id) = st.known(id) {
+            st.run_modifier(Modifier::new(id, 1.0));
+        }
+    }
+
     /// The modifiers running.
     pub fn modifiers(&self) -> Vec<Modifier> {
         lock(&self.shared).controls.modifiers.clone()

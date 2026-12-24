@@ -308,6 +308,8 @@ pub(super) struct Spells {
     pub(super) summons: Vec<Summon>,
     /// Where each caster's target-location spell landed this frame.
     landed: HashMap<GlobalFormId, Vec3>,
+    /// Explosions to set off ([`super::blast`]).
+    pub(super) blasts: super::blast::Blasts,
 }
 
 /// Events and pushes kept at most until taken.
@@ -354,6 +356,7 @@ impl Spells {
         self.player_knock = None;
         self.summons.clear();
         self.objects.clear();
+        self.blasts.clear();
         // `dual_on` stays: the next frame tells the runtime that nobody
         // casts now ([`Combat::sync_dual`]).
     }
@@ -1346,7 +1349,7 @@ impl Combat {
                 }
                 return;
             }
-            if self.throw_down(ai, rt, player, Some(source), target, force) {
+            if self.throw_down(ai, rt, player, target, v) {
                 return;
             }
         }
@@ -1359,23 +1362,23 @@ impl Combat {
         }
     }
 
-    /// Throws `target` to the ground, pushed by `force` from `source`
-    /// (the host makes it a ragdoll, [`Combat::take_knockdowns`]). False
-    /// when it cannot be: not running, down already (bleeding out), in a
-    /// killmove, or too many are waiting; it is then staggered as usual.
-    fn throw_down(
+    /// Throws `target` to the ground, pushed at `velocity` (the host
+    /// makes it a ragdoll, [`Combat::take_knockdowns`]). False when it
+    /// cannot be: of a race never knocked down, not running, down already
+    /// (bleeding out), in a killmove, or too many are waiting; it is then staggered as usual.
+    pub(super) fn throw_down(
         &mut self,
         ai: &Ai,
         rt: &Runtime,
         player: (GlobalFormId, Vec3),
-        source: Option<GlobalFormId>,
         target: GlobalFormId,
-        force: f32,
+        velocity: Vec3,
     ) -> bool {
         if target == player.0
             || rt.is_dead(target)
             || rt.is_disabled(target)
             || rt.is_bleeding_out(target)
+            || !rt.actor_can_be_knocked_down(target)
             || self.spells.knockdowns.len() >= MAX_PENDING
             || ai.actor(target).is_none()
             || self
@@ -1385,12 +1388,6 @@ impl Combat {
         {
             return false;
         }
-        let from = source
-            .and_then(|s| Self::place_of(ai, rt, player, s))
-            .or_else(|| Self::place_of(ai, rt, player, target).map(|t| t - Vec3::X));
-        let Some((from, to)) = from.zip(Self::place_of(ai, rt, player, target)) else {
-            return false;
-        };
         let foe = self
             .fighters
             .get(&target)
@@ -1399,7 +1396,7 @@ impl Combat {
         self.spells.cancel(target);
         self.spells.knockdowns.push(Knockdown {
             actor: target,
-            velocity: push_velocity(from, to, force),
+            velocity,
             foe,
         });
         true
@@ -1438,7 +1435,7 @@ impl Combat {
 
     /// Everyone alive: the running actors and the player, with feet,
     /// radius and height.
-    fn bodies(
+    pub(super) fn bodies(
         ai: &Ai,
         rt: &Runtime,
         player: (GlobalFormId, Vec3),
@@ -1644,6 +1641,14 @@ impl Combat {
                 item: Arc::clone(d.item),
             });
         }
+        if d.seconds.is_none() {
+            // Off what it met, as a shot's: its sight starts in the open.
+            let back = match direct {
+                None => d.dir.normalize_or_zero() * super::BACK_OFF,
+                Some(_) => Vec3::ZERO,
+            };
+            self.spell_explosion(rt, d, at - back);
+        }
         let area = d.item.area();
         if area == 0 {
             return;
@@ -1659,6 +1664,32 @@ impl Combat {
         }
     }
 
+    /// A fire-and-forget spell that landed at `at` sets off the explosion
+    /// it is drawn with: its effects' own, else its projectile's when the
+    /// `PROJ` is flagged to have one.
+    fn spell_explosion(&mut self, rt: &mut Runtime, d: &Delivery<'_>, at: Vec3) {
+        let effects = d.item.effects.iter().find_map(|e| e.def.explosion);
+        let id = effects.or_else(|| {
+            let p = d.item.projectile().and_then(|p| rt.spell_projectile(p))?;
+            p.explosion.filter(|_| p.explodes)
+        });
+        let Some(expl) = id else {
+            return;
+        };
+        let blame = match rt.is_living_kind(d.caster) {
+            true => Some(d.caster),
+            false => self.spells.objects.blames.get(&d.caster).copied(),
+        };
+        self.spells.blasts.add(super::blast::SetOff {
+            expl,
+            at,
+            blame,
+            spare: Some(d.caster),
+            flown: rt.is_living_kind(d.caster),
+            draw: false,
+        });
+    }
+
     /// A missile spell reached `target` (or the world) at `at`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn missile_lands(
@@ -1670,12 +1701,13 @@ impl Combat {
         item: &Arc<MagicItem>,
         target: Option<GlobalFormId>,
         at: Vec3,
+        dir: Vec3,
     ) {
         let d = Delivery {
             caster,
             item,
             from: at,
-            dir: Vec3::X,
+            dir,
             aim: None,
             seconds: None,
         };
@@ -1694,6 +1726,17 @@ impl Combat {
         splash: bool,
     ) -> Applied {
         let a = self.touch(rt, caster, target, item, seconds, splash);
+        self.show_hit(target, item, seconds.is_some());
+        a
+    }
+
+    /// Reports the hit for the item's hit shaders and art, when it has any.
+    pub(super) fn show_hit(
+        &mut self,
+        target: GlobalFormId,
+        item: &Arc<MagicItem>,
+        concentration: bool,
+    ) {
         let shown = item
             .effects
             .iter()
@@ -1702,10 +1745,9 @@ impl Combat {
             self.spell_hits.push(super::SpellHit {
                 target,
                 item: Arc::clone(item),
-                concentration: seconds.is_some(),
+                concentration,
             });
         }
-        a
     }
 
     /// `item`'s effects go on `target` by `caster`: a hostile one starts
@@ -1718,6 +1760,23 @@ impl Combat {
         item: &MagicItem,
         seconds: Option<f32>,
         splash: bool,
+    ) -> Applied {
+        self.touch_in(rt, caster, target, item, seconds, splash, splash)
+    }
+
+    /// [`touch`](Self::touch), where `area` says an area caught `target`
+    /// (it starts no fight among friends) apart from `splash`, which
+    /// leaves out the effects that have none ([`Cast::splash`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn touch_in(
+        &mut self,
+        rt: &mut Runtime,
+        caster: GlobalFormId,
+        target: GlobalFormId,
+        item: &MagicItem,
+        seconds: Option<f32>,
+        splash: bool,
+        area: bool,
     ) -> Applied {
         let caster = match self.spells.objects.blames.get(&caster) {
             Some(&actor) if !rt.is_living_kind(caster) => actor,
@@ -1753,10 +1812,28 @@ impl Combat {
         if caster == target || !(a.hostile || (item.hostile() && a.kept_off > 0)) {
             return a;
         }
-        let player = rt.player();
         let outcome = a.outcome.unwrap_or_else(|| {
             HitOutcome::Damaged(rt.actor_value(target, "health").unwrap_or(0.0))
         });
+        let dealt = (a.raw, a.damage);
+        self.after_hit(rt, caster, target, (enemy, begun), outcome, area, dealt);
+        a
+    }
+
+    /// What `caster`'s hurting of another brings: the fight, the crime and
+    /// the blow reported. `begun` and `enemy` were asked before the hurt.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn after_hit(
+        &mut self,
+        rt: &mut Runtime,
+        caster: GlobalFormId,
+        target: GlobalFormId,
+        (enemy, begun): (bool, bool),
+        outcome: HitOutcome,
+        area: bool,
+        (raw, damage): (f32, f32),
+    ) {
+        let player = rt.player();
         if target == player {
             if !matches!(outcome, HitOutcome::Damaged(_)) {
                 self.player.blocking = false;
@@ -1764,7 +1841,7 @@ impl Combat {
                 self.spells.player = [None, None];
             }
         } else if matches!(outcome, HitOutcome::Damaged(_)) {
-            self.provoke(rt, caster, target, splash);
+            self.provoke(rt, caster, target, area);
         }
         if caster == player && target != player && self.striking != Some(target) {
             self.player_crime(rt, target, (enemy, begun), outcome, true);
@@ -1772,8 +1849,8 @@ impl Combat {
         let blow = Blow {
             attacker: caster,
             target,
-            raw: a.raw,
-            damage: a.damage,
+            raw,
+            damage,
             power: false,
             blocked: false,
             kind: BlowKind::Spell,
@@ -1785,7 +1862,6 @@ impl Combat {
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);
         }
-        a
     }
 
     /// What a weapon's hit carries: its enchantment (for charge, when the
@@ -1931,6 +2007,7 @@ impl Arrows {
             stuck: None,
             spell: Some(Arc::clone(item)),
             trap: None,
+            burst: None,
         });
     }
 }
