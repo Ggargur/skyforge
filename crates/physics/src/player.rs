@@ -6,6 +6,8 @@
 //! Positions are the player's feet in game units; speeds are game units
 //! per second.
 
+use std::f32::consts::FRAC_PI_2;
+
 use glam::{Vec2, Vec3};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use rapier3d::math::{Pose, Vector};
@@ -63,6 +65,9 @@ pub struct Movement {
     pub sprint: Speeds,
     /// Units the feet rise at the top of a standing jump.
     pub jump_height: f32,
+    /// The swimming movement type's walk and run.
+    pub swim_walk: Speeds,
+    pub swim_run: Speeds,
 }
 
 impl Default for Movement {
@@ -87,6 +92,19 @@ impl Default for Movement {
                 ..run
             },
             jump_height: 76.0,
+            // `NPC_Swimming_MT` 0x00036D42.
+            swim_walk: Speeds {
+                forward: 80.1,
+                back: 71.93,
+                left: 80.09,
+                right: 79.75,
+            },
+            swim_run: Speeds {
+                forward: 370.0,
+                back: 205.25,
+                left: 370.0,
+                right: 370.0,
+            },
         }
     }
 }
@@ -146,7 +164,33 @@ pub struct MoveInput {
     pub gait: Gait,
     /// Jump if standing on the ground.
     pub jump: bool,
+    /// Where the view looks up (positive) or down, in radians: a swimmer
+    /// moves that way under water.
+    pub pitch: f32,
 }
+
+/// How deep the water must be over the feet, as a share of the height,
+/// for a character to swim; it then floats with its feet that deep.
+/// TODO(unverified): no public source gives the depth. Reasoned from the
+/// swim clips of `defaultmale.hkx`: their head bone is 99 to 117 units
+/// above the root, so 100 units of a 128 keep the head out of the water.
+pub const SWIM_DEPTH: f32 = 100.0 / 128.0;
+/// A swimmer touching ground stands again when the water over its feet
+/// is this much less than [`SWIM_DEPTH`] (game units), so that a shore
+/// does not flicker. TODO(unverified).
+const STAND_SLACK: f32 = 6.0;
+/// Looking down more than this (radians) at the surface dives.
+/// TODO(unverified).
+const DIVE_PITCH: f32 = 0.35;
+/// How fast an idle swimmer comes up, and a floating one settles (game
+/// units per second). TODO(unverified).
+const RISE_SPEED: f32 = 60.0;
+/// How fast the water takes the speed of a fall (per second): a fall at
+/// 1000 units a second ends some 250 units down. TODO(unverified).
+const WATER_DRAG: f32 = 4.0;
+/// The highest ledge above the surface a swimmer pushing into it climbs
+/// (game units). TODO(unverified).
+const CLIMB_OUT: f32 = 24.0;
 
 /// A move that got less than this share of its wish along the wish is
 /// blocked.
@@ -207,6 +251,9 @@ pub struct Player {
     hold_shakes: bool,
     /// Its walk as the controller has it, to hide a shake.
     shake: Option<Shake>,
+    /// Whether deep water makes it swim ([`Player::set_can_swim`]).
+    can_swim: bool,
+    swimming: bool,
 }
 
 /// How fast a pushed character's slide slows on the ground (game units
@@ -250,7 +297,21 @@ impl Player {
             speed_scale: 1.0,
             hold_shakes: true,
             shake: None,
+            can_swim: false,
+            swimming: false,
         }
+    }
+
+    /// Lets deep water make it swim. Off (the default, and what the
+    /// other characters still are), it walks on the bottom.
+    pub fn set_can_swim(&mut self, on: bool) {
+        self.can_swim = on;
+        self.swimming &= on;
+    }
+
+    /// Whether the last step found it swimming.
+    pub fn swimming(&self) -> bool {
+        self.swimming
     }
 
     /// Scales every movement speed (1: the movement type's): an actor
@@ -347,6 +408,7 @@ impl Player {
         self.grounded = false;
         self.knock = Vec2::ZERO;
         self.shake = None;
+        self.swimming = false;
     }
 
     /// As [`Player::teleport`], for feet that are on the ground there (a
@@ -399,6 +461,8 @@ impl Player {
     fn wish_velocity(&self, input: &MoveInput) -> Vec2 {
         let m = &self.cfg.movement;
         let speeds = match input.gait {
+            Gait::Walk if self.swimming => &m.swim_walk,
+            _ if self.swimming => &m.swim_run,
             Gait::Walk => &m.walk,
             Gait::Run => &m.run,
             Gait::Sprint => &m.sprint,
@@ -443,11 +507,63 @@ impl Player {
         }
     }
 
+    /// Whether the water at the feet is deep enough to swim in.
+    fn deep(&self, world: &CollisionWorld) -> bool {
+        let Some(surface) = world.water_surface(self.feet) else {
+            return false;
+        };
+        let float = self.cfg.height * SWIM_DEPTH;
+        let depth = surface - self.feet.z;
+        if !self.swimming {
+            depth >= float - 0.5
+        } else {
+            // In the air above its float line (pushed up a slope's edge)
+            // it swims on while still well in the water.
+            depth >= float - STAND_SLACK || (!self.grounded && depth > float * 0.5)
+        }
+    }
+
+    /// The vertical part of a swimmer's step (game units) and the share
+    /// of its speed left for the ground plane.
+    fn swim_step(&mut self, world: &CollisionWorld, input: &MoveInput, dt: f32) -> (f32, f32) {
+        let surface = world.water_surface(self.feet).unwrap_or(self.feet.z);
+        let float = surface - self.cfg.height * SWIM_DEPTH;
+        let pitch = if input.pitch.is_finite() {
+            input.pitch.clamp(-FRAC_PI_2, FRAC_PI_2)
+        } else {
+            0.0
+        };
+        let wish = input.wish.clamp_length_max(1.0);
+        let forward = input.facing.try_normalize().map_or(1.0, |f| wish.dot(f));
+        let at_surface = self.feet.z >= float - STAND_SLACK;
+        let mut level = 1.0;
+        let up = if at_surface && pitch > -DIVE_PITCH {
+            ((float - self.feet.z) / dt).clamp(-RISE_SPEED, RISE_SPEED)
+        } else if wish == Vec2::ZERO {
+            RISE_SPEED
+        } else {
+            level = 1.0 - forward.abs() * (1.0 - pitch.cos());
+            forward * self.wish_velocity(input).length() * pitch.sin()
+        };
+        self.vz *= (-WATER_DRAG * dt).exp();
+        let mut dz = up * dt + crate::units::to_game(self.vz) * dt;
+        if dz > 0.0 {
+            dz = dz.min((float - self.feet.z).max(0.0));
+        }
+        (dz, level)
+    }
+
     /// One fixed step of `dt` seconds through `world`: the player pushes
     /// the dynamic bodies it walks into.
     pub fn step(&mut self, world: &mut CollisionWorld, input: &MoveInput, dt: f32) {
         self.prev_feet = self.feet;
-        let w = self.wish_velocity(input) + self.knock;
+        let was = self.swimming;
+        self.swimming = self.can_swim && self.deep(world);
+        if was != self.swimming {
+            self.drop_shake();
+        }
+        let swim = self.swimming.then(|| self.swim_step(world, input, dt));
+        let w = self.wish_velocity(input) * swim.map_or(1.0, |s| s.1) + self.knock;
         let pushed = self.knock != Vec2::ZERO;
         if self.grounded && self.knock != Vec2::ZERO {
             let speed = self.knock.length();
@@ -461,20 +577,43 @@ impl Player {
         let wish = Vec2::new(to_havok(w.x), to_havok(w.y));
         // Only a character walking on the ground can be held in a shake:
         // falls, jumps and pushes change from step to step.
-        let walking = self.hold_shakes && !input.jump && !pushed && w != Vec2::ZERO;
+        let walking = self.hold_shakes
+            && !input.jump
+            && !pushed
+            && w != Vec2::ZERO
+            && !self.swimming;
         if !walking {
             self.drop_shake();
         }
-        if self.grounded && input.jump {
+        if self.grounded && input.jump && !self.swimming {
             self.vz = (2.0 * GRAVITY * to_havok(self.cfg.movement.jump_height)).sqrt();
             self.grounded = false;
         }
         // Where the controller has the character: its feet, unless held.
         let from = self.shake.map_or(self.feet, |s| s.ghost);
         let vz0 = self.vz;
-        self.vz -= GRAVITY * dt;
-        // Average of the speeds at both ends: exact for constant gravity.
-        let dz = 0.5 * (vz0 + self.vz) * dt;
+        let dz = match swim {
+            Some((dz, _)) => to_havok(dz),
+            None => {
+                self.vz -= GRAVITY * dt;
+                // Average of the speeds at both ends: exact for constant
+                // gravity.
+                0.5 * (vz0 + self.vz) * dt
+            }
+        };
+        // A swimmer is not pulled down to the bottom, and at the surface
+        // climbs onto what it pushes into.
+        let mut kcc = self.kcc;
+        if self.swimming {
+            kcc.snap_to_ground = None;
+            let surface = world.water_surface(from).unwrap_or(from.z);
+            if from.z >= surface - self.cfg.height * SWIM_DEPTH - STAND_SLACK
+                && let Some(step) = kcc.autostep.as_mut()
+            {
+                let high = self.cfg.height * SWIM_DEPTH + CLIMB_OUT;
+                step.max_height = CharacterLength::Absolute(to_havok(high));
+            }
+        }
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
         let mut touched: Vec<(ColliderHandle, Vector, Vector)> = Vec::new();
         let mv = {
@@ -484,8 +623,7 @@ impl Player {
                 world.character_queries(self.capsule_key)
             };
             let pos = self.centre_at(from);
-            self.kcc
-                .move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
+            kcc.move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
                     // Pointing from the obstacle toward the character.
                     touched.push((c.handle, c.hit.normal1, c.hit.witness1));
                 })
@@ -576,6 +714,150 @@ mod tests {
     fn settled(mut w: CollisionWorld) -> CollisionWorld {
         assert!(w.settle(Duration::from_secs(5)));
         w
+    }
+
+    /// A floor at `bottom`, water over it up to `surface`, and a swimmer
+    /// standing at `feet`.
+    fn pool(bottom: f32, surface: f32, feet: Vec3) -> (CollisionWorld, Player) {
+        let mut w = empty_world();
+        floor(&mut w, bottom);
+        w.set_water(1, Vec2::splat(-4000.0), Vec2::splat(4000.0), surface);
+        let mut p = Player::new(PlayerConfig::default(), feet);
+        p.set_can_swim(true);
+        (settled(w), p)
+    }
+
+    fn swim(facing: Vec2, pitch: f32) -> MoveInput {
+        MoveInput {
+            wish: facing,
+            facing,
+            pitch,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn in_deep_water_the_player_floats_and_swims_at_the_surface() {
+        let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(0.0, 0.0, -600.0));
+        run(&mut p, &mut w, MoveInput::default(), 10.0);
+        assert!(p.swimming());
+        assert!((p.feet().z + 100.0).abs() < 1.0, "{}", p.feet());
+        // The swimming type's run, level, whether it looks a little down
+        // or up.
+        for pitch in [0.0, -0.2, 0.5] {
+            let at = p.feet();
+            run(&mut p, &mut w, swim(Vec2::X, pitch), 1.0);
+            assert!((p.feet().x - at.x - 370.0).abs() < 10.0, "{}", p.feet());
+            assert!((p.feet().z + 100.0).abs() < 1.0, "{}", p.feet());
+        }
+        // No jump.
+        let jump = MoveInput {
+            jump: true,
+            ..Default::default()
+        };
+        run(&mut p, &mut w, jump, 0.2);
+        assert!((p.feet().z + 100.0).abs() < 1.0, "{}", p.feet());
+    }
+
+    #[test]
+    fn looking_down_dives_to_the_bottom_and_looking_up_comes_back() {
+        let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(0.0, 0.0, -100.0));
+        run(&mut p, &mut w, swim(Vec2::X, -1.2), 3.0);
+        assert!(p.swimming());
+        assert!(p.feet().z < -590.0 && p.feet().z > -602.0, "{}", p.feet());
+        run(&mut p, &mut w, swim(Vec2::X, 1.2), 3.0);
+        assert!((p.feet().z + 100.0).abs() < 1.0, "{}", p.feet());
+        // Left alone under water, it comes up.
+        run(&mut p, &mut w, swim(Vec2::X, -1.2), 1.0);
+        run(&mut p, &mut w, MoveInput::default(), 10.0);
+        assert!((p.feet().z + 100.0).abs() < 1.0, "{}", p.feet());
+    }
+
+    #[test]
+    fn a_fall_into_deep_water_ends_in_it_and_shallow_water_is_walked() {
+        let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(0.0, 0.0, 800.0));
+        let mut lowest = 0.0f32;
+        for _ in 0..600 {
+            p.step(&mut w, &MoveInput::default(), STEP);
+            lowest = lowest.min(p.feet().z);
+        }
+        assert!(p.swimming());
+        assert!(lowest > -500.0, "plunged to {lowest}");
+        assert!((p.feet().z + 100.0).abs() < 1.0, "{}", p.feet());
+        let (mut w, mut p) = pool(-60.0, 0.0, Vec3::new(0.0, 0.0, -59.0));
+        run(&mut p, &mut w, swim(Vec2::X, 0.0), 1.0);
+        assert!(!p.swimming() && p.grounded(), "{}", p.feet());
+        assert!(p.feet().z < -58.0);
+    }
+
+    /// Walks in off a slope and out again, and climbs a ledge a little
+    /// above the water; a high wall keeps it in.
+    #[test]
+    fn a_shore_and_a_low_ledge_are_climbed_out_on() {
+        for (ledge, out) in [(20.0, true), (200.0, false)] {
+            let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(0.0, 0.0, -100.0));
+            let half = to_havok(1000.0);
+            w.insert_shape(
+                SharedShape::cuboid(half, half, to_havok(400.0)),
+                Vec3::new(1300.0, 0.0, ledge - 400.0),
+            );
+            let mut w = settled(w);
+            run(&mut p, &mut w, swim(Vec2::X, 0.0), 3.0);
+            assert_eq!(!p.swimming(), out, "{ledge}: {}", p.feet());
+            if out {
+                assert!((p.feet().z - ledge).abs() < 2.0, "{}", p.feet());
+            }
+        }
+        // A slope from the bottom up to the air, 20 degrees.
+        let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(-300.0, 0.0, -100.0));
+        let a = 20f32.to_radians();
+        let half = Vector::new(to_havok(1500.0), to_havok(500.0), to_havok(10.0));
+        let slope = SharedShape::convex_hull(
+            &[-1.0f32, 1.0]
+                .iter()
+                .flat_map(|&x| {
+                    [-1.0f32, 1.0].iter().flat_map(move |&y| {
+                        [-1.0f32, 1.0].iter().map(move |&z| {
+                            let (lx, lz) = (x * half.x, z * half.z);
+                            Vector::new(
+                                lx * a.cos() - lz * a.sin(),
+                                y * half.y,
+                                lx * a.sin() + lz * a.cos(),
+                            )
+                        })
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .expect("slope");
+        w.insert_shape(slope, Vec3::new(800.0, 0.0, -100.0));
+        let mut w = settled(w);
+        run(&mut p, &mut w, swim(Vec2::X, 0.0), 6.0);
+        assert!(!p.swimming() && p.grounded(), "{}", p.feet());
+        assert!(p.feet().z > 0.0, "{}", p.feet());
+        // And back down into the water.
+        run(&mut p, &mut w, swim(-Vec2::X, 0.0), 8.0);
+        assert!(p.swimming(), "{}", p.feet());
+        assert!((p.feet().z + 100.0).abs() < 2.0, "{}", p.feet());
+    }
+
+    #[test]
+    fn without_water_or_leave_to_swim_nobody_swims() {
+        let (mut w, mut p) = pool(-600.0, 0.0, Vec3::new(0.0, 0.0, -599.0));
+        p.set_can_swim(false);
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        assert!(!p.swimming() && p.grounded());
+        p.set_can_swim(true);
+        w.remove_water(1);
+        run(&mut p, &mut w, MoveInput::default(), 0.5);
+        assert!(!p.swimming());
+        // A plane that is no number is none, and a view that is none looks
+        // level.
+        w.set_water(1, Vec2::ZERO, Vec2::splat(100.0), f32::NAN);
+        assert_eq!(w.water_surface(Vec3::ZERO), None);
+        w.set_water(1, Vec2::splat(-9000.0), Vec2::splat(9000.0), 1.0e30);
+        run(&mut p, &mut w, swim(Vec2::X, f32::NAN), 1.0);
+        assert!(p.feet().is_finite(), "{}", p.feet());
     }
 
     #[test]
@@ -1139,7 +1421,7 @@ mod tests {
             wish,
             facing,
             gait,
-            jump: false,
+            ..Default::default()
         };
         run(&mut p, &mut w, input, 1.0);
         (p.feet() - start).truncate()
