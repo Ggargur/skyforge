@@ -17,6 +17,8 @@ use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 
+/// On the inn's upper floor, past the trigger of stage 130.
+const UPSTAIRS: glam::Vec3 = glam::Vec3::new(17250.0, -84050.0, 8850.0);
 /// Aliases of `MQ101`.
 const ALDUIN: u32 = 30;
 const HEADSMAN: u32 = 47;
@@ -339,7 +341,11 @@ impl Follower {
                 if self.caught.is_multiple_of(3) {
                     // A few steps back first: a straight line to the
                     // next point can have the stair's pillar in it.
-                    self.at = self.at.saturating_sub(3);
+                    let off = |p: &glam::Vec3| (*p + glam::Vec3::Z * 120.0).distance(here);
+                    let trail = self.trail.iter().take(self.at + 1).enumerate();
+                    let near = trail.min_by(|a, b| off(a.1).total_cmp(&off(b.1)));
+                    // A fall off the stairs leaves it far down the way.
+                    self.at = near.map_or(0, |(i, _)| i).min(self.at.saturating_sub(3));
                     self.back = 8;
                 }
             }
@@ -419,7 +425,14 @@ fn jump_to_the_inn(r: &mut Headless, follower: &mut Follower) -> bool {
         if here.distance(INTO_THE_INN[next].truncate()) < 120.0 && next + 1 < INTO_THE_INN.len() {
             next += 1;
         }
-        follower.head(r, INTO_THE_INN[next], next >= 2);
+        // It lands on the roof, or through it on the upper floor.
+        let under = position(r, me);
+        let to = if under.x > 16500.0 && under.z < 8950.0 {
+            UPSTAIRS
+        } else {
+            INTO_THE_INN[next]
+        };
+        follower.head(r, to, next >= 2);
         frames += 1;
     }
     follower.stop(r);
@@ -488,9 +501,10 @@ fn ralof_is_followed_from_stage_160_through_the_tower_to_the_inn() {
     let mut slow = seen;
     slow.stop(&mut r);
     slow.to(&mut r, 25);
-    dawdle(&mut r, &mut slow);
+    // Saved first: stage 30 can come while it stands.
     save_as(&mut r, "inside");
     let seen = slow.clone();
+    dawdle(&mut r, &mut slow);
     slow.to(&mut r, 30);
     load_in_the_tower(&mut r, "inside", 30);
     let mut slow = seen;
