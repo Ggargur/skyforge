@@ -88,8 +88,9 @@ player are put to sleep, but a moving body is never frozen. The settling rules
 look at 1024 awake bodies a step at most: a count, not a time, so that what
 comes to rest where does not depend on how busy the machine is. Neither those
 rules nor the cap puts to sleep a body that would hang in the air: one with
-gravity and no joint whose active contacts are all with bodies going faster
-than 1 m/s, or that has none (what held it was kicked from under it).
+gravity and no joint that nothing holds from below (something fixed, or a body
+slower than the settling speed of 21 units a second), as when what held it was
+kicked from under it.
 
 **Waking.** Wake looks along the swept motion of the step, so a fast body
 wakes what it is about to hit. A reference taken out of the world (an item

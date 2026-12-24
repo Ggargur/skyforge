@@ -255,6 +255,9 @@ pub const SETTLE_TURN: f32 = 0.3;
 /// tighter rules, and its whole heap stayed awake with it (rapier sleeps
 /// touching bodies only together). TODO(unverified): a bound of this port.
 pub const SETTLE_REACH: f32 = 0.3;
+/// A contact holds a body up when its normal, into the body, rises more
+/// than this. TODO(unverified): a bound of this port.
+const HOLDS_FROM_BELOW: f32 = 0.1;
 /// A body faster than this (Havok units per second) is not put to sleep by
 /// [`SETTLE_REACH`]: it was struck or falls, and is going somewhere.
 /// TODO(unverified): a bound of this port.
@@ -2177,10 +2180,10 @@ impl CollisionWorld {
     }
 
     /// Whether the body `h` falls if left to it: it has gravity and no
-    /// joint, and touches nothing that stays (something fixed, or a body no
-    /// faster than [`SETTLE_REACH_SPEED`]). Asleep, it would hang where it
-    /// is: it keeps its rest counts when it is woken, and what held it may
-    /// be on its way out.
+    /// joint, and nothing that stays holds it from below (something fixed,
+    /// or a body slower than [`SETTLE_LINEAR`]). Asleep, it would hang
+    /// where it is: it keeps its rest counts when it is woken, and what
+    /// held it may be on its way out.
     fn hangs(&self, h: RigidBodyHandle) -> bool {
         let Some(b) = self.physics.bodies.get(h) else {
             return false;
@@ -2195,17 +2198,21 @@ impl CollisionWorld {
         let stays = |c: ColliderHandle| {
             let parent = self.physics.colliders.get(c).and_then(|c| c.parent());
             let other = parent.and_then(|p| self.physics.bodies.get(p));
-            other.is_none_or(|o| o.linvel().length() < SETTLE_REACH_SPEED)
+            other.is_none_or(|o| o.linvel().length() < SETTLE_LINEAR)
         };
         !b.colliders().iter().any(|&mine| {
             let mut pairs = self.physics.narrow_phase.contact_pairs_with(mine);
             pairs.any(|p| {
-                let other = if p.collider1 == mine {
-                    p.collider2
+                // A manifold's normal goes from the first to the second.
+                let (other, up) = if p.collider1 == mine {
+                    (p.collider2, -1.0)
                 } else {
-                    p.collider1
+                    (p.collider1, 1.0)
                 };
-                p.has_any_active_contact() && stays(other)
+                let below = p.manifolds().iter().any(|m| {
+                    !m.data.solver_contacts.is_empty() && m.data.normal.z * up > HOLDS_FROM_BELOW
+                });
+                below && stays(other)
             })
         })
     }
@@ -3728,31 +3735,37 @@ mod tests {
 
     #[test]
     fn a_body_whose_support_is_kicked_away_does_not_sleep_in_the_air() {
-        let mut w = world();
-        floor(&mut w);
-        w.add_reference(1, "meshes/clutter.nif", at(0.0, 0.0, 17.6));
-        w.add_reference(2, "meshes/clutter.nif", at(0.0, 0.0, 53.0));
-        assert!(w.settle(Duration::from_secs(5)));
-        wake_all(&mut w);
-        // Both settle by their counts.
-        steps(&mut w, (SLOW_SETTLE_STEPS + 60) as usize);
-        assert!(w.take_pose_updates(1.0).iter().all(|u| u.asleep));
-        // As after a long rest: its counts stand.
-        let d = w.bodies.get_mut(&2).unwrap();
-        (d.still_steps, d.place_steps) = (SETTLE_STEPS, SLOW_SETTLE_STEPS);
-        assert!(w.kick(1, Vec3::new(700.0, 0.0, 0.0)));
-        let mut at = Vec::new();
-        for _ in 0..180 {
-            w.step();
-            for u in w.take_pose_updates(1.0).into_iter().filter(|u| u.key == 2) {
-                at.push(u.position.z);
+        // Two cubes and three, the lowest kicked: fast, and so slowly that
+        // it is still under the others when it has nearly stopped.
+        for (cubes, speed) in [(2, 700.0), (2, 200.0), (3, 700.0), (3, 200.0)] {
+            let mut w = world();
+            floor(&mut w);
+            for k in 1..=cubes {
+                let z = 17.6 + 35.4 * (k - 1) as f32;
+                w.add_reference(k, "meshes/clutter.nif", at(0.0, 0.0, z));
+            }
+            assert!(w.settle(Duration::from_secs(5)));
+            wake_all(&mut w);
+            steps(&mut w, (SLOW_SETTLE_STEPS + 60) as usize);
+            assert!(w.take_pose_updates(1.0).iter().all(|u| u.asleep));
+            // As after a long rest: their counts stand.
+            for k in 2..=cubes {
+                let d = w.bodies.get_mut(&k).unwrap();
+                (d.still_steps, d.place_steps) = (SETTLE_STEPS, SLOW_SETTLE_STEPS);
+            }
+            assert!(w.kick(1, Vec3::new(speed, 0.0, 0.0)));
+            let mut last: HashMap<u64, Vec3> = HashMap::new();
+            for _ in 0..600 {
+                w.step();
+                last.extend(w.take_pose_updates(1.0).iter().map(|u| (u.key, u.position)));
+            }
+            // Each rests on the floor or over what is under it.
+            for k in 2..=cubes {
+                let (me, under) = (last[&k], last[&(k - 1)]);
+                let held = me.z < 25.0 || (me.truncate() - under.truncate()).length() < 36.0;
+                assert!(held, "{cubes} cubes at {speed}: {k} hangs at {last:?}");
             }
         }
-        assert!(
-            at.last().is_some_and(|&z| z < 25.0),
-            "fell: {:?}",
-            at.last()
-        );
     }
 
     #[test]
