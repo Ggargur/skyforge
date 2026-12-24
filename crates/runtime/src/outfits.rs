@@ -45,7 +45,7 @@ pub(crate) struct Outfitted {
     pieces: Vec<(GlobalFormId, u32)>,
 }
 
-/// [`Outfitted`] in a save.
+/// What scripts set for one actor, in a save.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutfitSnapshot {
     pub actor: GlobalFormId,
