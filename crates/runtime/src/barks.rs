@@ -19,10 +19,14 @@
 //!
 //! A friend's blow (one the victim does not fight) draws `HIT_` only when
 //! the victim's package has "Friendly fire comments" (CK wiki "Package
-//! Flags", <https://ck.uesp.net/wiki/Package_Flags>; who is a friend is as
-//! "Friendly Fire", <https://ck.uesp.net/wiki/Friendly_Fire>, has it for
-//! the player). TODO(unverified): that the same holds between others, and
-//! for the player's teammates. The page's "Reaction to player actions"
+//! Flags", <https://ck.uesp.net/wiki/Package_Flags>). A friend is one by
+//! relationship rank ("Friendly Fire",
+//! <https://ck.uesp.net/wiki/Friendly_Fire>, for the player), which wins
+//! over the factions ("Relationship",
+//! <https://ck.uesp.net/wiki/Relationship>); at rank 0, one by faction.
+//! TODO(unverified): that the flag works the same between others, for
+//! friends by faction, and for the player's teammates. "Package Flags"'s
+//! "Reaction to player actions"
 //! and "Greet corpse behavior" gate lines not done here (a weapon swung,
 //! a thing knocked over, `NoticeCorpse`).
 //!
@@ -278,8 +282,9 @@ impl State {
     }
 
     /// Whether `subtype` is the `HIT_` line for friendly fire its victim's
-    /// package forbids: a blow of a friend, an ally or (of the player) a
-    /// teammate that the victim does not fight.
+    /// package forbids: a blow of a friend or an ally (by relationship,
+    /// else by faction) or, of the player, on a teammate, that the victim
+    /// does not fight.
     fn silent_friend(&mut self, h: &Hit, subtype: [u8; 4]) -> bool {
         let Some(attacker) = h.attacker.filter(|_| subtype == SUBTYPE_HIT) else {
             return false;
@@ -287,11 +292,14 @@ impl State {
         if self.combat_target(h.target) == Some(attacker) {
             return false;
         }
+        let rank = self.relationship_rank(h.target, attacker).unwrap_or(0);
         let friend = (attacker == self.player && self.is_teammate(h.target))
-            || matches!(
-                self.actor_reaction(h.target, attacker),
-                REACTION_ALLY | REACTION_FRIEND
-            );
+            || rank > 0
+            || (rank == 0
+                && matches!(
+                    self.actor_reaction(h.target, attacker),
+                    REACTION_ALLY | REACTION_FRIEND
+                ));
         friend && !self.package_allows(h.target, interrupt::FRIENDLY_FIRE_COMMENTS)
     }
 
