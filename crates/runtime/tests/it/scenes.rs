@@ -494,18 +494,13 @@ fn start_looks_at_the_scene_conditions_and_force_start_does_not() {
 }
 
 #[test]
-fn a_phase_waits_for_its_start_conditions() {
+fn a_phase_whose_start_conditions_fail_is_skipped() {
     let mut rt = fresh();
     rt.start_quest(own(Q_GATE));
     rt.run_ops(1_000_000);
+    // Phase 1 asks for stage 20, which is not done: it is passed by, and
+    // the scene is over.
     assert!(rt.start_scene(own(S_GATED), true));
-    secs(&mut rt, 0.1);
-    // Phase 0 (a timer of nothing) is done; phase 1 waits for stage 20.
-    assert_eq!(rt.scene_phase(own(S_GATED)), Some(1));
-    secs(&mut rt, 20.0);
-    assert!(rt.scene_playing(own(S_GATED)));
-    assert!(rt.set_stage(own(Q_GATE), 20));
-    rt.run_ops(1_000_000);
     secs(&mut rt, 0.1);
     assert!(!rt.scene_playing(own(S_GATED)));
 }

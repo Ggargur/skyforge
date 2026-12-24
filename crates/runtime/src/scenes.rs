@@ -9,7 +9,8 @@
 //! # Model
 //!
 //! A scene belongs to a quest and has phases, run in order. A phase begins
-//! when its start conditions pass (none: at once) and ends when every
+//! when its start conditions pass (none: at once) and is skipped when they
+//! fail (the CK wiki's "Scenes Tab"). It ends when every
 //! action that has to end in it is done and its completion conditions pass
 //! (TODO(unverified): the pages say the conditions let the phase end;
 //! reading them as "and" is the only way a phase waits for them). Actions
@@ -415,8 +416,14 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
             return out;
         };
         if !p.begun {
+            // The CK wiki's "Scenes Tab": a phase whose start conditions
+            // fail is skipped. TODO(unverified): that neither of its
+            // fragments runs, and that an action reaching past it begins
+            // in the next phase.
             if !stage.passes(&ph.start) {
-                return out;
+                end_actions(def, p, &mut out);
+                p.phase += 1;
+                continue;
             }
             p.begun = true;
             out.extend(ph.on_start.iter().cloned().map(Effect::Fragment));
@@ -431,19 +438,24 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
         if held || !stage.passes(&ph.done) {
             return out;
         }
-        for (i, act) in p.acts.iter_mut().enumerate() {
-            if def.actions.get(i).is_some_and(|a| a.end == p.phase) {
-                if matches!(act, Act::Package { .. }) {
-                    out.push(Effect::LetGo { action: i });
-                }
-                *act = Act::Done;
-            }
-        }
+        end_actions(def, p, &mut out);
         out.extend(ph.on_done.iter().cloned().map(Effect::Fragment));
         p.phase += 1;
         p.begun = false;
     }
     out
+}
+
+/// The actions that end in the current phase are over.
+fn end_actions(def: &SceneDef, p: &mut Playing, out: &mut Vec<Effect>) {
+    for (i, act) in p.acts.iter_mut().enumerate() {
+        if def.actions.get(i).is_some_and(|a| a.end == p.phase) {
+            if matches!(act, Act::Package { .. }) {
+                out.push(Effect::LetGo { action: i });
+            }
+            *act = Act::Done;
+        }
+    }
 }
 
 fn finish(def: &SceneDef, p: &mut Playing, out: &mut Vec<Effect>) {
@@ -1295,7 +1307,7 @@ mod tests {
     }
 
     #[test]
-    fn start_and_completion_conditions_hold_a_phase() {
+    fn completion_conditions_hold_a_phase() {
         let mut def = scene(2, vec![action(ActionKind::Timer(0.0), 0, 0, 0)]);
         def.phases[0].done = gate();
         def.phases[1].start = gate();
@@ -1308,14 +1320,45 @@ mod tests {
         // for: the scene is over.
         let out = run(&def, &mut p, 0.0, &mut f);
         assert_eq!(out.last(), Some(&Effect::Ended));
-        // A phase with a failing start waits, not begun.
-        def.phases[0].done = Vec::new();
-        let (mut p, mut f) = (Playing::new(&def), Fake::default());
-        run(&def, &mut p, 0.0, &mut f);
-        assert_eq!((p.phase, p.begun), (1, false));
-        f.gates_open = true;
+    }
+
+    #[test]
+    fn a_phase_whose_start_conditions_fail_is_skipped() {
+        let pack = gid(0x99);
+        // A package over phases 0 and 1, a line in the skipped phase 1
+        // only, and a package that starts in it and goes on into phase 2.
+        let mut def = scene(
+            3,
+            vec![
+                action(ActionKind::Package(pack), 3, 0, 1),
+                action(ActionKind::Say(gid(5)), 3, 1, 1),
+                action(ActionKind::Package(pack), 3, 1, 2),
+                action(ActionKind::Timer(0.0), 0, 0, 0),
+            ],
+        );
+        def.phases[1].start = gate();
+        def.phases[1].on_start = vec![("S".to_owned(), "F".to_owned())];
+        def.phases[1].on_done = def.phases[1].on_start.clone();
+        let mut f = Fake {
+            actors: vec![(3, gid(4))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
         let out = run(&def, &mut p, 0.0, &mut f);
-        assert_eq!(out.last(), Some(&Effect::Ended));
+        // Phase 0 is over, phase 1 passed by, phase 2 waits for its
+        // package: the one spanning into phase 1 is let go, the line is
+        // never said, no fragment of phase 1 runs.
+        assert_eq!(p.phase, 2);
+        assert!(out.contains(&Effect::LetGo { action: 0 }), "{out:?}");
+        let said = |e: &Effect| matches!(e, Effect::Say { .. } | Effect::Fragment(_));
+        assert!(!out.iter().any(said), "{out:?}");
+        assert!(out.contains(&Effect::Package {
+            action: 2,
+            actor: gid(4),
+            package: pack
+        }));
+        assert_eq!(p.acts[0], Act::Done);
+        assert_eq!(p.acts[1], Act::Done);
     }
 
     #[test]
