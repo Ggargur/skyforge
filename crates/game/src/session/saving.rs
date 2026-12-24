@@ -393,6 +393,7 @@ impl<A: AudioOut> Session<A> {
         self.teleport = None;
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
+        self.water.forget();
         self.screen_blood.blood.clear();
         // So do its message boxes: one left up would hold the loaded
         // world still.

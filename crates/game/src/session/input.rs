@@ -520,6 +520,7 @@ impl<A: AudioOut> Session<A> {
             self.camera.update(&self.input, dt);
             self.rig.frame(&sky_physics::MoveInput::default(), dt, true);
             self.update_swimming();
+            self.leave_water();
             return;
         }
         let feet = self.rig.player().feet();
@@ -582,6 +583,7 @@ impl<A: AudioOut> Session<A> {
         let at = self.rig.frame(&input, dt, ready);
         self.camera.position = at + Vec3::Z * EYE_HEIGHT;
         self.update_swimming();
+        self.update_water(dt, ready);
     }
 
     /// Tells the rest of the game whether the player swims: a swimmer's
