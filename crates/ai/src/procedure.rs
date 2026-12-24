@@ -382,11 +382,16 @@ impl Procedure {
         let there = matches!(self.phase, Phase::Standing | Phase::Facing(_));
         match self.kind {
             ProcedureKind::Travel => Some(there),
-            ProcedureKind::Patrol if !repeat => {
-                Some(there && self.patrol.is_some() && self.tries < SEAT_TRIES)
-            }
+            ProcedureKind::Patrol if !repeat => Some(self.patrol_over()),
             _ => None,
         }
+    }
+
+    /// Whether a patrol stands at the end of its chain.
+    pub fn patrol_over(&self) -> bool {
+        matches!(self.phase, Phase::Standing | Phase::Facing(_))
+            && self.patrol.is_some()
+            && self.tries < SEAT_TRIES
     }
 
     /// The marker held or headed for.

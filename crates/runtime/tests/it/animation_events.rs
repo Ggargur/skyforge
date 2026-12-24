@@ -323,6 +323,30 @@ fn an_idle_played_on_an_actor_reaches_its_dependents_and_their_parts_are_kept() 
     assert_eq!(summarize_log(&log.entries()).errors, 0, "{}", log.text());
 }
 
+#[test]
+fn registrations_are_kept_in_a_save_until_the_graph_goes() {
+    let (mut rt, _log) = booted();
+    rt.set_animation_graph(gid(BOSS), graph(&["FootLeft"]));
+    register(&mut rt, lever(), "FootLeft");
+    let snap = rt.snapshot();
+    assert_eq!(snap.anim_registrations.len(), 1);
+    let (mut rt, _log) = booted();
+    rt.restore(&snap);
+    // The graph the host reads again does not have to be asked anew.
+    assert!(rt.wants_animation_events(gid(BOSS)));
+    rt.set_animation_graph(gid(BOSS), graph(&["FootLeft"]));
+    assert_eq!(rt.animation_events(gid(BOSS), ["footleft"]), 1);
+    rt.run_ops(1_000_000);
+    let boss_id = gid(BOSS).0 as i32;
+    assert_eq!(traces(&mut rt), [format!("anim {boss_id} footleft")]);
+    // Restored over itself, it is there once.
+    rt.restore(&snap);
+    assert_eq!(rt.snapshot().anim_registrations, snap.anim_registrations);
+    rt.set_animation_graph(gid(BOSS), graph(&["FootLeft"]));
+    assert_eq!(rt.set_animation_graph(gid(BOSS), None), 1);
+    assert!(rt.snapshot().anim_registrations.is_empty());
+}
+
 /// An object's graph has its events taken apart from the actors', and a
 /// wait on a graph that came to rest ends with false.
 #[test]

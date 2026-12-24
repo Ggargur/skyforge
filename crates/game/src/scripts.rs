@@ -1818,6 +1818,25 @@ impl ScriptHost {
         advance_clock(rt, &mut self.clock, &input.clock, input.dt, self.menu_mode);
     }
 
+    /// The hour a script set the clock to since the last call, with the
+    /// days passed moved to it.
+    pub fn take_hour_set(&mut self) -> Option<f32> {
+        let rt = self.runtime.as_mut()?;
+        let hour = rt.take_hour_set()?;
+        self.set_clock_hour(hour);
+        Some(hour)
+    }
+
+    /// Moves the days passed to `hour` of the day they are in (the day is
+    /// kept, the hour replaced), so that a save of this game has that hour.
+    /// TODO(unverified): what the original does to `GameDaysPassed` when a
+    /// script sets `GameHour`, an earlier hour included.
+    fn set_clock_hour(&mut self, hour: f32) {
+        let days = f64::from(self.clock.start_hour) + self.clock.elapsed_hours;
+        let set = (days / 24.0).floor() * 24.0 + f64::from(hour);
+        self.clock.elapsed_hours += set - days;
+    }
+
     /// Gives the runtime the game time of `clock` that it has not had yet,
     /// at once (waiting, sleeping): its clocks, its cells' timers and the
     /// globals `GameHour`, `GameDaysPassed` and `TimeScale`.
@@ -2401,6 +2420,40 @@ mod tests {
             clock: SkyClock::new(8.0, 20.0),
             player: Vec3::ZERO,
             yaw: 0.0,
+        }
+    }
+
+    /// A script's hour is set in the day it is: the days passed do not go
+    /// back, on the first day either, and a save of it loads at that hour.
+    #[test]
+    fn a_set_hour_keeps_the_day() {
+        use sky_papyrus::MemorySource;
+        let world = sky_world::testutil::doors_world().expect("world");
+        let rt = || {
+            Runtime::new(
+                world.clone(),
+                MemorySource::default(),
+                crate::boot::GameLog::new(None).expect("log"),
+            )
+        };
+        for (day, at, to) in [(5.0, 10.0, 23.0), (5.0, 3.0, 17.0), (0.0, 8.0, 22.0)] {
+            let mut host = ScriptHost::new(HostConfig::default());
+            let mut scene = RecordingScene::default();
+            host.set_runtime(rt());
+            host.frame(&mut scene, &input());
+            host.load_runtime(rt(), Some((day * 24.0 + at) / 24.0), true);
+            host.set_clock_hour(to);
+            let days = host.game_days().expect("days");
+            let want = (day * 24.0 + f64::from(to)) / 24.0;
+            assert!((days - want).abs() < 1e-6, "{day} {at} {to}: {days}");
+
+            // Saved (the days passed) and loaded: the same hour.
+            let mut loaded = ScriptHost::new(HostConfig::default());
+            loaded.set_runtime(rt());
+            loaded.frame(&mut scene, &input());
+            loaded.load_runtime(rt(), Some(days), true);
+            let hour = (loaded.game_days().expect("days") * 24.0).rem_euclid(24.0);
+            assert!((hour - f64::from(to)).abs() < 1e-4, "{hour} {to}");
         }
     }
 

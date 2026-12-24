@@ -175,6 +175,8 @@ pub struct RuntimeSnapshot {
     pub aliases: Vec<AliasSnapshot>,
     /// `PlayAnimationAndWait` stacks: a load ends them with false.
     pub anim_waiting: Vec<u64>,
+    /// `RegisterForAnimationEvent`s, in the order made.
+    pub anim_registrations: Vec<crate::anim_events::AnimationRegistration>,
     /// Scripts attached by this runtime, per handle, in attach order.
     pub attached: Vec<(Handle, Vec<String>)>,
     /// Vendor chests' fill days and the player's skill experience.
@@ -482,8 +484,8 @@ impl Runtime {
             aliases,
             // Timers and who greeted are per session ([`crate::ambient`]).
             ambient: _,
-            // Animation event registrations are not saved (the host tells
-            // the graphs again after a load); the waits are, to end them.
+            // Animation event registrations are saved, and the waits, to
+            // end them.
             anim,
             sight,
             barter,
@@ -523,6 +525,9 @@ impl Runtime {
             // Only while a time skip runs; a save has the timers due.
             game_updates_held: _,
             globals,
+            // Taken by the host within the frame; the hour is saved as the
+            // days passed.
+            hour_set: _,
             // A cache of records, rebuilt on demand.
             imads: _,
             inventories,
@@ -898,6 +903,7 @@ impl Runtime {
             actor_values,
             actors,
             aliases,
+            anim_registrations: anim.registrations(),
             anim_waiting: anim.waiting_stacks(),
             attached,
             barter,
@@ -1015,8 +1021,8 @@ impl Runtime {
         let mut st = lock(&self.shared);
         let st = &mut *st;
 
-        // Registrations and waits of the stacks just replaced; the host
-        // tells the graphs again.
+        // Waits of the stacks just replaced go; the host tells the graphs
+        // again.
         st.anim = Default::default();
         st.sight.restore(&snap.sight);
         st.dialogue.restore(
@@ -1308,6 +1314,7 @@ impl Runtime {
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
         st.race_menu = false;
+        st.hour_set = None;
         st.save_requests = Default::default();
         st.triggers.restore(&snap.triggers);
         st.restore_progression(&snap.progression);
@@ -1333,6 +1340,18 @@ impl Runtime {
             })
             .collect();
         gone.sort_unstable();
+        // After the effects are back: a registration of one that is not
+        // goes with it.
+        let kept: Vec<_> = snap
+            .anim_registrations
+            .iter()
+            .filter(|r| match crate::handle::handle_target(r.owner) {
+                crate::handle::Target::Effect(id) => st.magic.objects.contains_key(&id),
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        st.anim.restore_registrations(&kept);
         st.magic.ended.extend(gone.into_iter().map(|id| (id, now)));
 
         st.loaded_refs.clear();
