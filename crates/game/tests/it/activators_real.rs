@@ -17,14 +17,15 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3};
 use sky_game::adapt::model_matrix;
 use sky_game::boot::{GameLog, VfsScripts};
-use sky_game::objects::ObjectGraphs;
+use sky_game::objects::{ObjectGraphs, ObjectModel};
 use sky_game::physics::{PhysicsSink, Rig, collision_layers, movement, vfs_source};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::load_cell;
 use sky_game::sky::SkyClock;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::Value;
 use sky_physics::{CollisionWorld, Gait, MoveInput, PlayerConfig, STEP};
-use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+use sky_render::{FlyCamera, Gpu, NodePoses, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_runtime::Runtime;
 
 const SIZE: (u32, u32) = (960, 540);
@@ -86,6 +87,45 @@ impl Barrow {
     }
 }
 
+/// A gate started in the states it was opened into is posed open at once,
+/// and takes its events from there.
+fn left_open_stands_open(id: GlobalFormId, model: &Arc<ObjectModel>) {
+    let mut graphs = ObjectGraphs::default();
+    let shut = graphs.insert(id, Arc::clone(model), None);
+    assert!(graphs.send(id, "open"), "a shut gate takes `open`");
+    let (mut kept, mut open) = (Vec::new(), shut.clone());
+    for _ in 0..600 {
+        for s in graphs.step(1.0 / 30.0) {
+            kept = s.states.unwrap_or(kept);
+            open = s.pose.unwrap_or(open);
+        }
+    }
+    assert!(!kept.is_empty() && open != shut, "it opened");
+    graphs.remove(id);
+    // States the project lacks are no states.
+    let odd = graphs.insert(
+        id,
+        Arc::clone(model),
+        Some(&[(u64::MAX, i32::MIN), (0, 999)]),
+    );
+    assert!(same(&odd, &shut));
+    let again = graphs.insert(id, Arc::clone(model), Some(&kept));
+    assert_eq!(graphs.active(), 0, "it stands");
+    assert!(same(&again, &open), "not where it was left");
+    assert!(graphs.send(id, "close"), "an open gate takes `close`");
+    // Shut and sent `close` again (`default2StateActivator`'s `OnLoad`):
+    // nothing takes it, so a wait on it would never end.
+    graphs.insert(id, Arc::clone(model), None);
+    assert!(!graphs.send(id, "close"));
+}
+
+fn same(a: &NodePoses, b: &NodePoses) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|(a, b)| a.0 == b.0 && a.1.abs_diff_eq(b.1, 0.5))
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA and a GPU"]
 fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
@@ -107,10 +147,12 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     // A step that is no time at all does nothing (an endless one would not
     // come back).
     let mut graphs = ObjectGraphs::default();
-    graphs.insert(lever, found(lever).object.clone().expect("a graph"));
+    graphs.insert(lever, found(lever).object.clone().expect("a graph"), None);
     graphs.send(lever, "FullPull");
     assert_eq!(graphs.active(), 1, "the lever is on its way");
     assert!(graphs.step(f32::INFINITY).is_empty() && graphs.step(f32::NAN).is_empty());
+
+    left_open_stands_open(gate, &found(gate).object.clone().expect("a graph"));
 
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
     let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
@@ -245,6 +287,33 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
         "the open gate stops the player: {open}"
     );
 
+    // Saved, and loaded over the running game: the lever and the gate
+    // stand as they were left from the first pose.
+    let rt = b.host.runtime_mut().expect("runtime");
+    let save = rt.snapshot();
+    let left = [lever, gate].map(|id| b.host.object_pose(id).expect("a graph"));
+    let mut loaded = Runtime::new(
+        Arc::clone(&setup.world),
+        VfsScripts(Arc::clone(&setup.vfs)),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.restore(&save);
+    b.host.load_runtime(loaded, None, true);
+    let at = b.rig.player().feet();
+    let waiting = Instant::now();
+    while b.host.reshow_pending() > 0 {
+        assert!(waiting.elapsed() < Duration::from_secs(60), "never shown");
+        b.frame(at, &MoveInput::default());
+    }
+    for (id, left) in [lever, gate].into_iter().zip(left) {
+        let pose = b.host.object_pose(id).expect("a graph");
+        assert!(same(&pose, &left), "{id:?} is not as it was left");
+    }
+    assert!(
+        b.walk(sides[0], sides[1]) > REACH + 80.0,
+        "shut by the load"
+    );
+
     // Pulled back: the lever's script had its animation's end, or it
     // would still be busy, and the gate comes down again.
     let rt = b.host.runtime_mut().expect("runtime");
@@ -256,4 +325,92 @@ fn a_lever_in_bleak_falls_barrow_opens_its_portcullis() {
     let again = b.walk(sides[0], sides[1]);
     println!("shut again: walked {again:.0}");
     assert!(again < REACH, "the gate did not come down: {again}");
+}
+
+/// The barrow's pillar puzzle: three pillars, the lever that asks them
+/// (`defaultPillarPuzzleLever`) and, as their success, the portcullis.
+const PILLARS: [u32; 3] = [0x000a_a8cb, 0x000a_a8cc, 0x000a_a8cd];
+const PUZZLE_LEVER: u32 = 0x000a_a8c3;
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_pillar_puzzle_of_bleak_falls_barrow_opens_its_portcullis() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let setup = load_cell(&data, None, None, "BleakFallsBarrow01").expect("the barrow");
+    let esm = setup.world.load_order().index_of("Skyrim.esm");
+    let id = |local| GlobalFormId::new(u32::try_from(esm.expect("esm")).expect("index"), local);
+    let runtime = || {
+        Runtime::new(
+            Arc::clone(&setup.world),
+            VfsScripts(Arc::clone(&setup.vfs)),
+            GameLog::new(None).expect("log"),
+        )
+    };
+    let mut rt = runtime();
+    rt.start_new_game().expect("startup");
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(rt);
+    host.cell_loaded(CellKey::Interior, setup.refs.clone());
+    let at = Vec3::new(5237.0, -1500.0, -600.0);
+    let world = CollisionWorld::with_layers(
+        vfs_source(Arc::clone(&setup.vfs)),
+        4,
+        collision_layers(&setup.world).unwrap_or_default(),
+    );
+    let mut b = Barrow {
+        host,
+        scene: Scene::new(Arc::clone(&setup.vfs), 4),
+        rig: Rig::new(world, PlayerConfig::default(), at),
+        t: 0.0,
+    };
+    let run = |b: &mut Barrow| {
+        for _ in 0..(6.0 / STEP) as usize {
+            b.frame(at, &MoveInput::default());
+        }
+    };
+    let pull = |b: &mut Barrow, local: u32| {
+        let rt = b.host.runtime_mut().expect("runtime");
+        let player = rt.player();
+        rt.activate(id(local), Some(player));
+        run(b);
+    };
+    let open = |b: &Barrow| {
+        let rt = b.host.runtime().expect("runtime");
+        let vars = rt.vm();
+        let var = vars.get_variable_on(sky_runtime::form_handle(id(GATE)), "::isOpen_var");
+        matches!(var, Some(Value::Bool(true)))
+    };
+    run(&mut b);
+
+    // Asked too early, the lever leaves the gate shut.
+    pull(&mut b, PUZZLE_LEVER);
+    assert!(!open(&b));
+    // From where they start (1, 3, 1) to what they are to show (3, 2, 2).
+    for (pillar, turns) in PILLARS.into_iter().zip([2, 2, 1]) {
+        for _ in 0..turns {
+            pull(&mut b, pillar);
+        }
+    }
+
+    // Saved with the pillars turned and loaded into a new game's host:
+    // they stand as they were left, though their scripts turn them to
+    // their first position only once.
+    let save = b.host.runtime_mut().expect("runtime").snapshot();
+    let left = PILLARS.map(|p| b.host.object_pose(id(p)).expect("a graph"));
+    let mut loaded = runtime();
+    loaded.restore(&save);
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(loaded);
+    host.cell_loaded(CellKey::Interior, setup.refs.clone());
+    b.host = host;
+    run(&mut b);
+    for (p, left) in PILLARS.into_iter().zip(left) {
+        let pose = b.host.object_pose(id(p)).expect("a graph");
+        assert!(same(&pose, &left), "{p:06x} is not as it was left");
+    }
+
+    pull(&mut b, PUZZLE_LEVER);
+    assert!(open(&b), "the solved puzzle");
 }

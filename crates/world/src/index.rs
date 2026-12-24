@@ -134,6 +134,8 @@ pub struct World<'a> {
     /// Ids by signature, built on first use (see
     /// [`World::ids_with_signature`]).
     pub(crate) by_signature: std::sync::OnceLock<HashMap<[u8; 4], Vec<GlobalFormId>>>,
+    /// [`World::activate_children`].
+    pub(crate) activate_children: std::sync::OnceLock<crate::parents::ActivateChildren>,
     /// The player's level and the levels kept (see [`crate::leveling`]).
     pub(crate) leveling: crate::leveling::Leveling,
 }
@@ -585,6 +587,7 @@ impl<'a> World<'a> {
             persistent,
             topics,
             by_signature: std::sync::OnceLock::new(),
+            activate_children: std::sync::OnceLock::new(),
             lookups: crate::cells::Lookups::default(),
             asset_probe: None,
             asset_reader: None,

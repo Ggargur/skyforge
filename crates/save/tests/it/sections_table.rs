@@ -509,6 +509,9 @@ fn full_save() -> SaveGame {
     };
     // `BRTH`
     rt.breath = 17.5;
+    // `ACTV`
+    rt.delayed_activations = vec![(f(1), f(2), 2.5)];
+    rt.object_states = vec![(f(3), vec![(1 << 32 | 4, 2)])];
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
     // `BODY`
@@ -603,6 +606,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 /// changes. A change on purpose bumps the version and updates the line.
 #[rustfmt::skip]
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
+    (*b"ACTV", 1, 25, 0x88b940e7b5bc008b),
     (*b"AIPR", 3, 100, 0xd0dbf67626ccd5c3),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),

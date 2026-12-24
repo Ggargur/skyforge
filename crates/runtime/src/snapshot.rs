@@ -302,6 +302,10 @@ pub struct RuntimeSnapshot {
     pub teammates: Vec<GlobalFormId>,
     /// Seconds the player has held its breath ([`crate::breath`]).
     pub breath: f32,
+    /// Activations a delay holds back: child, parent, seconds left.
+    pub delayed_activations: Vec<(GlobalFormId, GlobalFormId, f32)>,
+    /// What objects were left in ([`crate::object_state`]), by id.
+    pub object_states: Vec<(GlobalFormId, crate::object_state::MachineStates)>,
     pub teleports: Vec<Teleport>,
     /// Parts in idles played together ([`crate::scene_idles`]).
     pub held_idles: Vec<crate::scene_idles::HeldIdle>,
@@ -462,6 +466,7 @@ impl Runtime {
         let guard_progression = guard.progression_snapshot();
         let guard_resets = guard.resets_snapshot();
         let guard_owners = guard.owners_snapshot();
+        let delayed_activations = guard.delayed_snapshot();
         let State {
             actors,
             // Temporary references: not saved.
@@ -562,8 +567,8 @@ impl Runtime {
             bodies,
             shake: _,
             followers,
-            // Read from records, the same in every game.
-            activate_parents: _,
+            delayed: _,
+            object_states,
             shouts,
             shown_cells: _,
             sounds,
@@ -954,6 +959,8 @@ impl Runtime {
             bodies,
             teammates,
             breath: *breath_held,
+            delayed_activations,
+            object_states: object_states.iter().map(|(&i, s)| (i, s.clone())).collect(),
             teleports,
             tethers,
             held_idles,
@@ -1141,6 +1148,12 @@ impl Runtime {
             .collect();
         st.clock_real = snap.clock_real;
         st.clock_game = snap.clock_game;
+        st.restore_delayed(&snap.delayed_activations);
+        st.object_states = (snap.object_states.iter())
+            .filter(|(_, s)| crate::object_state::check(s).is_ok())
+            .take(crate::object_state::MAX_OBJECT_STATES)
+            .cloned()
+            .collect();
         // A save is untrusted: a form that is not a weather is no weather.
         let mut weather = snap.weather;
         let is_weather = |st: &mut State, id: Option<GlobalFormId>| {

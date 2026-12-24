@@ -225,6 +225,7 @@ impl State {
         if resets.contents.is_empty() {
             return;
         }
+        self.reset_object_states(&resets.contents);
         let releveled: BTreeSet<GlobalFormId> = resets.references.into_iter().collect();
         if !self.script_effects.is_empty() {
             // What comes back comes back without what scripts played on it.

@@ -2425,3 +2425,31 @@ fn a_pending_activate_keeps_its_block() {
     let (back, _) = sky_save::read(&bytes, world().load_order()).expect("read");
     assert_eq!(back.runtime.commands, save.runtime.commands);
 }
+
+#[test]
+fn waiting_activations_and_object_states_round_trip_and_hostile_ones_are_refused() {
+    let world = world();
+    let mut save = save_of(&mut quest_game());
+    save.runtime.delayed_activations = vec![(gid(LEVER), gid(0x900), 2.5)];
+    save.runtime.object_states = vec![(gid(LEVER), vec![(1 << 32 | 4, -1)])];
+    let read = |save: &SaveGame| {
+        let bytes = sky_save::write(save, world.load_order());
+        sky_save::read(&bytes, world.load_order()).map(|(back, _)| back.runtime)
+    };
+    let back = read(&save).expect("read");
+    assert_eq!(back.delayed_activations, save.runtime.delayed_activations);
+    assert_eq!(back.object_states, save.runtime.object_states);
+    for bad in [f32::NAN, f32::INFINITY, -1.0] {
+        let mut s = save.clone();
+        s.runtime.delayed_activations[0].2 = bad;
+        assert!(read(&s).is_err(), "{bad}");
+    }
+    let mut s = save.clone();
+    s.runtime
+        .object_states
+        .push(s.runtime.object_states[0].clone());
+    assert!(read(&s).is_err(), "an object twice");
+    let mut s = save.clone();
+    s.runtime.object_states[0].1.push((1 << 32 | 4, 0));
+    assert!(read(&s).is_err(), "a machine twice");
+}

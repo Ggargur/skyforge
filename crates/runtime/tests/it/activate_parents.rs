@@ -1,6 +1,8 @@
 //! Activate parents (`XAPR`, `XAPD`): a lever opens its gate.
 use crate::common;
 
+use std::time::Duration;
+
 use common::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_papyrus::{ObjRef, Value};
@@ -11,6 +13,8 @@ const LEVER: u32 = 0x901;
 const GATE: u32 = 0x902;
 const BEYOND: u32 = 0x903;
 const SLOW: u32 = 0x904;
+/// A child of the lever in another cell.
+const FAR: u32 = 0x905;
 
 /// A cell of doors: the lever's gate (parents only) opens the one beyond
 /// it, which in turn is a parent of the lever (a loop), and a slow one
@@ -43,6 +47,10 @@ fn booted() -> Runtime {
     let label = 0x900u32.to_le_bytes();
     let mut contents = record(b"CELL", 0, 0x900, &sub(b"EDID", &zstr("Gates")));
     contents.extend(group(label, 6, &group(label, 8, &refs)));
+    let far = 0x910u32.to_le_bytes();
+    contents.extend(record(b"CELL", 0, 0x910, &sub(b"EDID", &zstr("Far"))));
+    let there = placed(FAR, &[(LEVER, 0.0)], false);
+    contents.extend(group(far, 6, &group(far, 8, &there)));
     let subblock = group(0i32.to_le_bytes(), 3, &contents);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
     runtime_over(world_of(vec![("Gates.esm", f)])).0
@@ -65,7 +73,75 @@ fn activating_a_parent_activates_its_children_once_each() {
     rt.activate(id(LEVER), Some(player));
     assert!(open(&mut rt, LEVER) && open(&mut rt, GATE));
     assert!(open(&mut rt, BEYOND), "the child's own child");
-    assert!(!open(&mut rt, SLOW), "delays are not done yet");
+    assert!(open(&mut rt, FAR), "a child in another cell");
+    assert!(!open(&mut rt, SLOW), "that one waits");
+}
+
+fn pass(rt: &mut Runtime, seconds: f32, menu: bool) {
+    rt.advance_time(Duration::from_secs_f32(seconds), menu, 0.0);
+    rt.run_ops(100_000);
+}
+
+#[test]
+fn a_delayed_child_is_activated_after_its_delay_outside_menus() {
+    let mut rt = booted();
+    rt.activate(gid(LEVER), None);
+    pass(&mut rt, 0.5, false);
+    pass(&mut rt, 10.0, true);
+    assert!(!open(&mut rt, SLOW), "half its delay has passed");
+    // What waits is saved, with what is left of the wait.
+    let snap = rt.snapshot();
+    assert_eq!(snap.delayed_activations, [(gid(SLOW), gid(LEVER), 0.5)]);
+    let mut loaded = booted();
+    // Over a game with a wait of its own, which goes.
+    loaded.activate(gid(LEVER), None);
+    loaded.restore(&snap);
+    pass(&mut loaded, 0.4, false);
+    assert!(!open(&mut loaded, SLOW));
+    pass(&mut loaded, 0.2, false);
+    assert!(open(&mut loaded, SLOW));
+    assert!(loaded.snapshot().delayed_activations.is_empty());
+    pass(&mut rt, 0.6, false);
+    assert!(open(&mut rt, SLOW));
+}
+
+#[test]
+fn waits_are_bounded_and_a_time_that_is_none_is_dropped() {
+    let mut rt = booted();
+    for _ in 0..sky_runtime::MAX_DELAYED + 10 {
+        rt.activate(gid(LEVER), None);
+    }
+    let mut snap = rt.snapshot();
+    assert_eq!(snap.delayed_activations.len(), sky_runtime::MAX_DELAYED);
+    for (d, bad) in snap
+        .delayed_activations
+        .iter_mut()
+        .zip([f32::NAN, -1.0, f32::INFINITY])
+    {
+        d.2 = bad;
+    }
+    rt.restore(&snap);
+    let kept = rt.snapshot().delayed_activations.len();
+    assert_eq!(kept, sky_runtime::MAX_DELAYED - 3);
+}
+
+#[test]
+fn an_objects_state_is_kept_until_it_is_back_as_it_started() {
+    let mut rt = booted();
+    assert_eq!(rt.object_state(gid(GATE)), None);
+    rt.keep_object_state(gid(GATE), vec![(7, 2), (9, 0)]);
+    let snap = rt.snapshot();
+    let mut loaded = booted();
+    loaded.keep_object_state(gid(LEVER), vec![(1, 1)]);
+    loaded.restore(&snap);
+    assert_eq!(loaded.object_state(gid(GATE)), Some(vec![(7, 2), (9, 0)]));
+    assert_eq!(loaded.object_state(gid(LEVER)), None, "the other game's");
+    // A machine twice, or more than a graph has, is kept for nobody.
+    loaded.keep_object_state(gid(GATE), vec![(7, 2), (7, 3)]);
+    assert_eq!(loaded.object_state(gid(GATE)), None);
+    loaded.keep_object_state(gid(GATE), vec![(7, 2)]);
+    loaded.keep_object_state(gid(GATE), Vec::new());
+    assert_eq!(loaded.object_state(gid(GATE)), None);
 }
 
 #[test]
