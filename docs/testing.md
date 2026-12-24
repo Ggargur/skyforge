@@ -61,9 +61,11 @@ A real-data test that needs more than the game (`SKYFORGE_UI_MODS`,
 ## Builds
 
 The dev profile (`Cargo.toml`) serves the synthetic tests, the real-data tests
-and quick runs of the viewer: our crates at `opt-level` 1, dependencies fully
-optimised, and debug information cut to files and lines. For a debugger's view
-of variables, build once with `CARGO_PROFILE_DEV_DEBUG=full`.
+and quick runs of the viewer: our crates at `opt-level` 1, but for the engine's
+crates that change less often, which are fully optimised like the dependencies,
+and debug information cut to files and lines. Overflow checks and debug
+assertions stay on in all of our crates. For a debugger's view of variables,
+build once with `CARGO_PROFILE_DEV_DEBUG=full`.
 
 wgpu takes its validation and debug flags from the dependencies' debug
 assertions, which are off: for the Vulkan validation layers in the viewer, or a

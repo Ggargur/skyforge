@@ -29,6 +29,26 @@ opt-level = 1
 # of every test binary.
 debug = "line-tables-only"
 
+# The engine below the game is optimised fully too. The tests that play the game
+# spend their time in it, and the generic code of a dependency is compiled into
+# the crate that uses it: rapier's character step into sky-physics. sky-runtime
+# and sky-save are left out: most changes touch them, and would wait longer for
+# their build.
+[profile.dev.package]
+sky-ai = { opt-level = 3 }
+sky-bsa = { opt-level = 3 }
+sky-conditions = { opt-level = 3 }
+sky-esp = { opt-level = 3 }
+sky-hkx = { opt-level = 3 }
+sky-loadorder = { opt-level = 3 }
+sky-nif = { opt-level = 3 }
+sky-papyrus = { opt-level = 3 }
+sky-pex = { opt-level = 3 }
+sky-physics = { opt-level = 3 }
+sky-records = { opt-level = 3 }
+sky-vfs = { opt-level = 3 }
+sky-world = { opt-level = 3 }
+
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
