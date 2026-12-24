@@ -1586,7 +1586,7 @@ impl LiveAi {
         };
         // Those that landed: the walking ones, then the thrown.
         for &(id, height) in self.driver.ai.falls() {
-            rt.fall(id, height);
+            rt.fall(id, height, 1.0);
         }
         for (key, height) in collision
             .as_deref_mut()
@@ -1596,7 +1596,7 @@ impl LiveAi {
             let id = GlobalFormId(key);
             let flies = self.known.get(&id);
             if flies.is_none_or(|k| k.spec.modes.flight.is_none()) {
-                rt.fall(id, height);
+                rt.fall(id, height, 1.0);
             }
         }
         for k in downs {

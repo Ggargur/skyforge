@@ -131,6 +131,8 @@ not change it, and paid for in the runtime
   (Cushioned); the player's settings are 600, 0.1 and 1.45, everybody
   else's (ending in `NPC`) 450, 0.1 and 1.65 (UESP
   [Skyrim:Damage](https://en.uesp.net/wiki/Skyrim:Damage));
+- the player's is less on the difficulties below Adept and no more on
+  those above (the same page; TODO(unverified): by `fDiffMultHPToPC*`);
 - none in water deep enough to swim in, for the ethereal or for one
   paralysed as it lands; ghosts and the invulnerable keep their health,
   the essential and protected go down;

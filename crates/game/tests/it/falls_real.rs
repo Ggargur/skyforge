@@ -1,10 +1,13 @@
 //! Falls in the real towns: `SKYRIM_DATA=... cargo test -p sky-game
 //! --test it falls_real:: -- --ignored --nocapture`
 
+use std::path::Path;
+
 use glam::Vec3;
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
+use sky_game::combat::Difficulty;
 use sky_game::exterior::open_worldspace;
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
@@ -118,14 +121,33 @@ fn the_towns_live_without_a_fall_and_a_thrown_one_is_hurt() {
 }
 
 /// The player, through the whole session: it runs off a height in
-/// Markarth (some 770 units) and is hurt as the player's settings say.
+/// Markarth (some 770 units) and is hurt as the player's settings say:
+/// half on Novice, no more on Legendary.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_player_runs_off_a_height_and_is_hurt() {
     let Some(data) = data_dir() else {
         return;
     };
-    let setup = open_worldspace(&data, None, None, "MarkarthWorld", (-44, 0)).expect("Markarth");
+    let adept = runs_off_a_height(&data, Difficulty::Adept);
+    // ((height - 600) x 0.1) ^ 1.45 for a height of 700 to 850.
+    assert!(
+        (10.0f32.powf(1.45)..25.0f32.powf(1.45)).contains(&adept),
+        "{adept}"
+    );
+    let novice = runs_off_a_height(&data, Difficulty::Novice);
+    let legendary = runs_off_a_height(&data, Difficulty::Legendary);
+    eprintln!("lost {adept}, novice {novice}, legendary {legendary}");
+    assert!((novice / adept - 0.5).abs() < 0.1, "{novice} of {adept}");
+    assert!(
+        (legendary / adept - 1.0).abs() < 0.2,
+        "{legendary} of {adept}"
+    );
+}
+
+/// The health the player loses running off that height.
+fn runs_off_a_height(data: &Path, difficulty: Difficulty) -> f32 {
+    let setup = open_worldspace(data, None, None, "MarkarthWorld", (-44, 0)).expect("Markarth");
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = SessionConfig::<FakeAudio>::default();
     config.saves.dir = dir.path().to_path_buf();
@@ -134,6 +156,7 @@ fn the_player_runs_off_a_height_and_is_hurt() {
     config.audio = Some(Box::new(|_| FakeAudio::default()));
     config.ui.on = false;
     config.lod = false;
+    config.difficulty = difficulty;
     config.start_pos = Some(Vec3::new(-177831.0, 3368.0, -2390.0 + EYE_HEIGHT));
     config.look = Some((-45.0, 0.0));
     let mut r = Headless {
@@ -154,10 +177,5 @@ fn the_player_runs_off_a_height_and_is_hurt() {
         health(s).is_some_and(|h| h < full - 1.0)
     });
     r.step(&Input::release(KeyCode::KeyW));
-    let lost = full - health(&r.session).expect("health");
-    // ((height - 600) x 0.1) ^ 1.45 for a height of 700 to 850.
-    assert!(
-        (10.0f32.powf(1.45)..25.0f32.powf(1.45)).contains(&lost),
-        "{lost}"
-    );
+    full - health(&r.session).expect("health")
 }

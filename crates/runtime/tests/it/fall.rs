@@ -51,13 +51,18 @@ fn a_fall_hurts_and_kills_the_player() {
     let mut rt = booted();
     let player = rt.player();
     let full = health(&rt);
-    assert_eq!(rt.fall(player, 500.0), None);
+    assert_eq!(rt.fall(player, 500.0, 1.0), None);
     assert_eq!(health(&rt), full);
     // 700: 10 to the power 1.45.
-    rt.fall(player, 700.0).expect("hurt");
+    rt.fall(player, 700.0, 1.0).expect("hurt");
     assert!((full - health(&rt) - 10.0f32.powf(1.45)).abs() < 0.01);
-    assert_eq!(rt.fall(player, 5000.0), Some(HitOutcome::Killed));
-    assert_eq!(rt.fall(player, 5000.0), Some(HitOutcome::Ignored));
+    // Half of it on an easy difficulty, nothing for no number.
+    let left = health(&rt);
+    rt.fall(player, 700.0, 0.5).expect("hurt");
+    assert!((left - health(&rt) - 10.0f32.powf(1.45) / 2.0).abs() < 0.01);
+    assert_eq!(rt.fall(player, 5000.0, f32::NAN), None);
+    assert_eq!(rt.fall(player, 5000.0, 1.0), Some(HitOutcome::Killed));
+    assert_eq!(rt.fall(player, 5000.0, 1.0), Some(HitOutcome::Ignored));
 }
 
 #[test]
@@ -66,6 +71,6 @@ fn a_ghost_keeps_its_health_in_a_fall() {
     let player = rt.player();
     let full = health(&rt);
     rt.set_ghost(player, true);
-    rt.fall(player, 5000.0);
+    rt.fall(player, 5000.0, 1.0);
     assert_eq!(health(&rt), full);
 }

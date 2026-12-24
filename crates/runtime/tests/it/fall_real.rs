@@ -36,7 +36,7 @@ fn the_settings_cushioned_ethereal_and_paralysed() {
     let player = rt.player();
     let lost = |rt: &mut Runtime| {
         let before = rt.actor_value(player, "Health").expect("health");
-        rt.fall(player, 700.0);
+        rt.fall(player, 700.0, 1.0);
         before - rt.actor_value(player, "Health").expect("health")
     };
     let plain = lost(&mut rt);
@@ -66,9 +66,9 @@ fn the_settings_cushioned_ethereal_and_paralysed() {
     };
     apply(&mut rt, "VoiceBecomeEthereal1");
     assert!(rt.magic_flags(player).ethereal);
-    assert_eq!(rt.fall(player, 5000.0), None);
+    assert_eq!(rt.fall(player, 5000.0, 1.0), None);
     rt.tick_magic(1000.0);
     apply(&mut rt, "Paralyze");
     assert!(rt.magic_flags(player).paralyzed);
-    assert_eq!(rt.fall(player, 5000.0), None);
+    assert_eq!(rt.fall(player, 5000.0, 1.0), None);
 }

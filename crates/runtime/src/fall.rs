@@ -6,7 +6,7 @@
 //!   settings ending in `NPC` for everybody but the player. The data has
 //!   600, 0.1 and 1.45 (450, 0.1 and 1.65).
 //! - The modifiers are the perks' "Mod Falling Damage" (Cushioned halves
-//!   it).
+//!   it) and the caller's `scale` (the difficulty, for the player).
 //! - None for the ethereal, or one paralysed when it lands (the same
 //!   page); a ghost and the invulnerable keep their health, the essential
 //!   and protected go down.
@@ -55,17 +55,22 @@ impl FallRule {
 }
 
 impl State {
-    /// `actor` landed from `height` game units up. None when the fall does
-    /// it nothing.
-    pub(crate) fn fall(&mut self, actor: GlobalFormId, height: f32) -> Option<HitOutcome> {
+    /// `actor` landed from `height` game units up, the damage times
+    /// `scale`. None when the fall does it nothing.
+    pub(crate) fn fall(
+        &mut self,
+        actor: GlobalFormId,
+        height: f32,
+        scale: f32,
+    ) -> Option<HitOutcome> {
         let settings = self.av_settings();
         let rule = if actor == self.player {
             settings.fall
         } else {
             settings.fall_npc
         };
-        let damage = rule.damage(height);
-        if damage <= 0.0 {
+        let damage = rule.damage(height) * scale;
+        if damage.is_nan() || damage <= 0.0 {
             return None;
         }
         let magic = self.magic_flags(actor);
@@ -78,8 +83,9 @@ impl State {
 }
 
 impl Runtime {
-    /// `actor` landed from `height` game units up: see [`crate::fall`].
-    pub fn fall(&mut self, actor: GlobalFormId, height: f32) -> Option<HitOutcome> {
-        lock(&self.shared).fall(actor, height)
+    /// `actor` landed from `height` game units up, the damage times
+    /// `scale`: see [`crate::fall`].
+    pub fn fall(&mut self, actor: GlobalFormId, height: f32, scale: f32) -> Option<HitOutcome> {
+        lock(&self.shared).fall(actor, height, scale)
     }
 }

@@ -456,6 +456,8 @@ fn difficulty_scales_what_the_player_deals_and_takes_and_nothing_else() {
             (d.by_player[level.index()], d.to_player[level.index()]),
             (by, to)
         );
+        // A fall costs the player less below Adept, not more above it.
+        assert_eq!(d.on_player_fall(level), to.min(1.0));
         assert_eq!(Difficulty::parse(level.name()), Some(level));
     }
     assert_eq!(Difficulty::default(), Difficulty::Adept);

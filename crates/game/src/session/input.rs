@@ -596,9 +596,13 @@ impl<A: AudioOut> Session<A> {
         let Some(height) = fell.filter(|_| !self.travel.is_waiting()) else {
             return;
         };
+        let settings = self.ai.as_ref().map_or_else(Default::default, |ai| {
+            ai.driver.combat.config.difficulty_settings
+        });
+        let scale = settings.on_player_fall(self.difficulty);
         if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
             let me = rt.player();
-            if rt.fall(me, height).is_some() {
+            if rt.fall(me, height, scale).is_some() {
                 eprintln!("fall: the player landed from {height:.0} units");
             }
         }
