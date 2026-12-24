@@ -73,7 +73,10 @@ fn scripts_see_the_player_at_his_feet_not_at_the_camera() {
     let camera = r.step(&Input::default()).camera.position;
     let rt = r.session.runtime().expect("scripts run");
     let at = rt.position(rt.player()).expect("the player is a reference");
-    assert_eq!(at, (camera - glam::Vec3::Z * sky_game::adapt::EYE_HEIGHT).to_array());
+    assert_eq!(
+        at,
+        (camera - glam::Vec3::Z * sky_game::adapt::EYE_HEIGHT).to_array()
+    );
 }
 
 #[test]

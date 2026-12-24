@@ -8,8 +8,8 @@ use glam::Vec3;
 use sky_ai::furniture::Seat;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld};
 use sky_ai::{
-    ACTIVATE_REACH, Activity, ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package,
-    PackageLocation, ProcedureKind, package::Target,
+    ACTIVATE_REACH, Activity, ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location,
+    Package, PackageLocation, ProcedureKind, package::Target,
 };
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, Gait, LayerMask, PlayerConfig};
@@ -1284,9 +1284,7 @@ fn an_activate_package_walks_to_its_target_and_activates_it_once_also_across_a_l
     let at = events
         .iter()
         .position(|e| matches!(e, AiEvent::Activate { .. }));
-    let end = events
-        .iter()
-        .position(|e| matches!(e, AiEvent::End { .. }));
+    let end = events.iter().position(|e| matches!(e, AiEvent::End { .. }));
     assert!(at < end, "activated, then the package is over: {events:?}");
     assert!(ai.actors()[0].feet().distance(lever) < ACTIVATE_REACH);
 
@@ -1303,7 +1301,10 @@ fn an_activate_package_walks_to_its_target_and_activates_it_once_also_across_a_l
 fn what_cannot_be_reached_is_not_activated() {
     let nav = floor_nav();
     // Well above the floor: the walk ends under it.
-    for lever in [Vec3::new(1200.0, 200.0, 900.0), Vec3::new(9000.0, 200.0, 0.0)] {
+    for lever in [
+        Vec3::new(1200.0, 200.0, 900.0),
+        Vec3::new(9000.0, 200.0, 0.0),
+    ] {
         let (mut ai, s) = activating();
         ai.add(s);
         let events = tick_noon(&mut ai, &nav, lever, 60 * 30);

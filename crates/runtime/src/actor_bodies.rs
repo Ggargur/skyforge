@@ -187,8 +187,7 @@ impl State {
             let (Some(a), Some(b)) = (
                 self.reference(source).map(|r| r.position),
                 self.reference(me).map(|r| r.position),
-            )
-            else {
+            ) else {
                 return;
             };
             let far = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();

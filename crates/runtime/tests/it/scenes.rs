@@ -447,7 +447,10 @@ fn scene_plugin() -> Vec<u8> {
     f.extend(group(
         *b"SCEN",
         0,
-        &[talk, gated, later, staged, after, waits, ready, first, again].concat(),
+        &[
+            talk, gated, later, staged, after, waits, ready, first, again,
+        ]
+        .concat(),
     ));
 
     let refs = [
@@ -628,8 +631,11 @@ fn start_looks_at_the_scene_conditions_and_force_start_does_not() {
 }
 
 fn set_go(rt: &mut Runtime) {
-    rt.vm_mut()
-        .call_method(ObjRef::new(form_handle(own(Q_VARS)), "VarScript"), "Go", vec![]);
+    rt.vm_mut().call_method(
+        ObjRef::new(form_handle(own(Q_VARS)), "VarScript"),
+        "Go",
+        vec![],
+    );
     rt.run_ops(1_000_000);
 }
 
@@ -709,7 +715,10 @@ fn a_scene_conditioned_on_a_variable_starts_when_it_is_set_by_host_or_script() {
     call(&mut rt, S_READY, "Start", vec![]);
     assert!(!rt.scene_playing(own(S_READY)));
     set_go(&mut rt);
-    assert!(!rt.scene_playing(own(S_READY)), "an old refusal is not kept");
+    assert!(
+        !rt.scene_playing(own(S_READY)),
+        "an old refusal is not kept"
+    );
     assert!(rt.start_scene(own(S_READY), false));
     rt.stop_scene(own(S_READY));
     // A script cannot be answered inside its own call: it starts after.

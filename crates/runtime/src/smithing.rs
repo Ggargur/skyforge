@@ -128,11 +128,7 @@ impl State {
 
     /// The recipes the menu lists at the bench with `keywords` (see the
     /// module docs).
-    pub fn smithing_recipes(
-        &mut self,
-        keywords: &[GlobalFormId],
-        vm: &Vm,
-    ) -> Vec<Arc<Recipe>> {
+    pub fn smithing_recipes(&mut self, keywords: &[GlobalFormId], vm: &Vm) -> Vec<Arc<Recipe>> {
         let p = self.player;
         self.bench_recipes(keywords)
             .into_iter()

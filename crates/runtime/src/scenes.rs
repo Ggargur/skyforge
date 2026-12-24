@@ -515,7 +515,11 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
 /// The numbers of the actions that are complete: those a phase would not
 /// wait for.
 fn complete_actions(def: &SceneDef, p: &Playing) -> Vec<u32> {
-    let done = def.actions.iter().zip(&p.acts).filter(|(_, a)| a.lets_end());
+    let done = def
+        .actions
+        .iter()
+        .zip(&p.acts)
+        .filter(|(_, a)| a.lets_end());
     done.map(|(d, _)| d.id).collect()
 }
 
@@ -897,12 +901,17 @@ impl State {
             let Some(mut p) = self.scenes.playing.remove(&id) else {
                 continue;
             };
-            let out = step(&def, &mut p, dt, &mut Here {
-                st: self,
-                quest,
-                scene: id,
-                vm,
-            });
+            let out = step(
+                &def,
+                &mut p,
+                dt,
+                &mut Here {
+                    st: self,
+                    quest,
+                    scene: id,
+                    vm,
+                },
+            );
             self.scenes.playing.insert(id, p);
             self.apply_scene_effects(id, &def, out);
         }
@@ -1029,8 +1038,7 @@ impl State {
         let Some(def) = self.scene_def(id) else {
             return false;
         };
-        (self.scenes.playing.get(&id))
-            .is_some_and(|p| complete_actions(&def, p).contains(&action))
+        (self.scenes.playing.get(&id)).is_some_and(|p| complete_actions(&def, p).contains(&action))
     }
 
     /// The host says `actor` reached its scene package.

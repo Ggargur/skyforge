@@ -11,10 +11,10 @@ use std::collections::BTreeSet;
 
 use glam::Vec3;
 use sky_ai::Activity;
+use sky_ai::ProcedureKind;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::ambient::{MAX_ACTORS, Nearby};
-use sky_ai::ProcedureKind;
 use sky_world::World;
 
 use super::Session;
