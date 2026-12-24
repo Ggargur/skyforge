@@ -26,6 +26,28 @@
 //! | lost to combat | `LOTC` | it senses the player again |
 //! | lost to normal | `LOTN` | it gives up |
 //!
+//! # What the package allows
+//!
+//! A package's interrupt flags (`PKDT`; CK wiki "Package Flags",
+//! <https://ck.uesp.net/wiki/Package_Flags>) say what its actor may do on
+//! its own, and the running procedure's override wins over them (the same
+//! page; [`Nearby::overrides`]):
+//!
+//! | flag | gates |
+//! |---|---|
+//! | Hellos to player | the hello |
+//! | Allow Idle Chatter | the idle comment |
+//! | Random conversations | both actors of an `ADIA` event ([`crate::story`]) |
+//! | Friendly fire comments | the `HIT_` line for a friend's blow ([`crate::barks`]) |
+//! | World Interactions | `GetAllowWorldInteractions` |
+//!
+//! The other lines ask no flag. A flag that goes off stops the next line,
+//! not one being said. Nothing held back is said when it comes on again:
+//! the player's arrival is over with (the next hello comes after it has
+//! been away), and an idle timer that ran out starts again.
+//! TODO(unverified): no page says what becomes of a held line, nor what an
+//! actor with no package may do; here it greets and chatters.
+//!
 //! The detection states are the host's ([`Mood`]): `Alert` is one that
 //! would fight the player on sight, that light, noise or sight give
 //! something to notice and that has not detected it yet; `Lost` is an
@@ -54,6 +76,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sky_loadorder::GlobalFormId;
+use sky_records::package::{InterruptOverride, interrupt};
+use sky_records::{Pack, RecordView};
+
 use sky_records::dialogue::{
     SUBTYPE_ALERT_IDLE, SUBTYPE_ALERT_TO_COMBAT, SUBTYPE_ALERT_TO_NORMAL, SUBTYPE_ATTACK,
     SUBTYPE_BACK_TO_NORMAL, SUBTYPE_COMBAT_TO_LOST, SUBTYPE_HELLO, SUBTYPE_IDLE, SUBTYPE_LOST_IDLE,
@@ -123,6 +148,16 @@ pub struct Nearby {
     /// Where it stands (world units): two actors that stand near each
     /// other may talk ([`crate::story`]).
     pub at: [f32; 3],
+    /// What its running procedure overrides of its package's interrupt
+    /// flags.
+    pub overrides: InterruptOverride,
+}
+
+/// Which of the calm lines the package lets an actor say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct May {
+    hello: bool,
+    idle: bool,
 }
 
 /// The timers the masters set, seconds (`GMST`).
@@ -215,6 +250,11 @@ pub(crate) struct Ambient {
     actors: BTreeMap<GlobalFormId, Own>,
     /// Actors with a line being said.
     pub(crate) speaking: BTreeSet<GlobalFormId>,
+    /// The procedure overrides of the actors listed last.
+    overrides: BTreeMap<GlobalFormId, InterruptOverride>,
+    /// `PKDT` interrupt flags by package (record data; None for one that
+    /// cannot be read).
+    package_flags: BTreeMap<GlobalFormId, Option<u16>>,
     /// The pauses of the barks of events ([`crate::barks`]).
     pub(crate) barks: crate::barks::Barks,
 }
@@ -224,6 +264,8 @@ impl Ambient {
     pub fn clear(&mut self) {
         self.actors.clear();
         self.speaking.clear();
+        self.overrides.clear();
+        self.package_flags.clear();
         self.barks.clear();
     }
 
@@ -248,6 +290,7 @@ fn tick(
     dt: f32,
     timers: &Timers,
     room: bool,
+    may: May,
     rand: &mut dyn FnMut() -> u64,
 ) -> Option<[u8; 4]> {
     own.quiet = (own.quiet - dt).max(0.0);
@@ -307,17 +350,21 @@ fn tick(
                     own.greeted = false;
                 }
             }
-            if near && !own.greeted && room {
-                own.greeted = true;
-                return Some(SUBTYPE_HELLO);
+            if near && !own.greeted {
+                if !may.hello {
+                    own.greeted = true;
+                } else if room {
+                    own.greeted = true;
+                    return Some(SUBTYPE_HELLO);
+                }
             }
             if n.distance > IDLE_RANGE {
                 return None;
             }
             own.idle -= dt;
-            if own.idle <= 0.0 && room {
+            if own.idle <= 0.0 && (room || !may.idle) {
                 own.idle = between(timers.idle, rand());
-                return Some(SUBTYPE_IDLE);
+                return may.idle.then_some(SUBTYPE_IDLE);
             }
             None
         }
@@ -332,6 +379,35 @@ impl State {
         let t = Timers::from_world(&self.world);
         self.ambient.timers = Some(t);
         t
+    }
+
+    /// The interrupt flags `actor`'s current package gives it, with the
+    /// running procedure's override; None when it runs no package that
+    /// can be read.
+    pub(crate) fn interrupt_flags(&mut self, actor: GlobalFormId) -> Option<u16> {
+        let package = *self.actors.packages.get(&actor)?;
+        let base = match self.ambient.package_flags.get(&package) {
+            Some(&f) => f,
+            None => {
+                let read = self.world.with_record(package, |_, body| {
+                    Pack::decode(body, false)
+                        .ok()
+                        .and_then(|p| p.general)
+                        .map(|g| g.interrupt_flags)
+                });
+                let f = read.and_then(Result::ok).flatten();
+                self.ambient.package_flags.insert(package, f);
+                f
+            }
+        };
+        let over = self.ambient.overrides.get(&actor).copied();
+        base.map(|f| over.unwrap_or_default().apply(f))
+    }
+
+    /// Whether `actor`'s package allows what `flag` names
+    /// ([`sky_records::package::interrupt`]). One with no package may.
+    pub(crate) fn package_allows(&mut self, actor: GlobalFormId, flag: u16) -> bool {
+        self.interrupt_flags(actor).is_none_or(|f| f & flag != 0)
     }
 
     /// Reads the settings the timers come from, off the frame.
@@ -353,6 +429,12 @@ impl State {
         let listed: BTreeSet<_> = nearby.iter().take(MAX_ACTORS).map(|n| n.actor).collect();
         self.ambient.actors.retain(|a, _| listed.contains(a));
         self.ambient.speaking.retain(|a| listed.contains(a));
+        self.ambient.overrides = nearby
+            .iter()
+            .take(MAX_ACTORS)
+            .filter(|n| n.overrides != InterruptOverride::default())
+            .map(|n| (n.actor, n.overrides))
+            .collect();
         // Nobody speaks to the player, or near, while it talks to someone.
         if self.dialogue.with.is_some() {
             return;
@@ -381,6 +463,10 @@ impl State {
                     }
                 }
             };
+            let may = May {
+                hello: self.package_allows(n.actor, interrupt::HELLOS_TO_PLAYER),
+                idle: self.package_allows(n.actor, interrupt::IDLE_CHATTER),
+            };
             let mut rng = self.rng;
             let mut next = || {
                 let mut x = rng;
@@ -390,7 +476,7 @@ impl State {
                 rng = x;
                 x.wrapping_mul(0x2545_F491_4F6C_DD1D)
             };
-            let said = tick(&mut own, n, dt, &timers, room, &mut next);
+            let said = tick(&mut own, n, dt, &timers, room, may, &mut next);
             self.rng = rng;
             self.ambient.actors.insert(n.actor, own);
             let Some(subtype) = said else { continue };
@@ -425,6 +511,7 @@ mod tests {
             sees_player: sees,
             mood,
             at: [distance, 0.0, 0.0],
+            overrides: InterruptOverride::default(),
         }
     }
 
@@ -443,7 +530,55 @@ mod tests {
 
     /// Runs `tick` with the middle of every range.
     fn run(o: &mut Own, n: &Nearby, dt: f32, room: bool) -> Option<[u8; 4]> {
-        tick(o, n, dt, &Timers::default(), room, &mut || u64::MAX / 2)
+        run_may(
+            o,
+            n,
+            dt,
+            room,
+            May {
+                hello: true,
+                idle: true,
+            },
+        )
+    }
+
+    fn run_may(o: &mut Own, n: &Nearby, dt: f32, room: bool, may: May) -> Option<[u8; 4]> {
+        tick(o, n, dt, &Timers::default(), room, may, &mut || {
+            u64::MAX / 2
+        })
+    }
+
+    #[test]
+    fn what_the_package_holds_back_is_not_said_later_at_once() {
+        let shut = May {
+            hello: false,
+            idle: false,
+        };
+        let n = near(100.0, true, Mood::Calm);
+        let mut o = own(Mood::Calm);
+        // Neither, however long, and also with every line in use.
+        for room in [true, false] {
+            for _ in 0..200 {
+                assert_eq!(run_may(&mut o, &n, 0.25, room, shut), None);
+            }
+        }
+        // Allowed again with the player still there: no hello, and the
+        // idle comment waits out a new timer.
+        assert_eq!(run(&mut o, &n, 0.25, true), None);
+        assert!(o.idle > 0.0);
+        // Gone and back, it greets.
+        run(&mut o, &near(900.0, true, Mood::Calm), 5.0, true);
+        assert_eq!(run(&mut o, &n, 0.25, true), Some(SUBTYPE_HELLO));
+        // One flag does not shut the other.
+        let mut p = own(Mood::Calm);
+        let only_idle = May {
+            hello: false,
+            idle: true,
+        };
+        assert_eq!(
+            run_may(&mut p, &n, 16.0, true, only_idle),
+            Some(SUBTYPE_IDLE)
+        );
     }
 
     #[test]

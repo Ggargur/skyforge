@@ -98,7 +98,11 @@
 //! A chest is filled from its record when the vendor first trades. Once
 //! `iDaysToRespawnVendor` game days (2) have passed since, the next trade
 //! empties it and fills it anew, rolled with a new seed; what the player
-//! sold is gone with it.
+//! sold is gone with it. What the vendor carries is not emptied: invested
+//! gold it has not paid out is still there after a restock, when the
+//! chest's lists add the Investor's 500 too, so it has 1000 more than
+//! before investing (UESP "Skyrim:Merchants" and "Skyrim:Speech" give
+//! 500). TODO(unverified): whether the original's vendor still has it then.
 //!
 //! # Speech
 //!

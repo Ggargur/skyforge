@@ -146,6 +146,11 @@ fn package_template_decodes_its_procedure_tree_and_inputs() {
         sub(b"FNAM", &u32s(&[0])),
         sub(b"PKC2", &[0]),
         sub(b"PKC2", &[1]),
+        // Sets Hellos, clears Idle Chatter; a speed and padding follow.
+        sub(
+            b"PFO2",
+            &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0x80, 0, 1, 0, 0, 0],
+        ),
         sub(b"UNAM", &[0]),
         sub(b"BNAM", b"Location\0"),
         sub(b"PNAM", &u32s(&[1])),
@@ -166,10 +171,29 @@ fn package_template_decodes_its_procedure_tree_and_inputs() {
     assert_eq!(v.branches[0].root, Some((2, 0)));
     assert_eq!(v.branches[1].conditions.len(), 1);
     assert_eq!(v.branches[2].inputs, vec![0, 1]);
+    let over = v.branches[2].interrupts;
+    assert_eq!((over.set, over.clear), (1, 0x80));
+    assert_eq!(over.apply(0x82), 0x03);
+    assert_eq!(v.branches[1].interrupts, Default::default());
     assert_eq!(v.definitions.len(), 2);
     assert_eq!(v.definitions[1].name.as_deref(), Some("Allow Eating"));
     assert_eq!(v.definitions[1].flags, Some(1));
     assert_eq!(Typed::Pack(v).subrecords_raw(), b.data());
+}
+
+#[test]
+fn an_override_of_the_wrong_length_is_an_error() {
+    for (sig, len) in [(b"PFOR", 11), (b"PFOR", 16), (b"PFO2", 12), (b"PFO2", 17)] {
+        let bytes = rec(
+            1,
+            &[
+                sub(b"XNAM", &[0x20]),
+                sub(b"ANAM", b"Procedure\0"),
+                sub(sig, &vec![0; len]),
+            ],
+        );
+        assert!(Pack::decode(body(&bytes), false).is_err(), "{sig:?} {len}");
+    }
 }
 
 #[test]
