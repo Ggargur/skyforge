@@ -30,6 +30,8 @@ pub mod layer {
     pub const WATER: u8 = 11;
     pub const TRIGGER: u8 = 12;
     pub const TERRAIN: u8 = 13;
+    /// The parts of traps that strike.
+    pub const TRAP: u8 = 14;
     pub const NONCOLLIDABLE: u8 = 15;
     pub const GROUND: u8 = 17;
     pub const DEBRIS_SMALL: u8 = 19;

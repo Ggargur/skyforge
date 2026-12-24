@@ -177,6 +177,7 @@ pub use loader::{ModelKey, ModelSource};
 pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};
 pub use units::HAVOK_SCALE;
 pub use world::{
+    TrapContact,
     ANONYMOUS, BodyState, CartRig, CartWheel, CollisionWorld, FixedHit, FixedStep, GroundHit,
     HEAD_NODE, HitSurface, PLAYER, PlacedBone, PoseUpdate, Promoted, RagdollBodyState,
     RagdollState, STEP, TriggerEvent, WorldStats, capsule_of_bound, head_key, placed_pose,

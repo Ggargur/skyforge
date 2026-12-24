@@ -8,7 +8,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{SharedShape, TriMeshFlags};
 
 use crate::collision::{BodyParams, Frame, Joint, JointKind, ModelCollision, Part, Piece};
-use crate::layers::LayerMask;
+use crate::layers::{LayerMask, layer};
 use crate::units::to_havok;
 
 /// Vertices per landscape side (`LAND` heights are 33 × 33).
@@ -86,6 +86,8 @@ pub struct ModelShapes {
     /// each with the block of the node that carries it and its Havok
     /// material (0: unknown), at rest.
     pub keyed: Vec<(u32, u32, SharedShape)>,
+    /// The indices into `keyed` of the parts on the trap layer.
+    pub trap: Vec<usize>,
     /// The simulated bodies: none, the dynamic parts merged into one, or
     /// one per `bhkRigidBody` when they are jointed.
     pub bodies: Vec<BodyShape>,
@@ -431,6 +433,7 @@ pub fn model_shapes(
     let mut triggers: Vec<&Part> = Vec::new();
     let mut fixed = (0.0f32, 0.0f32, 0u32);
     let mut keyed = Vec::new();
+    let mut trap = Vec::new();
     let mut character_only = true;
     for part in &model.parts {
         match role(part) {
@@ -454,7 +457,11 @@ pub fn model_shapes(
                 // part is not always marked keyframed (portcullises).
                 if model.animated {
                     let material = part.materials.first().copied().unwrap_or(0);
+                    let first = keyed.len();
                     keyed.extend(keyed_shapes(part, scale).map(|s| (part.node, material, s)));
+                    if part.layer == layer::TRAP {
+                        trap.extend(first..keyed.len());
+                    }
                     continue;
                 }
             }
@@ -514,6 +521,7 @@ pub fn model_shapes(
     ModelShapes {
         cart: model.cart,
         keyed,
+        trap,
         mesh,
         convex,
         bodies,
