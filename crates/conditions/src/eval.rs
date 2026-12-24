@@ -893,9 +893,8 @@ fn function(
         // the condition is part of: its `MGEF`'s or its spell's).
         627 => on_ref(q, &|q, s| b(q.is_dual_casting(s))),
         724 => b(q.effect_was_dual_cast()),
-        // GetDetected: the subject has detected the actor named.
-        // TODO(unverified): the direction, taken from the function's
-        // description for the older games.
+        // GetDetected: the subject has detected the actor named (CK wiki
+        // "GetDetected").
         45 => b(match (on, reference(p1, q)) {
             (Some(s), Some(r)) => q.detects(s, r),
             _ => false,
@@ -1126,13 +1125,13 @@ fn function(
             (Some(s), Some(t)) => q.should_attack_kill(s, t)?,
             _ => false,
         }),
-        // The other's heading less the subject's, in degrees within
-        // 0..360 (180: they face each other).
-        // TODO(unverified): the CK wiki only says "the relative angle";
-        // this reading puts the killmoves' "front side" (90..270) where
-        // the two face each other. The axis (X, Y, Z) is taken as Z.
+        // The subject's heading less the other's, in degrees within
+        // 0..360 (CK wiki "GetRelativeAngle", by its two examples; 180:
+        // they face each other).
+        // TODO(unverified): the axis (X, Y, Z) is not read and taken as
+        // Z, which is all the masters' conditions name.
         584 => match (on, reference(p1, q).or(other)) {
-            (Some(s), Some(r)) => (q.heading(r)? - q.heading(s)?).rem_euclid(360.0),
+            (Some(s), Some(r)) => (q.heading(s)? - q.heading(r)?).rem_euclid(360.0),
             _ => 0.0,
         },
         // How much higher the other stands, in units.
@@ -1149,8 +1148,9 @@ fn function(
         },
         // GetEquipped / GetEquippedShout take the form itself or a form
         // list holding it (GetIsVoiceType does the same).
-        // TODO(unverified): the CK wiki page for GetEquipped could not
-        // be fetched; the list form is a reading of how vanilla uses it.
+        // TODO(unverified): the CK wiki "GetEquipped" names no list
+        // form; that is a reading of how vanilla uses it. Not done: the
+        // page says the condition does not see the left hand (#484).
         182 => match (on, form(p1)) {
             (Some(s), Some(item)) => {
                 let mut any = q.is_equipped(s, item)?;

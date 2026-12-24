@@ -534,6 +534,15 @@ fn a_raised_shield_takes_its_share_from_the_front_only() {
     let share = 0.3252 * if b.power { 0.66 } else { 1.0 };
     assert!(b.blocked);
     close(b.damage, raw * (1.0 - share));
+    // The greatsword blocks the same share: the number that counts is the
+    // damage of the weapon that strikes (the attacker's sword, 7).
+    a.give(GREATSWORD, 1);
+    a.equip(GREATSWORD).expect("carried");
+    let blows = a.run(40.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("a hit");
+    let share = 0.3252 * if b.power { 0.66 } else { 1.0 };
+    assert!(b.blocked);
+    close(b.damage, b.raw * (1.0 - share));
     // Facing away, the block is no use.
     a.driver.combat.player.yaw = std::f32::consts::PI;
     let blows = a.run(40.0, |_, b| !b.is_empty());
@@ -542,6 +551,24 @@ fn a_raised_shield_takes_its_share_from_the_front_only() {
     close(b.damage, b.raw);
     // Lowered.
     assert!(!a.driver.combat.player_block(&a.rt, false));
+}
+
+#[test]
+fn a_weapon_blocks_fists_by_its_base_share_alone() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.rt.set_actor_value(a.npc, "UnarmedDamage", 50.0);
+    a.give(GREATSWORD, 1);
+    a.equip(GREATSWORD).expect("carried");
+    assert!(a.driver.combat.player_block(&a.rt, true));
+    a.driver.combat.start(a.npc, player);
+    let blows = a.run(40.0, |_, b| !b.is_empty());
+    let b = blows.first().expect("a hit");
+    assert!(b.blocked && b.source.is_none(), "{b:?}");
+    // 30%: neither the greatsword nor the fists' damage adds to it.
+    let share = 0.3 * if b.power { 0.66 } else { 1.0 };
+    close(b.damage, b.raw * (1.0 - share));
 }
 
 #[test]
@@ -2011,6 +2038,20 @@ fn a_teammate_forgives_a_stray_blow_and_not_a_beating() {
         a.run(1.0, |_, _| false);
     }
     assert!(!a.rt.was_assaulted(npc), "no crime");
+}
+
+#[test]
+fn a_teammates_count_of_blows_loses_each_one_ten_seconds_after_it() {
+    let (mut a, _) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    // Blows some 4 s apart: the first has expired when the fourth lands.
+    // A fifth soon after it is the fourth inside ten seconds.
+    for (blow, wait) in [4.0, 4.0, 4.0, 1.0, 0.0].into_iter().enumerate() {
+        a.swing(false).expect("in reach");
+        let turned = a.driver.combat.fighter(npc).and_then(|f| f.target) == Some(player);
+        assert_eq!(turned, blow == 4, "blow {}", blow + 1);
+        a.run(wait, |_, _| false);
+    }
 }
 
 #[test]

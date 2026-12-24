@@ -1294,6 +1294,43 @@ fn a_ward_takes_a_spells_damage_until_it_breaks() {
     );
 }
 
+/// Puts `id` at `position`, facing `degrees` clockwise from north.
+fn stand(rt: &mut Runtime, id: GlobalFormId, position: [f32; 3], degrees: f32) {
+    assert!(rt.set_reference_placement(id, position, [0.0, 0.0, degrees.to_radians()]));
+}
+
+#[test]
+fn a_ward_stops_only_what_comes_from_the_front() {
+    let (mut rt, _) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    // The player faces east (90 degrees); the caster stands round it.
+    stand(&mut rt, player, [0.0, 0.0, 0.0], 90.0);
+    for (off, warded) in [
+        (0.0, true),
+        (40.0, true),
+        (-40.0, true),
+        (50.0, false),
+        (180.0, false),
+    ] {
+        let (sin, cos) = (90.0f32 + off).to_radians().sin_cos();
+        stand(&mut rt, npc, [sin * 300.0, cos * 300.0, 0.0], 0.0);
+        hold_ward(&mut rt, 1.0, 0.1);
+        let before = health(&rt, player);
+        apply(&mut rt, fx::FIREBOLT, player, npc);
+        assert_eq!(health(&rt, player) == before, warded, "{off} degrees");
+        // A ward taken from the front loses; one gone round keeps all.
+        assert_eq!(ward_power(&rt) < fx::WARD_STRENGTH, warded, "{off} degrees");
+        rt.tick_magic(1.0);
+        rt.set_actor_value(player, "Health", 100.0);
+    }
+    // No direction to go by (no number for one): the ward takes it.
+    stand(&mut rt, npc, [f32::NAN, 0.0, 0.0], 0.0);
+    hold_ward(&mut rt, 1.0, 0.1);
+    let before = health(&rt, player);
+    apply(&mut rt, fx::FIREBOLT, player, npc);
+    assert_eq!(health(&rt, player), before);
+}
+
 #[test]
 fn a_ward_does_not_stop_a_poison_or_a_weapons_enchantment() {
     let (mut rt, _) = booted();
