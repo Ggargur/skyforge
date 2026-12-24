@@ -3,7 +3,7 @@
 //! `SKYRIM_DATA=... cargo test -p sky-game --test it traps_real::
 //! -- --ignored --nocapture`.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use glam::Vec3;
 use sky_game::adapt::EYE_HEIGHT;
@@ -33,11 +33,11 @@ struct Barrow {
 }
 
 impl Barrow {
-    fn at(data: &PathBuf, start: Vec3, yaw: f32, fps: u32) -> Barrow {
+    fn at(data: &Path, start: Vec3, yaw: f32, fps: u32) -> Barrow {
         Barrow::with(data, start, yaw, fps, Difficulty::Adept)
     }
 
-    fn with(data: &PathBuf, start: Vec3, yaw: f32, fps: u32, difficulty: Difficulty) -> Barrow {
+    fn with(data: &Path, start: Vec3, yaw: f32, fps: u32, difficulty: Difficulty) -> Barrow {
         let setup = load_cell(data, None, None, "BleakFallsBarrow01").expect("the barrow");
         let dir = tempfile::tempdir().expect("temp dir");
         let mut config = SessionConfig::<FakeAudio>::default();
