@@ -2779,6 +2779,34 @@ impl Runtime {
             .sum()
     }
 
+    /// The events a second graph of `reference` raised (the player's
+    /// first person one): they end the waits on it, and no registration
+    /// hears them ([`Runtime::animation_events`] has those of its own).
+    pub fn second_graph_events<'a>(
+        &mut self,
+        reference: GlobalFormId,
+        events: impl IntoIterator<Item = &'a str>,
+    ) {
+        let mut woken = Vec::new();
+        {
+            let mut st = lock(&self.shared);
+            for e in events {
+                st.anim.wake(reference, &e.to_ascii_lowercase(), &mut woken);
+            }
+        }
+        for s in woken {
+            self.vm.resume(s, Value::Bool(true));
+        }
+    }
+
+    /// The `WaitForAnimationEvent` calls on `reference` return false: what
+    /// they wait for may be raised by a graph the host does not have.
+    pub fn end_event_waits(&mut self, reference: GlobalFormId) {
+        for s in lock(&self.shared).anim.take_event_waits(reference) {
+            self.vm.resume(s, Value::Bool(false));
+        }
+    }
+
     /// Take the events scripts sent to graphs since the last take
     /// (`Debug.SendAnimationEvent`, `PlayAnimation`, `PlayIdle`), oldest
     /// first; at most [`crate::MAX_ANIMATION_REQUESTS`].

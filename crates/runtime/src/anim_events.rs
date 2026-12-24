@@ -10,7 +10,8 @@
 //!
 //! Behaviour, after the Creation Kit wiki ("RegisterForAnimationEvent",
 //! "OnAnimationEvent", "OnAnimationEventUnregistered",
-//! "SendAnimationEvent", "PlayAnimationAndWait", "PlayIdle"):
+//! "SendAnimationEvent", "PlayAnimationAndWait",
+//! "WaitForAnimationEvent", "PlayIdle"):
 //!
 //! * A registration belongs to the script that made it (on a form, an
 //!   alias or an active effect), like an update registration: only that
@@ -26,6 +27,9 @@
 //! * `PlayAnimationAndWait(asAnimation, asEventName)` sends the first
 //!   event and returns true once the graph raises the second (false when
 //!   the graph goes first).
+//! * `WaitForAnimationEvent(asEventName)` sends nothing and returns as
+//!   above; false at once for a graph that does not have the event. An
+//!   event raised before the call is not waited for.
 //! * `PlayIdle(akIdle)` sends the idle's event (`IDLE` `ENAM`).
 //! * An active effect's registrations end with the effect (its script
 //!   object goes with it).
@@ -33,7 +37,13 @@
 //!   animates the player after the AI), so scripts get the player's
 //!   events, and a `PlayAnimationAndWait` on the player returns, one frame
 //!   after the graph raised them.
-//! * A load ends every `PlayAnimationAndWait` with false, as an unload of
+//! * The player has a second graph, the first person's. Its events end
+//!   waits on the player too (`BoatRideFadeOut` of the first boat ride is
+//!   raised by that graph alone), and `OnAnimationEvent` hears the third
+//!   person's only, so that nothing arrives twice. Without that graph a
+//!   `WaitForAnimationEvent` on the player returns false. TODO(unverified):
+//!   which graph the original listens to.
+//! * A load ends every wait of either with false, as an unload of
 //!   the graph does: the graphs start over, so the awaited event may never
 //!   come (the save lists the waiting stacks; one from a save made before
 //!   they were listed stays suspended).
@@ -125,11 +135,13 @@ impl Registration {
     }
 }
 
-/// A `PlayAnimationAndWait` stack.
+/// A `PlayAnimationAndWait` or `WaitForAnimationEvent` stack.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Waiter {
     stack: StackId,
     sender: GlobalFormId,
+    /// `WaitForAnimationEvent`, which sent nothing to the graph.
+    listens: bool,
 }
 
 /// The animation side of the shared state.
@@ -210,7 +222,7 @@ impl AnimEvents {
         }
     }
 
-    /// The `PlayAnimationAndWait` stacks, sorted (for a save).
+    /// The stacks waiting for an event, sorted (for a save).
     pub(crate) fn waiting_stacks(&self) -> Vec<u64> {
         let mut v: Vec<u64> = self.waiting.iter().map(|(w, _)| w.stack.0).collect();
         v.sort_unstable();
@@ -219,9 +231,18 @@ impl AnimEvents {
 
     /// Ends the waits on `sender`, returning their stacks.
     pub(crate) fn take_waits(&mut self, sender: GlobalFormId) -> Vec<StackId> {
+        self.take_waits_where(|w| w.sender == sender)
+    }
+
+    /// Ends the `WaitForAnimationEvent` calls on `sender` alone.
+    pub(crate) fn take_event_waits(&mut self, sender: GlobalFormId) -> Vec<StackId> {
+        self.take_waits_where(|w| w.sender == sender && w.listens)
+    }
+
+    fn take_waits_where(&mut self, gone: impl Fn(&Waiter) -> bool) -> Vec<StackId> {
         let mut stacks = Vec::new();
         self.waiting.retain(|(w, _)| {
-            let keep = w.sender != sender;
+            let keep = !gone(w);
             if !keep {
                 stacks.push(w.stack);
             }
@@ -296,15 +317,20 @@ impl AnimEvents {
                     out.push((r.owner, r.script.clone(), e.to_owned()));
                 }
             }
-            self.waiting.retain(|(w, ev)| {
-                let done = w.sender == sender && *ev == lower;
-                if done {
-                    woken.push(w.stack);
-                }
-                !done
-            });
+            self.wake(sender, &lower, &mut woken);
         }
         (out, woken)
+    }
+
+    /// Ends the waits on `sender` for `event` (lowercase), into `woken`.
+    pub(crate) fn wake(&mut self, sender: GlobalFormId, event: &str, woken: &mut Vec<StackId>) {
+        self.waiting.retain(|(w, ev)| {
+            let done = w.sender == sender && ev == event;
+            if done {
+                woken.push(w.stack);
+            }
+            !done
+        });
     }
 }
 
@@ -407,7 +433,27 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
     })
 }
 
-/// `PlayAnimationAndWait`: suspends until the graph raises the event.
+/// Holds the stack of `c` until `sender`'s graph raises `event`.
+fn wait_for(
+    st: &mut State,
+    c: &NativeCall<'_>,
+    sender: GlobalFormId,
+    event: &str,
+    listens: bool,
+) -> NativeResult {
+    st.anim.waiting.push((
+        Waiter {
+            stack: c.stack,
+            sender,
+            listens,
+        },
+        event.to_ascii_lowercase(),
+    ));
+    NativeResult::Suspend
+}
+
+/// `PlayAnimationAndWait` and `WaitForAnimationEvent`: both suspend until
+/// the graph raises the event.
 pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
     let s = Arc::clone(shared);
     vm.register_native("ObjectReference", "PlayAnimationAndWait", move |c| {
@@ -420,14 +466,21 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
         if !st.anim.knows(me, &wait) || !st.anim.send(me, &string(c, 0)) {
             return NativeResult::Return(Value::Bool(false));
         }
-        st.anim.waiting.push((
-            Waiter {
-                stack: c.stack,
-                sender: me,
-            },
-            wait.to_ascii_lowercase(),
-        ));
-        NativeResult::Suspend
+        wait_for(&mut st, c, me, &wait, false)
+    });
+    let s = Arc::clone(shared);
+    vm.register_native("ObjectReference", "WaitForAnimationEvent", move |c| {
+        let mut st = lock(&s);
+        let me = match this_form(c) {
+            Ok(me) => me,
+            Err(e) => return NativeResult::Error(e),
+        };
+        let wait = string(c, 0);
+        // An event its graph does not have would never come.
+        if !st.anim.knows(me, &wait) {
+            return NativeResult::Return(Value::Bool(false));
+        }
+        wait_for(&mut st, c, me, &wait, true)
     });
 }
 
@@ -485,6 +538,7 @@ mod tests {
             Waiter {
                 stack: StackId(7),
                 sender: gid(1),
+                listens: true,
             },
             "a".into(),
         ));

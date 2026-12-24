@@ -983,6 +983,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Debug", "SendAnimationEvent"),
     ("ObjectReference", "PlayAnimation"),
     ("ObjectReference", "PlayAnimationAndWait"),
+    ("ObjectReference", "WaitForAnimationEvent"),
     ("Actor", "PlayIdle"),
     ("Actor", "PlayIdleWithTarget"),
     ("Sound", "StopInstance"),

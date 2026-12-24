@@ -7,21 +7,34 @@
 //! - `ProcessTrapHit` (CK wiki, "ProcessTrapHit - ObjectReference") only
 //!   queues a [`TrapHit`]: armour, difficulty, stagger and push are the
 //!   combat's.
+//! - `Weapon.Fire` from an object (CK wiki, "Fire - Weapon") queues a
+//!   [`ObjectShot`] that leaves along the object's forward axis (its +Y, as the
+//!   placed dart ports of Bleak Falls Barrow are turned) with the damage of
+//!   the weapon and the ammo, and the weapon's enchantment (the darts'
+//!   poison). A shot that would do nothing (the dust traps and pressure
+//!   plates drop) is not queued. Not done: fire from an actor.
 //! - `CalculateEncounterLevel` (CK wiki, "CalculateEncounterLevel -
 //!   ObjectReference"): the level of the reference's encounter zone, else
 //!   the player's, times the difficulty asked for. TODO(unverified): that
 //!   the multipliers are the leveled lists' `fLeveledActorMult*` (CK wiki,
 //!   "LeveledCharacter"), and the rounding down.
 
+use std::sync::Arc;
+
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
+use sky_world::actors::{ActorRecords, EquippedAmmo, Form};
 
 use crate::Runtime;
+use crate::magic::MagicItem;
 use crate::natives::{Native, float, form_arg, int, lock, this_form};
 use crate::state::State;
 
 /// More than one frame's hits; the rest are lost.
 const MAX_HITS: usize = 64;
+
+/// More than one frame's shots (four dart ports fire one each).
+const MAX_SHOTS: usize = 64;
 
 /// Motion type of a part an animation moves (`ObjectReference.psc`,
 /// `Motion_Keyframed`).
@@ -39,6 +52,20 @@ pub struct TrapHit {
     pub velocity: [f32; 3],
     /// 0 to 1.
     pub stagger: f32,
+}
+
+/// What `Weapon.Fire` asks for of an object.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectShot {
+    pub source: GlobalFormId,
+    pub weapon: GlobalFormId,
+    pub ammo: EquippedAmmo,
+    /// Of the weapon and the ammo, before armour and difficulty.
+    pub damage: f32,
+    pub enchantment: Option<Arc<MagicItem>>,
+    pub from: [f32; 3],
+    /// Unit length.
+    pub direction: [f32; 3],
 }
 
 /// A step of a trap's contact with someone.
@@ -82,7 +109,69 @@ fn calculate_encounter_level(st: &mut State, c: &NativeCall<'_>) -> Result<Value
     )))
 }
 
+/// `Fire(akSource, akAmmo = None)` on a weapon.
+fn fire(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let weapon = this_form(c)?;
+    if let (Some(source), Some(ammo)) = (form_arg(c, 0), form_arg(c, 1))
+        && st.shots.len() < MAX_SHOTS
+        && !st.is_living_kind(source)
+        // Out of the loaded cells it has no place to fire from.
+        && st.has_3d(source)
+        && let Some(shot) = st.shot(weapon, source, ammo)
+    {
+        st.shots.push(shot);
+    }
+    Ok(Value::None)
+}
+
 impl State {
+    fn shot(
+        &mut self,
+        weapon: GlobalFormId,
+        source: GlobalFormId,
+        ammo: GlobalFormId,
+    ) -> Option<ObjectShot> {
+        let Some(Form::Weapon(w)) = self.world.form(weapon) else {
+            return None;
+        };
+        let Some(Form::Ammo(info)) = self.world.form(ammo) else {
+            return None;
+        };
+        let projectile = match info.projectile.and_then(|p| self.world.form(p)) {
+            Some(Form::Projectile(p)) => Some(p),
+            _ => None,
+        };
+        let damage = finite(f32::from(w.damage) + info.damage).max(0.0);
+        let enchantment = w.enchantment.and_then(|e| self.magic_item(e));
+        if damage <= 0.0 && enchantment.is_none() {
+            return None;
+        }
+        // Explosions of projectiles are not done: a fireball of a
+        // catapult would stick in the ground like an arrow.
+        if projectile.as_ref().is_some_and(|p| p.explodes) {
+            return None;
+        }
+        let (from, angle) = self.reference(source).map(|r| (r.position, r.angle))?;
+        let turn = sky_records::world::rotation_matrix(angle);
+        let direction = [turn[0][1], turn[1][1], turn[2][1]];
+        from.iter()
+            .chain(&direction)
+            .all(|v| v.is_finite())
+            .then_some(ObjectShot {
+                source,
+                weapon,
+                ammo: EquippedAmmo {
+                    form: ammo,
+                    info,
+                    projectile,
+                },
+                damage,
+                enchantment,
+                from,
+                direction,
+            })
+    }
+
     pub(crate) fn encounter_level(&mut self, reference: GlobalFormId, difficulty: i32) -> u16 {
         let level = match self.world.reference_zone(reference) {
             Some(zone) => self.world.zone_look(zone),
@@ -112,15 +201,17 @@ impl State {
     }
 }
 
-pub(crate) const NATIVES: [(&str, &str); 2] = [
+pub(crate) const NATIVES: [(&str, &str); 3] = [
     ("ObjectReference", "CalculateEncounterLevel"),
     ("ObjectReference", "ProcessTrapHit"),
+    ("Weapon", "Fire"),
 ];
 
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
     Some(match (class, name) {
         ("ObjectReference", "CalculateEncounterLevel") => calculate_encounter_level,
         ("ObjectReference", "ProcessTrapHit") => process_trap_hit,
+        ("Weapon", "Fire") => fire,
         _ => return None,
     })
 }
@@ -162,6 +253,11 @@ impl Runtime {
     /// The hits scripts ordered since the last call.
     pub fn take_trap_hits(&mut self) -> Vec<TrapHit> {
         std::mem::take(&mut lock(&self.shared).trap_hits)
+    }
+
+    /// What objects fired since the last call.
+    pub fn take_shots(&mut self) -> Vec<ObjectShot> {
+        std::mem::take(&mut lock(&self.shared).shots)
     }
 
     /// `CalculateEncounterLevel` (for tools and tests).

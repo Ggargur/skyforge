@@ -2430,3 +2430,32 @@ fn a_paralysed_killer_s_pair_breaks() {
         assert!(!a.rt.is_dead(victim), "{npc_kills}");
     }
 }
+
+/// A dart's enchantment (the poison) goes into whoever it hurts.
+#[test]
+fn a_shot_of_an_object_brings_its_enchantment() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    let health = a.av(npc, "Health");
+    let enchantment = a.rt.magic_item(id(mx::FIRE_ENCHANTMENT));
+    a.driver.combat.trap_shot(sky_runtime::traps::ObjectShot {
+        source: id(SWORD),
+        weapon: id(SWORD),
+        ammo: sky_world::actors::EquippedAmmo {
+            form: id(SWORD),
+            info: Default::default(),
+            projectile: None,
+        },
+        damage: 5.0,
+        enchantment,
+        from: [40.0, 0.0, 60.0],
+        direction: [1.0, 0.0, 0.0],
+    });
+    a.run(1.0, |a, _| !a.driver.combat.arrows().is_empty());
+    a.run(1.0, |_, _| false);
+    // 5 of the shot, less armour, and 10 of fire.
+    let took = health - a.av(npc, "Health");
+    assert!(took > 11.0 && took <= 15.0, "{took}");
+    assert_eq!(a.rt.combat_target(npc), None);
+}

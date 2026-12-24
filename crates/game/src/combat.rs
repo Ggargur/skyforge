@@ -135,11 +135,13 @@ use sky_physics::CollisionWorld;
 use sky_physics::Gait;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::{Hit, HitOutcome, NAMES};
+use sky_runtime::magic::{Cast, MagicItem};
+use sky_runtime::traps::{ObjectShot, TrapHit};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
 
 use crate::animation::Animator;
-use crate::archery::{self, Arrow, Flight};
+use crate::archery::{self, Arrow, Flight, TrapShot};
 use crate::player_graph::{PlayerAct, PlayerGraph};
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
@@ -1483,6 +1485,7 @@ impl Arrows {
             flown: 0.0,
             stuck: None,
             spell: None,
+            trap: None,
         });
         speed
     }
@@ -3428,6 +3431,64 @@ impl Combat {
         self.last_time += t0.elapsed();
     }
 
+    /// Looses what an object fired ([`sky_runtime::Runtime::take_shots`]):
+    /// a dart out of its port.
+    pub fn trap_shot(&mut self, shot: ObjectShot) {
+        let weapon = EquippedWeapon {
+            form: shot.weapon,
+            // Only its form goes with the arrow.
+            info: Default::default(),
+        };
+        self.arrows.launch(
+            shot.source,
+            &weapon,
+            &shot.ammo,
+            Vec3::from(shot.from),
+            Vec3::from(shot.direction),
+            1.0,
+            shot.damage,
+        );
+        if let Some(a) = self.arrows.list.last_mut() {
+            a.trap = Some(TrapShot {
+                enchantment: shot.enchantment,
+            });
+        }
+    }
+
+    /// A shot of an object reaches `target`: no one is blamed, so no crime
+    /// and nobody turns hostile. Armour, difficulty and the ethereal as
+    /// for a trap's other hits.
+    fn trap_arrow_lands(
+        &mut self,
+        rt: &mut Runtime,
+        a: &Arrow,
+        target: GlobalFormId,
+        enchantment: Option<&MagicItem>,
+    ) {
+        let hit = TrapHit {
+            target,
+            trap: a.shooter,
+            damage: a.raw,
+            pushback: 0.0,
+            velocity: a.velocity.to_array(),
+            stagger: 0.0,
+        };
+        let Some(outcome) = self.trap_hit(rt, &hit) else {
+            return;
+        };
+        if let Some(item) = enchantment
+            && matches!(outcome, HitOutcome::Damaged(_))
+        {
+            rt.apply_magic(Cast {
+                item,
+                target,
+                caster: None,
+                seconds: None,
+                splash: false,
+            });
+        }
+    }
+
     /// Flies the arrows `dt` seconds: one hits the first living actor on
     /// its way (never its shooter) unless the world is nearer, where it
     /// sticks for a while.
@@ -3460,7 +3521,10 @@ impl Combat {
             let seg = to - from;
             let len = seg.length();
             let wall = collision
-                .and_then(|c| c.world_ray(from, seg, len))
+                .and_then(|c| match a.trap {
+                    Some(_) => c.world_ray_past(a.shooter.0, from, seg, len),
+                    None => c.world_ray(from, seg, len),
+                })
                 .map(|d| (d / len.max(1e-6)).clamp(0.0, 1.0));
             let mut best: Option<(f32, GlobalFormId)> = None;
             let mut consider = |id: GlobalFormId, feet: Vec3, radius: f32, height: f32| {
@@ -3492,6 +3556,11 @@ impl Combat {
             }
             match (best, wall) {
                 (Some((t, target)), wall) if wall.is_none_or(|w| t <= w) => {
+                    if let Some(trap) = a.trap.clone() {
+                        self.trap_arrow_lands(rt, &a, target, trap.enchantment.as_deref());
+                        self.arrows.drop_id(a.id);
+                        continue;
+                    }
                     if let Some(item) = a.spell.clone() {
                         let at = from + seg * t;
                         self.missile_lands(ai, rt, player, a.shooter, &item, Some(target), at);

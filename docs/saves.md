@@ -154,8 +154,9 @@ dropped and reported.
   without them lets the call return at once;
 - scripts waiting on a message box (`Message.Show`, section `ASKS`): a load
   asks again; a save without it has no script waiting on one;
-- scripts waiting in `PlayAnimationAndWait` (end of section `RUNT`): the
-  behavior graphs start over on a load, so each call returns false;
+- scripts waiting in `PlayAnimationAndWait` or `WaitForAnimationEvent` (end
+  of section `RUNT`): the behavior graphs start over on a load, so each call
+  returns false;
 - scripts waiting in `ObjectReference.Say` (end of section `RUNT`, after the
   animation ones): a load resumes each, the line is not played again.
 

@@ -196,9 +196,14 @@ arrive in the order the graph raised them, and a registration is dropped
 (with `OnAnimationEventUnregistered`) when the actor's graph goes, or
 when the active effect that made it ends. The events scripts send go to
 the graph the next AI tick. The player's graph runs after the frame's
-scripts, so its events reach scripts (and a `PlayAnimationAndWait` on the
-player returns) one frame after the graph raised them. A load ends every
-`PlayAnimationAndWait` with false, since the graphs start over. Not done:
+scripts, so its events reach scripts (and a wait on the player returns)
+one frame after the graph raised them. The first person graph's events end
+the player's waits too (the first boat ride to Solstheim waits for one that
+it alone raises), and `OnAnimationEvent` hears the third person's only;
+without a first person graph `WaitForAnimationEvent` on the player returns
+false (TODO(unverified): which graph the original listens to). A load ends
+every `PlayAnimationAndWait` and `WaitForAnimationEvent` with false, since
+the graphs start over. Not done:
 `GetAnimationVariable*` and `SetAnimationVariable*`, `PlayGamebryoAnimation`,
 `PlaySubGraphAnimation`. Registrations are kept in saves (the `ANRG`
 section; TODO(unverified) that the game keeps them), so that the opening's
@@ -234,6 +239,11 @@ gate opened meanwhile. An event sent right after the graph raised one of
 its own waits an update, since a graph takes one change at a time: a trap
 told to swing back when it says it is done would otherwise stay out.
 
+`WaitForAnimationEvent` suspends the same way without sending anything
+(CK wiki "WaitForAnimationEvent - ObjectReference"). The traps' scripts
+tell by it when their part starts and stops striking; a graph that lacks
+the event returns false at once.
+
 **Trap hits.** Colliders on the trap layer (`SKYL_TRAP`, 14) that a moving
 graph carries are tried against the characters. A touch sends the trap
 `OnTrapHitStart` and `OnTrapHit`, then `OnTrapHit` while it lasts (every
@@ -245,16 +255,25 @@ player alone a shove (`sky_game::combat`, `traps.rs`).
 `CalculateEncounterLevel` gives the leveled damage its level. Contacts are
 not saved: after a load, a moving trap still against someone strikes again.
 
-Not done (issue #478): traps that fire a weapon or spell; falling rocks
-and other traps that are loose bodies; the push of others than the player;
-blocking a trap; models whose graph plays the NIF's own sequences do not
-move; models that move by themselves stand still until sent an event; the
-clips' sounds; an object that is disabled keeps its graph; an object created
-at run time, and one whose base is not an `ACTI` (furniture, traps of
-another kind), has none. So the lever of
-Bleak Falls Barrow's pillar puzzle, a piece of furniture, does not move; a
-wrong answer there activates four `DartTrap`s, which fire nothing, as
-`Weapon.Fire` is not done.
+**Traps that fire a weapon.** `Weapon.Fire` from an object (CK wiki "Fire
+- Weapon": dart ports) sends the ammo's projectile from the object along
+its +Y axis, with the damage of the weapon and the ammo and the weapon's
+enchantment (the darts' poison). It flies as an arrow does, except that it
+passes through its own port; no one is blamed for what it hits, so there is
+no crime and nobody turns hostile. A shot with no damage and no enchantment
+(the dust that plates and traps drop) is not fired. Nor is one whose
+projectile has the explosion flag (`PROJ` `DATA` 0x2, the catapults' shots):
+explosions of projectiles are not done.
+
+Not done (issue #478): traps that cast a spell; `Weapon.Fire` from an actor;
+the Dwemer ballistae and the crossbow traps have not been played; falling
+rocks and other traps that are loose bodies; the push of others than the
+player; blocking a trap or a dart; models whose graph plays the NIF's own
+sequences do not move; models that move by themselves stand still until sent
+an event; the clips' sounds; an object that is disabled keeps its graph; an
+object created at run time, and one whose base is not an `ACTI` (furniture,
+traps of another kind), has none. So the lever of Bleak Falls Barrow's
+pillar puzzle, a piece of furniture, does not move when pulled.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until

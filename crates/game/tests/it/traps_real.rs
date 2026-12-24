@@ -26,19 +26,31 @@ const PLATE: Vec3 = Vec3::new(8589.0, -5338.0, -2040.0);
 const BLADES: Vec3 = Vec3::new(6336.0, -7168.0, -2290.0);
 const BLADES_LEVER: u64 = 0x000f_da45;
 
-/// A player of the barrow, looking along `yaw` degrees, stepped at `fps`.
-struct Barrow {
-    r: Headless,
+/// A player of an interior (the barrow by default), looking along `yaw`
+/// degrees, stepped at `fps`.
+pub(crate) struct Walker {
+    pub(crate) r: Headless,
     fps: u32,
 }
 
-impl Barrow {
-    fn at(data: &Path, start: Vec3, yaw: f32, fps: u32) -> Barrow {
-        Barrow::with(data, start, yaw, fps, Difficulty::Adept)
+impl Walker {
+    fn at(data: &Path, start: Vec3, yaw: f32, fps: u32) -> Walker {
+        Walker::with(data, start, yaw, fps, Difficulty::Adept)
     }
 
-    fn with(data: &Path, start: Vec3, yaw: f32, fps: u32, difficulty: Difficulty) -> Barrow {
-        let setup = load_cell(data, None, None, "BleakFallsBarrow01").expect("the barrow");
+    fn with(data: &Path, start: Vec3, yaw: f32, fps: u32, difficulty: Difficulty) -> Walker {
+        Walker::cell(data, "BleakFallsBarrow01", start, yaw, fps, difficulty)
+    }
+
+    pub(crate) fn cell(
+        data: &Path,
+        cell: &str,
+        start: Vec3,
+        yaw: f32,
+        fps: u32,
+        difficulty: Difficulty,
+    ) -> Walker {
+        let setup = load_cell(data, None, None, cell).expect("the cell");
         let dir = tempfile::tempdir().expect("temp dir");
         let mut config = SessionConfig::<FakeAudio>::default();
         config.saves.dir = dir.path().to_path_buf();
@@ -50,7 +62,7 @@ impl Barrow {
         config.difficulty = difficulty;
         config.start_pos = Some(start + Vec3::Z * EYE_HEIGHT);
         config.look = Some((yaw, 0.0));
-        let mut b = Barrow {
+        let mut b = Walker {
             r: Headless {
                 session: Session::interior(setup, config),
                 scene: RecordingScene::default(),
@@ -67,13 +79,13 @@ impl Barrow {
         b
     }
 
-    fn health(&self) -> f32 {
+    pub(crate) fn health(&self) -> f32 {
         let rt = self.r.session.runtime().expect("scripts");
         rt.actor_value(rt.player(), "Health").expect("health")
     }
 
     /// Runs `seconds`; returns what each hit took.
-    fn run(&mut self, seconds: f32) -> Vec<f32> {
+    pub(crate) fn run(&mut self, seconds: f32) -> Vec<f32> {
         let mut hits = Vec::new();
         let mut last = self.health();
         for _ in 0..(seconds * self.fps as f32) as u32 {
@@ -117,7 +129,7 @@ impl Barrow {
     }
 
     /// Quicksaves where the player stands.
-    fn save(&mut self) {
+    pub(crate) fn save(&mut self) {
         self.r.step(&Input::press(KeyCode::F5));
         let path = self.r.save_path();
         self.r.until("the save", 30, |_, _| path.exists());
@@ -126,7 +138,7 @@ impl Barrow {
 
     /// Quickloads over the running game. The load is on a worker and the
     /// world waits for it, so this waits for the saved health to be back.
-    fn load(&mut self) {
+    pub(crate) fn load(&mut self) {
         let rt = self.r.session.runtime_mut().expect("scripts");
         let me = rt.player();
         rt.set_actor_value(me, "Health", HEALTH * 2.0);
@@ -140,8 +152,16 @@ impl Barrow {
         assert!(self.run(3.0).is_empty(), "a load sets nothing off");
     }
 
+    /// Walks backward for `seconds`.
+    pub(crate) fn walk_back(&mut self, seconds: f32) -> Vec<f32> {
+        self.r.step(&Input::press(KeyCode::KeyS));
+        let hits = self.run(seconds);
+        self.r.step(&Input::release(KeyCode::KeyS));
+        hits
+    }
+
     /// Walks forward for `seconds`.
-    fn walk(&mut self, seconds: f32) -> Vec<f32> {
+    pub(crate) fn walk(&mut self, seconds: f32) -> Vec<f32> {
         self.r.step(&Input::press(KeyCode::KeyW));
         let hits = self.run(seconds);
         self.r.step(&Input::release(KeyCode::KeyW));
@@ -157,7 +177,7 @@ fn the_spike_wall_strikes_who_steps_on_its_plate_once_each_time() {
     };
     let mut took = Vec::new();
     for fps in [30, 60, 144] {
-        let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, fps);
+        let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, fps);
         // Loading sets nothing off.
         assert!(b.run(5.0).is_empty(), "{fps}");
         let mut hits = b.walk(0.35);
@@ -186,7 +206,7 @@ fn difficulty_and_armour_scale_what_the_spike_wall_takes() {
     };
     let took = [false, true].map(|armoured| {
         let start = PLATE - Vec3::X * 120.0;
-        let mut b = Barrow::with(&data, start, 0.0, 60, Difficulty::Novice);
+        let mut b = Walker::with(&data, start, 0.0, 60, Difficulty::Novice);
         if armoured {
             let rt = b.r.session.runtime_mut().expect("scripts");
             let me = rt.player();
@@ -214,7 +234,7 @@ fn the_swinging_blades_strike_whoever_stands_in_them() {
     };
     let mut counts = Vec::new();
     for fps in [30, 60, 144] {
-        let mut b = Barrow::at(&data, BLADES, 0.0, fps);
+        let mut b = Walker::at(&data, BLADES, 0.0, fps);
         assert!(b.run(5.0).is_empty(), "{fps}: blades at rest");
         let rt = b.r.session.runtime_mut().expect("scripts");
         let me = rt.player();
@@ -236,7 +256,7 @@ fn a_player_on_the_plate_when_the_game_starts_sets_it_off() {
     let Some(data) = data_dir() else {
         return;
     };
-    let mut b = Barrow::at(&data, PLATE + Vec3::X * 10.0, 0.0, 60);
+    let mut b = Walker::at(&data, PLATE + Vec3::X * 10.0, 0.0, 60);
     let hits = b.run(8.0);
     assert_eq!(hits.len(), 1, "{hits:?}");
     b.back_off();
@@ -251,7 +271,7 @@ fn the_plate_hears_a_step_after_a_load_over_a_running_game() {
         return;
     };
     // Saved off the plate, before and after the wall has struck.
-    let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
     b.run(2.0);
     b.save();
     for _ in 0..2 {
@@ -269,7 +289,7 @@ fn a_save_made_on_the_plate_counts_the_player_once() {
     let Some(data) = data_dir() else {
         return;
     };
-    let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
     let mut hits = b.walk(0.35);
     hits.extend(b.run(8.0));
     assert_eq!(hits.len(), 1, "{hits:?}");
@@ -295,7 +315,7 @@ fn the_plate_is_set_off_by_others_and_not_with_light_foot() {
     let (plate, wall) = (GlobalFormId(0x0005_67f2), GlobalFormId(0x0005_4b15));
     let (bandit, light_foot) = (GlobalFormId(0x0003_80bb), GlobalFormId(0x0005_820c));
     for perk in [false, true] {
-        let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+        let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
         b.run(1.0);
         let rt = b.r.session.runtime_mut().expect("scripts");
         if perk {
@@ -306,7 +326,7 @@ fn the_plate_is_set_off_by_others_and_not_with_light_foot() {
         let fired = b.r.session.runtime().expect("scripts").object_state(wall);
         assert_eq!(fired.is_some(), !perk, "perk {perk}: {fired:?}");
     }
-    let mut b = Barrow::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
     let rt = b.r.session.runtime_mut().expect("scripts");
     let me = rt.player();
     rt.add_perk(me, light_foot);
