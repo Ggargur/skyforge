@@ -1197,8 +1197,10 @@ fn assembling_a_due_cell_resets_it() {
             },
         )
     };
-    w.leveling()
-        .restore_cells(BTreeMap::from([left(fx::INN), left(fx::TOWN_CELL)]));
+    w.leveling().restore_cells(
+        BTreeMap::from([left(fx::INN), left(fx::TOWN_CELL)]),
+        BTreeMap::new(),
+    );
     // 239 hours (iHoursToRespawnCell is 240 unless the load order says
     // otherwise): not due.
     w.leveling().set_clock(239.0);

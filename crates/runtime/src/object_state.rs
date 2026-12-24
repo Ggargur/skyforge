@@ -70,7 +70,7 @@ impl State {
     pub(crate) fn reset_object_states(&mut self, ids: &[GlobalFormId]) {
         for &id in ids {
             self.delayed.retain(|d| d.child != id);
-            if !self.object_states.contains_key(&id) || !self.world.reference_resets(id) {
+            if !self.object_states.contains_key(&id) {
                 continue;
             }
             if self.respawn_flagged(id) {

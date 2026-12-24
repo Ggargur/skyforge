@@ -895,11 +895,13 @@ fn hostile_resets_are_refused() {
     let fine = ResetSnapshot {
         left: vec![(gid(LEVER), 2.5, true), (gid(0x900), 0.0, false)],
         events: vec![gid(LEVER), gid(0x900)],
+        flagged: vec![(gid(LEVER), true), (gid(0x900), false)],
     };
     // Read back in cell order.
     let mut sorted = fine.clone();
     sorted.left.sort_by_key(|c| c.0);
     sorted.events.sort_unstable();
+    sorted.flagged.sort_by_key(|c| c.0);
     assert_eq!(with(fine).expect("fine").0.runtime.resets, sorted);
     for (what, bad) in [
         (
@@ -927,6 +929,13 @@ fn hostile_resets_are_refused() {
             "a cell twice",
             ResetSnapshot {
                 left: vec![(gid(LEVER), 1.0, false), (gid(LEVER), 2.0, true)],
+                ..Default::default()
+            },
+        ),
+        (
+            "a cell flagged twice",
+            ResetSnapshot {
+                flagged: vec![(gid(LEVER), false), (gid(LEVER), true)],
                 ..Default::default()
             },
         ),

@@ -1,5 +1,6 @@
-//! The `RSET` section: when the player left each cell, and, at its end,
-//! the references a reset started over that still wait for `OnReset`.
+//! The `RSET` section: when the player left each cell, then the
+//! references a reset started over that still wait for `OnReset`, then
+//! the cells `Cell.Reset` flagged.
 
 use sky_runtime::cell_resets::ResetSnapshot;
 
@@ -17,6 +18,10 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.bool(cleared);
     });
     w.records(&save.runtime.resets.events, |w, &id| w.form(id));
+    w.records(&save.runtime.resets.flagged, |w, &(cell, inside)| {
+        w.form(cell);
+        w.bool(inside);
+    });
 }
 
 /// Reads `RSET` into `save` (a save without it has every cell as the
@@ -40,7 +45,21 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         r.records_some(|r| r.form())?
     };
     events.sort_unstable();
-    let resets = ResetSnapshot { left, events };
+    let mut flagged = if r.at_end() {
+        Vec::new()
+    } else {
+        r.records_some(|r| {
+            let cell = r.form()?;
+            let inside = r.bool()?;
+            Ok(cell.map(|c| (c, inside)))
+        })?
+    };
+    flagged.sort_by_key(|c| c.0);
+    let resets = ResetSnapshot {
+        left,
+        events,
+        flagged,
+    };
     resets.check().map_err(Error::Corrupt)?;
     save.runtime.resets = resets;
     Ok(())
@@ -61,8 +80,9 @@ mod tests {
         let mut strings = Strings::default();
         let mut w = Writer::new(&mut strings);
         write(&mut w, &save);
-        // The section ended with the cells: without the empty list.
+        // The section ended with the cells: without the two empty lists.
         let mut bytes = w.buf;
+        assert_eq!(bytes.pop(), Some(0));
         assert_eq!(bytes.pop(), Some(0));
         let plugins = [Some(Slot {
             index: 0,
