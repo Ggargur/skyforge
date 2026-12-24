@@ -416,7 +416,7 @@ impl Player {
     }
 
     /// The highest fall that ended since the last call (game units): see
-    /// [`crate::fall`].
+    /// the `fall` module.
     pub fn take_fall(&mut self) -> Option<f32> {
         self.fall.take()
     }
