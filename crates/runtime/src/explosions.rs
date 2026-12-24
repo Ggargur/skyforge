@@ -13,6 +13,7 @@ use sky_records::shout::Expl;
 use crate::Runtime;
 use crate::magic::MagicItem;
 use crate::natives::lock;
+use sky_records::magic::casting;
 
 /// An explosion, its numbers finite and not negative.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -65,7 +66,13 @@ impl Runtime {
             })?
             .ok()
             .flatten()?;
-        e.enchantment = enchantment.and_then(|id| self.magic_item(id));
+        // A constant effect is what worn things give: the wisps' death
+        // names an armour's (+70 magicka), which would stay for good on
+        // whoever stood near. TODO(unverified): that the original puts
+        // none of it on anyone.
+        e.enchantment = enchantment
+            .and_then(|id| self.magic_item(id))
+            .filter(|item| item.casting != casting::CONSTANT_EFFECT);
         Some(e)
     }
 }

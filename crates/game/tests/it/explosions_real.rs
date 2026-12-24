@@ -121,7 +121,7 @@ fn a_catapults_shot_bursts_and_leaves_nothing_behind() {
 /// feet, takes nothing.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn the_openings_fake_explosions_leave_the_player_alive() {
+fn the_openings_fake_explosions_and_a_wisps_death_give_and_take_nothing() {
     let Some(mut w) = warehouse(BEFORE_BALLISTA, 60) else {
         return;
     };
@@ -131,6 +131,12 @@ fn the_openings_fake_explosions_leave_the_player_alive() {
     for fake in [0x000d_56ce, 0x000e_6d59, 0x000e_6d5d] {
         rt.place_at(GlobalFormId(fake), me, 1).expect("placed");
     }
+    // The wisps' death names an armour's constant enchantment.
+    let magicka = rt.actor_value(me, "Magicka").expect("magicka");
+    rt.place_at(GlobalFormId(0x000f_1189), me, 1)
+        .expect("placed");
     w.run(2.0);
     assert_eq!(w.health(), start);
+    let rt = w.r.session.runtime().expect("scripts");
+    assert_eq!(rt.actor_value(me, "Magicka"), Some(magicka));
 }
