@@ -518,6 +518,16 @@ fn is_allowed_to_fly(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.allowed_to_fly(id)))
 }
 
+/// `Actor.CanFlyHere` ("Can this actor fly here?", `Actor.psc`): anywhere
+/// but in an interior. TODO(unverified): what the game looks at. The script
+/// of Durnehviir's summoning gives the answer to `SetAllowFlying`.
+fn can_fly_here(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let cell = st.parent_cell(id);
+    let space = cell.and_then(|c| st.world.cell_space(c));
+    Ok(Value::Bool(space != Some(sky_world::CellSpace::Interior)))
+}
+
 /// `Actor.SetRace`: no actor changes race yet. The player is still told
 /// the switch is over (`OnRaceSwitchComplete`): the transformation scripts
 /// shield the player until then, and on finding the race unchanged they
@@ -1186,6 +1196,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetLeveledActorBase") => get_leveled_actor_base,
         ("Actor", "SetAllowFlying") | ("Actor", "SetAllowFlyingEx") => set_allow_flying,
         ("Actor", "IsAllowedToFly") => is_allowed_to_fly,
+        ("Actor", "CanFlyHere") => can_fly_here,
         ("Actor", "SetRace") => set_race,
         ("Actor", "SetGhost") => set_ghost,
         ("Actor", "AllowPCDialogue") => allow_pc_dialogue,

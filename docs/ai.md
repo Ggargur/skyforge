@@ -416,7 +416,8 @@ or `SetAllowFlying(false)`) has no fight or package flown: in the air, once
 a take-off under way is over, it lands straight ahead, three and a half turn
 radii on (TODO(unverified): how the game brings it down), on foot the combat
 or its package has it, and no take-off is ordered until it may fly. A manual
-flight is left alone.
+flight is left alone. `CanFlyHere`, which Durnehviir's quest hands to
+`SetAllowFlying`, is true outside interiors (TODO(unverified)).
 
 **Death and falls.** A flier that dies or is thrown down in the air leaves its
 flight; its corpse's ragdoll gets the velocity it flew at, so the dragon
