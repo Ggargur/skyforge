@@ -300,9 +300,9 @@ pub(super) struct Spells {
     dual_on: HashSet<GlobalFormId>,
     /// A push on the player, for the host.
     pub(super) player_knock: Option<Vec3>,
-    /// Actors thrown to the ground, for the host ([`Combat::take_knockdowns`]).
     /// What objects cast ([`super::object_magic`]).
     pub(super) objects: super::object_magic::ObjectSpells,
+    /// Actors thrown to the ground, for the host ([`Combat::take_knockdowns`]).
     pub(super) knockdowns: Vec<Knockdown>,
     /// Summons for the host to bring ([`Combat::take_summons`]).
     pub(super) summons: Vec<Summon>,

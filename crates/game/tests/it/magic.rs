@@ -2558,3 +2558,51 @@ fn a_wall_stops_what_an_object_casts() {
         assert_eq!(a.av(npc, "Health") < 500.0, !wall, "{wall}");
     }
 }
+
+/// Storm Call places a new caster for each of its victims.
+#[test]
+fn a_remote_cast_blames_its_actor_however_many_objects_cast_before() {
+    let mut a = arena(bare, Vec3::new(100.0, 300.0, 0.0));
+    let (player, npc) = (a.rt.player(), a.npc);
+    a.tick();
+    let at = statue(&mut a);
+    a.rt.cell_shown(fx::gid(fx::INN));
+    // Each sends a missile the other way and is gone.
+    for _ in 0..70 {
+        let caster = a.rt.place_at(fx::gid(fx::WALL_BASE), at, 1);
+        let caster = caster.expect("placed");
+        let back = [0.0, 0.0, std::f32::consts::PI];
+        (a.rt).set_reference_placement(caster, [100.0, 0.0, 0.0], back);
+        a.rt.cast_from(id(mx::FIREBOLT), caster, Some(player), None);
+        a.tick();
+        assert_eq!(a.driver.combat.arrows().last().unwrap().shooter, caster);
+        assert!(a.rt.delete_reference(caster));
+    }
+    a.run(10.0, |a, _| a.driver.combat.arrows().is_empty());
+    assert!(a.driver.combat.arrows().is_empty());
+    assert_eq!(a.rt.combat_target(npc), None);
+
+    // The missile is blamed on the player also once its caster is gone.
+    a.rt.cast_from(id(mx::FIREBOLT), at, Some(player), None);
+    a.tick();
+    a.rt.set_disabled(at, true);
+    let blows = a.run(1.0, |_, _| false);
+    let hits = spells(&blows);
+    assert_eq!(hits.len(), 1, "{blows:?}");
+    assert_eq!(hits[0].attacker, player);
+    assert_eq!(a.rt.combat_target(npc), Some(player));
+}
+
+#[test]
+fn a_stream_goes_from_where_its_object_is_moved_to() {
+    let mut a = arena(bare, Vec3::new(2100.0, 300.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    let statue = statue(&mut a);
+    a.rt.cast_from(id(mx::FLAMES), statue, None, None);
+    a.run(0.5, |_, _| false);
+    close(a.av(npc, "Health"), 500.0);
+    (a.rt).set_reference_placement(statue, [2100.0, 0.0, 0.0], [0.0; 3]);
+    a.run(1.0, |_, _| false);
+    close(a.av(npc, "Health"), 500.0 - 8.0);
+}

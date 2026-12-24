@@ -27,7 +27,8 @@ use sky_ai::Ai;
 
 /// Streams at once: more are not kept.
 const MAX_STREAMS: usize = 32;
-/// Objects whose casts are blamed on someone: more are not kept.
+/// Objects whose casts, streaming or flying now, are blamed on someone:
+/// more are not kept.
 const MAX_BLAMES: usize = 64;
 /// Share of an actor's height its head is at, where a spell cast at it
 /// aims (CK wiki, "Cast - Spell": the head node). TODO(unverified): the
@@ -51,7 +52,8 @@ struct Stream {
 #[derive(Debug, Default)]
 pub(super) struct ObjectSpells {
     streams: Vec<Stream>,
-    /// Who a `RemoteCast` of an object blames, by object.
+    /// Who a `RemoteCast` of an object blames, by object, while its stream
+    /// or its missile lasts.
     pub(super) blames: HashMap<GlobalFormId, GlobalFormId>,
 }
 
@@ -100,17 +102,31 @@ impl Combat {
         for c in asked.casts {
             self.object_cast(ai, scales, rt, player, collision, c);
         }
+        // Storm Call places a new caster for each victim: the blame of one
+        // with nothing left under way goes, or they would fill the list.
+        let (list, objects) = (&self.arrows.list, &mut self.spells.objects);
+        let streams = &objects.streams;
+        objects.blames.retain(|id, _| {
+            streams.iter().any(|s| s.source == *id)
+                || list.iter().any(|a| a.shooter == *id && a.spell.is_some())
+        });
         if dt.is_nan() || dt <= 0.0 {
             return;
         }
         let streams = std::mem::take(&mut self.spells.objects.streams);
         let mut kept = Vec::with_capacity(streams.len());
-        for s in streams {
+        for mut s in streams {
             if !rt.has_3d(s.source) {
                 if let Some(i) = s.sound {
                     rt.stop_sound(i);
                 }
                 continue;
+            }
+            // Moved, it streams from where it is now.
+            if let Some(at) = rt.position(s.source).map(Vec3::from)
+                && at.is_finite()
+            {
+                s.from = at;
             }
             let delivery = Delivery {
                 caster: s.source,
