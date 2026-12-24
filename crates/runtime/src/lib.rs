@@ -469,6 +469,7 @@ pub mod tether;
 pub mod text_tags;
 mod time_skip;
 pub mod training;
+pub mod traps;
 pub mod triggers;
 pub mod vehicle;
 mod weather;

@@ -277,6 +277,10 @@ pub(crate) struct State {
     /// ([`crate::actor_bodies`]).
     pub(crate) bodies: std::collections::BTreeMap<GlobalFormId, crate::actor_bodies::Body>,
     pub(crate) shake: Option<crate::actor_bodies::CameraShake>,
+    /// Trap hits to be dealt this frame ([`crate::traps`]); not saved.
+    pub(crate) trap_hits: Vec<crate::traps::TrapHit>,
+    /// `fLeveledActorMult*`, once read.
+    pub(crate) level_mults: Option<[f32; 4]>,
     /// What scripts play ([`crate::script_effects`]).
     pub(crate) script_effects: Vec<crate::script_effects::ScriptEffect>,
     /// The player's teammates ([`crate::teammates`]).
@@ -568,6 +572,8 @@ impl State {
             object_states: Default::default(),
             bodies: Default::default(),
             shake: None,
+            trap_hits: Vec::new(),
+            level_mults: None,
             script_effects: Default::default(),
             teammates: Default::default(),
             player_swimming: false,
