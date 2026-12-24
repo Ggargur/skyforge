@@ -679,6 +679,9 @@ impl Runtime {
             match cmd {
                 Command::QuestStarted { quest, reset } => self.quest_started(quest, reset),
                 Command::PlayerMoved(t) => self.queue_teleport(t),
+                Command::RaceSwitched { actor } => {
+                    self.send_event(actor, "OnRaceSwitchComplete", vec![]);
+                }
                 Command::Died { actor, killer } => {
                     let arg = self.activator_value(killer);
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
@@ -943,6 +946,7 @@ impl Runtime {
                     st.timers.retain(|t| t.handle != h);
                     st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
+                    st.sight.drop_owner(h);
                 }
             }
             let mut drops = Vec::new();
@@ -953,6 +957,7 @@ impl Runtime {
                     st.timers.retain(|t| t.handle != h);
                     st.forms.registrations.retain(|r| r.0 != h);
                     st.anim.drop_owner(h);
+                    st.sight.drop_owner(h);
                     drops.push(h);
                 }
             }
@@ -1744,6 +1749,11 @@ impl Runtime {
         lock(&self.shared).shouts.settings
     }
 
+    /// `IsAllowedToFly` (`SetAllowFlying`, Dragonrend).
+    pub fn allowed_to_fly(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).allowed_to_fly(actor)
+    }
+
     /// `Game.TeachWord`.
     pub fn teach_word(&mut self, word: GlobalFormId) -> bool {
         lock(&self.shared).teach_word(word)
@@ -1894,6 +1904,21 @@ impl Runtime {
     /// Casts scripts asked for that are not on the caster itself.
     pub fn take_cast_requests(&mut self) -> Vec<crate::magic::CastRequest> {
         lock(&self.shared).take_cast_requests()
+    }
+
+    /// `IsOverEncumbered`.
+    pub fn is_over_encumbered(&mut self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_over_encumbered(actor)
+    }
+
+    /// `HasSpell`.
+    pub fn has_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> Option<bool> {
+        lock(&self.shared).has_spell(actor, spell)
+    }
+
+    /// `RemoveSpell`.
+    pub fn remove_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
+        lock(&self.shared).remove_spell(actor, spell)
     }
 
     /// `AddSpell`.
@@ -2457,6 +2482,44 @@ impl Runtime {
     /// Whether an actor is protected: only the player can kill it.
     pub fn is_protected(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).is_protected(actor).unwrap_or(false)
+    }
+
+    /// Whether an actor is a ghost (`Actor.SetGhost`, or its record):
+    /// blows and arrows go through it.
+    pub fn is_ghost(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_ghost(actor).unwrap_or(false)
+    }
+
+    /// Whether an actor is invulnerable (`ActorBase.SetInvulnerable`, or
+    /// its record).
+    pub fn is_invulnerable(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_invulnerable(actor)
+    }
+
+    /// `Actor.AllowPCDialogue`.
+    pub fn allow_pc_dialogue(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).actors.pc_dialogue.insert(actor, on);
+    }
+
+    /// Whether a script marked the location cleared.
+    pub fn location_cleared(&self, location: GlobalFormId) -> bool {
+        lock(&self.shared).location_cleared(location)
+    }
+
+    /// `Actor.SetGhost`.
+    pub fn set_ghost(&mut self, actor: GlobalFormId, on: bool) {
+        lock(&self.shared).actors.ghosts.insert(actor, on);
+    }
+
+    /// `ActorBase.SetInvulnerable` for the base of `actor`; false when it
+    /// is no actor.
+    pub fn set_invulnerable(&mut self, actor: GlobalFormId, on: bool) -> bool {
+        let mut st = lock(&self.shared);
+        let base = st.actor_base(actor);
+        if let Some(base) = base {
+            st.actors.invulnerable.insert(base, on);
+        }
+        base.is_some()
     }
 
     /// Sets the essential flag of an actor's base, as `SetEssential` on

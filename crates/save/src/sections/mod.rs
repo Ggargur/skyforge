@@ -44,6 +44,7 @@ mod ai;
 mod anim_registrations;
 mod barter;
 mod bodies;
+mod body_looks;
 mod books;
 mod character;
 mod common;
@@ -57,6 +58,7 @@ mod followers;
 mod inventories;
 mod magic;
 mod markers;
+mod natives;
 mod owners;
 mod player_marker;
 mod powers;
@@ -68,7 +70,9 @@ mod rides;
 mod runtime;
 mod scene_idles;
 mod scenes;
+mod script_effects;
 mod shouts;
+mod sight;
 mod sounds;
 mod speech;
 mod stats;
@@ -120,6 +124,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"ASKS", 1, questions),
     // Version 2 added the actors held down and the protected bases.
     section!(b"AVAL", 2, actor_values),
+    // What scripts did to actors' bodies: alpha, stage, ash pile.
+    section!(b"BODY", 1, body_looks),
     section!(b"BOOK", 1, books),
     section!(b"BRTR", 1, barter),
     section!(b"CART", 1, tethers),
@@ -139,6 +145,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"INVT", 3, inventories),
     section!(b"MAGI", 1, magic),
     section!(b"MARK", 1, markers),
+    section!(b"NATV", 1, natives),
     section!(b"OWNR", 1, owners),
     section!(b"PHYS", 1, bodies),
     section!(b"PIDL", 1, scene_idles),
@@ -148,7 +155,9 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),
+    section!(b"SCFX", 1, script_effects),
     section!(b"SCNE", 1, scenes),
+    section!(b"SGHT", 1, sight),
     section!(b"SHOU", 1, shouts),
     section!(b"SKY_", 1, weather),
     section!(b"SOND", 1, sounds),

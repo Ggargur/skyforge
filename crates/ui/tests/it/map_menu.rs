@@ -98,3 +98,26 @@ fn the_map_shows_its_markers_rolls_over_and_clicks_them() {
         assert!(!ui.map_open() && ui.map().is_none() && !ui.wants_input());
     }
 }
+
+/// The local map's title says the place is cleared, in brackets, and no
+/// longer once the next title leaves it out.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_local_map_says_a_place_is_cleared() {
+    let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let vfs = Vfs::builder()
+        .archive(dir.join("Skyrim - Interface.bsa"))
+        .build()
+        .expect("vfs");
+    let assets = UiAssets::from_vfs(Arc::new(vfs));
+    let mut ui = UiLayer::new(assets, None, (1280, 720), UiOptions::default());
+    assert!(ui.open_map());
+    frames(&mut ui, 5);
+    assert!(ui.map().expect("map").show_local(true));
+    for (cleared, shown) in [(Some("Cleared"), "(Cleared)"), (None, "")] {
+        ui.map().expect("map").set_title("Embershard Mine", cleared);
+        frames(&mut ui, 5);
+        let text = get(&mut ui, "WorldMap.LocalMapMenu.ClearedText.text");
+        assert_eq!(text, Value::String(shown.into()));
+    }
+}

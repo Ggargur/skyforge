@@ -548,11 +548,46 @@ pub fn library() -> Vec<Script> {
                 "UnregisterForAnimationEvent",
                 nat("None", &[("r", "ObjectReference"), ("e", "String")]),
             )
+            .func(
+                "",
+                "RegisterForLOS",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "RegisterForSingleLOSGain",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "RegisterForSingleLOSLost",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "UnregisterForLOS",
+                nat("None", &[("v", "Actor"), ("t", "ObjectReference")]),
+            )
             .func("", "RegisterForTrackedStatsEvent", nat("None", &[])),
         Script::new("Keyword")
             .extends("Form")
             .func("", "SendStoryEvent", story_event_native())
             .func("", "SendStoryEventAndWait", story_event_native()),
+        Script::new("EffectShader")
+            .extends("Form")
+            .func("", "Play", nat("None", &[("o", "ObjectReference"), f]))
+            .func("", "Stop", nat("None", &[("o", "ObjectReference")])),
+        Script::new("VisualEffect")
+            .extends("Form")
+            .func(
+                "",
+                "Play",
+                nat(
+                    "None",
+                    &[("o", "ObjectReference"), f, ("x", "ObjectReference")],
+                ),
+            )
+            .func("", "Stop", nat("None", &[("o", "ObjectReference")])),
         Script::new("ImageSpaceModifier")
             .extends("Form")
             .func("", "Apply", nat("None", &[f]))
@@ -564,7 +599,9 @@ pub fn library() -> Vec<Script> {
             .extends("Form")
             .func("", "SetKeywordData", nat("None", &[("k", "Keyword"), f]))
             .func("", "GetKeywordData", nat("Float", &[("k", "Keyword")]))
-            .func("", "IsChild", nat("Bool", &[("o", "Location")])),
+            .func("", "IsChild", nat("Bool", &[("o", "Location")]))
+            .func("", "SetCleared", nat("None", &[b]))
+            .func("", "IsCleared", nat("Bool", &[])),
         Script::new("Faction")
             .extends("Form")
             .func(
@@ -666,16 +703,18 @@ pub fn library() -> Vec<Script> {
             .func("", "GetSize", nat("Int", &[]))
             .func("", "GetAt", nat("Form", &[i]))
             .func("", "HasForm", nat("Bool", &[("a", "Form")])),
-        Script::new("LeveledItem").extends("Form").func(
-            "",
-            "AddForm",
-            nat("None", &[("a", "Form"), i, ("n", "Int")]),
-        ),
-        Script::new("LeveledActor").extends("Form").func(
-            "",
-            "AddForm",
-            nat("None", &[("a", "Actor"), i]),
-        ),
+        Script::new("LeveledItem")
+            .extends("Form")
+            .func(
+                "",
+                "AddForm",
+                nat("None", &[("a", "Form"), i, ("n", "Int")]),
+            )
+            .func("", "Revert", nat("None", &[])),
+        Script::new("LeveledActor")
+            .extends("Form")
+            .func("", "AddForm", nat("None", &[("a", "Actor"), i]))
+            .func("", "Revert", nat("None", &[])),
         Script::new("Topic")
             .extends("Form")
             .func("", "Add", nat("None", &[])),
@@ -694,6 +733,7 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "Enable", nat("None", &[b]))
             .func("", "Disable", nat("None", &[b]))
+            .func("", "Delete", nat("None", &[]))
             .func("", "IsDisabled", nat("Bool", &[]))
             .func("", "Is3DLoaded", nat("Bool", &[]))
             .func(
@@ -817,10 +857,13 @@ pub fn library() -> Vec<Script> {
             .func("", "SetEssential", nat("None", &[b]))
             .func("", "SetProtected", nat("None", &[b]))
             .func("", "IsEssential", nat("Bool", &[]))
-            .func("", "IsProtected", nat("Bool", &[])),
+            .func("", "IsProtected", nat("Bool", &[]))
+            .func("", "SetInvulnerable", nat("None", &[b]))
+            .func("", "IsInvulnerable", nat("Bool", &[])),
         Script::new("Idle").extends("Form"),
         Script::new("Actor")
             .extends("ObjectReference")
+            .func("", "HasLOS", nat("Bool", &[("t", "ObjectReference")]))
             .func("", "PlayIdle", nat("Bool", &[("i", "Idle")]))
             .func("", "SetRestrained", nat("None", &[b]))
             .func("", "SetVehicle", nat("None", &[("v", "ObjectReference")]))
@@ -877,6 +920,14 @@ pub fn library() -> Vec<Script> {
             )
             .func("", "Resurrect", nat("None", &[]))
             .func("", "IsGhost", nat("Bool", &[]))
+            .func("", "SetAlpha", nat("None", &[f, b]))
+            .func("", "SetCriticalStage", nat("None", &[i]))
+            .func("", "AttachAshPile", nat("None", &[("b", "Form")]))
+            .func("", "SetGhost", nat("None", &[b]))
+            .func("", "SetAllowFlying", nat("None", &[b]))
+            .func("", "IsAllowedToFly", nat("Bool", &[]))
+            .func("", "CanFlyHere", nat("Bool", &[]))
+            .func("", "AllowPCDialogue", nat("None", &[b]))
             .func("", "IsInCombat", nat("Bool", &[]))
             .func("", "IsCommandedActor", nat("Bool", &[]))
             .func("", "DamageActorValue", nat("None", &[("s", "String"), f]))
@@ -1276,6 +1327,16 @@ pub fn game_scripts() -> Vec<Script> {
             ),
         Script::new("LeverScript")
             .extends("ObjectReference")
+            .func(
+                "",
+                "OnGainLOS",
+                event(&trace("gain")).params(&[("v", "Actor"), ("t", "ObjectReference")]),
+            )
+            .func(
+                "",
+                "OnLostLOS",
+                event(&trace("lost")).params(&[("v", "Actor"), ("t", "ObjectReference")]),
+            )
             .func("", "OnAnimationEvent", anim_trace("anim"))
             .func(
                 "",

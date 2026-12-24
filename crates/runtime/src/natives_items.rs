@@ -43,7 +43,7 @@ fn items_of(st: &mut State, form: GlobalFormId) -> Vec<GlobalFormId> {
     }
 }
 
-fn ref_value(st: &mut State, r: Option<GlobalFormId>) -> Value {
+pub(crate) fn ref_value(st: &mut State, r: Option<GlobalFormId>) -> Value {
     r.map_or(Value::None, |r| st.form_value(r))
 }
 
@@ -267,7 +267,7 @@ fn get_equipped_item_type(st: &mut State, c: &NativeCall<'_>) -> Res {
 }
 
 /// The biped slots (bit `n` is slot `30 + n`) of armor `form`.
-fn armor_slots(st: &State, form: GlobalFormId) -> u32 {
+pub(crate) fn armor_slots(st: &State, form: GlobalFormId) -> u32 {
     let record = st.base_item(form);
     st.world
         .with_record(record, |info, body| {
@@ -304,6 +304,19 @@ fn get_equipped_shield(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(ref_value(st, a))
 }
 
+/// `GetWarmthRating()` ([`crate::survival`]).
+fn get_warmth_rating(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let actor = this_actor(st, c)?;
+    Ok(Value::Float(st.warmth_rating(actor)))
+}
+
+/// `IsOverEncumbered()`: whether what the actor carries weighs more than
+/// its `CarryWeight`.
+fn is_over_encumbered(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let actor = this_actor(st, c)?;
+    Ok(Value::Bool(st.is_over_encumbered(actor)))
+}
+
 /// `ShowBarterMenu()`: the game opens the barter menu on the actor
 /// ([`crate::barter`]); scripts go on at once.
 fn show_barter_menu(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -327,6 +340,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetEquippedItemType") => get_equipped_item_type,
         ("Actor", "GetEquippedArmorInSlot") => get_equipped_armor_in_slot,
         ("Actor", "GetEquippedShield") => get_equipped_shield,
+        ("Actor", "GetWarmthRating") => get_warmth_rating,
+        ("Actor", "IsOverEncumbered") => is_over_encumbered,
         ("Actor", "ShowBarterMenu") => show_barter_menu,
         _ => return crate::speech::function(class, name),
     })

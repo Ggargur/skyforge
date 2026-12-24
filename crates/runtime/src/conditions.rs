@@ -109,6 +109,8 @@ pub(crate) struct Lookups {
     pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
     pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
     pub(crate) cells: HashMap<GlobalFormId, Arc<HashSet<GlobalFormId>>>,
+    /// The regions of the last cell asked about.
+    pub(crate) regions: Option<(GlobalFormId, Arc<Vec<GlobalFormId>>)>,
     /// References created so far.
     pub(crate) created: u32,
 }
@@ -434,6 +436,17 @@ impl Queries for StateQueries<'_> {
     fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
         self.st.reference(reference).map(|r| r.position)
     }
+    fn player_in_region(&mut self, region: GlobalFormId) -> Option<bool> {
+        let cell = self.st.parent_cell(self.st.player);
+        Some(cell.is_some_and(|c| self.st.regions_of(c).contains(&region)))
+    }
+    fn is_swimming(&mut self, actor: GlobalFormId) -> Option<bool> {
+        // TODO(unverified): the player here does not swim yet.
+        (actor == self.st.player).then_some(false)
+    }
+    fn is_over_encumbered(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.st.is_over_encumbered(actor))
+    }
     fn talked_to_player(&mut self, actor: GlobalFormId) -> bool {
         self.st.dialogue.talked.contains(&actor)
     }
@@ -498,6 +511,9 @@ impl Queries for StateQueries<'_> {
     fn actor_value_percent(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
         let name = actor_value_name(value)?;
         self.st.av_percentage(actor, name)
+    }
+    fn allowed_to_fly(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.st.allowed_to_fly(actor))
     }
     fn is_guard(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_guard(actor)
@@ -800,6 +816,19 @@ impl State {
         set
     }
 
+    /// The regions `cell` is in; one cell's are remembered (the player's,
+    /// asked about by every region condition).
+    fn regions_of(&mut self, cell: GlobalFormId) -> Arc<Vec<GlobalFormId>> {
+        match &self.lookups.regions {
+            Some((at, regions)) if *at == cell => regions.clone(),
+            _ => {
+                let regions = Arc::new(self.world.cell_regions(cell));
+                self.lookups.regions = Some((cell, regions.clone()));
+                regions
+            }
+        }
+    }
+
     fn persistent_refs(&mut self) -> Arc<Vec<GlobalFormId>> {
         if let Some(p) = &self.lookups.persistent {
             return p.clone();
@@ -1091,10 +1120,14 @@ impl State {
                 let candidates = match a.kind {
                     AliasKind::Location => self.all_locations().to_vec(),
                     AliasKind::Reference => {
-                        let mut c = vec![self.player];
-                        if a.flags & ALIAS_MATCHING_IN_LOADED_AREA == 0 {
+                        let mut c = if a.flags & ALIAS_MATCHING_IN_LOADED_AREA != 0 {
+                            let closest = a.flags & ALIAS_MATCHING_CLOSEST != 0;
+                            self.loaded_candidates(&a.conditions, closest)
+                        } else {
+                            let mut c = vec![self.player];
                             c.extend(self.persistent_refs().iter().copied());
-                        }
+                            c
+                        };
                         if let Some(n) = near_alias {
                             let near = self.alias_filled(quest, n)?;
                             c.retain(|&r| {
@@ -1141,7 +1174,11 @@ impl State {
         } else {
             Default::default()
         };
-        let closest = refs && a.flags & ALIAS_MATCHING_CLOSEST != 0;
+        // The loaded area's candidates come nearest first: the first that
+        // passes is the closest, and no more are tested.
+        let sorted = matches!(a.fill, AliasFill::FindMatching { .. })
+            && a.flags & ALIAS_MATCHING_IN_LOADED_AREA != 0;
+        let closest = refs && !sorted && a.flags & ALIAS_MATCHING_CLOSEST != 0;
         let origin = self.reference(self.player).map(|r| r.position);
         let mut best: Option<(f32, GlobalFormId)> = None;
         for &c in candidates {

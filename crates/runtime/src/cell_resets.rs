@@ -12,7 +12,9 @@
 //!   (hostile: it would attack the player on sight, by its aggression and
 //!   its factions' reaction as the game's combat has it;
 //!   TODO(unverified): the original flags the location as cleared by its
-//!   own rules),
+//!   own rules). A cell whose location `Location.SetCleared` marked is
+//!   cleared too, and stays marked when it resets (TODO(unverified):
+//!   whether the original takes the mark off then),
 //! * drops what it worked out from the old level of a reference that
 //!   levels anew: the actor values, the actor's spells, factions and
 //!   perks (read again from its record at the new level) and the effects
@@ -48,6 +50,11 @@
 //!   that was filled: it empties and rolls its contents anew at the
 //!   player's level, with a new seed. A container without the flag keeps
 //!   what the player left in it.
+//!
+//! A living actor keeps what scripts did to its body
+//! ([`crate::actor_bodies`]; TODO(unverified)), whatever its flags:
+//! `dunHalldirBossBattle2` hides its boss once, at a quest stage, and his
+//! base data, a leveled draugr's, has the Respawn flag.
 //!
 //! A follower away from home stays the player's teammate, and one told to
 //! wait still waits; a dead one that respawns is a teammate no longer
@@ -123,9 +130,15 @@ pub(crate) fn attacks_on_sight(aggression: f32, reaction: u32) -> bool {
 }
 
 impl State {
-    /// Whether the cell's `refs` (the ones the runtime knows) hold hostile
-    /// actors, all dead (see the module docs).
-    pub(crate) fn cell_cleared(&mut self, refs: &[GlobalFormId]) -> bool {
+    /// Whether `cell` is cleared: its location is marked so, or `refs` (the
+    /// ones the runtime knows) hold hostile actors, all dead (see the
+    /// module docs).
+    pub(crate) fn cell_cleared(&mut self, cell: GlobalFormId, refs: &[GlobalFormId]) -> bool {
+        if let Some(location) = self.world.cell_location(cell)
+            && self.location_cleared(location)
+        {
+            return true;
+        }
         let player = self.player;
         let mut hostile = false;
         for &r in refs {
@@ -159,7 +172,7 @@ impl State {
         let world = self.world.clone();
         for cell in self.cells_shown() {
             let refs = world.cell_residents(cell);
-            let cleared = self.cell_cleared(&refs);
+            let cleared = self.cell_cleared(cell, &refs);
             left.insert(cell, (now, cleared));
         }
         let mut left: Vec<(GlobalFormId, f64, bool)> =
@@ -213,6 +226,11 @@ impl State {
             return;
         }
         let releveled: BTreeSet<GlobalFormId> = resets.references.into_iter().collect();
+        if !self.script_effects.is_empty() {
+            // What comes back comes back without what scripts played on it.
+            let reset: BTreeSet<GlobalFormId> = resets.contents.iter().copied().collect();
+            self.script_effects.retain(|e| !reset.contains(&e.target));
+        }
         for id in resets.contents {
             self.reset_reference(id, releveled.contains(&id));
         }
@@ -322,6 +340,9 @@ impl State {
         self.set_teammate(id, false, true);
         self.set_combat_target(id, None);
         self.controls.restrained.remove(&id);
+        self.actors.ghosts.remove(&id);
+        self.actors.pc_dialogue.remove(&id);
+        self.actors.flying.remove(&id);
         // A respawn parts a cart and its horse.
         self.tethers.retain(|&cart, t| cart != id && t.horse != id);
         self.riders.retain(|&r, v| r != id && *v != id);
@@ -378,7 +399,7 @@ impl Runtime {
         st.shown_cells.remove(&cell);
         st.attach_leveling();
         if st.level_hold_attached() {
-            let cleared = st.cell_cleared(refs);
+            let cleared = st.cell_cleared(cell, refs);
             st.world.cell_hidden(cell, cleared);
         }
     }

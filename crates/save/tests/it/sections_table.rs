@@ -378,6 +378,12 @@ fn full_save() -> SaveGame {
         entries: vec![(f(37), 3), (f(38), 1)],
         travel_off: true,
     };
+    // `NATV`
+    rt.ghosts = vec![(f(74), true)];
+    rt.invulnerable = vec![(f(75), false)];
+    rt.pc_dialogue = vec![(f(76), false)];
+    rt.cleared = vec![(f(77), true)];
+    rt.flying = vec![(f(78), false)];
     // `OWNR`
     rt.owners = sky_runtime::owners::OwnerSnapshot {
         refs: vec![
@@ -431,6 +437,17 @@ fn full_save() -> SaveGame {
             done: vec![0, 2],
             timers: vec![(1, 2.5)],
         }],
+    };
+    // `SGHT`
+    rt.sight = sky_runtime::sight::SightSnapshot {
+        registrations: vec![sky_runtime::sight::SightRegistration {
+            owner: sky_runtime::form_handle(f(41)),
+            viewer: f(2),
+            target: f(42),
+            kind: sky_runtime::sight::SightKind::Gain,
+            seen: Some(false),
+        }],
+        waiting: vec![9],
     };
     // `SHOU`
     rt.shouts = sky_runtime::shouts::ShoutSnapshot {
@@ -498,6 +515,22 @@ fn full_save() -> SaveGame {
     };
     // `TEAM`
     rt.teammates = vec![f(39), f(40)];
+    // `BODY`
+    rt.bodies = vec![sky_runtime::actor_bodies::Body {
+        actor: f(43),
+        alpha: 0.5,
+        target: 0.0,
+        stage: 4,
+        pile: Some(f(44)),
+    }];
+    // `SCFX`
+    rt.script_effects = vec![sky_runtime::script_effects::ScriptEffect {
+        target: f(41),
+        form: f(42),
+        facing: Some(f(2)),
+        elapsed: 1.5,
+        duration: Some(8.0),
+    }];
     // `THIF`
     rt.lockpicking = LockpickSnapshot {
         health: 0.5,
@@ -578,6 +611,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"ANRG", 1, 11, 0xe96e9daa4bdd1dd8),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
+    (*b"BODY", 1, 18, 0x89e3d92cfc06cb8f),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),
@@ -592,6 +626,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"INVT", 3, 62, 0x737f32aa3316d803),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
+    (*b"NATV", 1, 25, 0x93fcc5154aa19ee2),
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
     (*b"PHYS", 1, 59, 0xf2e0198dab40d162),
     (*b"PIDL", 1, 9, 0x4176c23bf5821977),
@@ -604,7 +639,9 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 27, 0x6156589b14aa6b36),
     (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
+    (*b"SCFX", 1, 21, 0x46d22876e5a10084),
     (*b"SCNE", 1, 17, 0x0a7ae385c1549ee2),
+    (*b"SGHT", 1, 17, 0xe54b4ff4e3955c80),
     (*b"SHOU", 1, 28, 0xedc9dd1465758319),
     (*b"SKY_", 1, 19, 0xd2914715561265ab),
     (*b"SOND", 1, 10, 0xc6292d69324a3600),

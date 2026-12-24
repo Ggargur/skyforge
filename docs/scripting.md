@@ -23,6 +23,14 @@ with its conditions, location alias reference, external, created reference,
 and so on. A quest whose non-optional alias cannot be filled refuses to
 start. Over the vanilla masters no quest is refused.
 
+A find matching reference alias "in loaded area" is offered the references
+the host has loaded (193 aliases of 46 quests in the five masters, 17 of 3 in
+Survival Mode), nearest the player first when it asks for the closest. A
+match condition the alias cannot do without (`IsInList`, `GetIsID`,
+`GetInFaction`, `GetIsRace`, `GetIsVoiceType`) narrows them before any is
+tested (`sky_runtime`'s `alias_area`), so a quest that starts every few
+seconds costs about a millisecond in Whiterun.
+
 **Stages** run the fragment of their first log entry whose conditions pass.
 
 **Conditions** are evaluated by `sky-conditions`. Functions it does not know
@@ -89,6 +97,55 @@ actor, and the faction's bounty functions (`GetCrimeGold`, `ModCrimeGold`,
 `PlayerPayCrimeGold`, `SendPlayerToJail` and the rest). The conditions
 `IsGuard` and `GetCrimeGold` are evaluated. See
 [Perks, stealth and crime](perks-and-crime.md#scripts-and-conditions).
+
+Effects scripts play: `EffectShader.Play`/`Stop` (an `EFSH`) and
+`VisualEffect.Play`/`Stop` (an `RFCT`: an art object, a shader and flags),
+for the seconds asked, negative for until stopped, as the shipped scripts'
+comments say. They are drawn as a spell's hit shader and hit art are
+([Spell effects](magic.md#spell-effects)): on an actor the membrane, skin
+particles and addon models; on a thing the membrane over its model (no
+particles or addons yet) and the art where it stands. A visual effect's art
+turns to the object named when its flags ask (TODO(unverified): that the
+art's front is +Y), and one attached to the camera follows the
+eye. Nothing is drawn on an actor or thing that is not shown.
+A cell reset ends them, and so does the end of a reference made at play (a
+summoned creature sent away). TODO(unverified): that death,
+disabling and leaving the cell do not, and that playing one again starts it
+over.
+
+Bodies (`sky_runtime::actor_bodies`):
+
+- `Actor.SetAlpha` draws an actor see-through, what it wears and holds with
+  it (copies of its materials, blended, the alpha test's threshold scaled so
+  the cut-outs keep their shape). A fade takes one second over the whole
+  range and the player never goes under 0.1 (both TODO(unverified)). Spell
+  effects, membranes and addon models on a faded actor are not faded.
+  Blended draws write no depth, so a see-through body shows its far parts.
+- `Actor.AttachAshPile` places the pile where the actor is; activating it
+  opens the actor. `None` is `DefaultAshPile1` (TODO(unverified)); a leveled
+  list is not resolved. `Actor.SetCriticalStage` 2 and 4 take the body out of
+  sight and reach; the player is never removed. Coming back to life, by a
+  script or a cell reset, and `Delete` give the body back and take the pile.
+  The living keep theirs through a reset (TODO(unverified)).
+
+Line of sight: `Actor.HasLOS`, `RegisterForLOS`,
+`RegisterForSingleLOSGain`, `RegisterForSingleLOSLost` and
+`UnregisterForLOS` (on a form, an alias or an active effect), with
+`OnGainLOS` and `OnLostLOS`. The runtime keeps what is asked and the game
+answers it in its AI tick, four pairs a frame of at most three rays each:
+the `HasLOS` calls first, then the registrations in turn, so with many
+registrations each is looked at less often. The player sees what is in
+the camera's picture, an actor what is in its view cone and reach (the
+senses' settings), and both only where a ray to the target's top, middle
+or bottom is clear. `HasLOS` returns a frame later; where no game has
+asked for pairs yet it returns false at once. While one of the two is in
+a cell not loaded, a call returns false and a registration hears nothing.
+The registrations are saved; a load ends a waiting `HasLOS` with false.
+See `sky_runtime::sight` for what is unverified.
+
+A property of an engine type that is functions (`GlobalVariable.Value`,
+`ObjectReference.X`) is read and written on an object with no script
+attached; an auto property needs one.
 
 Animation events: `RegisterForAnimationEvent` and
 `UnregisterForAnimationEvent` (on a form, an alias or an active effect),
@@ -251,15 +308,34 @@ What the bars lose is the scripts' and the records' own work: a need writes
 the lost points to `Variable02` to `04` and casts an ability whose magnitude
 the perk `Survival_NeedsDamageAttributes` takes from them.
 
-Works (a real-data test and viewer runs): the needs rise with game time, their
-messages, the penalties on the bars and their dark part on the HUD, the
-temperature icon by the compass, eating lowers hunger, the settings row, a
-save. Not yet ([#464](https://github.com/Ggargur/skyforge/issues/464)):
-warmth of armor (`Actor.GetWarmthRating`), so the cold ignores what is worn;
-`Actor.IsOverEncumbered`; `LeveledItem.Revert`;
-`Game.FindClosestReferenceOfAnyTypeInList` (the needs after a boat or
-carriage); no fast travel, less carry weight and levelling up only asleep are
-not checked; fire, sleep and cold water are not checked.
+Most of the mode's own abilities are spells of the player's quest alias
+(`ALSP`): an actor has an alias's spells while it fills it
+(`sky_runtime`'s `alias_packages`). Among them the lower carry weight (150 in
+place of 300), the warm and cold areas by region and height, the warm races'
+and the torch's warmth. Their conditions ask `GetPos`, `IsPlayerInRegion`,
+`IsSwimming` (the player here does not swim), `IsOnFlyingMount` (nothing
+rides a dragon) and `IsOverEncumbered`; a condition function the engine does
+not know passes, so these had to be answered for the abilities not to run
+everywhere.
+
+Works (real-data tests): the needs rise with game time, their messages, the
+penalties on the bars and their dark part on the HUD, the temperature icon by
+the compass, eating lowers hunger, sleeping lowers exhaustion, the warmth of
+worn armor and of a torch, the lower carry weight, fast travel switched off by
+the mode's script (the map then says `sNoFastTravelScriptBlock`), the settings
+row, a save.
+
+Not yet ([#464](https://github.com/Ggargur/skyforge/issues/464)): the warmth
+in the inventory; levelling up only asleep; swimming, so the freezing water;
+`IsMoving` (the standing detector takes the player to stand, so walking past
+a fire warms too); `Game.FindClosestReferenceOfAnyTypeInList`, which the fast
+travel check asks for an Apocrypha Black Book near the player.
+
+Fires warm: `Survival_HeatSourceLocatorQuest` fills `HeatSource1` to `8` with
+the nearest of the loaded area, each alias's script moves a trigger sphere (580
+units) to its own, and entering one is what the mode takes as being near heat.
+Raw meat against cooked works (a probe: raw beef
+took 18 of the hunger need, cooked 380).
 
 ## Activation
 
@@ -323,6 +399,12 @@ second) go to the trigger's scripts with that actor, and
 `GetTriggerObjectCount` counts who is inside. Who is inside is saved, so a
 load does not enter again. An entry that comes before the trigger's scripts
 are attached waits for them.
+
+A trigger box of an activator whose interaction keyword is `PlayerKeyword`
+takes only the player (`Survival_HeatSourceTriggerScript.psc`: "Player
+filtered by Interaction Keyword on Activator"; unverified for the boxes of
+the masters). A trigger box a script moves to a loaded cell its records do
+not list it in is in the world there, and after a load.
 
 A package's `VMAD` fragment runs on begin, end and change, with the actor,
 before `OnPackageStart`, `OnPackageEnd` and `OnPackageChange`.

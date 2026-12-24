@@ -115,7 +115,8 @@ impl Runtime {
 }
 
 /// Something lying in the world that no cell's records list where it is:
-/// an item dropped, or anything but an actor made at play ([`Runtime::loose_item`]).
+/// an item dropped, anything but an actor made at play, or a trigger box a
+/// script moved ([`Runtime::loose_item`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LooseItem {
     pub id: GlobalFormId,
@@ -140,8 +141,11 @@ impl Runtime {
             .refs
             .keys()
             .filter(|id| id.plugin_index() == CREATED_PLUGIN);
-        let mut ids: Vec<GlobalFormId> =
-            made.chain(st.inventories.stacks.keys()).copied().collect();
+        let mut ids: Vec<GlobalFormId> = made
+            .chain(st.inventories.stacks.keys())
+            .chain(&st.moved_boxes)
+            .copied()
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter().filter_map(|id| st.loose_item(id)).collect()
@@ -149,12 +153,34 @@ impl Runtime {
 }
 
 impl State {
+    /// Whether `r`, a placed object, stands elsewhere than its record says.
+    fn displaced(&self, id: GlobalFormId) -> bool {
+        let now = self.refs.get(&id).and_then(Option::as_deref);
+        now.zip(self.ref_baseline.get(&id))
+            .is_some_and(|(r, was)| r.signature == *b"REFR" && r.position != was.position)
+    }
+
+    /// Notes `id` as a moved trigger box when it is one.
+    pub(crate) fn note_box(&mut self, id: GlobalFormId) {
+        if !self.moved_boxes.contains(&id)
+            && self.displaced(id)
+            && self.world.primitive_of(id).is_some()
+        {
+            self.moved_boxes.insert(id);
+        }
+    }
+
     fn loose_item(&mut self, id: GlobalFormId) -> Option<LooseItem> {
         let made = id.plugin_index() == CREATED_PLUGIN;
         let stacked = self.inventories.stacks.contains_key(&id);
         // Asked of every reference of a loading cell: the records' own
         // are not read for it.
-        if !(made || stacked) || self.is_held(id) || self.temporary.contains(&id) {
+        // A trigger box a script moved (`MoveTo`, as Survival Mode's to a
+        // fire) is in the world where it stands now: nothing else shows it
+        // in a cell its records do not list it in. One put back where its
+        // record has it too: the cell it was taken to lets it go by this.
+        let trigger = self.moved_boxes.contains(&id);
+        if !(made || stacked || trigger) || self.is_held(id) || self.temporary.contains(&id) {
             return None;
         }
         let r = self.reference(id)?;
@@ -202,6 +228,7 @@ impl State {
         self.enable_flipped.remove(&id);
         self.timers.retain(|t| t.handle != h);
         self.forms.registrations.retain(|r| r.0 != h);
+        self.sight.forget(id);
         self.forms.inventory_filters.retain(|k, _| k.0 != h);
         let a = &mut self.actors;
         a.states.remove(&id);
@@ -213,6 +240,10 @@ impl State {
             r.remove(&id);
         }
         a.essential.remove(&id);
+        a.ghosts.remove(&id);
+        a.pc_dialogue.remove(&id);
+        a.flying.remove(&id);
+        a.leveled_asked.retain(|_, r| *r != id);
         a.packages.remove(&id);
         a.evaluate.retain(|&x| x != id);
         a.values.remove(&id);
@@ -234,6 +265,8 @@ impl State {
         self.speech.forget(id);
         self.controls.restrained.remove(&id);
         self.followers.dressed.remove(&id);
+        crate::script_effects::leave_out(&mut self.script_effects, |&x| x == id);
+        self.forget_body_reference(id);
         self.forget_level(id);
     }
 }
@@ -255,9 +288,15 @@ impl RuntimeSnapshot {
         self.combat_targets.retain(|(a, b)| !out(a) && !out(b));
         self.reactions.retain(|(a, b, _)| !out(a) && !out(b));
         self.essential.retain(|(a, _)| !out(a));
+        self.ghosts.retain(|(a, _)| !out(a));
+        self.pc_dialogue.retain(|(a, _)| !out(a));
+        self.flying.retain(|(a, _)| !out(a));
         self.packages.retain(|(a, _)| !out(a));
         self.evaluate.retain(|a| !out(a));
         self.registrations.retain(|(h, _, _)| !handles.contains(h));
+        self.sight
+            .registrations
+            .retain(|r| !(out(&r.viewer) || out(&r.target) || handles.contains(&r.owner)));
         self.inventory_filters
             .retain(|(h, _, _)| !handles.contains(h));
         self.loaded.retain(|a| !out(a));
@@ -278,6 +317,12 @@ impl RuntimeSnapshot {
         self.speech.intimidated.retain(|a| !out(a));
         self.controls.restrained.retain(|a| !out(a));
         self.followers.dressed.retain(|a| !out(a));
+        crate::script_effects::leave_out(&mut self.script_effects, out);
+        // A pile whose actor is not saved is taken away.
+        let piles = crate::actor_bodies::leave_out(&mut self.bodies, out);
+        for r in &mut self.refs {
+            r.disabled |= piles.contains_key(&r.id);
+        }
         // Only references: an encounter zone is a base record, never a
         // temporary reference, so its kept level stays.
         self.progression.locks.references.retain(|r, _| !out(r));

@@ -85,3 +85,31 @@ fn people_are_talked_to_or_pickpocketed_and_fighters_and_beasts_are_not() {
     rt.set_combat_target(person, None);
     assert_eq!(rt.approach(person), Some(Approach::Talk));
 }
+
+/// `AllowPCDialogue` overrides the race, both ways, and is saved.
+#[test]
+fn a_script_switches_dialogue_off_and_on_and_it_is_saved() {
+    let files = || {
+        vec![
+            ("Test.esm", tes4(1, 0, &[], None)),
+            ("Approach.esp", plugin()),
+        ]
+    };
+    let boot = || {
+        let src = MemorySource::default();
+        Runtime::new(world_of(files()), src, MemoryLog::default())
+    };
+    let mut rt = boot();
+    let id = |base: u32| GlobalFormId::new(1, (base + REF) & 0x00FF_FFFF);
+    let (person, fox) = (id(PERSON), id(FOX));
+    rt.allow_pc_dialogue(person, false);
+    rt.allow_pc_dialogue(fox, true);
+    let mut copy = boot();
+    copy.restore(&rt.snapshot());
+    assert_eq!(copy.approach(person), None);
+    assert_eq!(copy.approach(fox), Some(Approach::Talk));
+    // Sneaking still picks the pocket.
+    let me = copy.player();
+    copy.set_sneaking(me, true);
+    assert_eq!(copy.approach(person), Some(Approach::Pickpocket));
+}

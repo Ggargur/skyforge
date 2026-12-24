@@ -1152,6 +1152,11 @@ impl Renderer {
         (group, complete)
     }
 
+    /// The parameters material `id` was last given.
+    pub fn material_of(&self, id: MaterialId) -> Option<&Material> {
+        self.material(id).map(|m| &m.material)
+    }
+
     /// Creates a material, binding whatever textures are already uploaded
     /// (fallbacks for the rest; see [`refresh_materials`](Self::refresh_materials)).
     pub fn add_material(&mut self, m: &Material) -> MaterialId {

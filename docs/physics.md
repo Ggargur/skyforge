@@ -79,9 +79,14 @@ A `bhkRigidBody` with dynamic motion becomes a simulated body.
   `GetAngle`.
 
 **Sleeping.** Bodies farther than 2048 units are created asleep. A body
-settles after 4 s near where it was, or after 10 s of slow movement. With more
-than 128 awake, the slow ones farthest from the player are put to sleep, but a
-moving body is never frozen.
+settles after 4 s near where it was, after 10 s of slow movement, or (not
+jointed) after 10 s within 0.3 m of one place, however much it turns or
+shakes, as long as it is slower than 1 m/s. Rapier sleeps touching bodies only together, so without that last rule
+one dagger rocking in a dropped heap kept the whole heap awake and creeping.
+With more than 128 awake, the slow ones farthest from the player are put to
+sleep, but a moving body is never frozen. The settling rules look at 1024
+awake bodies a step at most: a count, not a time, so that what comes to rest
+where does not depend on how busy the machine is.
 
 **Waking.** Wake looks along the swept motion of the step, so a fast body
 wakes what it is about to hit. A reference taken out of the world (an item
@@ -158,7 +163,7 @@ These are listed in the crate docs:
 
 - gravity 9.8 m/s², capsule radius 22, step height 32, max slope 50°;
 - character mass 90 kg;
-- the settle rules and the 128 bound;
+- the settle rules, the 128 bound and the 1024 bodies looked at a step;
 - the friction of terrain;
 - inertia from the shape around the authored centre of mass;
 - whether the original sends a trigger leave when the trigger unloads;

@@ -152,6 +152,7 @@ use crate::ai::{
 use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
 use crate::furniture::{MarkerSource, cell_furniture, vfs_markers};
+use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::routes::{Leg, SpaceGraph, explore};
 use crate::scripts::{CellKey, ScriptHost};
 use crate::sink::SceneSink;
@@ -161,7 +162,28 @@ use crate::travel::SpaceKey;
 /// An actor the AI does not run: disabled, dead, or thrown down (its
 /// ragdoll is all there is of it until it gets up).
 fn still(rt: &Runtime, id: GlobalFormId) -> bool {
-    rt.is_disabled(id) || rt.is_dead(id) || rt.is_ragdolled(id)
+    !rt.is_shown(id) || rt.is_dead(id) || rt.is_ragdolled(id)
+}
+
+/// The least the player fades to. The Papyrus Index page of
+/// `Actor.SetAlpha` says the player always stays partly visible;
+/// TODO(unverified): how much.
+const PLAYER_LEAST_ALPHA: f32 = 0.1;
+
+/// The actors scripts left see-through (`Actor.SetAlpha`), by the keys
+/// they are drawn under: the player's body and arms both.
+fn actor_alphas(rt: &Runtime) -> Vec<(String, f32)> {
+    let mut out = Vec::new();
+    for b in rt.bodies().into_iter().filter(|b| b.alpha < 1.0) {
+        if b.actor == rt.player() {
+            let alpha = b.alpha.max(PLAYER_LEAST_ALPHA);
+            out.push((PLAYER_KEY.to_owned(), alpha));
+            out.push((VIEW_MODEL_KEY.to_owned(), alpha));
+        } else {
+            out.push((actor_key(b.actor), b.alpha));
+        }
+    }
+    out
 }
 
 /// Seconds a fallen actor waits for its ragdoll to be made before it gets
@@ -1448,16 +1470,21 @@ impl LiveAi {
                 ai.actor(id)
                     .map(|a| (a.feet(), a.yaw(), a.capsule().height))
             };
+            let shown = host.as_deref();
+            let thing = |id| shown.and_then(|h| h.shown_thing(id));
             let frame = crate::spell_fx::FxFrame {
                 world,
                 rt: host.as_deref().and_then(ScriptHost::runtime),
                 combat: &mut self.driver.combat,
                 art: &mut self.spell_art,
                 place: &place,
+                thing: &thing,
                 clock: self.clock,
             };
             self.spell_fx.update(frame, scene);
         }
+        let rt = host.as_deref().and_then(ScriptHost::runtime);
+        scene.set_actor_alphas(&rt.map_or_else(Vec::new, actor_alphas));
         // What scripts blew up (`PlaceAtMe` of an explosion), drawn after
         // the update: a load has cleared the old game's by then.
         for b in host

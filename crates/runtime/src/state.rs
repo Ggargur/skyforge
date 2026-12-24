@@ -262,11 +262,18 @@ pub(crate) enum Command {
     /// A reference's lock was locked or unlocked: `OnLockStateChanged`
     /// to its scripts.
     LockChanged { target: GlobalFormId },
+    /// `SetRace` on the player: `OnRaceSwitchComplete`.
+    /// Not saved: applied in the update that queued it.
+    RaceSwitched { actor: GlobalFormId },
 }
 
 pub(crate) struct State {
     /// Ranks, trades and dressing ([`crate::followers`]).
     pub(crate) followers: crate::followers::FollowersData,
+    /// What scripts did to bodies ([`crate::actor_bodies`]).
+    pub(crate) bodies: std::collections::BTreeMap<GlobalFormId, crate::actor_bodies::Body>,
+    /// What scripts play ([`crate::script_effects`]).
+    pub(crate) script_effects: Vec<crate::script_effects::ScriptEffect>,
     /// The player's teammates ([`crate::teammates`]).
     pub teammates: std::collections::BTreeSet<GlobalFormId>,
     pub world: Arc<World<'static>>,
@@ -319,6 +326,8 @@ pub(crate) struct State {
     pub(crate) anim: crate::anim_events::AnimEvents,
     /// The hour a script set `GameHour` to, until the host takes it.
     pub(crate) hour_set: Option<f32>,
+    /// Line of sight registrations and calls (`sight.rs`).
+    pub(crate) sight: crate::sight::Sights,
     /// Dialogue: what was said, and the definitions read so far.
     pub(crate) dialogue: crate::dialogue::Dialogue,
     pub(crate) scenes: crate::scenes::Scenes,
@@ -372,6 +381,11 @@ pub(crate) struct State {
     pub(crate) cell_load_due: HashSet<GlobalFormId>,
     /// The cells the host shows now. Not saved: the host shows them anew.
     pub(crate) shown_cells: HashSet<GlobalFormId>,
+    /// Trigger boxes scripts have moved ([`crate::created`]), so that a
+    /// cell's load need not look through every reference for them. Not
+    /// saved: a load notes them again from the references it restores. One
+    /// put back stays: it is then loose in its own cell, which lists it.
+    pub(crate) moved_boxes: BTreeSet<GlobalFormId>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,
     /// Explosions scripts placed. Not saved: they are temporary.
@@ -484,6 +498,7 @@ impl State {
             sounds: Default::default(),
             questions: Default::default(),
             anim: Default::default(),
+            sight: Default::default(),
             dialogue: Default::default(),
             scenes: Default::default(),
             story: Default::default(),
@@ -512,6 +527,7 @@ impl State {
             cell_load_due: HashSet::new(),
             shown_cells: HashSet::new(),
             temporary: HashSet::new(),
+            moved_boxes: BTreeSet::new(),
             blasts: Default::default(),
             paused: HashSet::new(),
             three_d: HashSet::new(),
@@ -537,6 +553,8 @@ impl State {
             markers: Default::default(),
             player_marker: None,
             followers: Default::default(),
+            bodies: Default::default(),
+            script_effects: Default::default(),
             teammates: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),
@@ -551,6 +569,7 @@ impl State {
     /// Notes that scripts changed a reference's visibility or placement.
     pub fn note_changed(&mut self, id: GlobalFormId) {
         self.changed.insert(id);
+        self.note_box(id);
     }
 
     /// Notes an Enable/Disable that flipped `id`.

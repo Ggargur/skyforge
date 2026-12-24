@@ -434,6 +434,7 @@ impl<O: AudioOut> GameAudio<O> {
         let mut runtime = f.runtime;
         self.scripts(runtime.as_deref_mut());
         self.ambience.weather_class = f.weather.as_ref().map_or(0, |w| w.class);
+        let rt = runtime.as_deref();
         self.ambience.update(
             &mut self.out,
             &mut self.bank,
@@ -441,6 +442,7 @@ impl<O: AudioOut> GameAudio<O> {
             ear,
             f.here,
             f.world_dt,
+            &|e| rt.map_or(e.off, |rt| rt.is_disabled(e.reference)),
         );
         self.weather.update(
             &mut self.out,

@@ -73,7 +73,26 @@ pub(crate) fn hash(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// What an actor without a `CarryWeight` may carry (the game's figure).
+const DEFAULT_CARRY_WEIGHT: f32 = 300.0;
+
 impl State {
+    /// Whether what `actor` carries weighs more than its `CarryWeight`
+    /// (UESP "Skyrim:Carry Weight").
+    pub(crate) fn is_over_encumbered(&mut self, actor: GlobalFormId) -> bool {
+        let weight: f32 = self
+            .inventory(actor)
+            .items
+            .iter()
+            .filter_map(|(&f, &n)| Some(self.item_info(f)?.weight * n as f32))
+            .sum();
+        let max = self
+            .av_get(actor, "CarryWeight")
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .unwrap_or(DEFAULT_CARRY_WEIGHT);
+        weight > max
+    }
+
     /// The leveled list `id` with what scripts added to it.
     pub(crate) fn leveled_with_additions(&self, id: GlobalFormId) -> Option<LeveledItems> {
         let mut l = self.world.leveled_items(id)?;

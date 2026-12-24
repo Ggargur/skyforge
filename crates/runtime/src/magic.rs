@@ -486,6 +486,10 @@ pub struct MagicItem {
 pub const CREATED_ITEM_WEIGHT: f32 = 0.5;
 
 impl MagicItem {
+    pub(crate) fn is_ability(&self) -> bool {
+        self.kind == MagicKind::Spell && self.spell_type == spell_type::ABILITY
+    }
+
     /// An item of `kind` with no effects, fired and forgotten on self.
     pub(crate) fn blank(id: GlobalFormId, kind: MagicKind) -> MagicItem {
         MagicItem {
@@ -1685,11 +1689,19 @@ impl State {
         had
     }
 
-    /// The spells `actor` has (its base's, its race's and those added).
+    /// The spells `actor` has (its base's, its race's, those added and
+    /// its aliases').
     pub fn actor_spells(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        self.peek_state(actor)
+        let mut spells: Vec<GlobalFormId> = self
+            .peek_state(actor)
             .map(|a| a.spells.iter().copied().collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for spell in self.alias_spells(actor) {
+            if !spells.contains(&spell) {
+                spells.push(spell);
+            }
+        }
+        spells
     }
 
     /// Applies the abilities `actor` has, once (see the module docs).
@@ -1727,7 +1739,7 @@ impl State {
         let Some(item) = self.magic_item(spell) else {
             return;
         };
-        if item.kind == MagicKind::Spell && item.spell_type == spell_type::ABILITY {
+        if item.is_ability() {
             self.apply_magic(Cast {
                 item: &item,
                 target: actor,
@@ -1980,6 +1992,22 @@ impl State {
         }
     }
 
+    /// Whether an effect on `actor` changes the actor value `name`.
+    pub(crate) fn has_effect_on(&mut self, actor: GlobalFormId, name: &str) -> bool {
+        let mut i = 0;
+        while let Some(e) = self.magic.active.get(&actor).and_then(|l| l.get(i)) {
+            let (source, index) = (e.source, usize::from(e.index));
+            i += 1;
+            let value = self
+                .magic_item(source)
+                .and_then(|m| m.effects.get(index).and_then(|e| e.def.actor_value));
+            if value == Some(name) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Checks the conditions of the effects on everyone again: those that
     /// no longer hold end their effect, and the abilities of the living
     /// are put back where they are missing (a condition that holds again,
@@ -2071,6 +2099,29 @@ impl State {
                 continue;
             }
             if def.level_capped() && self.level_for_magic(c.target) as f32 > e.magnitude {
+                out.kept_off += 1;
+                continue;
+            }
+            // Nobody else's harm lands on a ghost or the invulnerable;
+            // a hostile spell still strikes the latter.
+            if c.caster != Some(c.target)
+                && (def.hostile() || def.detrimental())
+                && self.unharmed(c.target)
+            {
+                if def.hostile()
+                    && !hit_sent
+                    && def.flags & MGEF_NO_HIT_EVENT == 0
+                    && !self.is_ghost(c.target).unwrap_or(false)
+                {
+                    hit_sent = true;
+                    self.commands.push_back(Command::Hit {
+                        target: c.target,
+                        attacker: c.caster,
+                        source: Some(c.item.id),
+                        power: false,
+                        blocked: false,
+                    });
+                }
                 out.kept_off += 1;
                 continue;
             }
@@ -2438,6 +2489,10 @@ impl State {
         if !amount.is_finite() || amount <= 0.0 {
             return (0.0, None);
         }
+        // What was on it before it could not be harmed takes nothing.
+        if def.detrimental() && caster != Some(target) && self.unharmed(target) {
+            return (0.0, None);
+        }
         let mut values = vec![(def.actor_value, 1.0)];
         if def.archetype == archetype::DUAL_VALUE_MODIFIER {
             values.push((def.second_actor_value, def.second_weight));
@@ -2610,6 +2665,7 @@ impl State {
         if dt.is_nan() || dt <= 0.0 {
             return;
         }
+        self.sync_alias_spells();
         self.magic.regen_wait.retain(|_, t| {
             *t -= dt;
             *t > 0.0

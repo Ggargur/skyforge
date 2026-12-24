@@ -43,6 +43,8 @@ pub const ZONE_CAPPED: u32 = 0x812;
 /// In [`ZONE_OPEN`]: four actors, the fourth with a zone of its own
 /// ([`ZONE_NEVER`]).
 pub const CAVE: u32 = 0x900;
+/// The location of [`CAVE`].
+pub const CAVE_LOCATION: u32 = 0x9F0;
 /// In [`ZONE_OPEN`] too: one actor.
 pub const CRYPT: u32 = 0x901;
 /// In [`ZONE_NEVER`]: one actor.
@@ -194,6 +196,15 @@ fn xlcm(modifier: u32) -> Vec<u8> {
 
 fn cell(id: u32, edid: &str, zone: Option<u32>, refs: &[u8]) -> Vec<u8> {
     cell_with(id, edid, zone, &[], refs)
+}
+
+/// Gives the `CELL` record at the start of `cell` an `XLCN`.
+fn add_location(cell: &mut Vec<u8>, location: u32) {
+    let field = sub(b"XLCN", &location.to_le_bytes());
+    let size = u32::from_le_bytes([cell[4], cell[5], cell[6], cell[7]]);
+    let end = 24 + size as usize;
+    cell.splice(end..end, field.iter().copied());
+    cell[4..8].copy_from_slice(&(size + field.len() as u32).to_le_bytes());
 }
 
 /// An interior cell with `persistent` references in its persistent
@@ -485,8 +496,15 @@ pub fn leveling_plugin() -> Vec<u8> {
         actor(CAVE_PINNED, &[xezn(ZONE_NEVER)]),
     ]
     .concat();
+    f.extend(group(
+        *b"LCTN",
+        0,
+        &record(b"LCTN", 0, CAVE_LOCATION, &sub(b"EDID", &zstr("CaveLoc"))),
+    ));
+    let mut cave_cell = cell(CAVE, "Cave", Some(ZONE_OPEN), &cave);
+    add_location(&mut cave_cell, CAVE_LOCATION);
     let cells = [
-        cell(CAVE, "Cave", Some(ZONE_OPEN), &cave),
+        cave_cell,
         cell(CRYPT, "Crypt", Some(ZONE_OPEN), &actor(CRYPT_GHOUL, &[])),
         cell(SHRINE, "Shrine", Some(ZONE_NEVER), &actor(SHRINE_MONK, &[])),
         cell_with(

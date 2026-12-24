@@ -1051,7 +1051,7 @@ impl ScriptHost {
         }
         if e.visual() {
             self.table.set_body(id, rt);
-            self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+            self.table.apply(id, rt.is_shown(id), rt.placement(id));
         }
     }
 
@@ -1083,7 +1083,7 @@ impl ScriptHost {
             return recipe;
         }
         if let Some(rt) = self.runtime.as_ref() {
-            self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+            self.table.apply(id, rt.is_shown(id), rt.placement(id));
         }
         self.table.look(id).unwrap_or(recipe)
     }
@@ -1112,7 +1112,7 @@ impl ScriptHost {
         }
         if let Some(rt) = self.runtime.as_ref() {
             self.table.set_body(id, rt);
-            self.table.apply(id, !rt.is_disabled(id), rt.placement(id));
+            self.table.apply(id, rt.is_shown(id), rt.placement(id));
         }
         true
     }
@@ -1149,6 +1149,15 @@ impl ScriptHost {
     /// The matrix of the instance shown for `id`.
     pub fn shown_transform(&self, id: GlobalFormId) -> Option<Mat4> {
         self.table.entries.get(&id).and_then(|e| e.shown)
+    }
+
+    /// The model and place of the shown reference `id` that is no actor
+    /// (where the physics has its body, once it moved).
+    pub fn shown_thing(&self, id: GlobalFormId) -> Option<(String, Mat4)> {
+        let e = self.table.entries.get(&id)?;
+        let draw = e.draw.as_ref().filter(|d| d.actor.is_none())?;
+        let at = e.shown?;
+        Some((draw.model.clone(), e.moved.unwrap_or(at)))
     }
 
     /// References of loaded cells.
@@ -1219,7 +1228,7 @@ impl ScriptHost {
             // Shown at once as the runtime says; the events follow.
             for &id in &ids {
                 if self.table.entries.get(&id).is_some_and(Entry::visual) {
-                    let visible = !rt.is_disabled(id);
+                    let visible = rt.is_shown(id);
                     self.table.set_body(id, rt);
                     self.table.apply(id, visible, rt.placement(id));
                 }
@@ -1263,7 +1272,7 @@ impl ScriptHost {
     /// record) says.
     fn wanted_state(&self, id: GlobalFormId) -> (bool, Option<Placement>) {
         match self.runtime.as_ref() {
-            Some(rt) => (!rt.is_disabled(id), rt.placement(id)),
+            Some(rt) => (rt.is_shown(id), rt.placement(id)),
             None => (
                 self.table
                     .entries
@@ -1816,7 +1825,7 @@ impl ScriptHost {
             .draw
             .as_ref()
             .map(|d| (d.transform.position, d.transform.rotation));
-        let visible = !rt.is_disabled(id);
+        let visible = rt.is_shown(id);
         let placement = rt.placement(id);
         let moved = matches!(
             (placement, record),
@@ -1886,7 +1895,7 @@ impl ScriptHost {
                 .get(&id)
                 .is_some_and(|e| e.processed && e.visual())
             {
-                let visible = !rt.is_disabled(id);
+                let visible = rt.is_shown(id);
                 let placement = rt.placement(id);
                 self.table.set_body(id, rt);
                 if self.table.apply(id, visible, placement) {
@@ -1983,8 +1992,10 @@ impl ScriptHost {
         collision: &dyn CollisionRays,
     ) -> Option<Activation> {
         self.runtime.as_ref()?;
-        let (target, distance) = self.pick_with(origin, dir, scene, collision)?;
+        let (picked, distance) = self.pick_with(origin, dir, scene, collision)?;
         let rt = self.runtime.as_mut()?;
+        // An ash pile is searched as the body it stands for.
+        let target = rt.behind_pile(picked);
         let player = rt.player();
         let a = rt.activate(target, Some(player));
         self.stats.activations += 1;

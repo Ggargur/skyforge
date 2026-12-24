@@ -85,6 +85,14 @@ impl State {
         }
     }
 
+    /// `Revert` on a leveled list.
+    pub(crate) fn leveled_revert(&mut self, list: GlobalFormId) {
+        if self.forms.leveled.remove(&list).is_some() {
+            // What looks cached may have rolled what was added.
+            self.actors.looked_states.clear();
+        }
+    }
+
     /// `AddForm` on a leveled list of Papyrus type `class`. False when
     /// `list` is not of that type, `form` does not exist or the list holds
     /// [`MAX_ENTRIES`] additions.

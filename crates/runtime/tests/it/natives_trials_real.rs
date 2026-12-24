@@ -1,5 +1,6 @@
-//! Three quests that call a native the census put first, over the vanilla
-//! masters, each with the native and without it. Run with
+//! Quests that call a native the census put first, and the places where the
+//! invulnerable and ghost flags must be lifted, over the vanilla masters,
+//! each with the native and without it. Run with
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it natives_trials_real:: -- --ignored --nocapture`.
 
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ use std::sync::Arc;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, NativeResult, ObjRef, Value};
 use sky_records::RecordView;
+use sky_runtime::magic::Cast;
 use sky_runtime::{Runtime, form_handle};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -44,11 +46,36 @@ fn game(dir: &std::path::Path, without: &[(&str, &str)]) -> Game {
 
 impl Game {
     fn run(&mut self) {
-        for _ in 0..600 {
+        self.seconds(20);
+    }
+
+    /// Lets the scripts and the effects run.
+    fn seconds(&mut self, seconds: u32) {
+        for _ in 0..seconds * 30 {
             self.rt
                 .advance_time(std::time::Duration::from_millis(33), false, 0.0);
+            self.rt.tick_magic(0.033);
             self.rt.run_ops(100_000);
         }
+    }
+
+    /// `Spell.Cast(source, target)`.
+    fn cast(&mut self, spell: GlobalFormId, source: GlobalFormId, target: GlobalFormId) {
+        let this = ObjRef::new(form_handle(spell), "Spell");
+        let on = |id| Value::Object(ObjRef::new(form_handle(id), "Actor"));
+        self.rt
+            .vm_mut()
+            .call_method(this, "Cast", vec![on(source), on(target)]);
+    }
+
+    /// Whether `actor` loses health to the player's damage.
+    fn hurts(&mut self, actor: GlobalFormId) -> bool {
+        let before = self.rt.actor_value(actor, "Health").expect("health");
+        let player = self.rt.player();
+        self.rt.damage_health(actor, Some(player), 50.0);
+        let after = self.rt.actor_value(actor, "Health").expect("health");
+        println!("health {before} -> {after}");
+        after < before
     }
 
     /// The quest `edid`, and its alias ids by name.
@@ -197,4 +224,171 @@ fn the_companions_raise_the_player_s_rank() {
         println!("C03: rank {before} -> {after}");
         after == before + 1
     });
+}
+
+/// Waking Nightmare: once the confrontation is over, Erandur is made
+/// invulnerable while the player speaks to him.
+#[test]
+#[ignore]
+fn erandur_takes_no_harm_after_the_confrontation() {
+    let Some(dir) = data() else { return };
+    let natives = [("ActorBase", "SetInvulnerable")];
+    both(&dir, &natives, |g| {
+        let q = g.quest("DA16");
+        g.start(q.0);
+        g.call(q.0, "QF_DA16_000242AF", "Fragment_122");
+        let erandur = g.alias(&q, "ErandurAlias").expect("Erandur");
+        let full = g.rt.actor_value(erandur, "Health").expect("health");
+        g.rt.damage_health(erandur, None, full / 2.0);
+        let left = g.rt.actor_value(erandur, "Health").expect("health");
+        println!("DA16: Erandur {full} -> {left}");
+        left == full
+    });
+}
+
+/// Dead Men's Respite: the ghost of the bard is not to be spoken to until
+/// the quest says so.
+#[test]
+#[ignore]
+fn the_dead_bard_is_not_talked_to() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "AllowPCDialogue")];
+    both(&dir, &natives, |g| {
+        let q = g.quest("MS05_dunDeadMensRespiteQST");
+        g.start(q.0);
+        g.call(q.0, "QF_MS05_dunDeadMensRespiteQST_00016C8D", "Fragment_18");
+        let bard = g.alias(&q, "Bard").expect("Bard");
+        let approach = g.rt.approach(bard);
+        println!("MS05: the bard: {approach:?}");
+        approach.is_none()
+    });
+}
+
+/// March of the Dead: the ash spawn at the Bulwark are invulnerable by their
+/// record until the first hit on one of them.
+#[test]
+#[ignore]
+fn the_ash_spawn_can_be_killed_once_struck() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "GetLeveledActorBase")];
+    both(&dir, &natives, |g| {
+        let q = g.quest("DLC2RR01");
+        g.start(q.0);
+        let spawn = GlobalFormId::new(4, 0x01A565);
+        assert!(!g.hurts(spawn), "unharmed before the first hit");
+        g.call(q.0, "DLC2RR01QuestScript", "ToggleInvulnerable");
+        g.hurts(spawn)
+    });
+}
+
+/// The Throat of the World: Alduin is invulnerable while he may fly, and
+/// Dragonrend takes that from him for as long as it lasts.
+#[test]
+#[ignore]
+fn alduin_is_hurt_under_dragonrend_only() {
+    let Some(dir) = data() else { return };
+    let mut g = game(&dir, &[]);
+    let alduin = GlobalFormId::new(0, 0x04424B);
+    let player = g.rt.player();
+    g.rt.ensure_abilities(alduin);
+    g.seconds(3);
+    assert!(!g.hurts(alduin), "unharmed in the air");
+    // The shout's spell is aimed: the game flies it to him.
+    let dragonrend = g.rt.magic_item(GlobalFormId::new(0, 0x028345));
+    let dragonrend = dragonrend.expect("VoiceDragonrend3");
+    let applied = g.rt.apply_magic(Cast {
+        item: &dragonrend,
+        target: alduin,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    println!("applied {applied:?}");
+    for e in g.rt.active_effects(alduin) {
+        println!("after: {e:?}");
+    }
+    g.seconds(3);
+    println!(
+        "dragonrend {:?} invulnerable {}",
+        g.rt.actor_value(alduin, "dragonrend"),
+        g.rt.is_invulnerable(alduin)
+    );
+    for e in g.rt.active_effects(alduin) {
+        println!("later: {e:?}");
+    }
+    assert!(g.hurts(alduin), "hurt under Dragonrend");
+    g.seconds(60);
+    assert!(!g.hurts(alduin), "unharmed again after it");
+}
+
+/// Durnehviir is held on the ground when he is summoned, and flies once the
+/// wait is over: his quest asks `CanFlyHere` (Alduin outdoors stands in).
+#[test]
+#[ignore]
+fn a_summoned_dragon_may_fly_after_the_wait() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "CanFlyHere")];
+    both(&dir, &natives, |g| {
+        let quest = g.quest("DLC1VQDragon").0;
+        g.start(quest);
+        let dragon = GlobalFormId::new(0, 0x04424B);
+        let script = || ObjRef::new(form_handle(quest), "DLC1VQDragonScript");
+        let on = Value::Object(ObjRef::new(form_handle(dragon), "Actor"));
+        let vm = g.rt.vm_mut();
+        vm.call_method(script(), "InitializeSummon", vec![on]);
+        g.seconds(1);
+        assert!(!g.rt.allowed_to_fly(dragon), "held on the ground");
+        g.call(quest, "DLC1VQDragonScript", "EndSummonWait");
+        g.rt.allowed_to_fly(dragon)
+    });
+}
+
+/// Turning into a Vampire Lord shields the player for the change of race
+/// only, and this engine has no change of race yet.
+#[test]
+#[ignore]
+fn a_failed_vampire_lord_change_leaves_no_shield() {
+    let Some(dir) = data() else { return };
+    let natives = [("Actor", "SetRace")];
+    both(&dir, &natives, |g| {
+        let player = g.rt.player();
+        let change = GlobalFormId::new(2, 0x00283B);
+        g.cast(change, player, player);
+        g.seconds(30);
+        let ghost = g.rt.is_ghost(player);
+        let invulnerable = g.rt.is_invulnerable(player);
+        println!("Vampire Lord: ghost {ghost}, invulnerable {invulnerable}");
+        !ghost && !invulnerable && g.hurts(player)
+    });
+}
+
+/// `MQ106`: the script waits for the player to see Alduin before stage 70.
+#[test]
+#[ignore = "needs the game: set SKYRIM_DATA"]
+fn the_dragon_rising_waits_for_the_player_to_see_alduin() {
+    let Some(dir) = data() else {
+        return;
+    };
+    let without: &[(&str, &str)] = &[("Form", "RegisterForSingleLOSGain")];
+    for (without, reached) in [(&[][..], true), (without, false)] {
+        let mut g = game(&dir, without);
+        // The host is there before the scripts ask.
+        assert!(g.rt.sight_asks(4).is_empty());
+        let quest = g.quest("MQ106");
+        g.start(quest.0);
+        g.call(quest.0, "QF_MQ106_00032926", "Fragment_45");
+        assert!(!stage_done(&g.rt, quest.0, 70), "not seen yet");
+        let asks = g.rt.sight_asks(4);
+        println!("asked {asks:?}");
+        for (viewer, target) in asks {
+            g.rt.sight_result(viewer, target, Some(true));
+        }
+        g.run();
+        assert_eq!(stage_done(&g.rt, quest.0, 70), reached);
+    }
+}
+
+fn stage_done(rt: &Runtime, quest: GlobalFormId, stage: u16) -> bool {
+    rt.quest(quest)
+        .is_some_and(|q| q.stages_done.contains(&stage))
 }

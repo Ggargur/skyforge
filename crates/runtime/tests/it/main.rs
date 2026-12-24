@@ -2,9 +2,12 @@
 //! whole engine again. A new test file goes in this directory with a `mod`
 //! line here. One file's tests: `cargo test -p sky-runtime --test it <file>::`.
 
+mod actor_bodies;
 mod actor_traits;
+mod alias_area;
 mod alias_events;
 mod alias_packages;
+mod alias_spells;
 mod ambient;
 mod animation_events;
 mod approach;
@@ -27,6 +30,7 @@ mod items;
 mod items_real;
 mod level_decisions;
 mod level_decisions_real;
+mod line_of_sight;
 mod load_screens;
 mod load_screens_real;
 mod location_merge;
@@ -52,6 +56,7 @@ mod real_data;
 mod respawn_real;
 mod runtime;
 mod scenes;
+mod script_effects;
 mod services;
 mod shouts;
 mod snapshot;

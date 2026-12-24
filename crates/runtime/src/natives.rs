@@ -189,6 +189,13 @@ fn disable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     set_enabled(st, c, false)
 }
 
+/// `Delete` disables; a body deleted takes its ash pile with it.
+fn delete(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    st.forget_body(id);
+    set_enabled(st, c, false)
+}
+
 fn is_disabled(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     Ok(Value::Bool(st.is_disabled(id)))
@@ -857,6 +864,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "GetEquippedItemType"),
     ("Actor", "GetEquippedArmorInSlot"),
     ("Actor", "GetEquippedShield"),
+    ("Actor", "GetWarmthRating"),
+    ("Actor", "IsOverEncumbered"),
     ("Actor", "ShowBarterMenu"),
     ("Actor", "GetBribeAmount"),
     ("Actor", "WillIntimidateSucceed"),
@@ -905,6 +914,18 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ActorBase", "IsProtected"),
     ("Actor", "IsEssential"),
     ("Actor", "IsGhost"),
+    ("Actor", "SetGhost"),
+    ("Actor", "GetLeveledActorBase"),
+    ("Actor", "SetAllowFlying"),
+    ("Actor", "SetAllowFlyingEx"),
+    ("Actor", "IsAllowedToFly"),
+    ("Actor", "CanFlyHere"),
+    ("Actor", "SetRace"),
+    ("Actor", "AllowPCDialogue"),
+    ("Location", "SetCleared"),
+    ("Location", "IsCleared"),
+    ("ActorBase", "SetInvulnerable"),
+    ("ActorBase", "IsInvulnerable"),
     ("Actor", "GetLevel"),
     ("Actor", "AddPerk"),
     ("Actor", "AddSpell"),
@@ -934,11 +955,27 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("LeveledItem", "AddForm"),
     ("LeveledActor", "AddForm"),
     ("LeveledSpell", "AddForm"),
+    ("LeveledItem", "Revert"),
+    ("LeveledActor", "Revert"),
+    ("LeveledSpell", "Revert"),
     ("Sound", "Play"),
     ("Sound", "PlayAndWait"),
     ("Message", "Show"),
     ("Form", "RegisterForAnimationEvent"),
     ("Form", "UnregisterForAnimationEvent"),
+    ("Actor", "HasLOS"),
+    ("Form", "RegisterForLOS"),
+    ("Form", "RegisterForSingleLOSGain"),
+    ("Form", "RegisterForSingleLOSLost"),
+    ("Form", "UnregisterForLOS"),
+    ("Alias", "RegisterForLOS"),
+    ("Alias", "RegisterForSingleLOSGain"),
+    ("Alias", "RegisterForSingleLOSLost"),
+    ("Alias", "UnregisterForLOS"),
+    ("ActiveMagicEffect", "RegisterForLOS"),
+    ("ActiveMagicEffect", "RegisterForSingleLOSGain"),
+    ("ActiveMagicEffect", "RegisterForSingleLOSLost"),
+    ("ActiveMagicEffect", "UnregisterForLOS"),
     ("Alias", "RegisterForAnimationEvent"),
     ("Alias", "UnregisterForAnimationEvent"),
     ("ActiveMagicEffect", "RegisterForAnimationEvent"),
@@ -1025,7 +1062,8 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "Enable" | "EnableNoWait") => enable,
         // TODO(unverified): `Delete` (CK wiki: disables, then removes the
         // reference once nothing holds it) only disables here.
-        ("ObjectReference", "Disable" | "DisableNoWait" | "Delete") => disable,
+        ("ObjectReference", "Disable" | "DisableNoWait") => disable,
+        ("ObjectReference", "Delete") => delete,
         ("ObjectReference", "IsDisabled") => is_disabled,
         ("ObjectReference", "Is3DLoaded") => is_3d_loaded,
         ("ObjectReference", "GetPositionX") => get_position_x,
@@ -1094,10 +1132,13 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Utility", "RandomFloat") => random_float,
         _ => {
             return crate::anim_events::function(class, name)
+                .or_else(|| crate::sight::function(class, name))
                 .or_else(|| crate::natives_world::function(class, name))
                 .or_else(|| crate::markers::native(class, name))
                 .or_else(|| crate::player_controls::function(class, name))
                 .or_else(|| crate::image_space::function(class, name))
+                .or_else(|| crate::script_effects::function(class, name))
+                .or_else(|| crate::actor_bodies::function(class, name))
                 .or_else(|| crate::natives_opening::function(class, name))
                 .or_else(|| crate::natives_basics::function(class, name));
         }
@@ -1150,6 +1191,8 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
         .iter()
         .chain(crate::natives_opening::NATIVES)
         .chain(&crate::image_space::NATIVES)
+        .chain(&crate::script_effects::NATIVES)
+        .chain(&crate::actor_bodies::NATIVES)
         .chain(&crate::natives_basics::NATIVES);
     for &(class, name) in IMPLEMENTED.iter().chain(others) {
         if let Some(f) = function(class, name) {
@@ -1161,4 +1204,5 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
     crate::message::register_latent(vm, shared);
     crate::dialogue::register_latent(vm, shared);
     crate::anim_events::register_latent(vm, shared);
+    crate::sight::register_latent(vm, shared);
 }

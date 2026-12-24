@@ -245,12 +245,30 @@
 //!   unique base's (`ACBS` `0x20`, `ActorBase.IsUnique`) essential flag
 //!   for good and calls `Kill`. Both natives send `OnDying` then
 //!   `OnDeath(killer)` (unverified for `KillSilent`, see its native); a
-//!   death or resurrection is reported with the changed references. `IsGhost` is the base's
-//!   `ACBS` flag `0x20000000`. `GetLevel` is the `ACBS` level; with the
+//!   death or resurrection is reported with the changed references. `GetLevel` is the `ACBS` level; with the
 //!   "PC level mult" flag (`0x80`) it is the multiplier (stored times
 //!   1000) times a player level fixed at 1, truncated, raised to the
 //!   calculated minimum, capped at the maximum when that is not 0, and at
 //!   least 1; 1 without `ACBS`.
+//! - A **ghost** (`Actor.SetGhost` of the reference, else `ACBS`
+//!   `0x20000000`): no blow or arrow touches it (no `OnHit`), and nobody
+//!   else's harmful or hostile effect lands on it or takes anything, nor
+//!   does a script's damage to its health. An **invulnerable** actor
+//!   (`ActorBase.SetInvulnerable`, else `ACBS` `0x80000000`) is struck
+//!   (`OnHit`, the fight goes on) and as unharmed. Neither gets a
+//!   killmove; `Kill` still kills both (TODO(unverified)). Unlike these,
+//!   essential and protected actors lose health and only do not die.
+//!   Falls and traps deal no damage here yet. The quests lift these with
+//!   `Actor.GetLeveledActorBase` (the reference's own base), Alduin's
+//!   ability by its condition `IsAllowedToFly` (`SetAllowFlying`,
+//!   Dragonrend), and the transformation scripts after `SetRace`, which
+//!   changes no race yet and only tells the player the switch is over
+//!   (`OnRaceSwitchComplete`).
+//! - `AllowPCDialogue` overrides the race's "Allow PC Dialogue" flag for
+//!   one reference ([`Runtime::approach`]). `Location.SetCleared` and
+//!   `IsCleared`: the flag, under which the location's cells wait a
+//!   cleared cell's time to reset, and the local map says "cleared" (the
+//!   player killing everyone does not set it).
 //! - `HasSpell` is the base's `SPLO` list plus runtime additions;
 //!   `AddSpell` returns whether it added the spell (false for a form that
 //!   is not a `SPEL`, or one already known). An actor's perks are
@@ -347,6 +365,8 @@
 //!   the story manager ([`story`]) and returns false;
 //!   `SendStoryEventAndWait` does the same and returns whether a quest
 //!   started.
+//! - `HasLOS` and the line of sight registrations are answered by the
+//!   host (see [`sight`]).
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
 //!   `AddInventoryEventFilter` are stored per script instance (the script
 //!   that made the call, like update registrations). The sleep events are
@@ -370,6 +390,7 @@ mod activation;
 pub mod actor_values;
 mod actors;
 pub mod alchemy;
+mod alias_area;
 mod alias_packages;
 pub mod ambient;
 pub mod anim_events;
@@ -384,6 +405,7 @@ pub mod copies;
 pub mod crafting;
 mod created;
 pub use created::{Blast, LooseItem};
+pub mod actor_bodies;
 pub mod crime;
 pub mod dialogue;
 pub mod enchanting;
@@ -422,8 +444,10 @@ mod runtime;
 mod runtime_items;
 pub mod scene_idles;
 pub mod scenes;
+pub mod script_effects;
 pub mod scripts;
 pub mod shouts;
+pub mod sight;
 pub mod smithing;
 mod snapshot;
 mod sound;

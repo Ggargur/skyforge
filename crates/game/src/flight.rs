@@ -27,7 +27,9 @@
 //! - one whose package is a `Patrol` of markers in the air
 //!   ([`AIR_MARKER`]), or that is already flying, flies the chain;
 //! - one without either, in the air, comes down: at the perch its package
-//!   sits at, or where it is.
+//!   sits at, or where it is;
+//! - one that may not fly (Dragonrend, `SetAllowFlying`) does so whatever
+//!   else it has, and does not take off until it may.
 //!
 //! # Life of a flight
 //!
@@ -57,7 +59,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::Vec3;
 use sky_ai::dragon::{Brain, View};
-use sky_ai::flight::{FlightMemory, MAX_FLIGHTS, Order, Source, Wish};
+use sky_ai::flight::{APPROACH_RADII, FlightMemory, MAX_FLIGHTS, Order, Source, Wish};
 use sky_ai::{Ai, Flier, GraphPose, Phase};
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
@@ -123,6 +125,9 @@ struct Flight {
     source: Source,
     /// Land where it is, when the next step knows the ground.
     land_here: bool,
+    /// It may not fly and has its order down: straight ahead, not round
+    /// to where it is. Not saved: asked again after a load.
+    grounding: bool,
     /// The height it took off from: the ground, where none is known.
     floor: Option<f32>,
     owed: Owed,
@@ -164,6 +169,7 @@ impl Flights {
                 f.order = order;
                 f.source = source;
                 f.land_here = false;
+                f.grounding = false;
             }
             return true;
         }
@@ -183,6 +189,7 @@ impl Flights {
                 order,
                 source,
                 land_here: false,
+                grounding: false,
                 floor,
                 owed: Owed::default(),
             },
@@ -352,6 +359,7 @@ impl Flights {
                 order: m.order,
                 source: m.source,
                 land_here: false,
+                grounding: false,
                 floor: None,
             },
         );
@@ -361,7 +369,9 @@ impl Flights {
     /// one with a foe (`foes`: the foe's feet) flies its fight, `style`
     /// giving its combat style's flight data; one without flies what its
     /// package asks, and one that has neither comes down. Actors that
-    /// are flying under a manual order are left alone.
+    /// are flying under a manual order are left alone. One `allowed` says
+    /// no of (Dragonrend, `SetAllowFlying`) comes down where it is and
+    /// takes off for neither.
     pub fn drive(
         &mut self,
         dt: f32,
@@ -369,6 +379,7 @@ impl Flights {
         foes: &HashMap<GlobalFormId, Vec3>,
         style: &dyn Fn(GlobalFormId) -> CombatStyleFlight,
         patrols: &Patrols<'_>,
+        allowed: &dyn Fn(GlobalFormId) -> bool,
     ) {
         let ids: Vec<GlobalFormId> = self.fliers.iter().copied().collect();
         for r in ids {
@@ -382,6 +393,12 @@ impl Flights {
             let flier = self.flights.get(&r).map(|f| &f.flier);
             let feet = flier.map_or_else(|| a.feet(), Flier::pos);
             let airborne = flier.is_some_and(Flier::airborne);
+            if !allowed(r) {
+                // A fight's brain picks anew once it may.
+                self.brains.remove(&r);
+                self.force_down(ai, r, airborne);
+                continue;
+            }
             if let Some(&foe) = foes.get(&r) {
                 let view = View {
                     me: feet,
@@ -476,16 +493,30 @@ impl Flights {
         true
     }
 
-    /// A flight with nothing left to fly comes down.
-    fn come_down(&mut self, ai: &mut Ai, r: GlobalFormId, airborne: bool) {
-        if let Some(f) = self.flights.get_mut(&r)
-            && airborne
+    /// Lands a flight in the air where it is (one already landing goes
+    /// on), and ends one still on the ground.
+    fn come_down(&mut self, ai: &mut Ai, reference: GlobalFormId, airborne: bool) {
+        if !airborne {
+            self.release(ai, reference);
+        } else if let Some(f) = self.flights.get_mut(&reference)
             && !matches!(f.order, Order::Land { .. })
         {
-            // Comes down where it is.
             f.land_here = true;
-        } else if !airborne {
-            self.release(ai, r);
+        }
+    }
+
+    /// [`come_down`](Self::come_down) for one that may not fly: whatever
+    /// it was told, a perch or a foe far off, it lands ahead of where it
+    /// is, as soon as its take-off is over.
+    fn force_down(&mut self, ai: &mut Ai, reference: GlobalFormId, airborne: bool) {
+        if !airborne {
+            self.release(ai, reference);
+        } else if let Some(f) = self.flights.get_mut(&reference)
+            && !f.grounding
+            && f.flier.phase() != Phase::TakingOff
+        {
+            f.grounding = true;
+            f.land_here = true;
         }
     }
 
@@ -529,7 +560,16 @@ impl Flights {
                     .and_then(|w| w.ground_below(Vec3::new(p.x, p.y, probe), probe + GROUND_REACH))
             };
             if std::mem::take(&mut flight.land_here) {
-                let p = flight.flier.pos();
+                let mut p = flight.flier.pos();
+                if flight.grounding {
+                    // On the line it flies, as far as an approach may
+                    // start from: room to level off and glide down with
+                    // no turn to come round. TODO(unverified): how the
+                    // game brings a dragon down.
+                    let ahead = flight.flier.turn_radius() * (APPROACH_RADII - 0.5);
+                    let (sin, cos) = flight.flier.yaw().sin_cos();
+                    p += Vec3::new(cos, sin, 0.0) * ahead;
+                }
                 let z = ground(p.truncate()).or(flight.floor).unwrap_or(p.z);
                 flight.order = Order::Land {
                     at: p.truncate().extend(z),
@@ -663,7 +703,7 @@ mod tests {
         let mut animators = HashMap::new();
         let foes: HashMap<GlobalFormId, Vec3> = foe.map(|f| (id(0x50), f)).into_iter().collect();
         for _ in 0..(seconds / DT) as usize {
-            fl.drive(DT, ai, &foes, &|_| style, &no_patrols());
+            fl.drive(DT, ai, &foes, &|_| style, &no_patrols(), &|_| true);
             fl.step(DT, ai, &mut animators, None);
         }
     }
@@ -872,6 +912,50 @@ mod tests {
         );
     }
 
+    /// `seconds` of a fight by a dragon that may not fly; `packages` asks
+    /// the same of a package's flight.
+    fn grounded_for(fl: &mut Flights, ai: &mut Ai, seconds: f32, foe: Option<Vec3>) {
+        let mut animators = HashMap::new();
+        let foes: HashMap<GlobalFormId, Vec3> = foe.map(|f| (id(0x50), f)).into_iter().collect();
+        let s = style(0.0, 0.0, 0.0);
+        for _ in 0..(seconds / DT) as usize {
+            fl.drive(DT, ai, &foes, &|_| s, &|_| false);
+            fl.step(DT, ai, &mut animators, None);
+        }
+    }
+
+    #[test]
+    fn a_dragon_that_may_not_fly_lands_stays_down_and_flies_again() {
+        let (mut ai, mut fl) = driven();
+        let s = style(0.0, 0.0, 0.0);
+        fight(&mut fl, &mut ai, 25.0, Some(foe()), s);
+        assert!(fl.flier(id(0x50)).unwrap().pos().z > 800.0);
+        grounded_for(&mut fl, &mut ai, 120.0, Some(foe()));
+        assert!(fl.is_empty(), "{:?}", fl.flier(id(0x50)));
+        assert!(!ai.is_flying(id(0x50)), "the combat has it on foot");
+        assert!(fl.brain(id(0x50)).is_none());
+        let at = ai.actor(id(0x50)).unwrap().feet();
+        assert!(at.z.abs() < 5.0, "{at:?}");
+        fight(&mut fl, &mut ai, 25.0, Some(foe()), s);
+        assert!(fl.flier(id(0x50)).unwrap().pos().z > 800.0, "up again");
+    }
+
+    #[test]
+    fn a_dragon_on_the_ground_that_may_not_fly_does_not_take_off() {
+        let (mut ai, mut fl) = driven();
+        grounded_for(&mut fl, &mut ai, 10.0, Some(foe()));
+        assert!(fl.is_empty() && !ai.is_flying(id(0x50)));
+        // Nor for its package.
+        let (mut ai, mut fl) = orbiting_dragon();
+        at_hour_as(&mut fl, &mut ai, 8.0, 20.0, false);
+        assert!(fl.is_empty() && !ai.is_flying(id(0x50)));
+        at_hour(&mut fl, &mut ai, 8.0, 20.0);
+        assert_eq!(fl.source(id(0x50)), Some(Source::Package));
+        // In the air on its package, it comes down.
+        at_hour_as(&mut fl, &mut ai, 8.0, 90.0, false);
+        assert!(fl.is_empty(), "{:?}", fl.flier(id(0x50)));
+    }
+
     #[test]
     fn a_dragon_that_loses_its_foe_comes_down_where_it_is() {
         let (mut ai, mut fl) = driven();
@@ -916,7 +1000,7 @@ mod tests {
         // (A goat is never registered as a flier.)
         let foes = HashMap::from([(id(0x51), foe())]);
         let style = |_| CombatStyleFlight::default();
-        fl.drive(DT, &mut ai, &foes, &style, &no_patrols());
+        fl.drive(DT, &mut ai, &foes, &style, &no_patrols(), &|_| true);
         assert!(fl.is_empty());
         assert!(!ai.is_flying(id(0x51)));
     }
@@ -975,6 +1059,10 @@ mod tests {
 
     /// Ticks the AI at `hour` for `seconds`, driving the flights.
     fn at_hour(fl: &mut Flights, ai: &mut Ai, hour: f64, seconds: f32) {
+        at_hour_as(fl, ai, hour, seconds, true);
+    }
+
+    fn at_hour_as(fl: &mut Flights, ai: &mut Ai, hour: f64, seconds: f32, may: bool) {
         let nav = sky_ai::NavWorld::new();
         let ready = |_: Vec3| true;
         let mut animators = HashMap::new();
@@ -998,6 +1086,7 @@ mod tests {
                 &foes,
                 &|_| CombatStyleFlight::default(),
                 &no_patrols(),
+                &|_| may,
             );
             fl.step(DT, ai, &mut animators, None);
         }
@@ -1087,7 +1176,14 @@ mod tests {
                 },
                 &mut Host,
             );
-            fl.drive(DT, ai, &foes, &|_| CombatStyleFlight::default(), &patrols);
+            fl.drive(
+                DT,
+                ai,
+                &foes,
+                &|_| CombatStyleFlight::default(),
+                &patrols,
+                &|_| true,
+            );
             fl.step(DT, ai, &mut animators, None);
             path.extend(fl.flier(id(0x50)).map(Flier::pos));
         }

@@ -244,6 +244,16 @@ pub struct RuntimeSnapshot {
     pub progression: crate::progression::ProgressionSnapshot,
     /// Bases whose protected flag scripts set.
     pub protected: Vec<(GlobalFormId, bool)>,
+    /// References `Actor.SetGhost` changed.
+    pub ghosts: Vec<(GlobalFormId, bool)>,
+    /// Bases `ActorBase.SetInvulnerable` changed.
+    pub invulnerable: Vec<(GlobalFormId, bool)>,
+    /// References `Actor.AllowPCDialogue` changed.
+    pub pc_dialogue: Vec<(GlobalFormId, bool)>,
+    /// Locations `Location.SetCleared` changed.
+    pub cleared: Vec<(GlobalFormId, bool)>,
+    /// References `Actor.SetAllowFlying` changed.
+    pub flying: Vec<(GlobalFormId, bool)>,
     pub quests: Vec<(GlobalFormId, QuestState)>,
     /// Faction, other faction, reaction.
     pub reactions: Vec<(GlobalFormId, GlobalFormId, u32)>,
@@ -281,6 +291,12 @@ pub struct RuntimeSnapshot {
     pub story: crate::story::StorySnapshot,
     /// Ranks and dressing ([`crate::followers`]).
     pub followers: crate::followers::FollowersSnapshot,
+    /// What scripts did to actors' bodies, by actor.
+    pub bodies: Vec<crate::actor_bodies::Body>,
+    /// What scripts play, the oldest first.
+    pub script_effects: Vec<crate::script_effects::ScriptEffect>,
+    /// Line of sight registrations and `HasLOS` calls.
+    pub sight: crate::sight::SightSnapshot,
     /// The player's teammates, sorted.
     pub teammates: Vec<GlobalFormId>,
     pub teleports: Vec<Teleport>,
@@ -408,6 +424,9 @@ impl Runtime {
     /// added later fails to compile until it is saved or marked as not
     /// needing it.
     pub fn snapshot(&mut self) -> RuntimeSnapshot {
+        // An alias left since the last magic tick (a quest stopped under a
+        // menu or a loading screen): its abilities would stay for good.
+        lock(&self.shared).end_left_alias_spells();
         // Effects that started or ended since the scripts last ran: their
         // events go to the VM now, so that the save has them.
         self.sync_effects();
@@ -454,6 +473,7 @@ impl Runtime {
             // Animation event registrations are saved, and the waits, to
             // end them.
             anim,
+            sight,
             barter,
             books,
             cell_load_due: _,
@@ -535,6 +555,8 @@ impl Runtime {
             rng,
             save_requests: _,
             scenes,
+            script_effects,
+            bodies,
             followers,
             shouts,
             shown_cells: _,
@@ -548,6 +570,7 @@ impl Runtime {
             teammates,
             // Left out ([`crate::created`]).
             temporary,
+            moved_boxes: _,
             tethers,
             scene_idles,
             // Pending OnLoad/OnUnload checks run within the frame that
@@ -596,6 +619,8 @@ impl Runtime {
         let shouts = shouts.snapshot();
         let speech = speech.snapshot();
         let story = story.snapshot();
+        let script_effects = script_effects.clone();
+        let bodies = bodies.values().copied().collect();
         let teammates = teammates.iter().copied().collect();
         let held_idles = scene_idles.snapshot();
         let tethers = tethers.iter().map(|(c, t)| (*c, *t)).collect();
@@ -613,6 +638,7 @@ impl Runtime {
             all_locations: _,
             locations: _,
             cells: _,
+            regions: _,
             created,
         } = lookups;
         let crate::sound::Sounds {
@@ -647,6 +673,13 @@ impl Runtime {
             // Caches of looks, never saved.
             looked_states: _,
             looked_values: _,
+            ghosts,
+            invulnerable,
+            pc_dialogue,
+            cleared,
+            flying,
+            // Asked again by the script that wants it.
+            leveled_asked: _,
         } = actors;
         let crate::actor_values::CombatData {
             targets,
@@ -709,6 +742,7 @@ impl Runtime {
                 | Command::CombatState { .. }
                 | Command::MagicApplied { .. }
                 | Command::PlayerMoved(_)
+                | Command::RaceSwitched { .. }
                 | Command::LockChanged { .. } => None,
             })
             .collect();
@@ -800,6 +834,16 @@ impl Runtime {
         essential.sort_unstable();
         let mut protected: Vec<_> = protected.iter().map(|(&k, &v)| (k, v)).collect();
         protected.sort_unstable();
+        let mut ghosts: Vec<_> = ghosts.iter().map(|(&k, &v)| (k, v)).collect();
+        ghosts.sort_unstable();
+        let mut invulnerable: Vec<_> = invulnerable.iter().map(|(&k, &v)| (k, v)).collect();
+        invulnerable.sort_unstable();
+        let mut pc_dialogue: Vec<_> = pc_dialogue.iter().map(|(&k, &v)| (k, v)).collect();
+        pc_dialogue.sort_unstable();
+        let mut cleared: Vec<_> = cleared.iter().map(|(&k, &v)| (k, v)).collect();
+        cleared.sort_unstable();
+        let mut flying: Vec<_> = flying.iter().map(|(&k, &v)| (k, v)).collect();
+        flying.sort_unstable();
         let stats: Vec<_> = stats.iter().map(|(k, &v)| (k.clone(), v)).collect();
         let mut packages: Vec<_> = packages.iter().map(|(&k, &v)| (k, v)).collect();
         packages.sort_unstable();
@@ -872,6 +916,11 @@ impl Runtime {
             player_marker,
             progression,
             protected,
+            ghosts,
+            invulnerable,
+            pc_dialogue,
+            cleared,
+            flying,
             questions: questions.save(&self.vm),
             quests,
             reactions,
@@ -883,6 +932,7 @@ impl Runtime {
             rng: *rng,
             say_waiting,
             scenes,
+            sight: sight.snapshot(),
             shouts,
             powers_used,
             sound_plays,
@@ -892,6 +942,8 @@ impl Runtime {
             stats,
             story,
             followers,
+            script_effects,
+            bodies,
             teammates,
             teleports,
             tethers,
@@ -925,6 +977,10 @@ impl Runtime {
         for &s in &snap.say_waiting {
             self.vm_mut().resume(StackId(s), sky_papyrus::Value::None);
         }
+        for &s in &snap.sight.waiting {
+            self.vm_mut()
+                .resume(StackId(s), sky_papyrus::Value::Bool(false));
+        }
         self.attached = snap.attached.iter().cloned().collect();
         self.fragments = snap
             .fragments
@@ -938,6 +994,7 @@ impl Runtime {
         // Waits of the stacks just replaced go; the host tells the graphs
         // again.
         st.anim = Default::default();
+        st.sight.restore(&snap.sight);
         st.dialogue.restore(
             &snap.dialogue_said,
             &snap.dialogue_added,
@@ -987,6 +1044,7 @@ impl Runtime {
             }
             st.changed.insert(r.id);
             st.open_changed.insert(r.id);
+            st.note_box(r.id);
         }
 
         for &(id, v) in &snap.globals {
@@ -1140,6 +1198,7 @@ impl Runtime {
                 )
             })
             .collect();
+        st.restore_carry_weight();
         st.actors.combat = CombatData {
             targets: snap.combat_targets.iter().copied().collect(),
             requests: Vec::new(),
@@ -1150,6 +1209,12 @@ impl Runtime {
         }
         st.actors.essential = snap.essential.iter().copied().collect();
         st.actors.protected = snap.protected.iter().copied().collect();
+        st.actors.ghosts = snap.ghosts.iter().copied().collect();
+        st.actors.invulnerable = snap.invulnerable.iter().copied().collect();
+        st.actors.pc_dialogue = snap.pc_dialogue.iter().copied().collect();
+        st.actors.cleared = snap.cleared.iter().copied().collect();
+        st.actors.flying = snap.flying.iter().copied().collect();
+        st.actors.leveled_asked.clear();
         st.actors.stats = snap
             .stats
             .iter()
@@ -1202,6 +1267,8 @@ impl Runtime {
         st.player_marker = snap.player_marker;
         st.followers.restore(&snap.followers);
         st.restore_teammates(&snap.teammates);
+        st.script_effects = snap.script_effects.clone();
+        st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

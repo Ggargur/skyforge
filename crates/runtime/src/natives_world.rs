@@ -468,6 +468,107 @@ fn set_protected(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `Actor.SetGhost` (`abIsGhost` defaults to true).
+fn set_ghost(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.ghosts.insert(id, on);
+    Ok(Value::None)
+}
+
+/// `ActorBase.SetInvulnerable` (`abInvulnerable` defaults to true): for
+/// every actor of the base.
+fn set_invulnerable(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.invulnerable.insert(base, on);
+    Ok(Value::None)
+}
+
+fn base_is_invulnerable(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    Ok(Value::Bool(st.base_invulnerable(base)))
+}
+
+/// `Actor.GetLeveledActorBase`: the reference's own base, the one whose
+/// invulnerable flag the reference reads. The engine makes no base of its
+/// own for a leveled actor, so the base answers race and sex as the
+/// reference it was last asked of (TODO(unverified): the original gives a
+/// form made for that actor, `Actor.psc`).
+fn get_leveled_actor_base(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let base = st.npc_base(id);
+    if let Some(base) = base.filter(|_| id != st.player) {
+        st.actors.leveled_asked.insert(base, id);
+    }
+    Ok(base.map_or(Value::None, |b| st.form_value(b)))
+}
+
+/// `Actor.SetAllowFlying` and `SetAllowFlyingEx` (`abAllowed` defaults to
+/// true). The game's `Flights::drive` lands a flier that may not.
+fn set_allow_flying(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.flying.insert(id, on);
+    Ok(Value::None)
+}
+
+fn is_allowed_to_fly(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    Ok(Value::Bool(st.allowed_to_fly(id)))
+}
+
+/// `Actor.CanFlyHere` ("Can this actor fly here?", `Actor.psc`): anywhere
+/// but in an interior. TODO(unverified): what the game looks at. The script
+/// of Durnehviir's summoning gives the answer to `SetAllowFlying`.
+fn can_fly_here(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let cell = st.parent_cell(id);
+    let space = cell.and_then(|c| st.world.cell_space(c));
+    Ok(Value::Bool(space != Some(sky_world::CellSpace::Interior)))
+}
+
+/// `Actor.SetRace`: no actor changes race yet. The player is still told
+/// the switch is over (`OnRaceSwitchComplete`): the transformation scripts
+/// shield the player until then, and on finding the race unchanged they
+/// shut the change down.
+fn set_race(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let actor = this_actor(st, c)?;
+    if actor == st.player {
+        st.commands.push_back(Command::RaceSwitched { actor });
+    }
+    Ok(Value::None)
+}
+
+/// `Actor.AllowPCDialogue`: "overrides the race flag on an actor and
+/// determines if he can talk to the player in dialogue menu"
+/// (`Actor.psc`).
+fn allow_pc_dialogue(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let on = boolean(c, 0, true);
+    st.actors.pc_dialogue.insert(id, on);
+    Ok(Value::None)
+}
+
+/// `Location.SetCleared` (`abCleared` defaults to true). The cells of the
+/// location left so far wait the time of a cleared cell before they
+/// reset, or the usual one again.
+fn set_cleared(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let loc = this_typed(st, c, "Location")?;
+    let on = boolean(c, 0, true);
+    st.actors.cleared.insert(loc, on);
+    st.attach_leveling();
+    if st.level_hold_attached() {
+        st.world.cells_of_location_cleared(loc, on);
+    }
+    Ok(Value::None)
+}
+
+fn is_cleared(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let loc = this_typed(st, c, "Location")?;
+    Ok(Value::Bool(st.location_cleared(loc)))
+}
+
 /// `ActorBase.IsEssential`: the base's flag as scripts last set it.
 fn base_is_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
@@ -485,7 +586,12 @@ fn base_race(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
     let race = match st.character.look {
         Some(look) if base == st.player_base => Some(look.race),
-        _ => st.base_race(base),
+        _ => {
+            let asked = st.actors.leveled_asked.get(&base).copied();
+            asked
+                .and_then(|a| st.actor_race(a))
+                .or_else(|| st.base_race(base))
+        }
     };
     Ok(race.map_or(Value::None, |r| st.form_value(r)))
 }
@@ -495,7 +601,12 @@ fn base_sex(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
     let female = match st.character.look {
         Some(look) if base == st.player_base => look.female,
-        _ => st.base_female(base),
+        _ => {
+            let asked = st.actors.leveled_asked.get(&base).copied();
+            asked
+                .and_then(|a| st.actor_is_female(a))
+                .unwrap_or_else(|| st.base_female(base))
+        }
     };
     Ok(Value::Int(i32::from(female)))
 }
@@ -989,6 +1100,14 @@ fn leveled_item_add(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `Revert()`: the list is its record's again, without what `AddForm`
+/// added.
+fn leveled_revert(st: &mut State, c: &NativeCall<'_>, class: &str) -> Res {
+    let list = this_typed(st, c, class)?;
+    st.leveled_revert(list);
+    Ok(Value::None)
+}
+
 fn leveled_actor_add(st: &mut State, c: &NativeCall<'_>) -> Res {
     let list = this_typed(st, c, "LeveledActor")?;
     if let Some(f) = form_arg(c, 0) {
@@ -1074,6 +1193,17 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "IsEssential") => actor_is_essential,
         ("Actor", "Resurrect") => resurrect,
         ("Actor", "IsGhost") => is_ghost,
+        ("Actor", "GetLeveledActorBase") => get_leveled_actor_base,
+        ("Actor", "SetAllowFlying") | ("Actor", "SetAllowFlyingEx") => set_allow_flying,
+        ("Actor", "IsAllowedToFly") => is_allowed_to_fly,
+        ("Actor", "CanFlyHere") => can_fly_here,
+        ("Actor", "SetRace") => set_race,
+        ("Actor", "SetGhost") => set_ghost,
+        ("Actor", "AllowPCDialogue") => allow_pc_dialogue,
+        ("Location", "SetCleared") => set_cleared,
+        ("Location", "IsCleared") => is_cleared,
+        ("ActorBase", "SetInvulnerable") => set_invulnerable,
+        ("ActorBase", "IsInvulnerable") => base_is_invulnerable,
         ("Actor", "GetLevel") => get_level,
         ("Actor", "AddPerk") => add_perk,
         ("Actor", "AddSpell") => add_spell,
@@ -1130,6 +1260,9 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("LeveledItem", "AddForm") => leveled_item_add,
         ("LeveledActor", "AddForm") => leveled_actor_add,
         ("LeveledSpell", "AddForm") => leveled_spell_add,
+        ("LeveledItem", "Revert") => |st, c| leveled_revert(st, c, "LeveledItem"),
+        ("LeveledActor", "Revert") => |st, c| leveled_revert(st, c, "LeveledActor"),
+        ("LeveledSpell", "Revert") => |st, c| leveled_revert(st, c, "LeveledSpell"),
         _ => return crate::sound::function(class, name),
     })
 }
