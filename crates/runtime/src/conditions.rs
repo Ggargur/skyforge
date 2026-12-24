@@ -1,5 +1,5 @@
 //! Conditions over the game state: the runtime's answers to condition
-//! queries, the choice of a stage's log entry and the alias fill types.
+//! queries, a stage's passing log entries and the alias fill types.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1013,21 +1013,24 @@ impl State {
         failed
     }
 
-    /// The log entry of `stage` to use: the first whose conditions pass,
-    /// run on the player.
-    pub fn choose_log_entry(
+    /// The log entries of `stage` whose conditions pass, run on the
+    /// player, in the record's order.
+    pub(crate) fn passing_log_entries(
         &mut self,
         quest: GlobalFormId,
         stage: u16,
         vm: Option<&Vm>,
-    ) -> Option<usize> {
-        let def = self.quest_def(quest)?;
-        let stage = def.stage(stage)?;
+    ) -> Vec<usize> {
+        let Some(def) = self.quest_def(quest) else {
+            return Vec::new();
+        };
+        let Some(stage) = def.stage(stage) else {
+            return Vec::new();
+        };
         let player = self.player;
-        stage
-            .log_entries
-            .iter()
-            .position(|e| self.evaluate(quest, &e.conditions, Some(player), vm))
+        (0..stage.log_entries.len())
+            .filter(|&i| self.evaluate(quest, &stage.log_entries[i].conditions, Some(player), vm))
+            .collect()
     }
 
     // ------------------------------------------------------------ fills

@@ -94,13 +94,14 @@ fn a_refused_quest_stays_stopped_with_empty_aliases() {
 }
 
 #[test]
-fn the_start_up_stage_uses_the_first_passing_log_entry() {
+fn the_start_up_stage_runs_every_passing_log_entry() {
     let (mut rt, _log, _) = booted();
     let t = traces(&mut rt);
     assert!(t.contains(&"fills entry 0".to_owned()), "{t:?}");
-    assert!(!t.contains(&"fills entry 1".to_owned()), "{t:?}");
+    assert!(t.contains(&"fills entry 1".to_owned()), "{t:?}");
+    // Entry 0 completes the quest, entry 1 fails it.
     let s = rt.quest(gid(FILL_QUEST)).expect("quest");
-    assert!(s.completed && !s.failed);
+    assert!(s.completed && s.failed);
     // GetIsGhost is not evaluated: it passed and was counted.
     assert_eq!(rt.unknown_condition_functions().get("GetIsGhost"), Some(&1));
 }

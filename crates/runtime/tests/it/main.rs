@@ -75,6 +75,8 @@ mod shouts;
 mod snapshot;
 mod snapshot_checks;
 mod sound;
+mod stage_items;
+mod stage_items_real;
 mod stats;
 mod story;
 mod tether;

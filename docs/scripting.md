@@ -31,7 +31,13 @@ match condition the alias cannot do without (`IsInList`, `GetIsID`,
 tested (`sky_runtime`'s `alias_area`), so a quest that starts every few
 seconds costs about a millisecond in Whiterun.
 
-**Stages** run the fragment of their first log entry whose conditions pass.
+**Stages** run the fragment of every log entry (the Creation Kit's "stage item")
+whose conditions pass, in the record's order, and take the complete and fail
+flags of each (CK wiki "Quest Stages Tab"); a stage without entries runs
+fragment 0. The conditions are all judged before the first fragment runs
+(TODO(unverified): the page does not say). A shut-down stage stops its quest
+after the last of its fragments. Every passing entry with a journal text goes
+into the log, so the last of them is the one shown.
 
 **Conditions** are evaluated by `sky-conditions`. Functions it does not know
 pass, and are counted by name.
