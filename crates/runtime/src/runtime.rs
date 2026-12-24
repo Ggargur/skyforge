@@ -876,12 +876,17 @@ impl Runtime {
                 return;
             };
             let stop = sd.flags & STAGE_SHUT_DOWN != 0;
+            // Set in a run that was reset before the stage's work came up:
+            // the fragment runs, the new run takes no flags or log.
+            let current = st.quest_state(quest).stages_done.contains(&stage);
             let entry = if sd.log_entries.is_empty() {
                 Some(0)
             } else {
                 st.choose_log_entry(quest, stage, Some(&self.vm))
             };
-            if let Some(e) = entry.and_then(|i| sd.log_entries.get(i)) {
+            if let Some(e) = entry.and_then(|i| sd.log_entries.get(i))
+                && current
+            {
                 st.quest_state(quest).failed |= e.fails_quest();
                 if e.completes_quest() {
                     st.complete_quest(quest);
@@ -905,6 +910,7 @@ impl Runtime {
                     .unwrap_or(i)
             });
             if let Some(i) = logged
+                && current
                 && let Ok(i) = u16::try_from(i)
             {
                 st.quest_state(quest).log_entry(stage, i);
@@ -2833,7 +2839,8 @@ impl Runtime {
     }
 
     /// Every quest the player has a history with: running, completed or
-    /// failed, by FormID.
+    /// failed, by FormID. A quest reset after a finished run has that run
+    /// listed too, after the current one, until the current one is over.
     pub fn journal_quests(&self) -> Vec<(GlobalFormId, QuestStatus)> {
         let st = lock(&self.shared);
         let mut v: Vec<_> = st
@@ -2842,7 +2849,10 @@ impl Runtime {
             .filter(|(_, s)| s.running || s.completed || s.failed)
             .map(|(&id, s)| (id, QuestStatus::from(s)))
             .collect();
-        v.sort_unstable_by_key(|(id, _)| *id);
+        let over = |id| st.quests.get(id).is_some_and(|q| q.completed || q.failed);
+        let earlier = st.earlier_runs.iter().filter(|(id, _)| !over(id));
+        v.extend(earlier.map(|(&id, r)| (id, QuestStatus::from(r))));
+        v.sort_by_key(|(id, _)| *id);
         v
     }
 

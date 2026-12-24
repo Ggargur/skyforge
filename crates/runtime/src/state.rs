@@ -4,14 +4,14 @@
 //! attaching scripts on quest start) is queued as a [`Command`] that the
 //! runtime applies between VM slices.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ArrayRef, Handle, ObjRef, StackId, Value};
 use sky_records::field::decode_form_array;
-use sky_records::quest::{AliasKind, QUEST_RUN_ONCE};
+use sky_records::quest::AliasKind;
 use sky_records::world::{Achr, Placed, Refr};
 use sky_records::{Glob, RecordView};
 use sky_world::{CellSpace, World};
@@ -19,7 +19,7 @@ use sky_world::{CellSpace, World};
 use crate::actors::ActorData;
 use crate::forms::FormData;
 use crate::handle::{alias_handle, form_handle, papyrus_type, player_base, player_ref};
-use crate::quest::{QuestDef, QuestState};
+use crate::quest::{EarlierRun, QuestDef, QuestState};
 use crate::scripts::PropValue;
 
 /// Record header flag: initially disabled (references).
@@ -290,6 +290,8 @@ pub(crate) struct State {
     pub quests: HashMap<GlobalFormId, QuestState>,
     /// Quests that have run at least once (for the run-once flag).
     pub(crate) started_once: std::collections::HashSet<GlobalFormId>,
+    /// The last finished run of each quest reset since.
+    pub(crate) earlier_runs: BTreeMap<GlobalFormId, EarlierRun>,
     pub aliases: Vec<AliasSlot>,
     pub(crate) alias_index: HashMap<(GlobalFormId, u32), usize>,
     /// The alias slots and who fills them, indexed both ways.
@@ -492,6 +494,7 @@ impl State {
             defs: HashMap::new(),
             quests: HashMap::new(),
             started_once: Default::default(),
+            earlier_runs: Default::default(),
             aliases: Vec::new(),
             alias_index: HashMap::new(),
             alias_table: Default::default(),
@@ -732,23 +735,27 @@ impl State {
         if self.quest_state(id).running {
             return true;
         }
-        if def.data.flags & QUEST_RUN_ONCE != 0 && self.started_once.contains(&id) {
+        let again = self.started_once.contains(&id);
+        // TODO(unverified): that Run Once forbids a second start at all.
+        // The CK wiki only says it keeps the quest from being reset.
+        if again && def.data.run_once() {
             return false;
         }
+        // A quest that ran before is reset as it starts (CK wiki "Quest
+        // Data Tab"), before its aliases fill; a refused start resets
+        // nothing.
+        let last = again.then(|| self.clear_run(id));
         if !self.fill_aliases(id, &def) {
+            if let Some(last) = last {
+                *self.quest_state(id) = last;
+            }
             return false;
+        }
+        if let Some(last) = last {
+            self.keep_run(id, last);
         }
         self.started_once.insert(id);
-        let q = self.quest_state(id);
-        q.running = true;
-        // A quest that repeats its stages runs through them again, so its
-        // current stage does too: the Thieves Guild's jobs stop at 200 and
-        // the next one asks for `GetStage() < 50` (`TGRNTQuestScript.psc`).
-        // TODO(unverified): that the original starts it at 0 (see
-        // [`State::stop_quest`] for the stages done).
-        if def.data.allow_repeated_stages() {
-            q.stage = 0;
-        }
+        self.quest_state(id).running = true;
         self.commands
             .push_back(Command::QuestStarted { quest: id, reset });
         if let Some(stage) = def.start_up_stage() {
@@ -758,11 +765,8 @@ impl State {
         true
     }
 
-    /// Stops a quest and clears its aliases. Stages done are kept.
-    // TODO(unverified): the stages done and the completed flag also stay
-    // when the quest is started again, so a stage done does not set again.
-    // The CK wiki's "Quest Data Tab" reads otherwise: Run Once "prevents
-    // the Quest from being reset when it starts" (#486).
+    /// Stops a quest and clears its aliases. The rest of the run is kept
+    /// until the quest starts again.
     pub fn stop_quest(&mut self, id: GlobalFormId) {
         let q = self.quest_state(id);
         q.running = false;
@@ -774,16 +778,42 @@ impl State {
         self.story_quest_stopped(id);
     }
 
-    /// `Quest.Reset`: stage, stages done, objectives and the completed and
-    /// failed flags are cleared; the quest keeps running (and stays active).
+    /// `Quest.Reset`: the run is cleared and the quest keeps running (and
+    /// stays active). Nothing for a stopped quest (CK wiki "Reset -
+    /// Quest") or a Run Once one ("Quest Data Tab").
     pub fn reset_quest(&mut self, id: GlobalFormId) {
+        let run_once = self.quest_def(id).is_some_and(|d| d.data.run_once());
+        if run_once || !self.quest_state(id).running {
+            return;
+        }
+        let last = self.clear_run(id);
+        self.keep_run(id, last);
+    }
+
+    /// Clears stage, stages done, log, objectives and the completed and
+    /// failed flags, and returns the state from before.
+    fn clear_run(&mut self, id: GlobalFormId) -> QuestState {
         let q = self.quest_state(id);
-        q.stage = 0;
-        q.stages_done.clear();
-        q.log.clear();
-        q.objectives.clear();
-        q.completed = false;
-        q.failed = false;
+        let last = q.clone();
+        *q = QuestState {
+            running: q.running,
+            active: q.active,
+            ..Default::default()
+        };
+        last
+    }
+
+    /// Keeps what the journal shows of `last`, if that run was over.
+    fn keep_run(&mut self, id: GlobalFormId, last: QuestState) {
+        if !last.completed && !last.failed {
+            return;
+        }
+        let run = self.earlier_runs.entry(id).or_default();
+        run.counted |= last.completed;
+        run.completed = last.completed;
+        run.failed = last.failed;
+        run.objectives = last.objectives;
+        run.log = last.log;
     }
 
     /// `CompleteAllObjectives` (`complete`) and `FailAllObjectives`: every
@@ -834,8 +864,7 @@ impl State {
         }
         // The current stage is the highest one done (the shipped
         // `Quest.psc` on `GetCurrentStageID`): a lower stage set later
-        // runs without moving the quest back. Not the highest of
-        // `stages_done`, which outlives a stop and a new start.
+        // runs without moving the quest back.
         st.stages_done.insert(index);
         st.stage = st.stage.max(stage);
         self.commands.push_back(Command::StageSet {

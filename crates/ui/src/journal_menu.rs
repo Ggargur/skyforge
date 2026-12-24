@@ -388,8 +388,11 @@ impl JournalMenu {
     /// The answer to [`JournalEvent::Toggle`]: whether the quest is
     /// tracked now.
     pub fn set_active(&mut self, quest: u64, active: bool) {
+        // A quest done again is listed twice: the finished run's row is
+        // not the one tracked.
+        let twice = self.data.quests.iter().filter(|q| q.id == quest).count() > 1;
         for q in &mut self.data.quests {
-            if q.id == quest {
+            if q.id == quest && !(twice && q.completed) {
                 q.active = active;
             }
         }
