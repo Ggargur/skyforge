@@ -380,8 +380,9 @@ and 68 of which have `OnReset` (6809 references).
 `Reset()` many `OnReset` handlers call on themselves does nothing but log.
 
 None of this has a save section of its own: the dead flag, the actor's
-place and the inventories are in the sections they are saved in, and when
-a cell resets follows from `RSET`. Saves from before load as they did.
+place, the inventories and the scripts' variables are in the sections they
+are saved in, and when a cell resets follows from `RSET`, whose end lists
+the references still waiting for their `OnReset`. Saves from before load as they did.
 
 The player's level, its experience, the perk points and the kept levels
 are saved in the `PROG` section. Saves made before it load at level 1.

@@ -6,8 +6,8 @@
 //! A cell reset takes it back, since traps and doors start over as they
 //! were placed, except for a reference whose "Respawn" flag is off
 //! (Creation Kit wiki, "Cell Reset",
-//! <https://ck.uesp.net/wiki/Cell_Reset>). Scripts are not reset with it
-//! (issue #478), though the same page says they start over.
+//! <https://ck.uesp.net/wiki/Cell_Reset>). The object's scripts start over
+//! with it ([`crate::cell_resets`]).
 
 use sky_loadorder::GlobalFormId;
 

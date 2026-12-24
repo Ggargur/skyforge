@@ -45,3 +45,31 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     save.runtime.resets = resets;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use sky_loadorder::GlobalFormId;
+
+    use super::*;
+    use crate::codec::{Slot, Strings};
+
+    #[test]
+    fn a_save_from_before_the_waiting_references_has_none() {
+        let mut save = SaveGame::default();
+        let id = GlobalFormId::new(0, 0x900);
+        save.runtime.resets.left = vec![(id, 2.5, true)];
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        write(&mut w, &save);
+        // The section ended with the cells: without the empty list.
+        let mut bytes = w.buf;
+        assert_eq!(bytes.pop(), Some(0));
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let mut out = SaveGame::default();
+        read(&mut Reader::new(&bytes, &[], &plugins), &mut out).expect("reads");
+        assert_eq!(out.runtime.resets, save.runtime.resets);
+    }
+}

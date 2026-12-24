@@ -284,3 +284,23 @@ fn a_reset_starts_the_scripts_over_at_the_next_load() {
     // Told once: the next load sends nothing.
     assert!(rt.snapshot().resets.events.is_empty());
 }
+
+#[test]
+fn a_save_loaded_over_a_reset_not_yet_followed_keeps_its_scripts() {
+    let world = world_of(vec![("Reset.esm", plugin())]);
+    let mut rt = new_runtime(world.clone());
+    rt.start_new_game().expect("startup");
+    load_cell(&mut rt);
+    rt.activate(gid(TEMP), None);
+    rt.run_ops(100_000);
+    leave(&mut rt);
+    let save = rt.snapshot();
+    pass(&mut rt, 1.0, 300.0);
+    // The world's reset reached the runtime, and no script ran since.
+    world.cell_assembled(gid(CELL));
+    rt.follow_cell_resets();
+    rt.restore(&save);
+    load_cell(&mut rt);
+    assert!(flag(&rt, TEMP, "used"), "the old game's reset");
+    assert!(!flag(&rt, TEMP, "reset_after_attach"));
+}

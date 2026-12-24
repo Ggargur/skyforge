@@ -1336,6 +1336,8 @@ impl Runtime {
         st.shown_cells.clear();
         st.three_d.clear();
         st.flipped.clear();
+        // A reset of the game this one replaces.
+        st.script_resets.clear();
         st.paused = snap.paused.iter().copied().collect();
         st.paused
             .extend(snap.loaded.iter().map(|&id| form_handle(id)));
