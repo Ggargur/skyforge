@@ -842,3 +842,46 @@ fn a_reset_chest_forgets_its_items_improvements_and_charge() {
     assert!(rt.tempered(chest, form).is_empty());
     assert_eq!(rt.weapon_charge(chest, form, 100.0), 100.0);
 }
+
+#[test]
+fn a_reset_gives_a_body_back_to_the_dead_who_respawn() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    lair_cleared(&mut rt);
+    let mut snap = rt.snapshot();
+    snap.bodies = vec![sky_runtime::actor_bodies::Body {
+        actor: lid(LAIR_BANDIT),
+        alpha: 0.0,
+        target: 0.0,
+        stage: 4,
+        pile: None,
+    }];
+    rt.restore(&snap);
+    assert!(!rt.is_shown(lid(LAIR_BANDIT)));
+    come_back(&mut rt, &w, 1000.0);
+    assert!(rt.bodies().is_empty() && rt.is_shown(lid(LAIR_BANDIT)));
+}
+
+/// The living keep what a script did to them, those who would respawn
+/// were they dead (the bandit, the guard) as well.
+#[test]
+fn a_reset_leaves_the_bodies_of_the_living() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    rt.cell_shown(lid(LAIR));
+    let faded = [LAIR_BANDIT, LAIR_BOSS, LAIR_HERMIT, LAIR_GUARD];
+    for a in faded {
+        rt.reference_loaded(lid(a));
+        let actor = ObjRef::new(form_handle(lid(a)), "Actor");
+        call(
+            &mut rt,
+            actor,
+            "SetAlpha",
+            vec![sky_papyrus::Value::Float(0.0)],
+        );
+    }
+    rt.cell_hidden(lid(LAIR), &lair_refs());
+    come_back(&mut rt, &w, 1000.0);
+    let left: Vec<_> = rt.bodies().iter().map(|b| b.actor).collect();
+    assert_eq!(left, faded.map(lid));
+}

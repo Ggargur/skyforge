@@ -6,7 +6,9 @@
 
 use glam::{Mat4, Vec3};
 use sky_render::batch::{Batch, FramePlan, InstanceRaw, MaterialId};
-use sky_render::material::{AlphaCompare, AlphaState, AlphaTest, Material};
+use sky_render::material::{
+    AlphaBlend, AlphaCompare, AlphaState, AlphaTest, BlendFactor, Material,
+};
 use sky_render::texture::{ROW_ALIGN, UploadLevel};
 use sky_render::{
     FlyCamera, Gpu, Indices, Lighting, Offscreen, PackedMesh, Renderer, ShadingSpace,
@@ -114,16 +116,26 @@ impl Rig {
     fn draw(&mut self, mesh: &PackedMesh, material: &Material, camera: &FlyCamera) -> Vec<u8> {
         let mesh = self.renderer.upload_mesh(mesh);
         let material: MaterialId = self.renderer.add_material(material);
-        let plan = FramePlan {
+        let blended = self
+            .renderer
+            .material_of(material)
+            .is_some_and(Material::is_blended);
+        let batch = Batch {
+            mesh,
+            material,
+            instances: 0..1,
+            water: None,
+        };
+        let mut plan = FramePlan {
             instances: vec![InstanceRaw::new(Mat4::IDENTITY)],
-            opaque: vec![Batch {
-                mesh,
-                material,
-                instances: 0..1,
-                water: None,
-            }],
             ..FramePlan::default()
         };
+        let list = if blended {
+            &mut plan.blended
+        } else {
+            &mut plan.opaque
+        };
+        list.push(batch);
         let target = Offscreen::new(&self.gpu.device, SIZE, SIZE, self.renderer.color_format());
         self.renderer.render(
             &target.view,
@@ -331,6 +343,44 @@ fn alpha_tested_foliage_keeps_its_coverage_far_away() {
         f as f64 > 0.5 * footprint * footprint,
         "the distant foliage vanished: {f} pixels"
     );
+}
+
+/// The draws of an actor faded to `0.4` (`Actor.SetAlpha`): the material
+/// blended, its opacity scaled and the test's threshold with it.
+#[test]
+#[ignore = "needs a GPU"]
+fn a_faded_cut_out_keeps_its_shape_and_shows_through() {
+    let mut rig = Rig::new();
+    // Alpha 200 and 50 in stripes: the first passes a threshold of 0.5.
+    let stripes = image(64, 64, |x, _| {
+        [255, 255, 255, if x % 16 < 8 { 200 } else { 50 }]
+    });
+    rig.renderer
+        .upload_texture("test/diffuse.dds", &stripes)
+        .expect("stripes");
+    let mut solid = lit(0);
+    solid.alpha.test = Some(AlphaTest {
+        func: AlphaCompare::Greater,
+        threshold: 0.5,
+    });
+    let mut faded = solid.clone();
+    faded.opacity = 0.4;
+    faded.cover = true;
+    faded.alpha.test = Some(AlphaTest {
+        func: AlphaCompare::Greater,
+        threshold: 0.2,
+    });
+    faded.alpha.blend = Some(AlphaBlend {
+        src: BlendFactor::SrcAlpha,
+        dst: BlendFactor::OneMinusSrcAlpha,
+    });
+    let camera = FlyCamera::default();
+    let mesh = quad(100.0, 200.0, 1.0);
+    let whole = rig.draw(&mesh, &solid, &camera);
+    let half = rig.draw(&mesh, &faded, &camera);
+    assert_eq!(covered(&half), covered(&whole), "the same texels are cut");
+    let ratio = mean(&half) / mean(&whole);
+    assert!((ratio - 0.4).abs() < 0.03, "{ratio}");
 }
 
 /// A DX10 DDS of BC1 (`dxgi` 71) blocks, `w`×`h` with `mips` levels.

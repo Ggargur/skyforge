@@ -76,6 +76,7 @@ const MEMBRANE: u32 = 33554432u;
 const EDGE_INVERSE: u32 = 67108864u;
 const HOLES: u32 = 134217728u;
 const MODULATE: u32 = 268435456u;
+const COVER: u32 = 536870912u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -664,7 +665,7 @@ fn shade_fragment(in: VsOut, front: bool) -> vec4<f32> {
     }
     base.a = base.a * mat.params.y;
     // Decals keep their mask's alpha: the raise is for foliage cards.
-    if !has(BLENDED) && !has(DECAL) {
+    if (!has(BLENDED) || has(COVER)) && !has(DECAL) {
         base.a = base.a * mip_alpha;
     }
     if !alpha_passes(mat.flags.y, base.a, mat.params.z) {
@@ -672,7 +673,11 @@ fn shade_fragment(in: VsOut, front: bool) -> vec4<f32> {
     }
     // Opaque and alpha-tested surfaces cover what is behind them: the
     // texture and vertex alpha only fed the test above.
-    let out_alpha = select(1.0, base.a, has(BLENDED));
+    var out_alpha = select(1.0, base.a, has(BLENDED));
+    // One blended only to fade it covers by the material's opacity alone.
+    if has(COVER) {
+        out_alpha = mat.params.y;
+    }
 
     // External_Emittance: the placing reference's emittance colour (a
     // light, or a region's weather by time of day) multiplies the NIF's
