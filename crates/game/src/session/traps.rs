@@ -1,5 +1,6 @@
 //! The frame's trap hits: whom the moving parts touch, what their scripts
-//! are told, and the hits the scripts order ([`crate::traps`]).
+//! are told, the hits the scripts order ([`crate::traps`]) and the shots
+//! they fire.
 
 use crate::audio::AudioOut;
 use sky_loadorder::GlobalFormId;
@@ -38,6 +39,9 @@ impl<A: AudioOut> Session<A> {
             let velocity = at.map_or_else(Default::default, |c| c.motion / dt);
             let point = at.map_or_else(Default::default, |c| c.point);
             rt.trap_touch(trap, who, touch, velocity.to_array(), point.to_array());
+        }
+        for shot in rt.take_shots() {
+            ai.driver.combat.trap_shot(shot);
         }
         for hit in rt.take_trap_hits() {
             let outcome = ai.driver.combat.trap_hit(rt, &hit);

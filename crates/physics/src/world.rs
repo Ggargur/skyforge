@@ -2911,6 +2911,23 @@ impl CollisionWorld {
         Some(to_game(toi))
     }
 
+    /// [`CollisionWorld::world_ray`] that passes through the instance
+    /// `key`: a dart leaves from inside its own port.
+    pub fn world_ray_past(&self, key: u64, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let others = |h: ColliderHandle, c: &Collider| {
+            is_solid_world(h, c) && c.user_data != u128::from(key)
+        };
+        let queries = self.physics.query_pipeline_with_filter(
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&others),
+        );
+        let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
+        Some(to_game(toi))
+    }
+
     /// [`CollisionWorld::world_ray`] for a camera: the simulated bodies
     /// (clutter: a bowl, a broom, a chair that can be pushed) do not stop
     /// it, only what never moves (the landscape, walls, fixed props).

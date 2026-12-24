@@ -578,6 +578,7 @@ impl Runtime {
             shake: _,
             // Dealt within the frame; the game settings.
             trap_hits: _,
+            shots: _,
             level_mults: _,
             followers,
             delayed: _,
@@ -1310,6 +1311,7 @@ impl Runtime {
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.shake = None;
         st.trap_hits.clear();
+        st.shots.clear();
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

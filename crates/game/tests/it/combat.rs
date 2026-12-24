@@ -2174,6 +2174,35 @@ fn a_trap_staggers_the_hurt_and_not_those_it_fells() {
     }
 }
 
+/// What an object fires flies into whoever is in the way, and no one is
+/// blamed for it: the one hit does not fight.
+#[test]
+fn a_shot_of_an_object_hurts_and_starts_no_fight() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let npc = a.npc;
+    a.tick();
+    let health = a.av(npc, "Health");
+    a.driver.combat.trap_shot(sky_runtime::traps::ObjectShot {
+        source: gear_id(SWORD),
+        weapon: gear_id(SWORD),
+        ammo: sky_world::actors::EquippedAmmo {
+            form: gear_id(SWORD),
+            info: Default::default(),
+            projectile: None,
+        },
+        damage: 5.0,
+        enchantment: None,
+        from: [40.0, 0.0, 60.0],
+        direction: [1.0, 0.0, 0.0],
+    });
+    a.run(1.0, |a, _| !a.driver.combat.arrows().is_empty());
+    assert!(a.driver.combat.arrows().is_empty());
+    let took = health - a.av(npc, "Health");
+    assert!(took > 1.0 && took <= 5.0, "{took}");
+    a.run(2.0, |_, _| false);
+    assert_eq!(a.rt.combat_target(npc), None);
+}
+
 /// A trap that hurts the killer in a killmove does not break the pair.
 #[test]
 fn a_trap_does_not_break_a_killmove() {

@@ -31,6 +31,11 @@ pub const LATER_QUEST: u32 = 0xD01;
 pub const ONCE_QUEST: u32 = 0xD02;
 pub const BARE_LEVER: u32 = 0xA06;
 pub const LIST: u32 = 0x805;
+/// A weapon of damage 3 and one of none, and ammo of damage 2 and of none.
+pub const DART_GUN: u32 = 0x806;
+pub const DUST_GUN: u32 = 0x807;
+pub const DART: u32 = 0x808;
+pub const DUST: u32 = 0x809;
 pub const TEST_CELL: u32 = 0x900;
 
 const PERSISTENT: u32 = 0x400;
@@ -259,6 +264,19 @@ pub fn plugin() -> Vec<u8> {
         &vmad(&[("LeverScript", vec![("Power", P::Int(5))])]),
     ));
     f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, LEVER_BASE, &acti)));
+
+    let weapon = |id: u32, damage: u16| {
+        let data = [&[0u8; 8][..], &damage.to_le_bytes()].concat();
+        record(b"WEAP", 0, id, &sub(b"DATA", &data))
+    };
+    let ammo = |id: u32, damage: f32| {
+        let data = [&[0u8; 8][..], &damage.to_le_bytes(), &[0u8; 4]].concat();
+        record(b"AMMO", 0, id, &sub(b"DATA", &data))
+    };
+    let guns = [weapon(DART_GUN, 3), weapon(DUST_GUN, 0)].concat();
+    f.extend(group(*b"WEAP", 0, &guns));
+    let darts = [ammo(DART, 2.0), ammo(DUST, 0.0)].concat();
+    f.extend(group(*b"AMMO", 0, &darts));
 
     // Quests.
     let start = [
@@ -1167,6 +1185,12 @@ pub fn library() -> Vec<Script> {
             .func("", "Unbound", nat("None", &[]).global())
             .func("", "Wait", nat("None", &[("s", "Float")]).global())
             .func("", "WaitGameTime", nat("None", &[("h", "Float")]).global()),
+        Script::new("Weapon").extends("Form").func(
+            "",
+            "Fire",
+            nat("None", &[("s", "ObjectReference"), ("a", "Ammo")]),
+        ),
+        Script::new("Ammo").extends("Form"),
         Script::new("Sound")
             .extends("Form")
             .func("", "Play", nat("Int", &[("s", "ObjectReference")]))

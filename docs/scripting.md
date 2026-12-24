@@ -228,16 +228,23 @@ player alone a shove (`sky_game::combat`, `traps.rs`).
 `CalculateEncounterLevel` gives the leveled damage its level. Contacts are
 not saved: after a load, a moving trap still against someone strikes again.
 
-Not done (issue #478): traps that fire a weapon or spell; falling rocks
-and other traps that are loose bodies; the push of others than the player;
-blocking a trap; models whose graph plays the NIF's own sequences do not
-move; models that move by themselves stand still until sent an event; the
-clips' sounds; an object that is disabled keeps its graph; an object created
-at run time, and one whose base is not an `ACTI` (furniture, traps of
-another kind), has none. So the lever of
-Bleak Falls Barrow's pillar puzzle, a piece of furniture, does not move; a
-wrong answer there activates four `DartTrap`s, which fire nothing, as
-`Weapon.Fire` is not done.
+**Traps that fire a weapon.** `Weapon.Fire` from an object (CK wiki "Fire
+- Weapon": dart ports) sends the ammo's projectile from the object along
+its +Y axis, with the damage of the weapon and the ammo and the weapon's
+enchantment (the darts' poison). It flies as an arrow does, except that it
+passes through its own port; no one is blamed for what it hits, so there is
+no crime and nobody turns hostile. A shot with no damage and no enchantment
+(the dust that plates and traps drop) is not fired.
+
+Not done (issue #478): traps that cast a spell; `Weapon.Fire` from an actor;
+the Dwemer ballistae and the crossbow traps have not been played; falling
+rocks and other traps that are loose bodies; the push of others than the
+player; blocking a trap or a dart; models whose graph plays the NIF's own
+sequences do not move; models that move by themselves stand still until sent
+an event; the clips' sounds; an object that is disabled keeps its graph; an
+object created at run time, and one whose base is not an `ACTI` (furniture,
+traps of another kind), has none. So the lever of Bleak Falls Barrow's
+pillar puzzle, a piece of furniture, does not move when pulled.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until

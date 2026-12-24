@@ -135,6 +135,14 @@ pub struct Arrow {
     /// The spell it carries: not an arrow but a spell's missile (`ammo`
     /// is then the spell).
     pub spell: Option<std::sync::Arc<sky_runtime::magic::MagicItem>>,
+    /// Fired by an object (`shooter`), not by someone.
+    pub trap: Option<TrapShot>,
+}
+
+/// What an object's shot carries to whom it hits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrapShot {
+    pub enchantment: Option<std::sync::Arc<sky_runtime::magic::MagicItem>>,
 }
 
 impl Arrow {
@@ -296,6 +304,7 @@ mod tests {
             flown: 0.0,
             stuck: None,
             spell: None,
+            trap: None,
         }
     }
 
