@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
-use sky_game::adapt::model_matrix;
 use sky_game::adapt::EYE_HEIGHT;
+use sky_game::adapt::model_matrix;
 use sky_game::boot::{GameLog, VfsScripts};
 use sky_game::names::Names;
 use sky_game::objects::{ObjectGraphs, ObjectModel};
@@ -447,7 +447,6 @@ fn the_pillar_puzzle_of_bleak_falls_barrow_opens_its_portcullis() {
     assert!(open(&b), "the solved puzzle");
 }
 
-
 /// The claw door of Bleak Falls Barrow (`HallofStoriesKeyholeScript`): its
 /// base, keyhole and three rings, all placed at [`DOOR`], facing +X.
 const DOOR_BASE: u32 = 0x0004_e2b8;
@@ -565,7 +564,11 @@ fn the_claw_door_of_bleak_falls_barrow_opens_to_the_right_combination() {
     assert!(through(&mut b) < shut, "a wrong combination opened it");
 
     // Two turns of each ring; the first is pictured.
-    let ring_prompts = ["Activate Outer Ring", "Activate Middle Ring", "Activate Inner Ring"];
+    let ring_prompts = [
+        "Activate Outer Ring",
+        "Activate Middle Ring",
+        "Activate Inner Ring",
+    ];
     for turn in 0..2 {
         for ((ring, height), prompt) in RINGS.into_iter().zip(AIM_RINGS).zip(ring_prompts) {
             let pose = b.host.object_pose(id(ring)).expect("a graph");
@@ -575,7 +578,10 @@ fn the_claw_door_of_bleak_falls_barrow_opens_to_the_right_combination() {
         }
         shot(&mut b, &format!("claw-rings-turn{}", turn + 1));
     }
-    assert!(matches!(var(&b, "::numRingsSolved_var"), Some(Value::Int(3))));
+    assert!(matches!(
+        var(&b, "::numRingsSolved_var"),
+        Some(Value::Int(3))
+    ));
 
     let mut worst = use_at(&mut b, AIM_KEYHOLE, KEYHOLE, "Activate Keyhole");
     assert!(solved(&b));
