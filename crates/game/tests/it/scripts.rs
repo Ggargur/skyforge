@@ -798,6 +798,34 @@ fn an_entry_before_the_trigger_has_loaded_is_told_when_it_has() {
 }
 
 #[test]
+fn whoever_is_in_a_trigger_while_the_game_starts_is_told_once_it_has() {
+    let mut host = ScriptHost::new(HostConfig::default());
+    let mut scene = scene();
+    host.cell_loaded(CellKey::Interior, cell());
+    // The player starts inside; another passed through before the scripts
+    // were there.
+    let event = |entered, occupant| TriggerEvent {
+        trigger: gid(WATCHED).0,
+        occupant,
+        entered,
+    };
+    let passed = gid(TARGET).0;
+    let before = [
+        event(true, PLAYER),
+        event(true, passed),
+        event(false, passed),
+    ];
+    assert_eq!(host.trigger_events(&before), 0);
+    assert_eq!(host.tick_triggers(0.0), 0);
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    settle(&mut host, &mut scene);
+    traces(&mut host);
+    assert_eq!(host.tick_triggers(0.0), 1);
+    settle(&mut host, &mut scene);
+    assert_eq!(traces(&mut host), ["enter"]);
+}
+
+#[test]
 fn a_simulated_reference_tells_the_runtime_where_it_is() {
     let (mut host, mut scene, _) = started();
     let at = Vec3::new(10.0, 20.0, 30.0);
