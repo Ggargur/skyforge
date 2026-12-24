@@ -555,7 +555,7 @@ impl Runtime {
     /// the host's job.
     pub fn activate(&mut self, target: GlobalFormId, activator: Option<GlobalFormId>) -> Activated {
         // "Parent Activate Only": not for who activates it directly.
-        if crate::activate_parents::parent_only(&self.world(), target) {
+        if self.world().parent_activate_only(target) && !self.is_dead(target) {
             return Activated {
                 handlers: 0,
                 action: DefaultAction::None,

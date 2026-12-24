@@ -531,7 +531,9 @@ In order:
    parent (`XAPR`) are activated by it, and theirs in turn: how a lever
    opens its gate. A child passes on to its own only when its step 1 ran.
    One with "Parent Activate Only" (`XAPD`) takes no direct activation,
-   only its parent's or a script's. After the Creation Kit wiki's
+   only its parent's or a script's (a dead actor is still searched,
+   TODO(unverified)). Actors are children like any reference: how a trigger
+   wakes an ambush, whose `OnActivate` then runs. After the Creation Kit wiki's
    "Reference" page, Activate Parents tab (which also says containers
    appear unable to be activated this way; not reproduced). A parent may
    stand in another cell than its child. A child with a delay is activated

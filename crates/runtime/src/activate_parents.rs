@@ -23,10 +23,15 @@
 //! becomes of one whose cell unloads meanwhile; here it is activated
 //! there). The wait is saved. A parent may stand in another cell than its
 //! child.
+//!
+//! An actor (`ACHR`) is a child like any reference, which is how a trigger
+//! wakes an ambush. Being activated by a reference does nothing to it by
+//! itself (nobody is spoken to or looted: those are the host's answer to
+//! the player's own key); its scripts hear `OnActivate`
+//! (`masterAmbushScript`). A living actor with "Parent Activate Only" is not
+//! activated directly; its body is searched as any (TODO(unverified)).
 
 use sky_loadorder::GlobalFormId;
-use sky_records::{RecordView, Refr};
-use sky_world::World;
 
 use crate::state::State;
 
@@ -40,20 +45,6 @@ pub(crate) struct Delayed {
     pub parent: GlobalFormId,
     /// On the real clock.
     pub due: f64,
-}
-
-/// Whether only its activate parents (and scripts) activate `id`: it has
-/// "Parent Activate Only" and a parent.
-pub(crate) fn parent_only(world: &World<'_>, id: GlobalFormId) -> bool {
-    world
-        .with_record(id, |info, body| {
-            let r = Refr::decode(body, false).ok()?.0;
-            let only = r.parent_activate_only && !r.activate_parents.is_empty();
-            (info.signature.0 == *b"REFR").then_some(only)
-        })
-        .and_then(Result::ok)
-        .flatten()
-        .unwrap_or(false)
 }
 
 impl State {

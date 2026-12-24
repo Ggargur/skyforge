@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use sky_loadorder::GlobalFormId;
-use sky_records::{RecordView, Refr};
+use sky_records::world::Placed;
+use sky_records::{Achr, RecordBody, RecordView, Refr};
 
 use crate::World;
 
@@ -13,8 +14,29 @@ const DELETED: u32 = 0x20;
 /// Each parent's children, with the delay in seconds.
 pub(crate) type ActivateChildren = HashMap<GlobalFormId, Vec<(GlobalFormId, f32)>>;
 
+/// The placed reference or actor (`REFR`, `ACHR`) in `body`.
+fn placed_of<'a>(body: &'a RecordBody<'_>) -> Option<Placed<'a>> {
+    if body.signature.0 == *b"ACHR" {
+        Achr::decode(body, false).ok().map(|a| a.0)
+    } else {
+        Refr::decode(body, false).ok().map(|r| r.0)
+    }
+}
+
 impl World<'_> {
-    /// The references (`REFR`) that have `parent` as an activate parent,
+    /// Whether only its activate parents (and scripts) activate `id`: it
+    /// has "Parent Activate Only" and a parent.
+    pub fn parent_activate_only(&self, id: GlobalFormId) -> bool {
+        self.with_record(id, |_, body| {
+            let r = placed_of(body)?;
+            Some(r.parent_activate_only && !r.activate_parents.is_empty())
+        })
+        .and_then(Result::ok)
+        .flatten()
+        .unwrap_or(false)
+    }
+
+    /// The references and actors (`REFR`, `ACHR`) that have `parent` as an activate parent,
     /// in whatever cell they are, with their delays in seconds (a negative
     /// one is none; one that is no finite number is left out).
     ///
@@ -24,12 +46,14 @@ impl World<'_> {
         let all = self.activate_children.get_or_init(|| {
             let mut all = ActivateChildren::new();
             let order = self.load_order();
-            for child in self.ids_with_signature(*b"REFR") {
+            let mut placed = self.ids_with_signature(*b"REFR");
+            placed.extend(self.ids_with_signature(*b"ACHR"));
+            for child in placed {
                 let parents = self.with_record(child, |info, body| {
                     if info.flags & DELETED != 0 {
                         return Vec::new();
                     }
-                    let Ok(Refr(r, ..)) = Refr::decode(body, false) else {
+                    let Some(r) = placed_of(body) else {
                         return Vec::new();
                     };
                     (r.activate_parents.iter())
