@@ -3748,7 +3748,11 @@ mod tests {
                 at.push(u.position.z);
             }
         }
-        assert!(at.last().is_some_and(|&z| z < 25.0), "fell: {:?}", at.last());
+        assert!(
+            at.last().is_some_and(|&z| z < 25.0),
+            "fell: {:?}",
+            at.last()
+        );
     }
 
     #[test]

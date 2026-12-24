@@ -376,7 +376,9 @@ fn scripted(world: &World<'_>, script: &str) -> GlobalFormId {
     let has = |id| {
         world
             .with_record(id, |_, body| {
-                body.data().windows(script.len()).any(|w| w == script.as_bytes())
+                body.data()
+                    .windows(script.len())
+                    .any(|w| w == script.as_bytes())
             })
             .is_some_and(|found| found.unwrap_or(false))
     };

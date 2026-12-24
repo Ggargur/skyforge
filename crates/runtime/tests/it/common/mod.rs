@@ -1060,7 +1060,11 @@ pub fn library() -> Vec<Script> {
             .func(
                 "",
                 "ShakeCamera",
-                nat("None", &[("s", "ObjectReference"), ("a", "Float"), ("d", "Float")]).global(),
+                nat(
+                    "None",
+                    &[("s", "ObjectReference"), ("a", "Float"), ("d", "Float")],
+                )
+                .global(),
             )
             .func("", "RequestSave", nat("None", &[]).global())
             .func("", "RequestAutoSave", nat("None", &[]).global())
