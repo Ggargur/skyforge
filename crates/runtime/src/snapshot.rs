@@ -441,6 +441,7 @@ impl Runtime {
         // (up to a frame): its timer is gone, so the save must have what
         // it brought back.
         lock(&self.shared).apply_cell_resets();
+        self.reset_scripts();
         let Runtime {
             vm,
             shared,
@@ -488,6 +489,10 @@ impl Runtime {
             barter,
             books,
             cell_load_due: _,
+            // Followed just above: none is left.
+            script_resets: _,
+            // Saved with the cell timers.
+            reset_events: _,
             // A change journal for the host: a load re-shows everything.
             changed: _,
             character,

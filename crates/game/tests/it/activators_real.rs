@@ -447,6 +447,113 @@ fn the_pillar_puzzle_of_bleak_falls_barrow_opens_its_portcullis() {
     assert!(open(&b), "the solved puzzle");
 }
 
+/// The pillar puzzle solved, the barrow left for 40 days and entered
+/// again: the cell reset starts the scripts over, so the pillars stand as
+/// at first and the puzzle is there to solve again. Saved and loaded both
+/// with the barrow left and between its reset and the way in.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_pillar_puzzle_is_there_again_after_a_cell_reset() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let setup = load_cell(&data, None, None, "BleakFallsBarrow01").expect("the barrow");
+    let order = setup.world.load_order();
+    let esm = order.index_of("Skyrim.esm").expect("esm");
+    let id = |local| GlobalFormId::new(u32::try_from(esm).expect("index"), local);
+    let cell = setup.world.reference_cell(id(PILLARS[0])).expect("placed");
+    let runtime = || {
+        Runtime::new(
+            Arc::clone(&setup.world),
+            VfsScripts(Arc::clone(&setup.vfs)),
+            GameLog::new(None).expect("log"),
+        )
+    };
+    let at = Vec3::new(5237.0, -1500.0, -600.0);
+    let enter = |rt: Runtime| {
+        let mut host = ScriptHost::new(HostConfig::default());
+        host.set_runtime(rt);
+        setup.world.cell_assembled(cell);
+        host.cell_loaded_in(CellKey::Interior, Some(cell), setup.refs.clone());
+        let world = CollisionWorld::with_layers(
+            vfs_source(Arc::clone(&setup.vfs)),
+            4,
+            collision_layers(&setup.world).unwrap_or_default(),
+        );
+        Barrow {
+            host,
+            scene: Scene::new(Arc::clone(&setup.vfs), 4),
+            rig: Rig::new(world, PlayerConfig::default(), at),
+            t: 0.0,
+        }
+    };
+    let run = |b: &mut Barrow| {
+        for _ in 0..(6.0 / STEP) as usize {
+            b.frame(at, &MoveInput::default());
+        }
+    };
+    let pull = |b: &mut Barrow, local: u32| {
+        let rt = b.host.runtime_mut().expect("runtime");
+        let player = rt.player();
+        rt.activate(id(local), Some(player));
+        run(b);
+    };
+    let solve = |b: &mut Barrow| {
+        for (pillar, turns) in PILLARS.into_iter().zip([2, 2, 1]) {
+            for _ in 0..turns {
+                pull(b, pillar);
+            }
+        }
+        pull(b, PUZZLE_LEVER);
+    };
+    let poses = |b: &Barrow| PILLARS.map(|p| b.host.object_pose(id(p)).expect("a graph"));
+    let open = |b: &Barrow| {
+        let vm = b.host.runtime().expect("runtime").vm();
+        let var = vm.get_variable_on(sky_runtime::form_handle(id(GATE)), "::isOpen_var");
+        matches!(var, Some(Value::Bool(true)))
+    };
+    let reload = |b: &mut Barrow| {
+        let save = b.host.runtime_mut().expect("runtime").snapshot();
+        let mut loaded = runtime();
+        loaded.restore(&save);
+        loaded
+    };
+
+    let mut rt = runtime();
+    rt.start_new_game().expect("startup");
+    let mut b = enter(rt);
+    run(&mut b);
+    let first = poses(&b);
+    solve(&mut b);
+    assert!(open(&b), "the solved puzzle");
+
+    b.host.cell_unloaded(CellKey::Interior);
+    run(&mut b);
+    let rt = b.host.runtime_mut().expect("runtime");
+    rt.advance_time(Duration::from_millis(16), false, 40.0 * 24.0);
+    let mut left = reload(&mut b);
+    left.advance_time(Duration::ZERO, false, 0.0);
+    // The cell is assembled (and so reset) some frames before it is
+    // entered; a save in between keeps what is still to be told.
+    setup.world.cell_assembled(cell);
+    left.follow_cell_resets();
+    let save = left.snapshot();
+    assert!(!save.resets.events.is_empty(), "nothing waits for OnReset");
+    let mut due = runtime();
+    due.restore(&save);
+    let started = Instant::now();
+    let mut b = enter(due);
+    let shown = started.elapsed();
+    run(&mut b);
+    println!("entered again in {shown:?}");
+    assert!(!open(&b), "the gate did not reset");
+    for (now, first) in poses(&b).iter().zip(&first) {
+        assert!(same(now, first), "a pillar does not stand as at first");
+    }
+    solve(&mut b);
+    assert!(open(&b), "solved again");
+}
+
 /// The claw door of Bleak Falls Barrow (`HallofStoriesKeyholeScript`): its
 /// base, keyhole and three rings, all placed at [`DOOR`], facing +X.
 const DOOR_BASE: u32 = 0x0004_e2b8;

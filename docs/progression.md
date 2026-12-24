@@ -342,6 +342,43 @@ left alone):
   empties and rolls its contents again, at the player's level and with a
   new seed; one without the flag keeps what the player left in it.
 
+Scripts start over too (CK wiki "Cell Reset", "OnReset -
+ObjectReference"): every script on a reference of the cell gets its
+variables and properties as the plugin gives them, what it was doing ends
+(a wait, a latent call, an event queued for it), what it registered for is
+gone, and `OnInit` runs again. `OnReset` follows the reference's next
+`OnCellAttach`, also to the aliases holding it; where it stands among
+`OnLoad` and `OnCellLoad` is not said (here: before them,
+`TODO(unverified)`). A script of another object that was inside a call to
+one of these goes on, the call giving None (`TODO(unverified)`).
+
+What a mistake here would break, and what the pages say of each:
+
+- **Persistent references** reset like the others: no page exempts them,
+  and `OnInit` is "called again when an object is reset" (CK wiki
+  "OnInit").
+- **Quest and alias scripts** keep their variables: "Quests and their
+  state information" do not reset. A reference an alias holds has its own
+  scripts reset, and the alias gets `OnReset` with it. "Cell Reset" says
+  such objects are protected from "some features"; the shipped
+  `defaultOnResetTestAndDisable` expects the event and the start over
+  (`TODO(unverified)` that nothing more of them is spared).
+- **Left as they are**: a reference flagged "No Respawn" or in a zone
+  that never resets ("Any scripts on that object will also not reset"),
+  an actor that would not come back from the dead (unique, essential, no
+  Respawn flag, a teammate, out of its record's cell;
+  `TODO(unverified)` for all but the flag), what the player took or
+  dropped, what is loaded elsewhere, and references made at play
+  (`PlaceAtMe` ones "never reset").
+
+In the masters 31261 placed references carry scripts, 21233 of them in
+cells that reset (7017 persistent, 239 forced into an alias). 692 scripts
+are on those, 367 of which keep a variable or a state (14534 references)
+and 68 of which have `OnReset` (6809 references).
+
+`ObjectReference.Reset` and `Cell.Reset` are not implemented (#448): the
+`Reset()` many `OnReset` handlers call on themselves does nothing but log.
+
 None of this has a save section of its own: the dead flag, the actor's
 place and the inventories are in the sections they are saved in, and when
 a cell resets follows from `RSET`. Saves from before load as they did.

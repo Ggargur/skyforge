@@ -200,11 +200,8 @@ unload or a load it starts there, run on until it rests before it is first
 posed, so a turned pillar is not seen turning again. A cell reset takes it
 back, except for a reference flagged "No Respawn" or in an encounter zone
 that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). The
-reset does not reach scripts (issue #478): their states and variables stay
-and `OnReset` is not sent, so a puzzle solved before a reset can show its
-starting faces while its script still counts it solved. The claw doors of
-`HallofStoriesKeyholeScript` are safe from that: their parts are flagged "No
-Respawn", or (Reachwater Rock, Vahlok's Tomb) their zone never resets. A
+reset starts the object's scripts over too
+([Progression](progression.md#resets)). A
 `PlayAnimationAndWait` on an object at rest whose state ignores the event
 returns false at once (TODO(unverified): what the original does): shut
 gates ignore the `close` that `default2StateActivator`'s `OnLoad` sends,

@@ -161,8 +161,8 @@ fn play(host: &mut ScriptHost, door: &Door) -> Vec<String> {
 }
 
 /// The player leaves `cell` for 40 days and it is assembled again; which
-/// parts of the opened `door` lost the state they were left in. Its script
-/// is not reset (issue #478) and would not open it a second time.
+/// parts of the opened `door` lost the state they were left in. A reset
+/// that took them back would take back its script too.
 fn lost_to_a_reset(host: &mut ScriptHost, cell: GlobalFormId, door: &Door) -> Vec<String> {
     let rt = host.runtime_mut().expect("runtime");
     let parts = || [door.base, door.keyhole].into_iter();

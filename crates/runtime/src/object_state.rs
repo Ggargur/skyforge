@@ -58,6 +58,14 @@ impl Runtime {
 }
 
 impl State {
+    /// Whether the record of `id` lets it reset: no "No Respawn" flag.
+    pub(crate) fn respawn_flagged(&self, id: GlobalFormId) -> bool {
+        let flags = self.world.with_record(id, |info, _| info.flags);
+        flags
+            .and_then(Result::ok)
+            .is_some_and(|f| f & NO_RESPAWN == 0)
+    }
+
     /// Forgets what a reset of their cells takes back of `ids`.
     pub(crate) fn reset_object_states(&mut self, ids: &[GlobalFormId]) {
         for &id in ids {
@@ -65,11 +73,7 @@ impl State {
             if !self.object_states.contains_key(&id) || !self.world.reference_resets(id) {
                 continue;
             }
-            let flags = self.world.with_record(id, |info, _| info.flags);
-            if flags
-                .and_then(Result::ok)
-                .is_some_and(|f| f & NO_RESPAWN == 0)
-            {
+            if self.respawn_flagged(id) {
                 self.object_states.remove(&id);
             }
         }

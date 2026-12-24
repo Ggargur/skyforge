@@ -420,6 +420,7 @@ fn full_save() -> SaveGame {
     // `RSET`
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
         left: vec![(f(60), 100.5, true), (f(61), 7.0, false)],
+        events: vec![f(62), f(63)],
     };
     // `SCNE`
     rt.scenes = sky_runtime::scenes::SceneSnapshot {
@@ -637,7 +638,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"PWRS", 1, 13, 0x1667882ddc1be187),
     (*b"RGDL", 1, 60, 0xd772bef4349378de),
     (*b"RIDE", 1, 8, 0x858a978c09449802),
-    (*b"RSET", 1, 27, 0x6156589b14aa6b36),
+    (*b"RSET", 1, 36, 0xaf5c10ea6c3dd989),
     (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
     (*b"SCFX", 1, 21, 0x46d22876e5a10084),
     (*b"SCNE", 1, 17, 0x0a7ae385c1549ee2),

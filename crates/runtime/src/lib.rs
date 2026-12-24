@@ -208,7 +208,8 @@
 //! - "Detached" means not live: the script instances and their variables
 //!   stay in the VM, so a reload finds the state as it was, and there is
 //!   no second `OnInit` (unverified: the original may serialise the
-//!   instance and re-create it). Persistent references are attached at
+//!   instance and re-create it) until a cell reset starts the scripts over
+//!   ([`cell_resets`]). Persistent references are attached at
 //!   startup and also get the load events when their cell is shown.
 //! - Update registrations of an unloaded reference wait (the original's
 //!   behaviour is unverified): a reference registration due meanwhile
