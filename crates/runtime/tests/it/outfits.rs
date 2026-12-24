@@ -59,6 +59,22 @@ fn a_piece_the_player_gave_him_stays() {
     assert_eq!(has(&rt, RAGS).0, 1);
 }
 
+/// A recruit in the armor the player gave him: the script's piece takes
+/// its place, on him and in what scripts and enchantments go by.
+#[test]
+fn a_piece_takes_off_what_it_does_not_fit_over() {
+    let mut rt = runtime();
+    let npc = iid(ROOM_NPC);
+    rt.fill_inventory(npc);
+    rt.add_item(npc, iid(CUIRASS), 1);
+    assert!(rt.set_equipped(npc, iid(CUIRASS), true));
+    assert!(rt.set_equipped(npc, iid(SWORD), true));
+    set_outfit(&mut rt, RAGS_OUTFIT, false);
+    assert_eq!(has(&rt, CUIRASS), (1, false), "carried, not worn");
+    assert_eq!(has(&rt, RAGS), (1, true));
+    assert_eq!(has(&rt, SWORD), (1, true), "what does not clash stays on");
+}
+
 #[test]
 fn the_sleep_outfit_changes_no_clothes() {
     let mut rt = runtime();

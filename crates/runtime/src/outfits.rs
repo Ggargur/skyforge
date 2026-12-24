@@ -5,9 +5,10 @@
 //!
 //! - The default outfit: the pieces of the one before (the record's, or an
 //!   earlier script's) leave the inventory, one for one, and the new one's
-//!   are given, rolled at the actor's level, and put on. What else it
-//!   carries stays. TODO(unverified): that the original takes the old
-//!   pieces away, rather than leaving them carried.
+//!   are given, rolled at the actor's level, and put on, in place of the
+//!   armor worn on their slots. What else it carries stays.
+//!   TODO(unverified): that the original takes the old pieces away, rather
+//!   than leaving them carried.
 //! - It stands for the record's from then on: what fills the inventory
 //!   again (a cell reset, a respawn) gives these pieces. TODO(unverified):
 //!   whether a reset gives the record's outfit back.
@@ -24,6 +25,7 @@ use std::collections::BTreeMap;
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
+use sky_world::actors::{ActorRecords, Form};
 
 use crate::Runtime;
 use crate::inventory::{MAX_COUNT, next_revision};
@@ -104,9 +106,36 @@ impl State {
         o.outfit.map(|_| &o.pieces[..])
     }
 
-    /// Puts on the carried pieces of the outfit a script gave `actor`.
+    /// Puts on the carried pieces of the outfit a script gave `actor`, and
+    /// takes off the armor on their slots. Of two pieces on one slot the
+    /// better rated is worn, as the host shows them.
     pub(crate) fn wear_outfit(&mut self, actor: GlobalFormId) {
-        for (form, _) in self.outfit_pieces(actor).unwrap_or_default().to_vec() {
+        let armor = |st: &State, form| match st.world.form(st.base_item(form)) {
+            Some(Form::Armor(a)) => Some(a),
+            _ => None,
+        };
+        let mut pieces: Vec<_> = self
+            .outfit_pieces(actor)
+            .unwrap_or_default()
+            .iter()
+            .filter(|p| self.item_count(actor, p.0) > 0)
+            .filter_map(|p| Some((p.0, armor(self, p.0)?)))
+            .collect();
+        pieces.sort_by_key(|(_, a)| std::cmp::Reverse((a.rating, a.value)));
+        let mut slots = 0;
+        pieces.retain(|(_, a)| {
+            let free = a.slots & slots == 0;
+            slots |= if free { a.slots } else { 0 };
+            free
+        });
+        for form in self.inventory(actor).equipped {
+            if !pieces.iter().any(|p| p.0 == form)
+                && armor(self, form).is_some_and(|a| a.slots & slots != 0)
+            {
+                self.set_equipped(actor, form, false);
+            }
+        }
+        for (form, _) in pieces {
             self.set_equipped(actor, form, true);
         }
     }
