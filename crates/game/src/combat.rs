@@ -200,9 +200,9 @@ pub const DETECT_EVERY: f32 = 1.0;
 /// it (`iAllyHitNonCombatAllowed`, CK wiki "Friendly Fire"; in a fight an
 /// ally never does: its limit of 1000 counts as none).
 pub const ALLY_HITS_ALLOWED: u32 = 3;
-/// Seconds after the last counted blow they are forgotten
-/// (`fFriendHitTimer`, the same page). TODO(unverified): the original may
-/// time each blow on its own.
+/// Seconds after which a counted blow is forgotten, each on its own
+/// (`fFriendHitTimer`, the same page: "a friendly hit expires after this
+/// amount of time").
 pub const FRIEND_HIT_TIMER: f32 = 10.0;
 /// A blow sooner than this after the last one does not count
 /// (`fFriendMinimumLastHitTime`, the same page).
@@ -834,8 +834,9 @@ pub struct Fighter {
     look_in: f32,
     /// A teammate's count of the player's blows, and the seconds since
     /// the last one counted.
-    friend_hits: u32,
-    since_friend_hit: f32,
+    /// Seconds since each of the last counted blows of the player, as
+    /// many as turn a teammate on it.
+    friend_hits: [f32; ALLY_HITS_ALLOWED as usize + 1],
     /// Seconds without a target.
     calm: f32,
     /// A stagger to send its graph ([`Combat::send_pending`]), and how
@@ -923,8 +924,7 @@ impl Fighter {
             timer: 0.0,
             pause: 0.5,
             look_in,
-            friend_hits: 0,
-            since_friend_hit: FRIEND_HIT_TIMER,
+            friend_hits: [FRIEND_HIT_TIMER; ALLY_HITS_ALLOWED as usize + 1],
             calm: 0.0,
             stagger_owed: false,
             recovery: None,
@@ -2227,7 +2227,7 @@ impl Combat {
             fighter.timer += dt;
             fighter.pause -= dt;
             fighter.look_in -= dt;
-            fighter.since_friend_hit += dt;
+            fighter.friend_hits.iter_mut().for_each(|age| *age += dt);
             fighter.sense_in -= dt;
             fighter.arrest_in -= dt;
             fighter.aim_in -= dt;
@@ -4791,14 +4791,14 @@ impl Combat {
             .fighters
             .entry(target)
             .or_insert_with(|| Fighter::new(look));
-        if f.since_friend_hit >= FRIEND_HIT_TIMER {
-            f.friend_hits = 0;
+        let since = f.friend_hits.iter().copied().fold(f32::MAX, f32::min);
+        if since >= FRIEND_HIT_GAP
+            && let Some(oldest) = f.friend_hits.iter_mut().max_by(|a, b| a.total_cmp(b))
+        {
+            *oldest = 0.0;
         }
-        if f.friend_hits == 0 || f.since_friend_hit >= FRIEND_HIT_GAP {
-            f.friend_hits = f.friend_hits.saturating_add(1);
-            f.since_friend_hit = 0.0;
-        }
-        f.friend_hits <= ALLY_HITS_ALLOWED
+        let live = f.friend_hits.iter().filter(|a| **a < FRIEND_HIT_TIMER);
+        live.count() <= ALLY_HITS_ALLOWED as usize
     }
 
     /// Takes the graph events `actor` owes (a shout's `shoutStart` and

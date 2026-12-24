@@ -2023,6 +2023,20 @@ fn a_teammate_forgives_a_stray_blow_and_not_a_beating() {
 }
 
 #[test]
+fn a_teammates_count_of_blows_loses_each_one_ten_seconds_after_it() {
+    let (mut a, _) = with_teammate();
+    let (npc, player) = (a.npc, a.rt.player());
+    // Blows some 4 s apart: the first has expired when the fourth lands.
+    // A fifth soon after it is the fourth inside ten seconds.
+    for (blow, wait) in [4.0, 4.0, 4.0, 1.0, 0.0].into_iter().enumerate() {
+        a.swing(false).expect("in reach");
+        let turned = a.driver.combat.fighter(npc).and_then(|f| f.target) == Some(player);
+        assert_eq!(turned, blow == 4, "blow {}", blow + 1);
+        a.run(wait, |_, _| false);
+    }
+}
+
+#[test]
 fn an_npcs_left_swing_reaches_as_its_left_weapon_does() {
     use sky_game::combat::Swing;
     let w = world();
