@@ -24,6 +24,7 @@ use winit::keyboard::KeyCode;
 use crate::common::Headless;
 
 const GUARD: GlobalFormId = GlobalFormId(0x000D_C9E4);
+const PERSUADE: GlobalFormId = GlobalFormId(0x000D_1978);
 const GATE: GlobalFormId = GlobalFormId(0x0001_B1F1);
 /// The player's start: on the road, west of the gate.
 const ROAD: Vec3 = Vec3::new(17500.0, -7000.0, -3500.0);
@@ -156,11 +157,20 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
     load(&mut r);
     at_the_gate(&mut r, true);
 
-    let rt = r.session.runtime_mut().expect("runtime");
-    eprintln!("EXPLAIN {}", rt.dialogue_explain(GUARD, GlobalFormId(0x000D_197A)));
     assert!(r.session.talk_to(GUARD));
-    wait(&mut r, &Input::default(), 240);
-    assert!(r.session.choose_topic(0), "no topics");
+    // The greeting is skipped, and his first topic (Persuade) chosen.
+    wait(&mut r, &Input::default(), 30);
+    r.step(&Input::press(KeyCode::Enter));
+    wait(&mut r, &Input::release(KeyCode::Enter), 120);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let topics = rt.dialogue_topics(GUARD);
+    assert_eq!(topics[0].topic, PERSUADE, "{topics:?}");
+    assert!(r.session.menu_open(), "talking");
+    r.step(&Input::press(KeyCode::Enter));
+    wait(&mut r, &Input::release(KeyCode::Enter), 30);
+    // His answer, skipped too: the gate opens at its end.
+    r.step(&Input::press(KeyCode::Enter));
+    wait(&mut r, &Input::release(KeyCode::Enter), 30);
     r.until("the gate unlocked", 60, |s, _| {
         s.runtime_mut().expect("runtime").lock_level_of(GATE).is_none()
     });

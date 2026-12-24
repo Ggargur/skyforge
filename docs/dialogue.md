@@ -56,7 +56,8 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
   on the HUD's subtitle field (`ShowSubtitle`, "Name: text") for the nearest speaker in
   range.
 - **Speaker cache.** When the crosshair rests on an actor, the runtime prepares it
-  (`dialogue_prepare`): for each greeting and goodbye topic and each top-level topic of the
+  (`dialogue_prepare`): for each greeting and goodbye topic and each top-level or blocking
+  branch's topic of the
   running quests it decides, once, which responses fail on conditions that only depend on
   the speaker (`GetIsSex`, `GetIsID`, `GetIsVoiceType`). Those responses are skipped
   afterwards; everything else is still evaluated live, so a stage change still changes
