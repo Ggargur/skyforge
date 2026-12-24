@@ -39,7 +39,8 @@
 //! Swimming: `SwimStart` / `SwimStop` with `bInSwimState` 1 / 0 (the
 //! root behavior's `Swim_State`; its locomotion goes by `moveStart`,
 //! `Direction` and `SpeedSampled` as on land). A fall that ends in water
-//! has no landing.
+//! has no landing. The event is sent again until a state takes it: one
+//! that comes just as the jump's state gives way to the fall's is lost.
 //!
 //! `i1stPerson` is 0 in the third-person graph. The first person view
 //! model plays the first person project (`_1stperson/firstperson.hkx`)
@@ -394,6 +395,8 @@ pub struct PlayerGraph {
     air: f32,
     jump: Option<Jumping>,
     landing: Option<Landing>,
+    /// `SwimStart` or `SwimStop`, until a state takes it.
+    swim_unsent: Option<&'static str>,
     last_feet: Option<Vec3>,
 }
 
@@ -408,6 +411,7 @@ impl PlayerGraph {
             air: 0.0,
             jump: None,
             landing: None,
+            swim_unsent: None,
             last_feet: None,
         }
     }
@@ -516,6 +520,16 @@ impl PlayerGraph {
         for c in changes(&self.stance, &now) {
             self.apply(c);
         }
+        if now.swimming != self.stance.swimming {
+            self.swim_unsent = match self.swim_unsent {
+                // The graph never swam: it has nothing to stop.
+                Some("SwimStart") => None,
+                _ if now.swimming => Some("SwimStart"),
+                _ => Some("SwimStop"),
+            };
+        } else if let Some(e) = self.swim_unsent {
+            self.apply(Cmd::Event(e));
+        }
         let blocking = self.animator.variable("iWantBlock") == Some(1.0);
         if f.pose.is_none()
             && let Some(c) = held(&self.stance, &now, blocking)
@@ -560,6 +574,9 @@ impl PlayerGraph {
             && l.unsent.is_some_and(|e| self.animator.took(e))
         {
             l.unsent = None;
+        }
+        if self.swim_unsent.is_some_and(|e| self.animator.took(e)) {
+            self.swim_unsent = None;
         }
     }
 

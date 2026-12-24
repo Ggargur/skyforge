@@ -73,9 +73,10 @@ surface). Water is the cell's water plane, the same one that is drawn and
 that the eye goes under: `PhysicsSink` hands each plane to the collision
 world as it is shown and takes it out as it goes, and
 `CollisionWorld::water_surface` is the one rule. A cell without water has
-none, however low it lies. Placed water meshes and water activators
-(streams, waterfalls, pools made of them) are no planes and are walked
-through.
+none, however low it lies. Interiors have none unless the viewer runs with
+`--interior-water-planes` (#36), so nobody swims indoors. Placed water
+meshes and water activators (streams, waterfalls, pools made of them) are
+no planes and are walked through.
 
 - Speeds: `NPC_Swimming_MT` (walk and run; no sprint). No playable race
   names a swimming type of its own.
@@ -88,7 +89,8 @@ through.
   climbs a ledge up to 24 units above the surface by pushing into it.
 - A fall into water ends in it, slowed by the water.
 - `IsSwimming` is true for the player while it swims. The graph is sent
-  `SwimStart` / `SwimStop` ([`player_graph`](../crates/game/src/player_graph.rs)).
+  `SwimStart` / `SwimStop` ([`player_graph`](../crates/game/src/player_graph.rs)),
+  again until a state takes it.
 - Nothing is saved: the first step after a load finds the water again.
 - Nobody else swims: actors still walk on the bottom (issue #477).
 

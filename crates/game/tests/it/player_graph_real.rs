@@ -1646,3 +1646,44 @@ fn the_player_s_graphs_swim_and_leave_the_water_walking() {
         assert!(any(&playing(&g), "run"), "{view}: {:?}", playing(&g));
     }
 }
+
+/// However long the jump into the water was, both graphs swim: the event
+/// that comes on the frame the jump's state gives way to the fall's is
+/// lost, and the player swam and then walked in the falling pose.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_jump_into_the_water_swims_whenever_it_ends() {
+    let Some((p, v)) = male() else { return };
+    let first = vfs_projects(v)("meshes/actors/character/_1stperson/firstperson.hkx")
+        .expect("the first person project");
+    let mut wrong = Vec::new();
+    for (view, start) in [
+        ("third", PlayerGraph::new(p)),
+        ("first", PlayerGraph::first_person(first)),
+    ] {
+        for speed in [0.0, 300.0] {
+            for frames in 1..30u8 {
+                let mut g = start.clone();
+                let mut f = PlayerFrame {
+                    grounded: true,
+                    yaw: std::f32::consts::FRAC_PI_2,
+                    ..PlayerFrame::default()
+                };
+                go(&mut g, &mut f, speed, 2.0);
+                g.act(PlayerAct::Jump);
+                f.grounded = false;
+                go(&mut g, &mut f, speed, (f32::from(frames) + 0.5) * DT);
+                (f.grounded, f.swimming) = (true, true);
+                go(&mut g, &mut f, speed, 2.0);
+                let swam = any(&playing(&g), "swim");
+                f.swimming = false;
+                go(&mut g, &mut f, speed, 2.0);
+                let left = playing(&g);
+                if !swam || any(&left, "swim") || any(&left, "jump") {
+                    wrong.push(format!("{view} at {speed}, {frames} frames: {left:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
