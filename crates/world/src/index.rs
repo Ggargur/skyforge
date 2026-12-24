@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sky_esp::{Entries, Entry, Group, GroupLabel, GroupType, Plugin, Record, Signature};
@@ -99,8 +100,11 @@ pub struct RecordInfo {
     pub localized: bool,
 }
 
-/// Index over a whole load order. Build once, query many times.
-pub struct World<'a> {
+/// What a [`World`] reads and never writes: the plugins, the records'
+/// places and the tables built from them on first use. Whatever goes here
+/// depends on nothing but the plugins, as several worlds may stand over one
+/// index.
+pub struct Index<'a> {
     pub(crate) order: LoadOrder,
     pub(crate) plugins: Vec<Plugin<'a>>,
     pub(crate) records: IdMap<Loc>,
@@ -121,13 +125,6 @@ pub struct World<'a> {
     /// Built on first use by [`World::reference_cell`] and
     /// [`World::cell_space`].
     pub(crate) lookups: crate::cells::Lookups,
-    /// Whether an asset (a normalised path) exists in the mounted
-    /// archives; set by [`World::with_asset_probe`].
-    pub(crate) asset_probe: Option<AssetProbe>,
-    /// Reads an asset ([`World::with_asset_reader`]).
-    pub(crate) asset_reader: Option<AssetReader>,
-    /// Game setting reads ([`crate::settings::float_settings`]).
-    pub(crate) settings_reads: AtomicUsize,
     /// Topic (`DIAL`) to its `INFO` records, merged over the load order
     /// (see [`World::topic_infos`]).
     pub(crate) topics: IdMap<Vec<GlobalFormId>>,
@@ -140,8 +137,29 @@ pub struct World<'a> {
     pub(crate) persistent_references: std::sync::OnceLock<Vec<GlobalFormId>>,
     /// [`World::unique_reference`]: each base's first actor.
     pub(crate) unique_references: std::sync::OnceLock<HashMap<GlobalFormId, GlobalFormId>>,
+}
+
+/// A load order to query: a shared [`Index`], and what one session writes
+/// or hangs on it. Build once, query many times.
+pub struct World<'a> {
+    pub(crate) index: Arc<Index<'a>>,
+    /// Whether an asset (a normalised path) exists in the mounted
+    /// archives; set by [`World::with_asset_probe`].
+    pub(crate) asset_probe: Option<AssetProbe>,
+    /// Reads an asset ([`World::with_asset_reader`]).
+    pub(crate) asset_reader: Option<AssetReader>,
+    /// Game setting reads ([`crate::settings::float_settings`]).
+    pub(crate) settings_reads: AtomicUsize,
     /// The player's level and the levels kept (see [`crate::leveling`]).
     pub(crate) leveling: crate::leveling::Leveling,
+}
+
+impl<'a> std::ops::Deref for World<'a> {
+    type Target = Index<'a>;
+
+    fn deref(&self) -> &Index<'a> {
+        &self.index
+    }
 }
 
 /// Answers whether a game asset exists (see [`World::with_asset_probe`]).
@@ -578,7 +596,7 @@ impl<'a> World<'a> {
                 });
             }
         }
-        Ok(World {
+        Ok(World::over(Arc::new(Index {
             order,
             plugins,
             records,
@@ -595,11 +613,18 @@ impl<'a> World<'a> {
             persistent_references: Default::default(),
             unique_references: Default::default(),
             lookups: crate::cells::Lookups::default(),
+        })))
+    }
+
+    /// A world over `index`, with nothing written yet.
+    pub(crate) fn over(index: Arc<Index<'a>>) -> World<'a> {
+        World {
+            index,
             asset_probe: None,
             asset_reader: None,
             settings_reads: AtomicUsize::new(0),
             leveling: Default::default(),
-        })
+        }
     }
 
     /// Gives the world a way to ask whether an asset exists, so actors

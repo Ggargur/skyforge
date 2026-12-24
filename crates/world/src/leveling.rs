@@ -855,6 +855,25 @@ mod tests {
     }
 
     #[test]
+    fn two_worlds_over_one_index_keep_their_own_levels() {
+        let one = world();
+        let two = World::over(std::sync::Arc::clone(&one.index));
+        one.leveling().set_player_level(20);
+        one.cell_shown(lid(CAVE));
+        assert_eq!(one.reference_level(lid(CAVE_EASY)), 10);
+        // The other has kept nothing and locked no zone, and picks at its
+        // own level and settings.
+        assert!(two.leveling().locks().zones.is_empty());
+        assert!(two.leveling().shown_cells().is_empty());
+        assert_eq!(two.leveling().settings(), LevelSettings::default());
+        two.leveling().set_player_level(30);
+        // Easy by the default setting (0.33), not the other's 0.5.
+        assert_eq!(two.reference_level(lid(CAVE_EASY)), 9);
+        assert_eq!(two.reference_level(lid(FIELD_NONE)), 30);
+        assert_eq!(one.leveling().player_level(), 20);
+    }
+
+    #[test]
     fn a_reference_in_a_zone_that_never_resets_does_not_reset() {
         let w = world();
         assert!(w.reference_resets(lid(CAVE_PLAIN)));
