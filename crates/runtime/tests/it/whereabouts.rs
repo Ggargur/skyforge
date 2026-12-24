@@ -239,3 +239,32 @@ fn an_alias_fill_also_takes_the_persist_location() {
         Some(FARM_LOC)
     );
 }
+
+#[test]
+fn hostile_positions_neither_panic_nor_move_him_anywhere() {
+    let (mut rt, _) = booted();
+    for at in [f32::NAN, f32::INFINITY, -1e30] {
+        assert!(rt.set_reference_placement(gid(MAN), [at, at, at], [0.0; 3]));
+        asked(&mut rt);
+        location_of(&mut rt, MAN, "GetCurrentLocation");
+    }
+    // Before the host names a cell the player is nowhere.
+    let player = rt.player();
+    rt.set_player_cell(None);
+    let obj = ObjRef::new(form_handle(player), "ObjectReference");
+    assert!(matches!(
+        call(&mut rt, obj, "GetCurrentLocation", vec![]),
+        Value::None
+    ));
+}
+
+#[test]
+fn a_save_keeps_where_someone_was_taken() {
+    let (mut rt, _) = booted();
+    assert!(rt.set_reference_location(gid(MAN), [0.0; 3], [0.0; 3], gid(HOUSE)));
+    asked(&mut rt);
+    let saved = rt.snapshot();
+    let (mut loaded, _) = booted();
+    loaded.restore(&saved);
+    assert_eq!(asked(&mut loaded), "BDF");
+}

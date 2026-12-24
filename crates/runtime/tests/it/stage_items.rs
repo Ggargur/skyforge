@@ -136,3 +136,18 @@ fn a_shut_down_stage_stops_the_quest_after_its_last_fragment() {
     assert_eq!(traces(&mut rt), ["slow"], "{}", log.text());
     assert!(!running(&rt));
 }
+
+#[test]
+fn a_save_between_the_fragments_still_stops_the_quest_after_the_last() {
+    let (mut rt, _) = booted();
+    assert_eq!(set(&mut rt, 20), ["B"]);
+    let saved = rt.snapshot();
+    let (mut loaded, _) = booted();
+    loaded.restore(&saved);
+    let running = |rt: &Runtime| rt.quest(gid(QUEST)).expect("quest").running;
+    assert!(running(&loaded));
+    loaded.advance_time(Duration::from_secs(6), false, 0.0);
+    loaded.run_ops(100_000);
+    assert_eq!(traces(&mut loaded), ["slow"]);
+    assert!(!running(&loaded));
+}
