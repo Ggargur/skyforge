@@ -136,6 +136,10 @@ pub struct World<'a> {
     pub(crate) by_signature: std::sync::OnceLock<HashMap<[u8; 4], Vec<GlobalFormId>>>,
     /// [`World::activate_children`].
     pub(crate) activate_children: std::sync::OnceLock<crate::parents::ActivateChildren>,
+    /// [`World::persistent_references`].
+    pub(crate) persistent_references: std::sync::OnceLock<Vec<GlobalFormId>>,
+    /// [`World::unique_reference`]: each base's first actor.
+    pub(crate) unique_references: std::sync::OnceLock<HashMap<GlobalFormId, GlobalFormId>>,
     /// The player's level and the levels kept (see [`crate::leveling`]).
     pub(crate) leveling: crate::leveling::Leveling,
 }
@@ -588,6 +592,8 @@ impl<'a> World<'a> {
             topics,
             by_signature: std::sync::OnceLock::new(),
             activate_children: std::sync::OnceLock::new(),
+            persistent_references: Default::default(),
+            unique_references: Default::default(),
             lookups: crate::cells::Lookups::default(),
             asset_probe: None,
             asset_reader: None,

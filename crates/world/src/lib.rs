@@ -62,6 +62,7 @@ mod parents;
 #[cfg(any(test, feature = "testutil"))]
 pub mod perk_fixture;
 mod persistent;
+mod placed_lists;
 mod scene;
 pub mod settings;
 pub mod sky;

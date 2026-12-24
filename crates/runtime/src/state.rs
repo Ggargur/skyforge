@@ -303,7 +303,6 @@ pub(crate) struct State {
     pub(crate) globals: HashMap<GlobalFormId, Option<f32>>,
     pub(crate) types: HashMap<GlobalFormId, &'static str>,
     /// Unique actor base to its placed reference, built on first use.
-    pub(crate) unique_refs: Option<HashMap<GlobalFormId, GlobalFormId>>,
     /// The newest [`MAX_MESSAGES`] messages.
     pub(crate) messages: VecDeque<Message>,
     /// Messages dropped because the buffer was full.
@@ -506,7 +505,6 @@ impl State {
             ref_baseline: RefMap::default(),
             globals: HashMap::new(),
             types: HashMap::new(),
-            unique_refs: None,
             messages: VecDeque::new(),
             messages_dropped: 0,
             user_logs: Default::default(),
@@ -923,28 +921,11 @@ impl State {
 
     /// The placed reference of unique actor `npc` (first `ACHR` in FormID
     /// order whose base it is).
-    pub(crate) fn unique_ref(&mut self, npc: GlobalFormId) -> Option<GlobalFormId> {
+    pub(crate) fn unique_ref(&self, npc: GlobalFormId) -> Option<GlobalFormId> {
         if npc == self.player_base {
             return Some(self.player);
         }
-        if self.unique_refs.is_none() {
-            let world = self.world.clone();
-            let order = world.load_order();
-            let mut map = HashMap::new();
-            for id in world.ids_with_signature(*b"ACHR") {
-                let base = world.with_record(id, |info, body| {
-                    Achr::decode(body, false)
-                        .ok()
-                        .and_then(|a| a.0.base)
-                        .and_then(|b| b.resolve(order, info.plugin).ok())
-                });
-                if let Some(Ok(Some(b))) = base {
-                    map.entry(b).or_insert(id);
-                }
-            }
-            self.unique_refs = Some(map);
-        }
-        self.unique_refs.as_ref()?.get(&npc).copied()
+        self.world.unique_reference(npc)
     }
 
     // ------------------------------------------------------- references
