@@ -119,10 +119,10 @@ macro_rules! section {
 /// that two branches adding one each do not meet. Older builds skip the
 /// ones they do not know. Their order in the file is [`in_file_order`]'s.
 pub(crate) const OPTIONAL: &[SavedSection] = &[
-    // Version 2 added the side a marker is entered from, 3 whether a
-    // script's move keeps a rider off its horse.
     // Delayed activations and what moving objects were left in.
     section!(b"ACTV", 1, activators),
+    // Version 2 added the side a marker is entered from, 3 whether a
+    // script's move keeps a rider off its horse.
     section!(b"AIPR", 3, ai),
     section!(b"ANRG", 1, anim_registrations),
     section!(b"ASKS", 1, questions),

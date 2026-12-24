@@ -162,7 +162,7 @@ documented), and a power attack is the dual power attack.
 | NPC armor rating | `ceil(rating × (1 + 1.5 × skill/100))` a piece |
 | Player armor rating | `ceil(rating × (1 + 0.4 × skill/100))` a piece |
 | Armor reduction | 0.12% per point of rating plus 3% per piece, capped at 80% |
-| Weapon block | `30 + 0.2 × weapon damage × (1 + Block × 2/100)` percent |
+| Weapon block | `30 + 0.2 × base damage of the weapon that strikes × (1 + Block × 2/100)` percent: the blocking weapon does not count, and a blow with no weapon leaves 30 (UESP "Skyrim:Block", with tests on its talk page) |
 | Shield block | `45 + 0.2 × shield rating × (1 + Block × 2/100)` percent |
 | Block against a power attack | × 0.66 |
 | Block cap | 70% |
@@ -176,9 +176,9 @@ The numbers are the game settings (`fArmorRatingMax`, `fArmorRatingPCMax`,
 a load order that changes them changes the result. The bash range is 5% to
 25% for NPCs and 10% to 25% for the player.
 
-The shield block's Block term is a guess: it is taken as the weapon block's
-(`fBlockSkillMult`, 0.02 a point). Tests reported on UESP's Block talk page
-suggest 0.015 a point and a cap of 85% instead of `fBlockMax` (#127).
+Block raises a shield block as it does a weapon block (UESP "Skyrim:Block").
+How much is open: the data has 0.02 a point (`fBlockSkillMult`) and a cap of
+70% (`fBlockMax`), which are used here; that page has 0.015 and 85% (#127).
 
 A swing lasts as long as its clip does, for the player as for the NPCs. It
 lands on the behavior graph's `HitFrame`, on the target within the weapon's

@@ -284,11 +284,12 @@ fn expected_damage(
         let [base, scaling, mult, power_mult, max] = f.block;
         assert_eq!((base, scaling, mult, max), (0.3, 0.2, 2.0, 0.7));
         let b = f.rt.actor_value(target.reference, "Block").unwrap();
-        // The blocker's shield (45% and its base rating), or its weapon.
+        // The blocker's shield (45% and its base rating), or with a
+        // weapon the base damage of the one that strikes.
         let (base, with) = match shield_of(target) {
             Some(s) => (0.45, s.rating as f32 / 100.0),
             None => {
-                let w = target.appearance.weapon.as_ref().expect("armed");
+                let w = attacker.appearance.weapon.as_ref().expect("armed");
                 (base, f32::from(w.info.damage))
             }
         };

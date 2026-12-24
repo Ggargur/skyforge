@@ -152,6 +152,12 @@ impl AnimEvents {
         self.requests.push_back(r);
     }
 
+    /// Drops the registrations made by `owners`, without telling them
+    /// (their scripts were reset).
+    pub(crate) fn forget_owners(&mut self, owners: &std::collections::HashSet<Handle>) {
+        self.registrations.retain(|r| !owners.contains(&r.owner));
+    }
+
     pub(crate) fn take(&mut self) -> Vec<AnimationRequest> {
         self.requests.drain(..).collect()
     }

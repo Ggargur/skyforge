@@ -8,7 +8,10 @@
 //!   faction has had it detected there for [`TRESPASS_WARNING`] seconds
 //!   on end, the faction's trespass bounty is added, once a visit.
 //!   TODO(unverified): the original has the owner ask the player to
-//!   leave first; the warning time stands in for the asking. Trespass is
+//!   leave first; the warning time stands in for the asking, and its
+//!   length is open: UESP "Skyrim:Crime" has a bounty after 30 seconds,
+//!   `fAITrespassWarningTimer` in `Skyrim.esm` is 5 ("time before an NPC
+//!   will call the guards", CK wiki "Category:Settings"). Trespass is
 //!   not saved: after a load the player trespasses again only once it
 //!   comes through a locked door.
 //! - `SendAssaultAlarm` and `SendTrespassAlarm` become crimes with the

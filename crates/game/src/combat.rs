@@ -13,8 +13,8 @@
 //!   `rating × 0.12% + 3%` per non-clothing piece, capped at 80%. A shield
 //!   is a piece.
 //! - Blocking with a weapon takes off `fBlockWeaponBase` plus
-//!   `fBlockWeaponScaling` percent per point of the blocking weapon's base
-//!   damage × `(1 + Block × fBlockSkillMult / 100)`, ×
+//!   `fBlockWeaponScaling` percent per point of the base damage of the
+//!   weapon that strikes × `(1 + Block × fBlockSkillMult / 100)`, ×
 //!   `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`
 //!   (vanilla: 30% + 0.2%, ×2.0, ×0.66, 70%; [`BlockSettings`]).
 //! - Blocking with a shield does the same from `fShieldBaseFactor` and
@@ -113,9 +113,12 @@
 //! guard comes before it speaks, and that an assault counts once a
 //! victim.
 //! TODO(unverified): the detection radius between NPCs (no line of
-//! sight is asked of them), the hit cone, the flee
-//! thresholds, the attack and block rhythm, and the stagger rule (a power
-//! attack, or one breaking a block, staggers) are not documented.
+//! sight is asked of them), the hit cone (UESP "Skyrim:Block" names a
+//! hidden `fCombatHitConeAngle` of 35 degrees, not whether that is the
+//! half [`HIT_CONE`] is), the flee thresholds, the attack and block
+//! rhythm, and the stagger rule (a power attack, or one breaking a block,
+//! always staggers; UESP "Skyrim:Combat" says a power attack has a chance
+//! to, and gives none).
 //! TODO(unverified): when an NPC bashes ([`BASH_CHANCE`] of the times it
 //! would block), the distances it changes weapon at, how long it holds a
 //! drawn bow, that a block takes off an arrow's damage as it does a
@@ -200,9 +203,9 @@ pub const DETECT_EVERY: f32 = 1.0;
 /// it (`iAllyHitNonCombatAllowed`, CK wiki "Friendly Fire"; in a fight an
 /// ally never does: its limit of 1000 counts as none).
 pub const ALLY_HITS_ALLOWED: u32 = 3;
-/// Seconds after the last counted blow they are forgotten
-/// (`fFriendHitTimer`, the same page). TODO(unverified): the original may
-/// time each blow on its own.
+/// Seconds after which a counted blow is forgotten, each on its own
+/// (`fFriendHitTimer`, the same page: "a friendly hit expires after this
+/// amount of time").
 pub const FRIEND_HIT_TIMER: f32 = 10.0;
 /// A blow sooner than this after the last one does not count
 /// (`fFriendMinimumLastHitTime`, the same page).
@@ -360,8 +363,8 @@ pub fn worn_reduction_with(armor: &[WornArmor], light: f32, heavy: f32, factor: 
 pub struct BlockSettings {
     /// `fBlockWeaponBase`: the share any block takes off.
     pub base: f32,
-    /// `fBlockWeaponScaling`: percent more per point of the blocking
-    /// weapon's damage.
+    /// `fBlockWeaponScaling`: percent more per point of the base damage
+    /// of the weapon that strikes.
     pub scaling: f32,
     /// `fBlockSkillMult`: how much Block raises that.
     pub skill_mult: f32,
@@ -391,10 +394,11 @@ impl Default for BlockSettings {
 }
 
 /// Fraction a weapon block takes off a hit: `fBlockWeaponBase` plus
-/// `fBlockWeaponScaling` percent per point of the blocking weapon's
-/// `base` damage, raised by Block (`1 + skill × fBlockSkillMult / 100`),
-/// × `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`.
-/// TODO(unverified): the scaling taken as percent per point.
+/// `fBlockWeaponScaling` percent per point of the `base` damage of the
+/// weapon that strikes (0 for one unarmed; the blocking weapon does not
+/// count), raised by the blocker's Block (`1 + skill × fBlockSkillMult /
+/// 100`), × `fBlockPowerAttackMult` against a power attack, at most
+/// `fBlockMax` (UESP "Skyrim:Block").
 pub fn weapon_block(s: &BlockSettings, base: f32, block_skill: f32, power: bool) -> f32 {
     let share = s.base + s.scaling * base * (1.0 + block_skill * s.skill_mult / 100.0) / 100.0;
     (share * if power { s.power_mult } else { 1.0 }).clamp(0.0, s.max.max(0.0))
@@ -403,8 +407,9 @@ pub fn weapon_block(s: &BlockSettings, base: f32, block_skill: f32, power: bool)
 /// Fraction a shield block takes off a hit: `fShieldBaseFactor` plus
 /// `fShieldScalingFactor` percent per point of the shield's base armor
 /// `rating`, raised by Block as a weapon block's is, ×
-/// `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`.
-/// TODO(unverified): the skill term taken as [`weapon_block`]'s.
+/// `fBlockPowerAttackMult` against a power attack, at most `fBlockMax`
+/// (UESP "Skyrim:Block", which says 0.015 a point of Block where the data
+/// has `fBlockSkillMult` 2 and 85% where it has `fBlockMax` 0.7: #127).
 pub fn shield_block(s: &BlockSettings, rating: f32, block_skill: f32, power: bool) -> f32 {
     let share = s.shield_base
         + s.shield_scaling * rating.max(0.0) * (1.0 + block_skill * s.skill_mult / 100.0) / 100.0;
@@ -591,7 +596,10 @@ pub fn power_attack_cost(weight: f32) -> f32 {
 }
 
 /// Health fraction under which an actor of `confidence` (0 cowardly .. 4
-/// foolhardy) flees. TODO(unverified).
+/// foolhardy) flees. The CK wiki "AI Data Tab" has the ends (a cowardly
+/// one always flees, a foolhardy one never) and weighs the others by how
+/// the threat compares. TODO(unverified): the health fractions standing
+/// for that.
 pub fn flee_below(confidence: f32) -> f32 {
     match confidence as i32 {
         i32::MIN..=0 => 1.01,
@@ -830,10 +838,9 @@ pub struct Fighter {
     pause: f32,
     /// Seconds to the next look for enemies.
     look_in: f32,
-    /// A teammate's count of the player's blows, and the seconds since
-    /// the last one counted.
-    friend_hits: u32,
-    since_friend_hit: f32,
+    /// A teammate's: the seconds since each of the last counted blows of
+    /// the player, as many as turn it on the player.
+    friend_hits: [f32; ALLY_HITS_ALLOWED as usize + 1],
     /// The player has struck it: its friends may take its side, until
     /// it is told to stop fighting or puts its weapon away. Not saved:
     /// after a load nobody new joins for it unless the runtime's saved
@@ -927,8 +934,7 @@ impl Fighter {
             timer: 0.0,
             pause: 0.5,
             look_in,
-            friend_hits: 0,
-            since_friend_hit: FRIEND_HIT_TIMER,
+            friend_hits: [FRIEND_HIT_TIMER; ALLY_HITS_ALLOWED as usize + 1],
             struck_by_player: false,
             calm: 0.0,
             stagger_owed: false,
@@ -2239,7 +2245,7 @@ impl Combat {
             fighter.timer += dt;
             fighter.pause -= dt;
             fighter.look_in -= dt;
-            fighter.since_friend_hit += dt;
+            fighter.friend_hits.iter_mut().for_each(|age| *age += dt);
             fighter.sense_in -= dt;
             fighter.arrest_in -= dt;
             fighter.aim_in -= dt;
@@ -3754,20 +3760,20 @@ impl Combat {
         (bash_damage(base, skill, range), weapon.map(|w| w.form))
     }
 
-    /// The share `target`'s block takes off a hit: its shield's when it
-    /// can raise one, else its weapon's (fists: its unarmed damage).
-    fn block_share(&self, rt: &Runtime, target: GlobalFormId, power: bool) -> f32 {
+    /// The share the target's block takes off the hit `s`: its shield's
+    /// when it can raise one, else a weapon block's, by the weapon that
+    /// strikes (none: `fBlockWeaponBase` alone).
+    fn block_share(&self, rt: &Runtime, s: &Strike) -> f32 {
+        let (target, power) = (s.target, s.power);
         let skill = rt.actor_value(target, BLOCK).unwrap_or(0.0);
         let gear = self.gear.get(&target);
         if let Some(shield) = gear.and_then(|g| g.raised_shield(self.shooting(target))) {
             let rating = shield.rating.max(0) as f32 / 100.0;
             return shield_block(&self.config.block, rating, skill, power);
         }
-        let blocker = match gear.and_then(|g| g.weapon.as_ref()) {
-            Some(w) => f32::from(w.info.damage),
-            None => rt.actor_value(target, "unarmeddamage").unwrap_or(0.0),
-        };
-        weapon_block(&self.config.block, blocker, skill, power)
+        let struck_with = self.gear.get(&s.attacker).and_then(|g| g.held(s.source));
+        let base = struck_with.map_or(0.0, |w| f32::from(w.info.damage));
+        weapon_block(&self.config.block, base, skill, power)
     }
 
     /// What `target` blocks with: its raised shield, else its weapon.
@@ -4463,7 +4469,7 @@ impl Combat {
         }
         let armor = self.armor_of(rt, s.target);
         let block = if s.blocking {
-            let share = self.block_share(rt, s.target, s.power);
+            let share = self.block_share(rt, &s);
             rt.perk_value(s.target, ep::MOD_PERCENT_BLOCKED, share, [None, None])
                 .clamp(0.0, self.config.block.max.max(share))
         } else {
@@ -4831,14 +4837,14 @@ impl Combat {
             .fighters
             .entry(target)
             .or_insert_with(|| Fighter::new(look));
-        if f.since_friend_hit >= FRIEND_HIT_TIMER {
-            f.friend_hits = 0;
+        let since = f.friend_hits.iter().copied().fold(f32::MAX, f32::min);
+        if since >= FRIEND_HIT_GAP
+            && let Some(oldest) = f.friend_hits.iter_mut().max_by(|a, b| a.total_cmp(b))
+        {
+            *oldest = 0.0;
         }
-        if f.friend_hits == 0 || f.since_friend_hit >= FRIEND_HIT_GAP {
-            f.friend_hits = f.friend_hits.saturating_add(1);
-            f.since_friend_hit = 0.0;
-        }
-        f.friend_hits <= ALLY_HITS_ALLOWED
+        let live = f.friend_hits.iter().filter(|a| **a < FRIEND_HIT_TIMER);
+        live.count() <= ALLY_HITS_ALLOWED as usize
     }
 
     /// Takes the graph events `actor` owes (a shout's `shoutStart` and

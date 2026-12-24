@@ -201,7 +201,9 @@ in) is kept per reference and saved (`sky_runtime::object_state`): after an
 unload or a load it starts there, run on until it rests before it is first
 posed, so a turned pillar is not seen turning again. A cell reset takes it
 back, except for a reference flagged "No Respawn" or in an encounter zone
-that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). A
+that never resets (CK wiki "Cell Reset"; the flag's bit after xEdit). The
+reset starts the object's scripts over too
+([Progression](progression.md#resets)). A
 `PlayAnimationAndWait` on an object at rest whose state ignores the event
 returns false at once (TODO(unverified): what the original does): shut
 gates ignore the `close` that `default2StateActivator`'s `OnLoad` sends,
@@ -212,7 +214,10 @@ Not done (issue #478): models whose graph plays the NIF's own sequences do
 not move; models that move by themselves stand still until sent an event;
 the clips' sounds; an object that is disabled keeps its graph; an object
 created at run time, and one whose base is not an `ACTI` (furniture, traps
-of another kind), has none.
+of another kind), has none. So the lever of Bleak Falls Barrow's pillar
+puzzle, a piece of furniture, does not move; a wrong answer there activates
+four `DartTrap`s, which fire nothing, as `Weapon.Fire` and
+`CalculateEncounterLevel` are not done.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until

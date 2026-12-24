@@ -331,10 +331,10 @@ limited. A greater one (type 2, such as Battle Cry) is used once in 24 game
 hours from the moment it goes, and pressed again before that says
 `sMagicCastPowerUsed`; the uses are saved (`PWRS`; a save without it has
 every power ready). The clock the hours count on only goes forward, and a
-use later than it does not count. Sources: excerpts from a web search of UESP
-"Skyrim:Powers" (once per game day) and the Fextralife wiki (24 in-game
-hours). TODO(unverified): that the day counts from the use and not from
-midnight. A dragon soul unlocks a learned word from the magic menu.
+use later than it does not count. Sources: UESP "Skyrim:Powers" (a greater
+power once per game day) and an excerpt from a web search of the Fextralife
+wiki (24 in-game hours). TODO(unverified): that the day counts from the use
+and not from midnight. A dragon soul unlocks a learned word from the magic menu.
 
 The spell goes from the shouter's mouth along its aim like any other and costs
 nothing. A cone `PROJ` (Unrelenting Force) reaches everyone within its range
@@ -439,6 +439,15 @@ the warded actor loses as much damage as the ward has left; the ward loses
 it. A spell that takes the ward below 0 breaks it: the rest gets through, the
 ward ends and the hand holding it lets go. Weapon enchantments and poisons go
 around wards.
+
+A ward covers only what comes from the front, "around 90 degrees"
+([UESP, Ward](https://en.uesp.net/wiki/Skyrim:Ward)): a spell from outside
+that arc goes past it, and the ward keeps what it had. TODO(unverified): that
+the 90 is the whole arc (45 to each side, as taken here), not 90 to each side;
+neither the page, its talk page nor the ward spells' page says, and no game
+setting of `Skyrim.esm` is named for it. The direction is where the caster
+stands, not the path of a projectile or the middle of a blast. A spell with
+nobody to blame, or from the holder's own spot, is taken by the ward.
 
 ## Summons
 
