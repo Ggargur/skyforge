@@ -259,8 +259,8 @@
 //!   (`OnHit`, the fight goes on) and as unharmed. Neither gets a
 //!   killmove; `Kill` still kills both (TODO(unverified)). Unlike these,
 //!   essential and protected actors lose health and only do not die.
-//!   Falls and traps deal no damage here yet. The quests lift these with
-//!   `Actor.GetLeveledActorBase` (the reference's own base), Alduin's
+//!   Falls and traps spare ghosts and the invulnerable too. The quests
+//!   lift these with `Actor.GetLeveledActorBase` (the reference's own base), Alduin's
 //!   ability by its condition `IsAllowedToFly` (`SetAllowFlying`,
 //!   Dragonrend), and the transformation scripts after `SetRace`, which
 //!   changes no race yet and only tells the player the switch is over
@@ -471,6 +471,7 @@ pub mod tether;
 pub mod text_tags;
 mod time_skip;
 pub mod training;
+pub mod traps;
 pub mod triggers;
 pub mod vehicle;
 mod weather;

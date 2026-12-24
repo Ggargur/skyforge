@@ -105,12 +105,14 @@ use rapier3d::prelude::{
 mod cart;
 mod ragdoll;
 mod saved;
+mod traps;
 pub use cart::{CartRig, CartWheel};
 pub use ragdoll::{
     BoneAt, HEAD_NODE, PlacedBone, RagdollBone, capsule_chain, capsule_of_bound, head_key,
     placed_pose,
 };
 pub use saved::{BodyState, MAX_RESTORED, RESTORE_GRACE_STEPS, RagdollBodyState, RagdollState};
+pub use traps::TrapContact;
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
 use crate::collision::JointKind;
@@ -341,6 +343,9 @@ struct Entry {
     handles: Vec<ColliderHandle>,
     /// The colliders that can move, each with the node block that carries it.
     keyed: Vec<(u32, ColliderHandle)>,
+    /// The `keyed` colliders that strike ([`CollisionWorld::trap_contacts`]),
+    /// each with where it stood before it was last placed.
+    traps: Vec<(ColliderHandle, Pose)>,
     /// How far each node block has moved from rest, in model units
     /// ([`CollisionWorld::set_node_poses`]).
     poses: Vec<(u32, Mat4)>,
@@ -1055,6 +1060,7 @@ impl CollisionWorld {
             },
             handles: Vec::new(),
             keyed: Vec::new(),
+            traps: Vec::new(),
             poses: Vec::new(),
             sensor: None,
             bodies: Vec::new(),
@@ -1079,6 +1085,7 @@ impl CollisionWorld {
             self.physics.remove_collider(h);
         }
         e.keyed.clear();
+        e.traps.clear();
         let sensor = e.sensor.take();
         if let Some(h) = sensor {
             self.physics.remove_collider(h);
@@ -1322,9 +1329,14 @@ impl CollisionWorld {
     }
 
     fn place_keyed(&mut self, i: usize) {
-        let Some(e) = self.entries.get(i) else {
+        let Some(e) = self.entries.get_mut(i) else {
             return;
         };
+        for (h, before) in &mut e.traps {
+            if let Some(c) = self.physics.colliders.get(*h) {
+                *before = *c.position();
+            }
+        }
         for &(node, h) in &e.keyed {
             let delta = e.poses.iter().find(|&&(n, _)| n == node);
             // The shapes are built at the reference's scale already.
@@ -1587,7 +1599,8 @@ impl CollisionWorld {
             handles.push(self.physics.insert_collider(c, None));
         }
         let mut keyed = Vec::new();
-        for (node, _, s) in &shapes.keyed {
+        let mut traps = Vec::new();
+        for (k, (node, _, s)) in shapes.keyed.iter().enumerate() {
             let c = solid(
                 s.clone(),
                 shapes.surface.friction,
@@ -1602,6 +1615,9 @@ impl CollisionWorld {
             let h = self.physics.insert_collider(c, None);
             handles.push(h);
             keyed.push((*node, h));
+            if shapes.trap.contains(&k) {
+                traps.push((h, pose));
+            }
         }
         let sensor = shapes.sensor.as_ref().map(|s| {
             let c = ColliderBuilder::new(s.clone())
@@ -1617,6 +1633,7 @@ impl CollisionWorld {
         if let Some(e) = self.entries.get_mut(i) {
             e.handles = handles;
             e.keyed = keyed;
+            e.traps = traps;
             e.sensor = sensor;
             e.state = EntryState::Inserted;
         }

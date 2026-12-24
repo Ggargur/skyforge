@@ -77,6 +77,7 @@ mod tether;
 mod thievery;
 mod time_skip;
 mod training;
+mod traps;
 mod triggers;
 mod vehicle;
 mod weather;
