@@ -89,9 +89,9 @@ use sky_records::social::{REACTION_ALLY, REACTION_FRIEND};
 
 use crate::actor_values::{Hit, HitOutcome};
 use crate::ambient::MAX_LINES;
-use crate::regard::attacks_on_sight;
 use crate::crime::CrimeKind;
 use crate::dialogue::{SayFor, SayStage};
+use crate::regard::attacks_on_sight;
 use crate::state::State;
 
 /// Witnesses of one crime that say a line, at most.

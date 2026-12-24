@@ -135,9 +135,9 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_physics::Gait;
 use sky_runtime::Runtime;
-pub use sky_runtime::regard::attacks_on_sight;
 use sky_runtime::actor_values::{Hit, HitOutcome, NAMES};
 use sky_runtime::magic::{Cast, MagicItem};
+pub use sky_runtime::regard::attacks_on_sight;
 use sky_runtime::traps::{ObjectShot, TrapHit};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedAmmo, EquippedWeapon, WornArmor};
@@ -3229,9 +3229,7 @@ impl Combat {
                 continue;
             }
             // Never against its own allies and friends.
-            if helps(assistance, rt.regard(id, friend))
-                && !helps(2.0, rt.regard(id, foe))
-            {
+            if helps(assistance, rt.regard(id, friend)) && !helps(2.0, rt.regard(id, foe)) {
                 best = Some((d, foe));
             }
         }
@@ -4871,11 +4869,7 @@ impl Combat {
         target: GlobalFormId,
         area: bool,
     ) {
-        let stray = area
-            && matches!(
-                rt.regard(target, attacker),
-                REACTION_ALLY | REACTION_FRIEND
-            );
+        let stray = area && matches!(rt.regard(target, attacker), REACTION_ALLY | REACTION_FRIEND);
         rt.count_friend_hit(attacker, target);
         self.answer(rt, attacker, target, stray);
     }
@@ -5252,7 +5246,9 @@ mod tests {
 
     #[test]
     fn assistance_picks_whom_an_actor_helps() {
-        use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
+        use sky_records::social::{
+            REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL,
+        };
         // Helps nobody.
         assert!(!helps(0.0, REACTION_ALLY));
         // Helps allies.

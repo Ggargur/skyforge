@@ -193,9 +193,7 @@ impl State {
     /// the player picks which.
     fn allowed_now(&mut self, victim: GlobalFormId) -> Option<u32> {
         let (fighting, calm) = self.allowed_hits(victim)?;
-        let in_fight = self
-            .combat_target(victim)
-            .is_some_and(|t| t != self.player);
+        let in_fight = self.combat_target(victim).is_some_and(|t| t != self.player);
         Some(if in_fight { fighting } else { calm })
     }
 
@@ -214,7 +212,12 @@ impl State {
     /// `GetFriendHit`: the player's counted blows on `victim`; 1 at most
     /// where any number is allowed.
     pub(crate) fn friend_hit_count(&mut self, victim: GlobalFormId) -> u32 {
-        let n = self.actors.friend_hits.hits.get(&victim).map_or(0, Vec::len) as u32;
+        let n = self
+            .actors
+            .friend_hits
+            .hits
+            .get(&victim)
+            .map_or(0, Vec::len) as u32;
         if n > 1 && self.allowed_now(victim).is_some_and(|a| a >= ANY_HITS) {
             return 1;
         }
@@ -258,10 +261,7 @@ impl crate::Runtime {
 
     /// `seconds` of play pass for the counted friendly blows.
     pub fn age_friend_hits(&mut self, seconds: f32) {
-        lock(&self.shared)
-            .actors
-            .friend_hits
-            .age(seconds);
+        lock(&self.shared).actors.friend_hits.age(seconds);
     }
 }
 

@@ -90,9 +90,9 @@ use sky_world::leveling::{CellLeft, MAX_LOCKS};
 
 use crate::handle::form_handle;
 use crate::natives::lock;
+use crate::regard::attacks_on_sight;
 use crate::runtime::Runtime;
 use crate::state::State;
-use crate::regard::attacks_on_sight;
 use crate::teammates::WAITING;
 
 /// The most references kept that wait for their `OnReset`.

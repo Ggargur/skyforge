@@ -91,10 +91,7 @@ fn keeps_the_peace(worldspace: &str, at: (i32, i32)) {
         let ids = actors(&r.session);
         most = most.max(ids.len());
         let rt = r.session.runtime().expect("runtime");
-        fights.extend(
-            ids.iter()
-                .filter_map(|&a| Some((a, rt.combat_target(a)?))),
-        );
+        fights.extend(ids.iter().filter_map(|&a| Some((a, rt.combat_target(a)?))));
     }
     let named: Vec<(String, String)> = fights
         .into_iter()

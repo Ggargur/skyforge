@@ -428,7 +428,8 @@ impl State {
         }
         // The same truce, one of the two in it on its own.
         for (given, other) in [(&given_a, b), (&given_b, a)] {
-            let theirs: Vec<GlobalFormId> = self.actor_factions(other).iter().map(|f| f.0).collect();
+            let theirs: Vec<GlobalFormId> =
+                self.actor_factions(other).iter().map(|f| f.0).collect();
             for &x in given.iter().filter(|x| theirs.contains(x)) {
                 if let Some(r @ (REACTION_ALLY | REACTION_FRIEND)) = self.faction_reaction(x, x) {
                     return Some(r);
