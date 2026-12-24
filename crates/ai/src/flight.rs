@@ -215,6 +215,9 @@ pub enum Wish {
     Hover { at: Vec3 },
     /// Come down at `at` (a perch, or what the package sits on).
     Perch { at: Vec3 },
+    /// A `Patrol`: along the chain of linked references from `start`,
+    /// by air where the chain is in the air.
+    Patrol { start: sky_loadorder::GlobalFormId },
 }
 
 /// Who ordered a flight: what may end or change it.

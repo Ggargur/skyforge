@@ -131,6 +131,13 @@ impl<A: AudioOut> Session<A> {
             },
             &input,
         );
+        // A script's `GameHour.SetValue` (the opening's morning).
+        if let Some(hour) = sc.host.take_hour_set() {
+            self.clock.hour = hour;
+            if let Some(sky) = self.sky.as_mut() {
+                sky.clock.hour = hour;
+            }
+        }
         if reshowing {
             let (frames, longest) = self.saves.reshow.get_or_insert_default();
             *frames += 1;

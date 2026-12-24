@@ -59,7 +59,9 @@ An alias also puts its actor in factions (`ALFC`), which count for membership
 and for who fights whom. Factions that aliases gave two actors and that hold
 each other as ally or friend win over an enemy pair of their own factions: the
 opening's `MQ101TemporaryFriendsFaction` keeps the Imperial and Stormcloak
-riders from fighting. This precedence is read off the data's intent
+riders from fighting. So does such a faction that an alias gave one of them
+and the other holds itself, if it is its own ally or friend (Helgen's archers
+have the truce from their base records, Ralof from his alias). This precedence is read off the data's intent
 (TODO(unverified)).
 
 The runtime keeps who fills which alias, so `ForceRefTo`, `Clear`, quest start
@@ -395,6 +397,20 @@ circles the package's place (at 1800 units above it, in its radius), a
 brings a dragon in the air down where it is. A `Sit` (or an idle marker)
 lands it at the place the package names; on the ground the AI walks it to
 the marker. The graph's perch events (`FlyStopPerch`) are not used.
+
+A `Patrol` whose first marker is in the air (more than 500 units above the
+ground under it; TODO(unverified)) is flown marker by marker. One that
+starts on the ground is walked, and a flier in the air comes down for it.
+Where no ground is loaded under the first marker, a flier already in the air
+flies the chain and one on the ground walks. A chain that does not link back
+ends by its last marker: in the air the flier circles it; on the ground it
+lands there, the patrol is over once it is down and it stays down, saves
+included (TODO(unverified): how the game ends such a patrol). A fight breaks
+into a chain not yet ended, and it then starts again at the first marker.
+The marker flown to is known by its place, so a chain that visits one twice
+goes back to the first visit (A, B, A, C never reaches C). The opening's
+`MQ101AlduinApproachPatrol` takes Alduin over Helgen this way. Not done: a
+patrol's end fragment from the air, and walking a repeatable chain back.
 
 **Fights.** An actor that flies and has a foe flies a fight
 (`sky_ai::dragon::Brain`), by its combat style's flight data (`CSFL`: hover
