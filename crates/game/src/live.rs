@@ -1423,7 +1423,13 @@ impl LiveAi {
             for (cell, read) in std::mem::take(&mut self.held) {
                 self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
             }
-            for (cell, read) in std::mem::take(&mut self.held_people) {
+            // After its cell, whose floor and furniture they stand on: one
+            // read first waits.
+            let (early, people): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_people)
+                .into_iter()
+                .partition(|p| self.pending.contains(&p.0));
+            self.held_people = early;
+            for (cell, read) in people {
                 self.add_people(world, cell, read, host.as_deref_mut(), &time);
             }
             for actor in std::mem::take(&mut self.arrived) {
