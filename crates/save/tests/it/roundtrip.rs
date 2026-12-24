@@ -2350,6 +2350,27 @@ fn a_teammate_without_favours_round_trips_and_a_load_ends_the_favour_state() {
     let (older, _) = sky_save::read(&without, world.load_order()).expect("read");
     assert!(older.runtime.followers.no_favor.is_empty());
 
+    // A script's outfit, and one whose outfit was not the game's to keep.
+    let mut dressed = save.clone();
+    dressed.runtime.followers.outfits = vec![sky_runtime::outfits::OutfitSnapshot {
+        actor: guard,
+        outfit: Some(guard),
+        sleep: None,
+        pieces: vec![(guard, 2)],
+    }];
+    let bytes = sky_save::write(&dressed, world.load_order());
+    let (back, _) = sky_save::read(&bytes, world.load_order()).expect("read");
+    assert_eq!(
+        back.runtime.followers.outfits,
+        dressed.runtime.followers.outfits
+    );
+    for n in [0, u32::MAX] {
+        let mut hostile = dressed.clone();
+        hostile.runtime.followers.outfits[0].pieces[0].1 = n;
+        let bytes = sky_save::write(&hostile, world.load_order());
+        assert!(sky_save::read(&bytes, world.load_order()).is_err(), "{n}");
+    }
+
     let mut hostile = save;
     hostile.runtime.followers.no_favor = vec![guard, guard];
     let bytes = sky_save::write(&hostile, world.load_order());

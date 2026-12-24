@@ -109,3 +109,11 @@ fn a_reset_gives_the_scripts_outfit_again() {
     assert_eq!(has(&rt, RAGS), (1, true));
     assert_eq!(has(&rt, CUIRASS).0, 0);
 }
+
+#[test]
+fn a_body_is_given_the_outfit_too() {
+    let mut rt = runtime();
+    assert!(rt.kill(iid(ROOM_NPC), None));
+    set_outfit(&mut rt, RAGS_OUTFIT, false);
+    assert_eq!(has(&rt, RAGS), (1, true));
+}
