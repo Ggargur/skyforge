@@ -440,6 +440,15 @@ it. A spell that takes the ward below 0 breaks it: the rest gets through, the
 ward ends and the hand holding it lets go. Weapon enchantments and poisons go
 around wards.
 
+A ward covers only what comes from the front, "around 90 degrees"
+([UESP, Ward](https://en.uesp.net/wiki/Skyrim:Ward)): a spell from outside
+that arc goes past it, and the ward keeps what it had. TODO(unverified): that
+the 90 is the whole arc (45 to each side, as taken here), not 90 to each side;
+neither the page, its talk page nor the ward spells' page says, and no game
+setting of `Skyrim.esm` is named for it. The direction is where the caster
+stands, not the path of a projectile or the middle of a blast. A spell with
+nobody to blame, or from the holder's own spot, is taken by the ward.
+
 ## Summons
 
 A summon spell lands where the aim meets the world. Its creature (the
