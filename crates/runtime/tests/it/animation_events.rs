@@ -346,3 +346,41 @@ fn registrations_are_kept_in_a_save_until_the_graph_goes() {
     assert_eq!(rt.set_animation_graph(gid(BOSS), None), 1);
     assert!(rt.snapshot().anim_registrations.is_empty());
 }
+
+/// An object's graph has its events taken apart from the actors', and a
+/// wait on a graph that came to rest ends with false.
+#[test]
+fn an_objects_requests_are_taken_apart_and_its_waits_end_at_rest() {
+    let (mut rt, _log) = booted();
+    let (actor, lever) = (gid(BOSS), gid(BARE_LEVER));
+    rt.set_animation_graph(actor, graph(&["go"]));
+    rt.set_animation_graph(lever, graph(&["pull", "pulled"]));
+    call_static(
+        &mut rt,
+        "Debug",
+        "SendAnimationEvent",
+        vec![boss(), Value::from("go")],
+    );
+    let wait = rt.vm_mut().call_method(
+        obj(BARE_LEVER, "ObjectReference"),
+        "PlayAnimationAndWait",
+        vec![Value::from("pull"), Value::from("pulled")],
+    );
+    rt.run_ops(1_000_000);
+    let to = |reference, event: &str| AnimationRequest::Event {
+        reference,
+        event: event.into(),
+    };
+    assert_eq!(
+        rt.take_animation_requests_where(|r| r == lever),
+        [to(lever, "pull")]
+    );
+    assert_eq!(rt.take_animation_requests(), [to(actor, "go")]);
+    assert!(rt.vm_mut().take_result(wait).is_none());
+    rt.end_animation_waits(lever);
+    rt.run_ops(1_000_000);
+    assert!(matches!(
+        rt.vm_mut().take_result(wait),
+        Some(Value::Bool(false))
+    ));
+}

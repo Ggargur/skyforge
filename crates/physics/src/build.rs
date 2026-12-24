@@ -82,6 +82,10 @@ pub struct ModelShapes {
     pub mesh: Option<SharedShape>,
     /// Every primitive of the static parts (one shape or a compound).
     pub convex: Option<SharedShape>,
+    /// The fixed parts of an animated model, apart so that they can move:
+    /// each with the block of the node that carries it and its Havok
+    /// material (0: unknown), at rest.
+    pub keyed: Vec<(u32, u32, SharedShape)>,
     /// The simulated bodies: none, the dynamic parts merged into one, or
     /// one per `bhkRigidBody` when they are jointed.
     pub bodies: Vec<BodyShape>,
@@ -127,6 +131,7 @@ impl ModelShapes {
     pub fn is_empty(&self) -> bool {
         self.mesh.is_none()
             && self.convex.is_none()
+            && self.keyed.is_empty()
             && self.bodies.is_empty()
             && self.sensor.is_none()
     }
@@ -385,6 +390,31 @@ fn sensor_shape(parts: &[&Part], s: f32) -> Option<SharedShape> {
     combine(prims)
 }
 
+/// The shapes of one part: its primitives in one, each mesh on
+/// its own.
+fn keyed_shapes(part: &Part, s: f32) -> impl Iterator<Item = SharedShape> {
+    let mesh = move |piece: &Piece| {
+        let Piece::Mesh {
+            vertices,
+            triangles,
+        } = piece
+        else {
+            return None;
+        };
+        if !vertices.iter().all(|p| finite(*p)) {
+            return None;
+        }
+        let points = vertices.iter().map(|p| v(*p * s)).collect();
+        let count = vertices.len() as u32;
+        let triangles = (triangles.iter().copied())
+            .filter(|t| t.iter().all(|&i| i < count))
+            .collect();
+        SharedShape::trimesh_with_flags(points, triangles, TriMeshFlags::FIX_INTERNAL_EDGES).ok()
+    };
+    let prims = part.pieces.iter().filter_map(|p| primitive(p, s)).collect();
+    (part.pieces.iter().filter_map(mesh)).chain(combine(prims))
+}
+
 /// Builds the shapes of `model` scaled by `scale` (a reference's `XSCL`),
 /// each part going where `role` sends it. Degenerate pieces are dropped.
 pub fn model_shapes(
@@ -400,6 +430,7 @@ pub fn model_shapes(
     let mut dynamic: Vec<&Part> = Vec::new();
     let mut triggers: Vec<&Part> = Vec::new();
     let mut fixed = (0.0f32, 0.0f32, 0u32);
+    let mut keyed = Vec::new();
     let mut character_only = true;
     for part in &model.parts {
         match role(part) {
@@ -419,6 +450,13 @@ pub fn model_shapes(
                     fixed.1 + part.body.restitution,
                     fixed.2 + 1,
                 );
+                // Which nodes a graph moves is not known here, and a moved
+                // part is not always marked keyframed (portcullises).
+                if model.animated {
+                    let material = part.materials.first().copied().unwrap_or(0);
+                    keyed.extend(keyed_shapes(part, scale).map(|s| (part.node, material, s)));
+                    continue;
+                }
             }
         }
         for (k, piece) in part.pieces.iter().enumerate() {
@@ -475,6 +513,7 @@ pub fn model_shapes(
     let (bodies, joints) = bodies_and_joints(model, &dynamic, scale);
     ModelShapes {
         cart: model.cart,
+        keyed,
         mesh,
         convex,
         bodies,

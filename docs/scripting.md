@@ -113,7 +113,7 @@ summoned creature sent away). TODO(unverified): that death,
 disabling and leaving the cell do not, and that playing one again starts it
 over.
 
-Bodies (`sky_runtime::actor_bodies`):
+Bodies and the view (`sky_runtime::actor_bodies`):
 
 - `Actor.SetAlpha` draws an actor see-through, what it wears and holds with
   it (copies of its materials, blended, the alpha test's threshold scaled so
@@ -127,6 +127,20 @@ Bodies (`sky_runtime::actor_bodies`):
   sight and reach; the player is never removed. Coming back to life, by a
   script or a cell reset, and `Delete` give the body back and take the pile.
   The living keep theirs through a reset (TODO(unverified)).
+- `Game.ForceFirstPerson` and `ForceThirdPerson` switch the view once; the
+  player's own switch and wheel go on as before. No third person while the
+  player rides a vehicle, is in a killmove, is down or dead
+  (TODO(unverified)). On furniture the view stays third person; the switch
+  shows once the player is up.
+- `Game.ShakeCamera` turns the view to and fro (angle and rate chosen by
+  eye, TODO(unverified)) for `fCameraShakeTime` (1.25 s) when no time is
+  given. With a source, full up to 2000 units and nothing past 4500
+  (`fCameraShakeDistFadeStart` and `...FadeDelta`, the falloff
+  TODO(unverified)), and nothing from another space. What the player aims at
+  does not move. A new shake takes the place of the one under way; none lasts
+  past a minute. It stands still with a paused game, goes on in dialogue, and
+  ends when a save loads or the player is put somewhere else (a load door,
+  fast travel, `MoveTo`).
 
 Line of sight: `Actor.HasLOS`, `RegisterForLOS`,
 `RegisterForSingleLOSGain`, `RegisterForSingleLOSLost` and
@@ -165,9 +179,29 @@ player returns) one frame after the graph raised them. A load ends every
 `GetAnimationVariable*` and `SetAnimationVariable*`, `PlayGamebryoAnimation`,
 `PlaySubGraphAnimation`. Registrations are kept in saves (the `ANRG`
 section; TODO(unverified) that the game keeps them), so that the opening's
-quest still hears the dragon's landing after a load. Only actors and the
-player have a graph, so `PlayAnimation` and `PlayAnimationAndWait` on an
-activator (a lever, a door, a trap) return false.
+quest still hears the dragon's landing after a load.
+
+### Objects that move
+
+A loaded `ACTI` whose model names a behavior project
+(`BSBehaviorGraphExtraData`: levers, pull chains, portcullises, puzzle
+pillars) has a graph too, run by the same code as the actors'
+(`sky_game::objects`). Its events reach scripts, the nodes its animations
+move are drawn moved, and their collision goes with them. Only a graph on
+its way somewhere is stepped, so one standing still costs nothing per frame;
+it rests after 10 s without change, and a `PlayAnimationAndWait` still
+waiting then returns false (TODO(unverified): what the original does).
+Their `UserControlled` clips, the frames they rest in, stand at their start
+time (TODO(unverified): `userControlledTimeFraction` is not read).
+
+Not done (issue #478): what state an object was left in is not kept across
+an unload, a save or a load, so it starts again as its project does unless
+a script restores it (`default2StateActivator`'s `OnLoad` plays its opened
+animation, so the Bleak Falls portcullis stands open again); models
+whose graph plays the NIF's own sequences do not move; the clips' sounds;
+an object that is disabled keeps its graph; an object created at run time,
+and one whose base is not an `ACTI` (furniture, traps of another kind), has
+none.
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until
@@ -363,8 +397,26 @@ In order:
    - containers, actors and items are logged.
 2. `OnActivate` is sent.
 3. `OnOpen` or `OnClose` is sent.
+4. When step 1 ran, the references that have this one as their activate
+   parent (`XAPR`) are activated by it, and theirs in turn: how a lever
+   opens its gate. A child passes on to its own only when its step 1 ran.
+   One with "Parent Activate Only" (`XAPD`) takes no direct activation,
+   only its parent's or a script's. After the Creation Kit wiki's
+   "Reference" page, Activate Parents tab (read as a web search's excerpt).
+   A child with a delay, or placed in another cell than its parent, is left
+   alone (issue #478).
 
-`BlockActivation` skips step 1.
+Step 4 is part of the default processing: a blocked reference activates no
+child, and its `Activate(x, true)` does. The game's script sources
+(`Scripts.zip`) show it: `ActivateAgainAfterDelay`,
+`dunDustmansCairnLever` and `DLC2defaultSlottedItemActivatorScript` block
+their activation and call `Activate(self, true)` when the gate is to move;
+`Tripwire` unblocks, activates and blocks again. A locked reference refuses
+step 1, so its children wait until it has been opened (TODO(unverified)).
+
+`BlockActivation` skips steps 1 and 4. It counts as it was when
+`Activate` was called: the call is applied after the scripts' slice, by when
+the script may have blocked again.
 
 ### Living actors
 

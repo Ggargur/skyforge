@@ -153,6 +153,9 @@ pub enum CommandSnapshot {
         target: GlobalFormId,
         activator: Option<GlobalFormId>,
         default_only: bool,
+        /// The target's `BlockActivation` at the call; `None` in a save
+        /// from before it was kept.
+        blocked: Option<bool>,
     },
     StageSet {
         quest: GlobalFormId,
@@ -562,7 +565,10 @@ impl Runtime {
             scenes,
             script_effects,
             bodies,
+            shake: _,
             followers,
+            // Read from records, the same in every game.
+            activate_parents: _,
             shouts,
             shown_cells: _,
             sounds,
@@ -603,6 +609,7 @@ impl Runtime {
         let character = character.clone();
         let controls = crate::player_controls::ControlsState {
             turn: None,
+            view: None,
             ..controls.clone()
         };
         let crafting = crafting.snapshot();
@@ -732,10 +739,12 @@ impl Runtime {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 } => Some(CommandSnapshot::Activate {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 }),
                 Command::StageSet { quest, stage } => {
                     Some(CommandSnapshot::StageSet { quest, stage })
@@ -1071,10 +1080,12 @@ impl Runtime {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 } => Command::Activate {
                     target,
                     activator,
                     default_only,
+                    blocked,
                 },
                 CommandSnapshot::StageSet { quest, stage } => Command::StageSet { quest, stage },
             })
@@ -1276,6 +1287,7 @@ impl Runtime {
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
+        st.shake = None;
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());

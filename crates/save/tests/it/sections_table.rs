@@ -309,6 +309,7 @@ fn full_save() -> SaveGame {
         }),
         seat: Some(1.5),
         turn: None,
+        view: None,
         modifiers: vec![sky_runtime::image_space::Modifier {
             form: f(48),
             strength: 0.5,

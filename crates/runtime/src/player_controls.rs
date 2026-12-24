@@ -13,7 +13,10 @@
 //! Sources: the Creation Kit wiki's pages for each function
 //! (`DisablePlayerControls`, `EnablePlayerControls`, `SetInChargen`,
 //! `SetRestrained`, `SetHudCartMode`, `FadeOutGame`,
-//! `SetSittingRotation`), the shipped script sources. `SetPlayerAIDriven`
+//! `SetSittingRotation`), the shipped script sources. `ForceFirstPerson`
+//! and `ForceThirdPerson` (`Game.psc`: "make the player go to" that camera
+//! mode) ask the game once; the player's own switch goes on as before.
+//! `SetPlayerAIDriven`
 //! (`abAIDriven`, true by default) flags the player as run by the AI, so
 //! that packages can run on it (the wiki's page, read as a web search's
 //! excerpt).
@@ -102,6 +105,9 @@ pub struct ControlsState {
     /// `SetSittingRotation` degrees the game has not turned the view by.
     /// Not saved: taken on the frame it is asked.
     pub turn: Option<f32>,
+    /// `ForceThirdPerson` (true) or `ForceFirstPerson` (false) the game
+    /// has not taken. Not saved, as `turn`.
+    pub view: Option<bool>,
     /// The image space modifiers running ([`crate::image_space`]), oldest
     /// first.
     pub modifiers: Vec<crate::image_space::Modifier>,
@@ -256,6 +262,11 @@ impl Runtime {
         lock(&self.shared).controls.turn.is_some()
     }
 
+    /// Third (true) or first person, as scripts asked, once.
+    pub fn take_forced_view(&mut self) -> Option<bool> {
+        lock(&self.shared).controls.view.take()
+    }
+
     /// The degrees `SetSittingRotation` asked for, once.
     pub fn take_sitting_turn(&mut self) -> Option<f32> {
         lock(&self.shared).controls.turn.take()
@@ -344,6 +355,16 @@ fn set_sitting_rotation(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+fn force_first_person(st: &mut State, _: &NativeCall<'_>) -> Res {
+    st.controls.view = Some(false);
+    Ok(Value::None)
+}
+
+fn force_third_person(st: &mut State, _: &NativeCall<'_>) -> Res {
+    st.controls.view = Some(true);
+    Ok(Value::None)
+}
+
 fn set_hud_cart_mode(st: &mut State, c: &NativeCall<'_>) -> Res {
     st.controls.hud_cart = boolean(c, 0, true);
     st.controls.cart_lost = false;
@@ -399,7 +420,7 @@ is_enabled!(menu_enabled, menu);
 is_enabled!(activate_enabled, activate);
 is_enabled!(journal_enabled, journal_tabs);
 
-pub(crate) const NATIVES: [(&str, &str); 17] = [
+pub(crate) const NATIVES: [(&str, &str); 19] = [
     ("Game", "DisablePlayerControls"),
     ("Game", "EnablePlayerControls"),
     ("Game", "IsMovementControlsEnabled"),
@@ -417,6 +438,8 @@ pub(crate) const NATIVES: [(&str, &str); 17] = [
     ("Game", "FadeOutGame"),
     ("Actor", "SetRestrained"),
     ("Game", "SetPlayerAIDriven"),
+    ("Game", "ForceFirstPerson"),
+    ("Game", "ForceThirdPerson"),
 ];
 
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
@@ -438,6 +461,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Game", "FadeOutGame") => fade_out_game,
         ("Actor", "SetRestrained") => set_restrained,
         ("Game", "SetPlayerAIDriven") => set_player_ai_driven,
+        ("Game", "ForceFirstPerson") => force_first_person,
+        ("Game", "ForceThirdPerson") => force_third_person,
         _ => return None,
     })
 }

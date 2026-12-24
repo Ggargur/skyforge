@@ -337,8 +337,13 @@ struct Entry {
     /// Game units.
     position: Vec3,
     state: EntryState,
-    /// Fixed colliders.
+    /// Fixed colliders (the ones that can move last).
     handles: Vec<ColliderHandle>,
+    /// The colliders that can move, each with the node block that carries it.
+    keyed: Vec<(u32, ColliderHandle)>,
+    /// How far each node block has moved from rest, in model units
+    /// ([`CollisionWorld::set_node_poses`]).
+    poses: Vec<(u32, Mat4)>,
     sensor: Option<ColliderHandle>,
     /// The simulated bodies (part `i` is drawn by `draw_id(key, i)`).
     bodies: Vec<RigidBodyHandle>,
@@ -864,6 +869,28 @@ fn is_enabled(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled()
 }
 
+/// Whether `body` has an active contact with a collider whose body (if it
+/// has one) and its speed (nothing, for none) pass `test`.
+fn touches(
+    physics: &PhysicsWorld,
+    body: &rapier3d::prelude::RigidBody,
+    mut test: impl FnMut(Option<RigidBodyHandle>, f32) -> bool,
+) -> bool {
+    body.colliders().iter().any(|&mine| {
+        let mut pairs = physics.narrow_phase.contact_pairs_with(mine);
+        pairs.any(|p| {
+            let other = if p.collider1 == mine {
+                p.collider2
+            } else {
+                p.collider1
+            };
+            let parent = physics.colliders.get(other).and_then(|c| c.parent());
+            let other = parent.and_then(|h| physics.bodies.get(h));
+            p.has_any_active_contact() && test(parent, other.map_or(0.0, |o| o.linvel().length()))
+        })
+    })
+}
+
 fn is_solid_world(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled() && !is_actor(c)
 }
@@ -1023,6 +1050,8 @@ impl CollisionWorld {
                 EntryState::Empty
             },
             handles: Vec::new(),
+            keyed: Vec::new(),
+            poses: Vec::new(),
             sensor: None,
             bodies: Vec::new(),
             body_colliders: Vec::new(),
@@ -1045,6 +1074,7 @@ impl CollisionWorld {
         for h in e.handles.drain(..) {
             self.physics.remove_collider(h);
         }
+        e.keyed.clear();
         let sensor = e.sensor.take();
         if let Some(h) = sensor {
             self.physics.remove_collider(h);
@@ -1269,6 +1299,43 @@ impl CollisionWorld {
         for h in handles {
             if let Some(c) = self.physics.colliders.get_mut(h) {
                 c.set_enabled(enabled);
+            }
+        }
+    }
+
+    /// Moves the colliders of the instance `key` as its nodes
+    /// have moved: per node block, a transform in model units (`poses`
+    /// lists the ones away from rest). Also for colliders still being
+    /// built. Unknown keys do nothing.
+    pub fn set_node_poses(&mut self, key: u64, poses: &[(u32, Mat4)]) {
+        let Some(&i) = self.by_key.get(&key) else {
+            return;
+        };
+        if let Some(e) = self.entries.get_mut(i) {
+            e.poses = poses.to_vec();
+        }
+        self.place_keyed(i);
+    }
+
+    fn place_keyed(&mut self, i: usize) {
+        let Some(e) = self.entries.get(i) else {
+            return;
+        };
+        for &(node, h) in &e.keyed {
+            let delta = e.poses.iter().find(|&&(n, _)| n == node);
+            // The shapes are built at the reference's scale already.
+            let pose = delta.map_or(e.pose, |&(_, d)| {
+                let (_, rotation, translation) = d.to_scale_rotation_translation();
+                let d = Mat4::from_rotation_translation(rotation, translation * e.scale);
+                if d.is_finite() {
+                    let unscaled = e.xf * Mat4::from_scale(Vec3::splat(1.0 / e.scale));
+                    pose_of(&(unscaled * d)).0
+                } else {
+                    e.pose
+                }
+            });
+            if let Some(c) = self.physics.colliders.get_mut(h) {
+                c.set_position(pose);
             }
         }
     }
@@ -1515,6 +1582,23 @@ impl CollisionWorld {
             .build();
             handles.push(self.physics.insert_collider(c, None));
         }
+        let mut keyed = Vec::new();
+        for (node, _, s) in &shapes.keyed {
+            let c = solid(
+                s.clone(),
+                shapes.surface.friction,
+                shapes.surface.restitution,
+            )
+            .position(pose)
+            .collision_groups(groups)
+            .active_hooks(hooks)
+            .enabled(enabled)
+            .user_data(u128::from(key))
+            .build();
+            let h = self.physics.insert_collider(c, None);
+            handles.push(h);
+            keyed.push((*node, h));
+        }
         let sensor = shapes.sensor.as_ref().map(|s| {
             let c = ColliderBuilder::new(s.clone())
                 .position(pose)
@@ -1528,9 +1612,11 @@ impl CollisionWorld {
         });
         if let Some(e) = self.entries.get_mut(i) {
             e.handles = handles;
+            e.keyed = keyed;
             e.sensor = sensor;
             e.state = EntryState::Inserted;
         }
+        self.place_keyed(i);
         let Some(model) = self.entries.get(i).map(|e| Arc::clone(&e.model)) else {
             return;
         };
@@ -2040,6 +2126,12 @@ impl CollisionWorld {
             self.dirty.insert(id);
             if d.seen + 1 < self.steps {
                 d.woke = self.steps;
+                // Woken touching something on its way: its rest, kept while
+                // it slept, starts over, or it would be put straight back
+                // to sleep over what is leaving it.
+                if touches(&self.physics, b, |_, v| v >= SETTLE_REACH_SPEED) {
+                    d.stir();
+                }
             }
             d.seen = self.steps;
             if n >= self.after_step_bodies {
@@ -2138,7 +2230,11 @@ impl CollisionWorld {
                 }
             }
         }
+        let mut hanging = HashMap::new();
         for &h in settled.iter() {
+            if self.hangs(h, &mut hanging) {
+                continue;
+            }
             if let Some(b) = self.physics.bodies.get_mut(h) {
                 b.sleep();
             }
@@ -2163,7 +2259,14 @@ impl CollisionWorld {
             // is never frozen.
             active.retain(|a| a.2);
             active.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for &(_, h, _) in active.iter().take(awake - self.max_active) {
+            for &(_, h, _) in active.iter() {
+                if awake <= self.max_active {
+                    break;
+                }
+                // One that would hang takes none of the places.
+                if self.hangs(h, &mut hanging) {
+                    continue;
+                }
                 if let Some(b) = self.physics.bodies.get_mut(h) {
                     b.sleep();
                     awake -= 1;
@@ -2172,6 +2275,51 @@ impl CollisionWorld {
         }
         self.active_now = awake;
         self.after_step_scratch = scratch;
+    }
+
+    /// Whether the body `h` would hang where it is, asleep: it has gravity
+    /// and no joint, and nothing without them (something fixed) holds it,
+    /// itself or through bodies slower than [`SETTLE_REACH_SPEED`]. `known`
+    /// has this step's answers: a heap is walked once, not for each body.
+    fn hangs(&self, h: RigidBodyHandle, known: &mut HashMap<RigidBodyHandle, bool>) -> bool {
+        if let Some(&hangs) = known.get(&h) {
+            return hangs;
+        }
+        known.insert(h, true);
+        let (mut group, mut next, mut held) = (vec![h], 0, false);
+        while let Some(b) = group.get(next).filter(|_| !held) {
+            next += 1;
+            held = self.physics.bodies.get(*b).is_none_or(|b| {
+                let d = u64::try_from(b.user_data).ok();
+                let d = d.and_then(|id| self.bodies.get(&id));
+                let falls = b.is_dynamic() && b.gravity_scale() != 0.0;
+                !falls
+                    || d.is_some_and(|d| d.jointed)
+                    || touches(&self.physics, b, |other, v| {
+                        let Some(o) = other.filter(|_| v < SETTLE_REACH_SPEED) else {
+                            return v < SETTLE_REACH_SPEED;
+                        };
+                        let hangs = *known.entry(o).or_insert_with(|| {
+                            group.push(o);
+                            true
+                        });
+                        !hangs
+                    })
+            });
+        }
+        if held {
+            // What `h` touches is not held through it if it is on its way.
+            let b = self.physics.bodies.get(h);
+            let slow = b.is_some_and(|b| b.linvel().length() < SETTLE_REACH_SPEED);
+            for o in group {
+                if slow || o == h {
+                    known.insert(o, false);
+                } else {
+                    known.remove(&o);
+                }
+            }
+        }
+        !held
     }
 
     /// Puts every body of the instance `key` back where it was placed,
@@ -2839,6 +2987,11 @@ impl CollisionWorld {
         let Some(ModelState::Ready(shapes)) = self.models.get(&e.mk) else {
             return None;
         };
+        // Past the fixed colliders come the ones that can move.
+        let moving = at.checked_sub(shapes.shapes().count());
+        if let Some(moving) = moving {
+            return shapes.keyed.get(moving).map(|k| k.1).filter(|&m| m != 0);
+        }
         // The fixed colliders are the mesh, then the primitives.
         let mesh = at == 0 && shapes.mesh.is_some();
         let list = if mesh {
@@ -2940,6 +3093,21 @@ mod tests {
         w.bytes()
     }
 
+    /// The box in a model that names a behavior graph.
+    fn gate_model() -> Vec<u8> {
+        let mut w = NifWriter::new();
+        w.node(&[], 1, [0.0; 3], 1.0);
+        w.collision_object(0, 2);
+        w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+        w.box_shape([1.0, 1.0, 1.0], 0.0);
+        // No name and no file (string -1), and not a skeleton's.
+        w.block(
+            "BSBehaviorGraphExtraData",
+            [[0xFF; 4].as_slice(), &[0xFF; 4], &[0]].concat(),
+        );
+        w.bytes()
+    }
+
     /// `SKY_HAV_MAT_STONE` and `SKY_HAV_MAT_WOOD` (nif.xml).
     const STONE: u32 = 3_741_512_247;
     const WOOD: u32 = 500_811_281;
@@ -3017,6 +3185,7 @@ mod tests {
     pub(crate) fn world() -> CollisionWorld {
         let source: ModelSource = Arc::new(|p: &str| match p {
             "meshes/box.nif" => Ok(box_model()),
+            "meshes/gate.nif" => Ok(gate_model()),
             "meshes/trigger.nif" => Ok(trigger_model()),
             "meshes/clutter.nif" => Ok(clutter_model()),
             "meshes/drifter.nif" => Ok(drifter_model()),
@@ -3262,6 +3431,33 @@ mod tests {
     }
 
     #[test]
+    fn an_animated_models_collision_follows_its_nodes() {
+        let mut w = world();
+        let probe = Vec3::new(0.0, 0.0, 500.0);
+        let node = 0;
+        let lifted = [(node, at(1000.0, 0.0, 0.0))];
+        // Moved while its shapes are still being built; the scale scales
+        // the way the node went.
+        let twice = Mat4::from_scale(Vec3::splat(2.0));
+        w.add_reference(9, "meshes/gate.nif", twice);
+        w.set_node_poses(9, &lifted);
+        assert!(w.settle(Duration::from_secs(5)));
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_none(), "moved away");
+        let there = probe + Vec3::X * 2000.0;
+        assert!(w.ground_below(there, 1000.0).is_some());
+        // Back at rest.
+        w.set_node_poses(9, &[]);
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_some());
+        // Nonsense leaves it where it is placed; unknown keys are ignored.
+        w.set_node_poses(9, &[(node, at(f32::NAN, 0.0, 0.0))]);
+        w.set_node_poses(404, &lifted);
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_some());
+    }
+
+    #[test]
     fn clutter_falls_settles_and_sleeps() {
         let mut w = world();
         floor(&mut w);
@@ -3391,6 +3587,26 @@ mod tests {
         assert_eq!(w.stats().active_bodies, 0);
         let ups = w.take_pose_updates(1.0);
         assert!(ups.iter().all(|u| u.position.z < 100.0), "{ups:?}");
+    }
+
+    #[test]
+    fn a_hanging_body_takes_no_place_among_those_the_cap_puts_to_sleep() {
+        let mut w = world();
+        floor(&mut w);
+        w.set_max_active(1);
+        w.set_focus(Vec3::ZERO);
+        // The farthest is in mid air, the two others lie on the floor, and
+        // all three count as slow for long enough for the cap.
+        for (k, x, z) in [(1u64, 900.0, 500.0), (2, 300.0, 17.8), (3, 0.0, 17.8)] {
+            w.add_reference(k, "meshes/clutter.nif", at(x, 0.0, z));
+        }
+        assert!(w.settle(Duration::from_secs(5)));
+        wake_all(&mut w);
+        for d in w.bodies.values_mut() {
+            d.still_steps = CAP_SLOW_STEPS;
+        }
+        w.step();
+        assert_eq!(w.stats().active_bodies, 1);
     }
 
     #[test]
@@ -3717,6 +3933,59 @@ mod tests {
         steps(&mut w, 60);
         let x = w.take_pose_updates(1.0)[0].position.x;
         assert!((x - 35.0).abs() < 3.0, "{x}");
+    }
+
+    #[test]
+    fn a_body_whose_support_is_kicked_away_does_not_sleep_in_the_air() {
+        // Two cubes and three, the lowest kicked: fast, and so slowly that
+        // it is still under the others when it has nearly stopped. Then
+        // those left touch each other: one kicked from the middle, and the
+        // lowest taken away (no speed).
+        for (cubes, gone, speed) in [
+            (2, 1, 700.0),
+            (2, 1, 200.0),
+            (3, 1, 700.0),
+            (3, 1, 200.0),
+            (5, 3, 900.0),
+            (4, 1, 0.0),
+            (6, 1, 0.0),
+        ] {
+            let mut w = world();
+            floor(&mut w);
+            for k in 1..=cubes {
+                let z = 17.6 + 35.4 * (k - 1) as f32;
+                w.add_reference(k, "meshes/clutter.nif", at(0.0, 0.0, z));
+            }
+            assert!(w.settle(Duration::from_secs(5)));
+            wake_all(&mut w);
+            steps(&mut w, (SLOW_SETTLE_STEPS + 60) as usize);
+            assert!(w.take_pose_updates(1.0).iter().all(|u| u.asleep));
+            // As after a long rest: their counts stand.
+            for k in 2..=cubes {
+                let d = w.bodies.get_mut(&k).unwrap();
+                (d.still_steps, d.place_steps) = (SETTLE_STEPS, SLOW_SETTLE_STEPS);
+            }
+            if speed > 0.0 {
+                assert!(w.kick(gone, Vec3::new(speed, 0.0, 0.0)));
+            } else {
+                w.remove_references(&[gone]);
+            }
+            let mut last: HashMap<u64, Vec3> = HashMap::new();
+            for _ in 0..600 {
+                w.step();
+                last.extend(w.take_pose_updates(1.0).iter().map(|u| (u.key, u.position)));
+            }
+            // Each rests on the floor or over what is under it.
+            for k in gone + 1..=cubes {
+                let me = last[&k];
+                let over = |at: &Vec3| {
+                    me.z - at.z < 40.0 && (me.truncate() - at.truncate()).length() < 36.0
+                };
+                let mut lower = last.values().filter(|at| at.z < me.z);
+                let held = me.z < 25.0 || lower.any(over);
+                assert!(held, "{cubes} cubes at {speed}: {k} hangs at {last:?}");
+            }
+        }
     }
 
     #[test]

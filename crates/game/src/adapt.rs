@@ -502,6 +502,10 @@ pub struct CellRef {
     pub teleport: Option<DoorLink>,
     /// The base object is a door: its collision follows its open state.
     pub door: bool,
+    /// The base object is an activator: its model may have a graph.
+    pub activator: bool,
+    /// The graph of its model ([`crate::objects`]).
+    pub object: Option<Arc<crate::objects::ObjectModel>>,
     /// An actor's: the level its body was picked at when the cell was
     /// assembled.
     pub level: Option<u16>,
@@ -519,6 +523,8 @@ impl CellRef {
             base: None,
             teleport: None,
             door: false,
+            activator: false,
+            object: None,
             level: None,
         }
     }
@@ -577,6 +583,7 @@ pub fn cell_refs_with(
         r.base = Some(i.base);
         r.teleport = i.teleport;
         r.door = &i.base_type.0 == b"DOOR";
+        r.activator = &i.base_type.0 == b"ACTI";
     }
     for a in &scene.actors {
         let r = entry(a.reference, &mut out);

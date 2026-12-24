@@ -514,3 +514,22 @@ fn the_single_animation_data_file_matches_the_separate_files() {
         assert!(name == "WoodenBow" || !m.is_empty(), "{name}");
     }
 }
+
+/// A lever's project has no root motion and no clips listed: its lengths
+/// come from the animations' own files, so its end triggers fire.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_objects_project_has_the_lengths_of_its_animations() {
+    let vfs = vfs();
+    let p = load(
+        &vfs,
+        "meshes/dungeons/nordic/levers/ruinslever01/norlever01.hkx",
+    );
+    let lengths: Vec<f32> = (0..p.character.animations.len() as u32)
+        .map(|i| p.length(i))
+        .collect();
+    assert!(
+        !lengths.is_empty() && lengths.iter().all(|&l| l > 0.0),
+        "{lengths:?}"
+    );
+}

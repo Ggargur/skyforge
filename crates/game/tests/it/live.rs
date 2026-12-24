@@ -332,6 +332,8 @@ fn drawn_actor() -> CellRef {
         base: None,
         teleport: None,
         door: false,
+        activator: false,
+        object: None,
         level: None,
     }
 }
