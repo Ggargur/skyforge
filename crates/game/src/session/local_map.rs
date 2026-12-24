@@ -29,6 +29,7 @@ use sky_loadorder::GlobalFormId;
 use sky_render::MapShot;
 use sky_render::lod::CELL_SIZE;
 use sky_ui::{DOOR_ICON, MapInput, MapSpot};
+use sky_world::{DOOR_HIDDEN, door_flags};
 
 use super::Session;
 use super::world_map::{
@@ -100,10 +101,16 @@ impl<A: AudioOut> Session<A> {
     /// Switches to the local map; false for a movie without one.
     pub(super) fn show_local(&mut self, view: &mut MapView, scene: &dyn SceneSink) -> bool {
         let loaded = self.loaded_part(scene);
-        let doors = self.scripts.as_ref().map(|s| s.host.load_doors());
+        let host = self.scripts.as_ref().map(|s| &s.host);
+        let hidden = |id| {
+            let base = host.and_then(|h| h.base_of(id));
+            base.is_some_and(|b| door_flags(&self.world, b) & DOOR_HIDDEN != 0)
+        };
+        let doors = host.map(|h| h.load_doors());
         let doors: Vec<(Vec3, String)> = doors
             .unwrap_or_default()
             .into_iter()
+            .filter(|&(id, ..)| !hidden(id))
             .map(|(_, at, link)| {
                 let names = self.names.as_ref();
                 let name = names.and_then(|n| n.destination(&self.world, &link));

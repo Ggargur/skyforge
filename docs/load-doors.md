@@ -64,6 +64,25 @@ resident:
 The viewer logs the time from E to the swap and to the first destination
 frame.
 
+## Doors one walks through
+
+A `DOOR` with the Automatic flag (`FNAM` 0x02) is an area: entering it on
+foot activates the door, as the activate key would (`OnActivate`,
+`BlockActivation`, a lock, the trip, the base's open sound), also with
+activation switched off. The way into Helgen's keep, out of its cave and out
+of Bleak Falls Barrow are such doors.
+
+A door goes off only for a player who was outside it the frame before. One
+who arrives in it, loads a save in it or has it enabled or loaded around him
+leaves it first. Nothing of this is saved.
+
+The area is a sphere of 300 units times the reference's scale around the
+door. TODO(unverified): no public source gives it
+(`crates/game/src/auto_doors.rs` says what it rests on).
+
+The other flags of the byte: Hidden (0x04) leaves a door off the local map;
+quest targets take a Minimal Use (0x08) door only without another way.
+
 ## Door swing
 
 A door that is not a load door swings. Every vanilla door model has a
@@ -91,6 +110,7 @@ the door is open), and a load door's own swing. These are in #249.
 ## Not done
 
 - A load door does not swing: the cell changes at once.
+- Actors' ways between spaces do not yet avoid Minimal Use doors (#514).
 
 ## Tests
 

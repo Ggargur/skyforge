@@ -13,10 +13,53 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
+use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
+
+use sky_records::{RecordView, Refr};
 
 use crate::scene::{FLAG_DELETED, decode_placed};
 use crate::{CellSpace, World};
+
+/// `DOOR` `FNAM` flags (xEdit, CK wiki "Door"): one walked through, not
+/// activated by hand.
+pub const DOOR_AUTOMATIC: u8 = 0x02;
+/// Its name is not on the maps ("Door does not appear on map").
+pub const DOOR_HIDDEN: u8 = 0x04;
+/// Quest targets avoid it "if there is any viable alternative".
+pub const DOOR_MINIMAL_USE: u8 = 0x08;
+
+/// The flags of the `DOOR` record `base`; 0 for another record.
+pub fn door_flags(world: &World<'_>, base: GlobalFormId) -> u8 {
+    world
+        .with_record(base, |info, body| {
+            if &info.signature.0 != b"DOOR" {
+                return 0;
+            }
+            Subrecords::new(body.data())
+                .filter_map(Result::ok)
+                .find(|s| &s.signature.0 == b"FNAM")
+                .and_then(|s| s.data.first().copied())
+                .unwrap_or(0)
+        })
+        .and_then(Result::ok)
+        .unwrap_or(0)
+}
+
+/// The open sound (`SNAM`) of the `DOOR` record `base`.
+pub fn door_open_sound(world: &World<'_>, base: GlobalFormId) -> Option<GlobalFormId> {
+    let raw = world
+        .with_record(base, |info, body| {
+            let id = Subrecords::new(body.data())
+                .filter_map(Result::ok)
+                .find(|s| &s.signature.0 == b"SNAM")
+                .and_then(|s| s.data.first_chunk::<4>().copied())?;
+            Some((info.plugin, u32::from_le_bytes(id)))
+        })?
+        .ok()??;
+    let id = world.load_order().resolve(raw.0, raw.1).ok()?;
+    (id != GlobalFormId::NULL).then_some(id)
+}
 
 /// Spaces searched at most (vanilla has under a thousand).
 const MAX_SPACES: usize = 4096;
@@ -87,26 +130,38 @@ impl World<'_> {
         doors
     }
 
+    /// Whether the base of door `id` is Minimal Use.
+    fn minimal_use(&self, id: GlobalFormId) -> bool {
+        let base = self.with_record(id, |info, body| {
+            let p = Refr::decode(body, false).ok()?.0;
+            let raw = p.base?.raw();
+            self.load_order().resolve(info.plugin, raw).ok()
+        });
+        matches!(base, Some(Ok(Some(b))) if door_flags(self, b) & DOOR_MINIMAL_USE != 0)
+    }
+
     /// The ways from space `from` into space `to` through the fewest of
-    /// the `locked` doors, then the fewest load doors; empty when there is
-    /// none, or the two are one space.
+    /// the `locked` doors, then the fewest Minimal Use ones, then the
+    /// fewest load doors; empty when there is none, or the two are one
+    /// space.
     pub fn door_ways(
         &self,
         from: GlobalFormId,
         to: GlobalFormId,
         locked: &HashSet<GlobalFormId>,
     ) -> Vec<DoorWay> {
-        // Space -> (locks, doors) and the doors from it on to the target.
-        let mut onward = HashMap::from([(to, ((0, 0), Vec::new()))]);
-        let mut queue = BinaryHeap::from([Reverse(((0usize, 0usize), to))]);
+        // Space -> (locks, minimal use, doors) and the doors from it on to
+        // the target.
+        let mut onward = HashMap::from([(to, ((0, 0, 0), Vec::new()))]);
+        let mut queue = BinaryHeap::from([Reverse(((0usize, 0usize, 0usize), to))]);
         let mut found: Vec<DoorWay> = Vec::new();
-        let mut best = (usize::MAX, usize::MAX);
+        let mut best = (usize::MAX, usize::MAX, usize::MAX);
         while let Some(Reverse((cost, space))) = queue.pop() {
             // What goes on from here costs more than `cost`.
             if from == to || cost >= best || onward.len() > MAX_SPACES {
                 break;
             }
-            let (known, rest): &((usize, usize), Vec<GlobalFormId>) = &onward[&space];
+            let (known, rest): &((usize, usize, usize), Vec<GlobalFormId>) = &onward[&space];
             if *known < cost {
                 continue;
             }
@@ -118,7 +173,11 @@ impl World<'_> {
                 else {
                     continue;
                 };
-                let next = (cost.0 + usize::from(locked.contains(&back)), cost.1 + 1);
+                let next = (
+                    cost.0 + usize::from(locked.contains(&back)),
+                    cost.1 + usize::from(self.minimal_use(back)),
+                    cost.2 + 1,
+                );
                 let through: Vec<_> = [back].into_iter().chain(rest.iter().copied()).collect();
                 if beyond != from {
                     if onward.get(&beyond).is_none_or(|o| next < o.0) {
@@ -176,6 +235,20 @@ mod tests {
         // A locked door is still the way when it is the only one.
         let locked = HashSet::from([id(INN_CELLAR_DOOR)]);
         assert_eq!(world.door_ways(town, cellar, &locked), into);
+    }
+
+    #[test]
+    fn a_minimal_use_door_is_taken_only_without_another_way() {
+        let world = ways_world_with(&[0x11]).unwrap();
+        let (from, to) = (id(1), id(3));
+        let round = world.door_ways(from, to, &HashSet::new());
+        assert_eq!(doors(&round), [id(0x12)]);
+        // Unless the other way is locked: a lock weighs more.
+        let locked = HashSet::from([id(0x12)]);
+        assert_eq!(doors(&world.door_ways(from, to, &locked)), [id(0x11)]);
+        let base = id(MINIMAL_DOOR_BASE);
+        assert_eq!(door_flags(&world, base), DOOR_AUTOMATIC | DOOR_MINIMAL_USE);
+        assert_eq!(door_flags(&world, id(0x11)), 0, "not a door record");
     }
 
     #[test]

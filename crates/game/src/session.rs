@@ -410,6 +410,8 @@ struct Saves {
 pub struct Session<A: AudioOut> {
     /// The traps touching someone.
     trap_contacts: crate::traps::TrapContacts,
+    /// The load doors the player walks through.
+    auto_doors: crate::auto_doors::AutoDoors,
     world: Arc<World<'static>>,
     vfs: Arc<Vfs>,
     started: Instant,
@@ -916,6 +918,7 @@ impl<A: AudioOut> Session<A> {
             ride_eye: None,
             walk_toggle: !config.controls.always_run,
             trap_contacts: Default::default(),
+            auto_doors: Default::default(),
             rig,
             travel,
             teleport: None,

@@ -289,6 +289,17 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Starts a conversation with this actor reference. `false`: the
+    /// Takes the player on trip `t` this frame, as a door would.
+    pub fn take_trip(&mut self, t: sky_runtime::Teleport) {
+        self.teleport = Some((t, std::time::Instant::now()));
+    }
+
+    /// Turns the view (radians), for a run without a mouse.
+    pub fn look(&mut self, yaw: f32, pitch: f32) {
+        self.camera.yaw = yaw;
+        self.camera.pitch = pitch;
+    }
+
     /// names, the dialogue menu, the scripts or the actor are not up yet.
     pub fn talk_to(&mut self, speaker: GlobalFormId) -> bool {
         let ready = self.names.is_some()
