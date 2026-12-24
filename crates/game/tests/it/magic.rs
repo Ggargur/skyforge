@@ -2126,6 +2126,28 @@ fn a_power_attack_does_not_stagger_the_paralysed() {
     assert_eq!(phase(&a), Some(Phase::Paralyzed));
 }
 
+/// Nor does a spell's stagger, as a blow's and a trap's do not.
+#[test]
+fn a_spell_does_not_stagger_the_paralysed() {
+    let mut a = arena(bare, Vec3::new(200.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    a.tick();
+    for spell in [mx::PARALYZE, mx::STAGGER_100] {
+        let item = a.rt.magic_item(id(spell)).expect("spell");
+        a.rt.apply_magic(Cast {
+            item: &item,
+            target: a.npc,
+            caster: Some(player),
+            seconds: None,
+            splash: false,
+        });
+        a.run(0.2, |_, _| false);
+    }
+    let phase = a.driver.combat.fighter(a.npc).map(|f| f.phase);
+    assert_eq!(phase, Some(Phase::Paralyzed));
+}
+
 #[test]
 fn a_foe_gone_within_the_draw_time_leaves_no_draw_behind() {
     let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));

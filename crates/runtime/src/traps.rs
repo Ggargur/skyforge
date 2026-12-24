@@ -129,6 +129,11 @@ impl Runtime {
     /// The trap `trap` touches `target` at `point`, its part moving at
     /// `velocity`: its scripts are told. A start is followed by the first
     /// `OnTrapHit`, both marked as the initial hit.
+    ///
+    /// TODO(unverified): that both are sent on touch, in that order; no
+    /// page read says so. It decides what a thresher takes: its script
+    /// hits from `OnTrapHit` and inherits `TrapHitBase`'s hit from
+    /// `OnTrapHitStart`, so one touch orders two hits here.
     pub fn trap_touch(
         &mut self,
         trap: GlobalFormId,

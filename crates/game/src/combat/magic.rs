@@ -1130,8 +1130,17 @@ impl Combat {
                     if target == player.0 {
                         self.player_end_swing();
                     }
+                    // As with a blow: not one going down, or one held
+                    // by a killmove or paralysis.
                     if let Some(f) = self.fighters.get_mut(&target)
-                        && !matches!(f.phase, Phase::Fleeing | Phase::Drawing | Phase::Down)
+                        && !matches!(
+                            f.phase,
+                            Phase::Paired
+                                | Phase::Paralyzed
+                                | Phase::Down
+                                | Phase::Fleeing
+                                | Phase::Drawing
+                        )
                     {
                         self.spells.cancel(target);
                         f.stagger_by(magnitude);
