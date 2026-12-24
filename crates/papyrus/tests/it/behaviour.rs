@@ -1090,3 +1090,67 @@ fn ending_an_objects_old_run_ends_its_waits_and_events_and_returns_its_callers_n
         Some(Value::Bool(true))
     ));
 }
+
+#[test]
+fn a_caller_that_goes_on_is_not_woken_by_its_old_latent_call_and_a_result_stays() {
+    // `Hold` waits until the host resumes it.
+    let slow = Script::new("Slow")
+        .func("", "Hold", Func::new("None").native().global())
+        .func(
+            "",
+            "Ask",
+            Func::new("None")
+                .locals(&[("::NoneVar", "None")])
+                .code("CallStatic Slow Hold ::NoneVar"),
+        );
+    let caller = Script::new("Caller").var("after", "Bool", "false").func(
+        "",
+        "OnAsk",
+        Func::new("None")
+            .params(&[("other", "Slow")])
+            .locals(&[("::NoneVar", "None")])
+            .code(
+                "CallMethod Ask other ::NoneVar\n\
+                 CallStatic Slow Hold ::NoneVar\n\
+                 Assign after true",
+            ),
+    );
+    let (mut vm, _log) = vm_with(&[slow, caller]);
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let ids = held.clone();
+    vm.register_native("Slow", "Hold", move |c| {
+        ids.lock().expect("lock").push(c.stack);
+        NativeResult::Suspend
+    });
+    let (a, b) = (Handle(1), Handle(2));
+    let slow_ref = vm.attach(a, "Slow").expect("slow");
+    vm.attach(b, "Caller").expect("caller");
+    vm.send_event(b, "OnAsk", vec![Value::Object(slow_ref.clone())]);
+    vm.run_ops(1000);
+    let old = held.lock().expect("lock")[0];
+    assert_eq!(vm.end_runs(&[a].into_iter().collect()), 1);
+    vm.run_ops(1000);
+    // It waits anew; the old wait's end does not cut that short.
+    assert!(!vm.resume(old, Value::None));
+    vm.run_ops(1000);
+    assert!(matches!(
+        vm.get_variable(b, "Caller", "after"),
+        Some(Value::Bool(false))
+    ));
+    let new = *held.lock().expect("lock").last().expect("second wait");
+    assert!(vm.resume(new, Value::None));
+    vm.run_ops(1000);
+    assert!(matches!(
+        vm.get_variable(b, "Caller", "after"),
+        Some(Value::Bool(true))
+    ));
+    // A run that is over is left for whoever takes its result.
+    let done = vm.call_method(slow_ref, "Ask", vec![]);
+    vm.run_ops(1000);
+    let id = *held.lock().expect("lock").last().expect("third wait");
+    assert!(vm.resume(id, Value::None));
+    vm.run_ops(1000);
+    assert_eq!(vm.stack_status(done), Some(StackStatus::Finished));
+    assert_eq!(vm.end_runs(&[a].into_iter().collect()), 0);
+    assert!(vm.take_result(done).is_some());
+}

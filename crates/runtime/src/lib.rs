@@ -411,6 +411,7 @@ pub mod copies;
 pub mod crafting;
 mod created;
 pub mod object_state;
+pub mod reset_natives;
 pub use created::{Blast, LooseItem};
 pub mod actor_bodies;
 pub mod crime;

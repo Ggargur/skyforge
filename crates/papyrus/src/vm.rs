@@ -509,6 +509,8 @@ impl Vm {
         let hit: Vec<(StackId, usize)> = self
             .stacks
             .values()
+            // One that is over waits for its result to be taken.
+            .filter(|st| !matches!(st.status, StackStatus::Finished | StackStatus::Aborted))
             .filter_map(|st| {
                 let from = match &st.start {
                     Some((target, _)) => inside(target.inst).then_some(0),
@@ -533,9 +535,16 @@ impl Vm {
             }
             if st.status != StackStatus::Running {
                 st.status = StackStatus::Running;
-                self.queue.push_back(id);
+                // Whoever was to wake it from the old wait finds it gone:
+                // a latent call it makes next is not cut short. One whose
+                // result is wanted is found by its id and keeps it.
+                if !st.keep_result {
+                    st.id = StackId(self.next_stack);
+                    self.next_stack = self.next_stack.saturating_add(1);
+                }
+                self.queue.push_back(st.id);
             }
-            self.stacks.insert(id, st);
+            self.stacks.insert(st.id, st);
         }
         // No entry of what ended is left to be saved.
         let stacks = &self.stacks;
