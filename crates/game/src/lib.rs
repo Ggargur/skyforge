@@ -75,6 +75,7 @@ pub mod speech_face;
 pub mod spell_art;
 pub mod spell_fx;
 pub mod stream;
+pub mod traps;
 pub mod travel;
 pub mod ui;
 pub mod view;

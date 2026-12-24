@@ -149,6 +149,7 @@ pub mod shout;
 pub mod style;
 pub mod summon;
 pub mod swing;
+mod traps;
 pub use attacks::Swing;
 pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
