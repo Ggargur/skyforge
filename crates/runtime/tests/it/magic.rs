@@ -73,6 +73,10 @@ fn probe() -> Script {
 }
 
 fn booted() -> (Runtime, MemoryLog) {
+    booted_on(magic_world())
+}
+
+fn booted_on(at: Arc<World<'static>>) -> (Runtime, MemoryLog) {
     let mut src = MemorySource::default();
     for s in library().iter().chain(game_scripts().iter()) {
         src.insert(s.name(), s.build());
@@ -80,7 +84,7 @@ fn booted() -> (Runtime, MemoryLog) {
     let p = probe();
     src.insert(p.name(), p.build());
     let log = MemoryLog::default();
-    let mut rt = Runtime::new(magic_world(), src, log.clone());
+    let mut rt = Runtime::new(at, src, log.clone());
     rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
     (rt, log)
@@ -1104,6 +1108,32 @@ fn a_reset_ends_an_actors_effects_for_their_scripts_and_keeps_its_abilities() {
     assert_eq!(rt.actor_value(npc, "FrostResist"), Some(0.0));
     reset(&mut rt);
     assert_eq!(rt.actor_value(npc, "FrostResist"), Some(50.0));
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+/// An actor that levels anew with its cell has its effects ended too.
+#[test]
+fn a_cell_reset_ends_an_actors_effects_for_their_scripts() {
+    let (mut rt, log) = booted_on(magic_world());
+    let (player, npc) = (rt.player(), gid(GUARD));
+    let w = rt.world();
+    let cell = gid(0x900);
+    rt.cell_shown(cell);
+    rt.take_messages();
+    let attached = rt.attached_handles().len();
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    rt.run_ops(1_000_000);
+    assert_eq!(rt.attached_handles().len(), attached + 1);
+    w.keep_level(npc);
+    rt.cell_hidden(cell, &[npc]);
+    rt.advance_time(Duration::from_millis(16), false, 1000.0);
+    w.cell_assembled(cell);
+    rt.follow_cell_resets();
+    rt.run_ops(1_000_000);
+    let mut said = String::new();
+    assert!(hear(&mut rt, &mut said).contains("effect finish"), "{said}");
+    assert!(!rt.has_magic_effect(npc, mg(fx::SCRIPT_EFFECT)));
+    assert_eq!(rt.attached_handles().len(), attached);
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 

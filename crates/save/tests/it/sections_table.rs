@@ -428,6 +428,7 @@ fn full_save() -> SaveGame {
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
         left: vec![(f(60), 100.5, true), (f(61), 7.0, false)],
         events: vec![f(62), f(63)],
+        flagged: vec![(f(64), true)],
     };
     // `SCNE`
     rt.scenes = sky_runtime::scenes::SceneSnapshot {
