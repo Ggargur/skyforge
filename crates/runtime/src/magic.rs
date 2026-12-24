@@ -639,6 +639,8 @@ pub struct ActiveEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MagicFlags {
     pub paralyzed: bool,
+    /// Become Ethereal's effect is on it.
+    pub ethereal: bool,
     pub calmed: bool,
     /// Demoralized: it flees.
     pub afraid: bool,
@@ -1790,6 +1792,7 @@ impl State {
             let def = defs.get(&e.effect).and_then(|d| d.as_ref());
             match def.map(|d| d.archetype) {
                 Some(archetype::PARALYSIS) => f.paralyzed = true,
+                Some(archetype::ETHEREALIZE) => f.ethereal = true,
                 Some(archetype::CALM) => f.calmed = true,
                 Some(archetype::DEMORALIZE | archetype::TURN_UNDEAD) => f.afraid = true,
                 Some(archetype::FRENZY) => f.frenzied = true,
