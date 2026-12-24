@@ -775,11 +775,10 @@ impl World<'_> {
         if !forced && zone.is_some_and(|z| self.zone_never_resets(z)) {
             return;
         }
+        // Only a reference's own `XEZN` differs from the cell's zone.
         let stays = |r| {
-            self.level_place(r).zone.is_some_and(|(z, record)| {
-                record.is_some_and(|d| d.flags & ECZN_NEVER_RESETS != 0)
-                    && !(forced && Some(z) == zone)
-            })
+            let own = self.form_field(r, b"XEZN");
+            own.is_some_and(|z| !(forced && Some(z) == zone) && self.zone_never_resets(z))
         };
         let mut refs = self.cell_residents(cell);
         refs.retain(|&r| !stays(r));
