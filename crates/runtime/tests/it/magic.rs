@@ -1133,6 +1133,14 @@ fn a_cell_reset_ends_an_actors_effects_for_their_scripts() {
     let mut said = String::new();
     assert!(hear(&mut rt, &mut said).contains("effect finish"), "{said}");
     assert!(!rt.has_magic_effect(npc, mg(fx::SCRIPT_EFFECT)));
+    // Its update does not come, and its object goes.
+    for _ in 0..60 {
+        rt.advance_time(Duration::from_secs(1), false, 0.0);
+        rt.tick_magic(1.0);
+        rt.run_ops(1_000_000);
+    }
+    let text = hear(&mut rt, &mut said);
+    assert!(!text.contains("effect update"), "{text}");
     assert_eq!(rt.attached_handles().len(), attached);
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
