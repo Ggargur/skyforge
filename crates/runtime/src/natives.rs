@@ -1019,6 +1019,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SetOutfit"),
     ("Actor", "GetDialogueTarget"),
     ("Actor", "ResetHealthAndLimbs"),
+    ("Actor", "ClearExtraArrows"),
     ("Cell", "SetPublic"),
     ("Form", "GetGoldValue"),
     ("Location", "GetRefTypeAliveCount"),

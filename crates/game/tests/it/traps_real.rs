@@ -25,6 +25,16 @@ const HEALTH: f32 = 1000.0;
 const PLATE: Vec3 = Vec3::new(8589.0, -5338.0, -2040.0);
 const BLADES: Vec3 = Vec3::new(6336.0, -7168.0, -2290.0);
 const BLADES_LEVER: u64 = 0x000f_da45;
+/// The draugr the triggers `00038098` and `0003809C` wake.
+const AMBUSH: [u64; 7] = [
+    0x0003_80b3,
+    0x0003_80b4,
+    0x0003_80b5,
+    0x0003_80b7,
+    0x0003_80b8,
+    0x0003_80b9,
+    0x0003_80bb,
+];
 
 /// A player of an interior (the barrow by default), looking along `yaw`
 /// degrees, stepped at `fps`.
@@ -39,7 +49,15 @@ impl Walker {
     }
 
     fn with(data: &Path, start: Vec3, yaw: f32, fps: u32, difficulty: Difficulty) -> Walker {
-        Walker::cell(data, "BleakFallsBarrow01", start, yaw, fps, difficulty)
+        let mut b = Walker::cell(data, "BleakFallsBarrow01", start, yaw, fps, difficulty);
+        // The ambush beside the traps wakes and would strike too: it is
+        // not what these count (`ambush_real` is about ambushes).
+        let rt = b.r.session.runtime_mut().expect("scripts");
+        for draugr in AMBUSH {
+            rt.set_disabled(GlobalFormId(draugr), true);
+        }
+        b.run(0.5);
+        b
     }
 
     pub(crate) fn cell(
