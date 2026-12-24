@@ -1258,16 +1258,20 @@ fn combat_functions_of_the_attack_and_killmove_idles() {
     assert!(run(&mut m, &[c(674, EQ, 0.0).run_on(1, 0, 0)]));
     m.last.insert(foe);
     assert!(run(&mut m, &[c(674, EQ, 1.0).run_on(1, 0, 0)]));
-    // GetRelativeAngle about Z: the target's heading less the subject's,
-    // in degrees within 0..360. Facing each other: 180.
+    // GetRelativeAngle about Z: the subject's heading less the target's,
+    // in degrees within 0..360 (CK wiki). Facing each other: 180.
     m.headings.insert(me, 0.0);
     m.headings.insert(foe, 180.0);
     assert!(run(
         &mut m,
         &[c(584, LE, 270.0).p2(0x5A), c(584, GE, 90.0).p2(0x5A)]
     ));
-    m.headings.insert(foe, -10.0);
-    assert!(run(&mut m, &[c(584, GT, 270.0).p2(0x5A)]));
+    // The page's examples: 120 from 115 is 5, 85 from 90 is 355.
+    for (mine, theirs, angle) in [(120.0, 115.0, 5.0), (85.0, 90.0, 355.0)] {
+        m.headings.insert(me, mine);
+        m.headings.insert(foe, theirs);
+        assert!(run(&mut m, &[c(584, EQ, angle).p2(0x5A)]), "{angle}");
+    }
     // GetTargetHeight: how much higher the target stands.
     m.heights.insert(foe, 20.0);
     assert!(run(&mut m, &[c(720, GE, 19.0), c(720, LE, 21.0)]));
