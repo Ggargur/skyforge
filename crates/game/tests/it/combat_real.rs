@@ -73,7 +73,7 @@ fn fight_with(data: &Path, placed: Option<u32>) -> Fight {
 
 /// Like [`fight_with`], with the actor placed as `foe` standing in for the
 /// guard when given.
-fn fight_of(data: &Path, placed: Option<u32>, foe: Option<u32>) -> Fight {
+pub(crate) fn fight_of(data: &Path, placed: Option<u32>, foe: Option<u32>) -> Fight {
     let setup = sky_game::setup::load_cell(data, None, None, "EmbershardMine01").expect("load");
     let world = Arc::clone(&setup.world);
     let t = Instant::now();
@@ -593,7 +593,7 @@ impl Swings {
 }
 
 /// Makes `id` outlast a long fight.
-fn hardy(f: &mut Fight, id: GlobalFormId) {
+pub(crate) fn hardy(f: &mut Fight, id: GlobalFormId) {
     f.rt.vm_mut().call_method(
         ObjRef::new(form_handle(id), "Actor"),
         "ModActorValue",

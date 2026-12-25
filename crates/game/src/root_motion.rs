@@ -71,7 +71,8 @@ pub struct Follower {
 impl Follower {
     /// The root's move since the last call (in the frame the actor faced
     /// then), from the heaviest of `clips` whose motion moves the root,
-    /// scaled by its weight; a clip new since starts from its rest.
+    /// scaled by its weight and mirrored as the clip is; a clip new since
+    /// starts from its rest.
     pub fn step<'m>(
         &mut self,
         clips: &[ClipSample],
@@ -89,7 +90,10 @@ impl Follower {
                     .iter()
                     .find(|(a, _)| *a == c.animation)
                     .map_or(0.0, |(_, t)| *t);
-                let step = travelled(m, before, c.time);
+                let mut step = travelled(m, before, c.time);
+                if c.mirrored {
+                    (step.at.x, step.turn) = (-step.at.x, -step.turn);
+                }
                 let w = c.weight.clamp(0.0, 1.0);
                 Offset {
                     at: step.at * w,
@@ -269,7 +273,22 @@ mod tests {
             raw_weight: weight,
             mask: None,
             paced: false,
+            mirrored: false,
         }
+    }
+
+    #[test]
+    fn a_mirrored_clip_turns_and_steps_the_other_way() {
+        let m = walk_and_turn();
+        let mut aside = m.clone();
+        aside.translations = vec![(2.0, [40.0, 100.0, 0.0])];
+        let clip = ClipSample {
+            mirrored: true,
+            ..playing(3, 2.0, 1.0)
+        };
+        let step = Follower::default().step(&[clip], |_| Some(&aside));
+        assert!((step.turn + FRAC_PI_2).abs() < 1e-3, "{step:?}");
+        assert!(approx(step.at, Vec3::new(-40.0, 100.0, 0.0)), "{step:?}");
     }
 
     /// A lunge: 120 units forward over a second.

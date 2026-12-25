@@ -16,7 +16,17 @@ For each placed NPC, `sky-world` resolves:
      rating, then by value. Ties go to the outfit, then to list order (the
      tie-breaks are unverified).
 4. The `ARMA` addons matching the race, sex and weight. `_0`/`_1` meshes are
-   morphed on the worker: positions, normals and tangents.
+   morphed on the worker: positions, normals and tangents. Vertices pair by
+   number when the two shapes have the same index buffer. 121 shapes of the
+   five masters' addons do not (110 pairs of files, mostly first person):
+   there each vertex takes the sibling's vertex of the same UV that is
+   nearest by squared position plus squared unit normal (the normal tells
+   apart the two sides of doubled cloth). Paired by number, clothes such as
+   the ragged robes tear the arms apart in first person. This mends a defect
+   of the shipped files that the original very likely shows: a
+   [report of gaps in the arms](https://afktrack.afkmods.com/index.php?a=issues&i=22097)
+   under unpatched Skyrim SE blames the conversion of the meshes. That the
+   original pairs by number is inferred from it, not stated anywhere.
 5. Biped slot masking.
 6. The head: the FaceGen file if there is one, else a head built from head
    parts.
@@ -143,7 +153,7 @@ earlier pose plays the rest clip.
 - Combat sends the equip and attack events. Creatures go into their combat
   stance (`combatStanceStart`) instead of drawing a weapon, and attack with
   one of their race's attacks (`ATKE`) that their graph takes where it
-  stands, picked by the attack chances. Stagger is `staggerStart` for everyone. See
+  stands and whose arc covers the foe, picked by the attack chances. Stagger is `staggerStart` for everyone. See
   [Combat](combat.md).
 - A state entered again while it still plays (fading out) starts over as
   the graph says: a transition naming a nested state goes there; else the
@@ -213,7 +223,9 @@ follows it. In the human graphs those are the walking and running swings,
 no power attack and no bash; the werewolf's and the vampire lord's running
 swings are under one too. A power attack lunges this way,
 the NPC's through the AI's capsule and the player's through the collision.
-The lunge is the clip's whole root motion: the one-handed forward power
+An NPC's lunge stops at its foe, and a creature's side or back attack also
+turns it by the clips' root turn ([Combat](combat.md#where-an-attack-goes)).
+The lunge is otherwise the clip's whole root motion: the one-handed forward power
 attack (`1hm_attackpowerfwd.hkx`) carries the player 485 units over its
 1.5 seconds, as its animation data says (unverified against the game,
 which may scale or cut it). The lunge is added to the walk: a forward power
