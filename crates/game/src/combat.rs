@@ -130,7 +130,7 @@
 //! swing's, and that a bash is not reduced by a block.
 
 use std::collections::HashMap;
-use std::f32::consts::FRAC_1_SQRT_2;
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_3};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -1335,6 +1335,13 @@ pub struct CombatConfig {
     /// `fWarningTimer`: seconds one warned may stay before the attack
     /// ([`comer`]).
     pub warning_timer: f32,
+    /// `fCombatApproachTargetSlowdownDistance`: the last units of its way
+    /// to its foe a fighter walks. No vanilla master sets it; the CK
+    /// wiki's "Category:Settings" lists 96.
+    /// TODO(unverified): that it is measured back from where the fighter
+    /// stops going on (from the foe itself, a fighter that stops further
+    /// off than this would never slow).
+    pub slowdown: f32,
 }
 
 /// How hard a killing blow throws the corpse: `fDeathForceDamageMin`/
@@ -1407,6 +1414,7 @@ impl Default for CombatConfig {
             detection: Default::default(),
             death_force: DeathForce::default(),
             warning_timer: 5.0,
+            slowdown: 96.0,
         }
     }
 }
@@ -1459,6 +1467,7 @@ impl CombatConfig {
                 "fDeathForceRangedForceMin",
                 "fDeathForceRangedForceMax",
                 "fWarningTimer",
+                "fCombatApproachTargetSlowdownDistance",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -1507,7 +1516,20 @@ impl CombatConfig {
                 ranged: pair(39, d.death_force.ranged),
             },
             warning_timer: or(41, d.warning_timer),
+            slowdown: or(42, d.slowdown),
         }
+    }
+}
+
+/// The gait of a fighter with `to_go` units left of its way to its foe:
+/// it walks the last `slowdown` of them, unless the foe moves faster than
+/// it `walk`s and would leave it behind (by a tenth more, so that a foe at
+/// its own pace does not set it to and fro).
+fn approach_gait(to_go: f32, slowdown: f32, foe_speed: f32, walk: f32) -> Gait {
+    if to_go <= slowdown && foe_speed <= walk * 1.1 {
+        Gait::Walk
+    } else {
+        Gait::Run
     }
 }
 
@@ -1565,6 +1587,7 @@ pub struct PlayerFight {
 struct Stealth {
     /// Where the player was a frame ago: what it moves at.
     last_feet: Option<Vec3>,
+    player_speed: f32,
     sneaker: detection::Sneaker,
     /// Rays left this frame.
     rays: usize,
@@ -3240,9 +3263,13 @@ impl Combat {
                         let s = a.movement().run;
                         s.left > 0.0 && s.right > 0.0
                     });
+                // Turning about to set off is no stall: a slow turner takes
+                // longer than the half second over it.
+                let turns =
+                    face.is_none() && angle_between(me.yaw, way.y.atan2(way.x)).abs() > FRAC_PI_3;
                 if arrived || stands || me.feet.distance(m.from) > STALL_WAY {
                     (m.from, m.still) = (me.feet, 0.0);
-                } else {
+                } else if !turns {
                     m.still += dt;
                 }
                 if m.left > 0.0
@@ -3268,12 +3295,24 @@ impl Combat {
                 }
                 fighter.maneuver = None;
             }
-            if dist > reach * 0.9 {
+            // It goes on while further than this from its foe.
+            let stops = reach * 0.9;
+            if dist > stops {
+                let foe_speed = if target == player_id {
+                    self.stealth.player_speed
+                } else {
+                    ai.actor(target).map_or(0.0, |a| a.speed())
+                };
+                let walk = ai.actor(id).map_or(0.0, |a| a.movement().walk.forward);
+                // Round a wall the way is longer than the line to the foe.
+                let way = ai.actor(id).and_then(|a| a.way_left());
+                let to_go = dist.max(way.unwrap_or(0.0)) - stops;
+                let gait = approach_gait(to_go, self.config.slowdown, foe_speed, walk);
                 ai.set_combat(
                     id,
                     Some(Order::Go {
                         goal: foe.feet,
-                        gait: Gait::Run,
+                        gait,
                         tolerance: (reach * 0.6).max(32.0),
                         face,
                     }),
@@ -3306,6 +3345,7 @@ impl Combat {
             if !ahead && !covered {
                 continue;
             }
+            let ally = fights.iter().any(|&(o, t)| o != id && t == target);
             // The foe swinging at it: block now and then, or bash.
             if ahead
                 && swinging.contains(&target)
@@ -3334,15 +3374,13 @@ impl Combat {
                         a.send_event("blockStart");
                     }
                 }
-                fighter.pause = self
-                    .rng
-                    .range(tactics.attack_pause.0, tactics.attack_pause.1);
+                let pause = tactics.pause(ally);
+                fighter.pause = self.rng.range(pause.0, pause.1);
                 continue;
             }
             if !covered {
                 continue;
             }
-            let ally = fights.iter().any(|&(o, t)| o != id && t == target);
             let dual = self.gear.get(&id).is_some_and(|g| g.dual());
             let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
             let power_chance =
@@ -3393,10 +3431,8 @@ impl Combat {
                 swing,
             };
             fighter.attack(phase, cost, false);
-            fighter.pause = self
-                .rng
-                .range(tactics.attack_pause.0, tactics.attack_pause.1)
-                / if ally { tactics.group_offensive } else { 1.0 };
+            let pause = tactics.pause(ally);
+            fighter.pause = self.rng.range(pause.0, pause.1);
             if tactics.moves {
                 let rolls = [
                     self.rng.range(0.0, 1.0),
@@ -3522,6 +3558,7 @@ impl Combat {
             _ => 0.0,
         };
         self.stealth.last_feet = Some(feet);
+        self.stealth.player_speed = speed;
         self.stealth.rays = SENSE_RAYS;
         let sneaking = self.player.sneaking;
         if sneaking != self.stealth.told_sneaking {
@@ -5546,6 +5583,16 @@ pub fn may_be_killed(essential: bool, protected: bool, by_player: bool) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fighter runs up and walks the last stretch, unless its foe would
+    /// leave it behind.
+    #[test]
+    fn a_fighter_walks_the_last_stretch_to_its_foe() {
+        assert_eq!(approach_gait(200.0, 96.0, 0.0, 80.0), Gait::Run);
+        assert_eq!(approach_gait(96.0, 96.0, 0.0, 80.0), Gait::Walk);
+        assert_eq!(approach_gait(40.0, 96.0, 370.0, 80.0), Gait::Run);
+        assert_eq!(approach_gait(40.0, 0.0, 0.0, 80.0), Gait::Run);
+    }
 
     #[test]
     fn npcs_tell_their_graph_the_graph_s_hand_types() {

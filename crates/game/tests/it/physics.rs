@@ -7,7 +7,7 @@ use sky_game::physics::{
 use sky_hkx::behavior::{BehaviorGraph, CharacterData, Variable, VariableType};
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
-use sky_physics::{LayerMask, Layers, Movement, Speeds};
+use sky_physics::{LayerMask, Layers, Movement, Speeds, TurnRates};
 use sky_world::testutil::world_of;
 
 /// A `COLL` record; `flags` is its `GNAM` (bit 0: trigger volume).
@@ -146,6 +146,11 @@ fn reads_speeds_and_jump_height() {
                 back: 37.0,
                 left: 31.0,
                 right: 33.0
+            },
+            turn: TurnRates {
+                standing_walk: 3.0,
+                standing_run: 3.0,
+                moving_run: 3.0
             },
         }
     );
@@ -594,4 +599,56 @@ fn a_graph_s_states_take_the_types_its_variables_name() {
     assert_eq!((walk.forward, run.forward), (81.0, 162.0));
     // A direction without a speed keeps the base's.
     assert_eq!(run.left, base.run.left);
+}
+
+/// The turn rates of `SPED`, after its speeds: a fighter's walk rate is
+/// its combat walk type's and its run rates its combat run type's; the
+/// 40-byte form turns while running as on the spot, and a rate that is no
+/// number above zero is the base's.
+#[test]
+fn a_race_turns_at_the_rates_of_its_types() {
+    let named = |id: u32, edid: &str, rates: &[f32]| {
+        let mut sped = Vec::new();
+        for v in [0.0, 0.0, 0.0, 0.0, 60.0, 400.0, 60.0, 200.0]
+            .iter()
+            .chain(rates)
+        {
+            sped.extend(f32::to_le_bytes(*v));
+        }
+        let mut b = sub(b"EDID", &zstr(edid));
+        b.extend(sub(b"SPED", &sped));
+        record(b"MOVT", 0, id, &b)
+    };
+    let mut types = named(0x100, "GiantDefault_MT", &[0.8, 1.6, 1.7]);
+    types.extend(named(0x101, "GiantCombatWalk_MT", &[0.5, 9.0, 9.0]));
+    types.extend(named(0x102, "GiantCombatRun_MT", &[9.0, 2.1, 2.2]));
+    types.extend(named(0x103, "Wisp_Default_MT", &[1.0, 2.0]));
+    types.extend(named(
+        0x104,
+        "Hare_Default_MT",
+        &[f32::NAN, -1.0, f32::INFINITY],
+    ));
+    let mut f = tes4(1, 6, &[], None);
+    f.extend(group(*b"MOVT", 0, &types));
+    let mut races = race(0x200, "GiantRace");
+    races.extend(race(0x201, "WispRace"));
+    races.extend(race(0x202, "HareRace"));
+    f.extend(group(*b"RACE", 0, &races));
+    let w = world_of(vec![("Skyrim.esm", f)]).unwrap();
+    let speeds = RaceSpeeds::read(&w);
+    let base = Movement::default();
+    let of = |id| speeds.movement(&w, GlobalFormId::new(0, id), base);
+    let rates = |standing_walk, standing_run, moving_run| TurnRates {
+        standing_walk,
+        standing_run,
+        moving_run,
+    };
+    let giant = of(0x200);
+    assert_eq!(giant.default.turn, rates(0.8, 1.6, 1.7));
+    assert_eq!(
+        giant.modes.combat.map(|m| m.turn),
+        Some(rates(0.5, 2.1, 2.2))
+    );
+    assert_eq!(of(0x201).default.turn, rates(1.0, 2.0, 2.0));
+    assert_eq!(of(0x202).default.turn, base.turn);
 }

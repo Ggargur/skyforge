@@ -391,6 +391,11 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
   then, and on a package at its default type's 62), the sneaking or
   swimming type for the stance `Ai::set_stance` gives, where its race has
   one.
+- It turns at its movement type's rates ([`MOVT`
+  `SPED`](actors.md#movement-types)). Turning on the spot, its way behind
+  it, is not counted by the rule that gives up on a walk that gets nowhere.
+  Too fast for its rate to bring it to the next corner, it slows into the
+  bend. TODO(unverified): how the original takes such a bend.
 - Further away it slides along the navmesh and ticks every fourth frame.
 - A walk is over in the tick the body gets within its tolerance (48 units
   across at the least): the procedure takes what follows then (the next

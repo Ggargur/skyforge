@@ -447,6 +447,12 @@ impl AiActor {
         self.yaw
     }
 
+    /// The way left of the walk under way, along its path; None without
+    /// one.
+    pub fn way_left(&self) -> Option<f32> {
+        self.mover.as_ref()?.left(self.feet())
+    }
+
     /// The package running, if any.
     pub fn package(&self) -> Option<&Package> {
         self.packages.get(self.current?)
@@ -572,6 +578,22 @@ impl AiActor {
             None
         })
         .unwrap_or(self.capsule.movement)
+    }
+
+    /// How fast it turns now (radians a second): its movement type's
+    /// rate for running while it runs along, else its rate on the spot,
+    /// the running one for a fighter. A type has no rate for walking
+    /// along: the one on the spot walking is taken.
+    /// TODO(unverified): which of the three the original takes when, and
+    /// which movement type it holds between swings.
+    fn turn_rate(&self, gait: sky_physics::Gait, moving: bool) -> f32 {
+        let turn = self.movement().turn;
+        match (moving, gait) {
+            (true, sky_physics::Gait::Walk) => turn.standing_walk,
+            (true, _) => turn.moving_run,
+            (false, sky_physics::Gait::Walk) if self.combat.is_none() => turn.standing_walk,
+            (false, _) => turn.standing_run,
+        }
     }
 
     /// The horse it is on.
@@ -1457,7 +1479,8 @@ impl Ai {
                 a.pending = 0.0;
                 a.blend.update(0.0, f.dt);
                 if a.using.is_none() {
-                    a.yaw = turn_toward(a.yaw, heading, f.dt);
+                    let rate = a.movement().turn.standing_walk;
+                    a.yaw = turn_toward(a.yaw, heading, rate, f.dt);
                 }
                 continue;
             }
@@ -2051,7 +2074,12 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
-            a.yaw = turn_toward(a.yaw, yaw, dt);
+            let gait = if a.combat.is_some() {
+                sky_physics::Gait::Run
+            } else {
+                sky_physics::Gait::Walk
+            };
+            a.yaw = turn_toward(a.yaw, yaw, a.turn_rate(gait, false), dt);
         }
         Order::Use(seat) => {
             a.mover = None;
@@ -2068,10 +2096,11 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
             face,
         } => {
             keep = face.filter(|f| f.is_finite());
+            // A change of gait goes on along the same path.
             let same = a
                 .mover
-                .as_ref()
-                .is_some_and(|m| m.goal.distance(goal) < 64.0 && m.gait == gait);
+                .as_mut()
+                .is_some_and(|m| m.goal.distance(goal) < 64.0 && m.change(gait, tolerance));
             if !same {
                 a.mover = Some(Mover::new(goal, gait, tolerance));
                 a.search = None;
@@ -2165,11 +2194,32 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
         let speeds = speeds_of(&a.movement());
         strafe_speed(speeds, heading(yaw), wish.normalize_or_zero())
     });
+    // The speed past which its turn would not bring it to what it heads
+    // for.
+    let mut bend = f32::INFINITY;
     if strafe.is_some() {
-        a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), dt);
+        let rate = a.turn_rate(want_gait, true);
+        a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), rate, dt);
     } else if wish != Vec2::ZERO {
         let want = wish.y.atan2(wish.x);
-        a.yaw = turn_toward(a.yaw, want, dt);
+        // With its way behind it, it turns about where it stands.
+        let along = heading(a.yaw).dot(wish.normalize_or_zero());
+        let rate = a.turn_rate(want_gait, along > 0.0);
+        a.yaw = turn_toward(a.yaw, want, rate, dt);
+        if let Some(m) = &mut a.mover
+            && along < 0.5
+        {
+            m.turning(dt);
+        }
+        // At speed `v` it goes round a circle of radius `v / rate`, and
+        // the circle along its facing that meets a point `ahead` off has
+        // radius `ahead / 2 sin`. Any faster and a slow turner circles
+        // what is close beside it.
+        // TODO(unverified): how the original takes a bend it cannot make.
+        let sin = heading(a.yaw).perp_dot(wish.normalize_or_zero()).abs();
+        if sin >= 1e-3 {
+            bend = rate * ahead / (2.0 * sin);
+        }
     }
     let facing = heading(a.yaw);
     let along = match strafe {
@@ -2182,7 +2232,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
     let shove = std::mem::take(&mut a.shove);
     // The gait's speed, or the animation's pace when it moves the actor.
     let gait_of = |m: &Movement| speeds_of(m).forward;
-    let gait_speed = strafe.unwrap_or_else(|| gait_of(&a.movement()));
+    let gait_speed = strafe.unwrap_or_else(|| gait_of(&a.movement()).min(bend));
     // The capsule's own gait: what its speed scale is relative to.
     let base_speed = gait_of(&a.capsule.movement);
     if let Some((_, age)) = &mut a.pace {

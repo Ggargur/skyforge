@@ -51,6 +51,27 @@ impl Speeds {
     }
 }
 
+/// How fast a movement type turns, radians a second (`MOVT` `SPED`, after
+/// its speeds): on the spot walking, on the spot running, and while
+/// running.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TurnRates {
+    pub standing_walk: f32,
+    pub standing_run: f32,
+    pub moving_run: f32,
+}
+
+impl Default for TurnRates {
+    /// `NPC_Default_MT`: 180 degrees a second each.
+    fn default() -> Self {
+        TurnRates {
+            standing_walk: std::f32::consts::PI,
+            standing_run: std::f32::consts::PI,
+            moving_run: std::f32::consts::PI,
+        }
+    }
+}
+
 /// Movement speeds and jump height of the player.
 ///
 /// The defaults are the vanilla values: speeds from the movement types
@@ -69,6 +90,8 @@ pub struct Movement {
     /// The swimming movement type's walk and run.
     pub swim_walk: Speeds,
     pub swim_run: Speeds,
+    /// How fast it turns (an actor's; the player's facing is its camera's).
+    pub turn: TurnRates,
 }
 
 impl Default for Movement {
@@ -106,6 +129,7 @@ impl Default for Movement {
                 left: 370.0,
                 right: 370.0,
             },
+            turn: TurnRates::default(),
         }
     }
 }

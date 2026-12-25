@@ -257,6 +257,16 @@ few types answer to another race's stem (`MCrab`, `Spider`, `Sphere`,
 `Steam`). A race with none keeps the people's. For the races that name no
 types this is not verified against the game.
 
+After the speeds, `SPED` holds how fast the type turns, in radians a second:
+on the spot walking, on the spot running, and while running (UESP "MOVT"; the
+last is missing from the 40-byte form, where the running one on the spot then
+stands in). In degrees: the people 180 each; a giant 45, 90, 90 and in combat
+45, 120, 120; a mammoth 45; a brown bear 120, 180, 360; a wolf 180, 270, 360.
+An actor that runs along turns at the third; one that walks along at the
+first, the CK wiki ("Movement Type") having no rate of its own for that; one
+on the spot at the first, or at the second while it fights or is to run.
+TODO(unverified): which the original takes when.
+
 The giant's default type has no running gait (its run is its walk, 62), and
 a default type with no run faster than its walk and slower than the people's
 run, with no combat type, keeps the people's run.
@@ -693,6 +703,26 @@ There is no vanity camera.
 The equipped weapon hangs from its sheath node (`WeaponSword`,
 `WeaponBack`, ...) and moves to the `WEAPON` node when drawn. The scabbard
 stays on the body.
+
+The ammunition that is on is a quiver on the skeleton's `QUIVER`, with or
+without a bow (UESP "Skyrim:Archery": arrows "appear on the back of your
+character" even with the bow unequipped). Its model (`AMMO` `MODL`, `Prn` =
+`QUIVER`) holds the quiver under a node `ArrowQuiver` and one arrow beside
+it. That arrow is shown on the `WEAPON` node, which the bow clips move to
+where its point is, while the bow is in hand and the graph has it on the
+string: from `arrowAttach` (the draw clips; a crossbow's equip and reload) to
+`arrowRelease` (the release clips) or `arrowDetach` (the states that put
+weapons away or take them out, a stagger and a called-off draw among the
+ways in). NPCs and both views of the player are the same, except that the
+first person draws no quiver, its back being behind the eye. A ragdoll holds
+no arrow.
+
+- The quiver does not empty as arrows are shot; it goes with the last one.
+  TODO(unverified): whether the original takes arrows out of it.
+- A crossbow has no bolt on it. TODO(unverified): where the original puts it.
+  `WEAPON` carries the crossbow, and neither its model nor the skeleton has a
+  node for the bolt. Arrows left on beside a crossbow stay in the quiver.
+- The bow's string stays straight.
 
 A worn model's unskinned shapes, those that glow included, hang from the
 skeleton node its NIF names: the root's `Prn` string extra data, else the

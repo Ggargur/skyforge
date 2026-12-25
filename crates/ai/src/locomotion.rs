@@ -4,8 +4,9 @@
 //! corner, passes it when within [`CORNER_RADIUS`] in plan and
 //! [`CORNER_HEIGHT`] in height, and reports arrival
 //! within the goal tolerance; the facing turns toward the heading at
-//! [`TURN_RATE`]. At the end of a path that stops short of the goal it
-//! stands (a zero direction) until the stuck rule gives up. An actor that makes less than [`STUCK_PROGRESS`] units of
+//! the turn rate of the actor's movement type. At the end of a path that
+//! stops short of the goal it stands (a zero direction) until the stuck
+//! rule gives up. An actor that makes less than [`STUCK_PROGRESS`] units of
 //! progress over [`STUCK_TIME`] seconds is stuck: the mover asks for a new
 //! path, and fails after [`MAX_REPATHS`] tries.
 //!
@@ -17,7 +18,7 @@
 //! `speed / its own speed`. The speed is smoothed over [`BLEND_TIME`].
 //!
 //! Unverified (the original drives this from its behavior graphs, #69):
-//! the turn rate, corner radius and height, stuck rule, the blend shape and time,
+//! which of the type's turn rates applies when, the corner radius and height, stuck rule, the blend shape and time,
 //! and taking the movement type's speeds as the speeds the clips were
 //! authored for.
 
@@ -26,8 +27,6 @@ use sky_physics::{Gait, Movement};
 
 use crate::navmesh::Path;
 
-/// Radians per second an actor turns.
-pub const TURN_RATE: f32 = 4.7;
 /// A path corner counts as reached within this distance (game units).
 pub const CORNER_RADIUS: f32 = 24.0;
 /// ... and within this height of the feet: a corner on the floor above
@@ -162,6 +161,42 @@ impl Mover {
         corner.map_or(f32::INFINITY, |c| c.truncate().distance(at.truncate()))
     }
 
+    /// The way left from `at`, in plan view, over the corners of the path
+    /// still ahead; None without a path.
+    pub(crate) fn left(&self, at: Vec3) -> Option<f32> {
+        let corners = self.path.as_ref()?.points.get(self.next..)?;
+        let mut from = at.truncate();
+        let legs = corners.iter().map(|c| {
+            let leg = c.truncate().distance(from);
+            from = c.truncate();
+            leg
+        });
+        (!corners.is_empty()).then(|| legs.sum())
+    }
+
+    /// Goes on along the same path at `gait`, arriving within
+    /// `tolerance`; false for one that cannot (a static path). Asked for
+    /// the gait it has, nothing changes: a new `tolerance` is not taken.
+    pub(crate) fn change(&mut self, gait: Gait, tolerance: f32) -> bool {
+        if self.gait == gait {
+            return true;
+        }
+        if self.straight {
+            return false;
+        }
+        self.gait = gait;
+        self.tolerance = tolerance;
+        self.arrived = false;
+        true
+    }
+
+    /// The body spent `dt` seconds turning on the spot: not time it could
+    /// have made way in, so the stuck rule does not count it (a mammoth
+    /// takes four seconds to turn about).
+    pub fn turning(&mut self, dt: f32) {
+        self.window = (self.window - dt).max(0.0);
+    }
+
     /// No path could be found: counts as a failed try.
     pub fn path_failed(&mut self) {
         self.repaths += 1;
@@ -253,11 +288,11 @@ impl Mover {
 }
 
 /// Turns `yaw` (radians, counter-clockwise from +x) toward `want` by at
-/// most [`TURN_RATE`] × `dt`.
-pub fn turn_toward(yaw: f32, want: f32, dt: f32) -> f32 {
+/// most `rate` (radians a second) × `dt`.
+pub fn turn_toward(yaw: f32, want: f32, rate: f32, dt: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     let diff = (want - yaw + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI;
-    let step = TURN_RATE * dt.max(0.0);
+    let step = rate.max(0.0) * dt.max(0.0);
     (yaw + diff.clamp(-step, step)).rem_euclid(tau)
 }
 
@@ -393,6 +428,19 @@ mod tests {
         (at, last)
     }
 
+    /// Time spent turning on the spot is no time the actor failed to
+    /// make way in: a slow turner's walk goes on.
+    #[test]
+    fn turning_on_the_spot_is_not_being_stuck() {
+        let mut m = Mover::new(Vec3::new(900.0, 0.0, 0.0), Gait::Walk, 24.0);
+        m.set_path(path(&[[900.0, 0.0, 0.0]]));
+        for _ in 0..600 {
+            assert!(matches!(m.steer(Vec3::ZERO, 0.1), Steer::Go { .. }));
+            m.turning(0.1);
+        }
+        assert!(!m.was_stuck());
+    }
+
     #[test]
     fn follows_corners_and_arrives() {
         let goal = Vec3::new(200.0, 200.0, 0.0);
@@ -482,13 +530,13 @@ mod tests {
 
     #[test]
     fn turning_is_rate_limited_and_takes_the_short_way() {
-        let y = turn_toward(0.0, std::f32::consts::PI * 0.5, 0.1);
-        assert!((y - TURN_RATE * 0.1).abs() < 1e-5);
+        let y = turn_toward(0.0, std::f32::consts::PI * 0.5, 4.0, 0.1);
+        assert!((y - 0.4).abs() < 1e-5);
         // From 350° to 10°: through 0, not back round.
         let a = 350f32.to_radians();
-        let y = turn_toward(a, 10f32.to_radians(), 1.0);
+        let y = turn_toward(a, 10f32.to_radians(), 4.0, 1.0);
         assert!((y - 10f32.to_radians()).abs() < 1e-4, "{y}");
-        let y = turn_toward(a, 20f32.to_radians(), 0.01);
+        let y = turn_toward(a, 20f32.to_radians(), 4.0, 0.01);
         assert!(y > a, "turns up through 360");
     }
 
