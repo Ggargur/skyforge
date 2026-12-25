@@ -2857,3 +2857,69 @@ fn a_kept_heading_is_walked_sideways_and_backwards() {
         assert!(moved.is_finite() && yaw.is_finite(), "{moved:?} {yaw}");
     }
 }
+
+/// A path that leads round a low wall its foe is seen over is followed
+/// with the heading kept too, whatever the side speed: none (the wolf's),
+/// or half the forward one (the frostbite spider's).
+#[test]
+fn a_kept_heading_does_not_pin_an_actor_to_what_its_path_goes_round() {
+    use sky_ai::Order;
+    use sky_physics::units::to_havok;
+    let nav = floor_nav_with(|x, y| x == 14 && (13..17).contains(&y));
+    let ready = |_: Vec3| true;
+    for off in [0.0, 15.0, 40.0, 80.0, 130.0] {
+        for side in [0.0, 150.0, 300.0] {
+            let mut world = physics_floor();
+            world.insert_shape(
+                rapier3d::prelude::SharedShape::cuboid(
+                    to_havok(45.0),
+                    to_havok(195.0),
+                    to_havok(30.0),
+                ),
+                Vec3::new(1450.0, 1500.0, 30.0),
+            );
+            assert!(world.settle(std::time::Duration::from_secs(5)));
+            let foe = Vec3::new(1650.0, 1500.0 + off, 0.0);
+            let mut s = spec(Vec3::new(1200.0, 1500.0 + off, 0.0));
+            s.packages = Vec::new();
+            let run = &mut s.capsule.movement.run;
+            (run.forward, run.back, run.left, run.right) = (300.0, 100.0, side, side);
+            world.set_actor(s.reference.0, s.feet, 22.0, 128.0);
+            let mut ai = Ai::new(AiConfig::default());
+            ai.add(s);
+            let mut host = Host {
+                refs: HashMap::new(),
+            };
+            // A straight run round the wall takes about two seconds.
+            let there = (0..60 * 4).any(|_| {
+                let to = (foe - ai.actors()[0].feet()).truncate();
+                ai.set_combat(
+                    gid(0x50),
+                    Some(Order::Go {
+                        goal: foe,
+                        gait: Gait::Run,
+                        tolerance: 70.0,
+                        face: Some(to.y.atan2(to.x)),
+                    }),
+                );
+                ai.tick(
+                    Frame {
+                        dt: 1.0 / 60.0,
+                        time: GameTime::from_days_since_start(0.5),
+                        nav: &nav,
+                        collision: Some(&mut world),
+                        player: foe,
+                        ground_ready: &ready,
+                    },
+                    &mut host,
+                );
+                to.length() < 100.0
+            });
+            assert!(
+                there,
+                "off {off}, side {side}: at {}",
+                ai.actors()[0].feet()
+            );
+        }
+    }
+}

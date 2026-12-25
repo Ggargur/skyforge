@@ -2115,7 +2115,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     // A kept heading: its way at the side and back speeds, if it has them.
     let strafe = keep.and_then(|yaw| {
         let speeds = speeds_of(&a.movement());
-        strafe_velocity(speeds, heading(yaw), wish.normalize_or_zero())
+        strafe_speed(speeds, heading(yaw), wish.normalize_or_zero())
     });
     if strafe.is_some() {
         a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), dt);
@@ -2125,7 +2125,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     }
     let facing = heading(a.yaw);
     let along = match strafe {
-        Some(v) => v.normalize_or_zero() * wish.length().min(1.0),
+        Some(_) => wish,
         // Move along the facing, slowing while turning.
         None => facing * wish.dot(facing).max(0.0),
     };
@@ -2134,7 +2134,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     let shove = std::mem::take(&mut a.shove);
     // The gait's speed, or the animation's pace when it moves the actor.
     let gait_of = |m: &Movement| speeds_of(m).forward;
-    let gait_speed = strafe.map_or_else(|| gait_of(&a.movement()), Vec2::length);
+    let gait_speed = strafe.unwrap_or_else(|| gait_of(&a.movement()));
     // The capsule's own gait: what its speed scale is relative to.
     let base_speed = gait_of(&a.capsule.movement);
     if let Some((_, age)) = &mut a.pace {
@@ -2272,11 +2272,12 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
         .update_driven(measured, along.length() * gait_speed * share, dt);
 }
 
-/// The velocity, at `speeds`, of a body facing `facing` that goes the way
-/// of the unit vector `wish`. None: it would go mostly sideways and has no
-/// sideways speed (the wolf's, the mammoth's movement types), so it turns to
-/// its way.
-fn strafe_velocity(speeds: Speeds, facing: Vec2, wish: Vec2) -> Option<Vec2> {
+/// How fast, at `speeds`, a body facing `facing` goes the way of the unit
+/// vector `wish`. It is that way it goes, whatever the two speeds: its path
+/// may lead round something its foe is seen over. None: it has no sideways
+/// speed (the wolf's, the mammoth's movement types) and would not go mostly
+/// backwards, so it turns to its way.
+fn strafe_speed(speeds: Speeds, facing: Vec2, wish: Vec2) -> Option<f32> {
     let right = Vec2::new(facing.y, -facing.x);
     let (ahead, across) = (wish.dot(facing), wish.dot(right));
     // A movement type's speed may be negative, no number or endless.
@@ -2292,7 +2293,7 @@ fn strafe_velocity(speeds: Speeds, facing: Vec2, wish: Vec2) -> Option<Vec2> {
     } else {
         speeds.left
     });
-    if side == 0.0 && across.abs() > ahead.abs() {
+    if side == 0.0 && across.abs() > -ahead {
         return None;
     }
     let along = sane(if ahead >= 0.0 {
@@ -2300,7 +2301,7 @@ fn strafe_velocity(speeds: Speeds, facing: Vec2, wish: Vec2) -> Option<Vec2> {
     } else {
         speeds.back
     });
-    Some(facing * ahead * along + right * across * side)
+    Some(Vec2::new(ahead * along, across * side).length())
 }
 
 /// The order that follows a walk that ended, from the procedure of `a`.
