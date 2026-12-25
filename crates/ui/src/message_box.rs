@@ -39,6 +39,9 @@ pub struct MessageRequest {
     pub buttons: Vec<String>,
     /// The `Message.Show` that waits for this box's answer, and takes it.
     pub ticket: Option<u64>,
+    /// Tab answers it with the last button, as Escape does, rather than
+    /// going to the next one ([`MessageBox::confirm`]).
+    pub tab_declines: bool,
 }
 
 /// The button the player chose for a shown message.
@@ -84,16 +87,22 @@ impl MessageBox {
 
     /// Shows `text` with `buttons` now, or after the open ones.
     pub fn show(&mut self, text: &str, buttons: &[&str]) {
-        self.push(None, text, buttons);
+        self.push(None, text, buttons, false);
+    }
+
+    /// [`MessageBox::show`] for a question of `yes` or `no` that Tab
+    /// answers with `no`.
+    pub fn confirm(&mut self, text: &str, yes: &str, no: &str) {
+        self.push(None, text, &[yes, no], true);
     }
 
     /// [`MessageBox::show`] for the question `ticket`: its answer carries
     /// it.
     pub fn ask(&mut self, ticket: u64, text: &str, buttons: &[&str]) {
-        self.push(Some(ticket), text, buttons);
+        self.push(Some(ticket), text, buttons, false);
     }
 
-    fn push(&mut self, ticket: Option<u64>, text: &str, buttons: &[&str]) {
+    fn push(&mut self, ticket: Option<u64>, text: &str, buttons: &[&str], tab_declines: bool) {
         let mut buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
         if buttons.is_empty() {
             buttons.push("Ok".into());
@@ -102,6 +111,7 @@ impl MessageBox {
             text: text.to_string(),
             buttons,
             ticket,
+            tab_declines,
         });
         if self.open.is_none() {
             self.open_next();
@@ -260,6 +270,9 @@ impl MessageBox {
         let Some(open) = &self.open else { return };
         let count = open.buttons.len();
         let must_choose = open.ticket.is_some() && count > 1;
+        // Such a box is answered here: the movie is not to move its focus.
+        let declines = open.tab_declines && key == UiKey::Tab;
+        let key = if declines { UiKey::Escape } else { key };
         self.menu.key(key, down);
         // A movie whose own keyboard handling works answered already.
         if self.handle_calls() || !down {

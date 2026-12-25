@@ -182,7 +182,7 @@ fn the_statics_and_the_sounds_are_the_masters() {
 }
 
 /// The cell whose editor id is `edid`.
-fn by_edid(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::GlobalFormId {
+pub(crate) fn by_edid(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::GlobalFormId {
     let named = |id| {
         let found = world.with_record(id, |_, body| {
             let d = body.data();

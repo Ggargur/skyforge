@@ -1321,6 +1321,15 @@ impl UiLayer {
         }
     }
 
+    /// A yes or no question that Tab answers with no
+    /// ([`MessageBox::confirm`]).
+    pub fn confirm(&mut self, text: &str, yes: &str, no: &str) {
+        match self.message_box() {
+            Some(m) => m.confirm(text, yes, no),
+            None => eprintln!("message box: {text}"),
+        }
+    }
+
     /// A script's message box ([`MessageBox::ask`]). False without a
     /// message box: nobody will answer it.
     pub fn ask(&mut self, ticket: u64, text: &str, buttons: &[&str]) -> bool {

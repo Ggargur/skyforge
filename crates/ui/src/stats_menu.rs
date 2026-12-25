@@ -42,16 +42,19 @@
 //! then 140 apart; the perk names are put the same way):
 //!
 //! - On the ring, a click on another skill's name turns to it; a click on
-//!   the faced skill's name opens its tree.
+//!   the faced skill's name opens its tree. So does the sky above the
+//!   names (UESP, "Skyrim:Leveling": one goes through the skills "by
+//!   clicking with your mouse"): a click where a neighbour's constellation
+//!   stands turns to it, one on the faced constellation opens its tree.
+//!   TODO(unverified): the areas the original takes for each.
 //! - In a tree, the pointer over a star selects it (as the arrows do, and
-//!   the card shows it), a click on a star takes its perk (as Enter does
-//!   on the selected one) and a click on the skill's name leaves the tree
-//!   (as Escape does).
+//!   the card shows it), a click on a star asks to take its perk (as Enter
+//!   does on the selected one; the game asks Yes or No first, UESP's same
+//!   page) and a click on the skill's name leaves the tree (as Escape
+//!   does).
 //!
 //! A click is a press and a release on the same place. `TODO(unverified)`:
-//! the original's mouse rules (whether a star is selected by hover or by
-//! a click, and whether it asks again before a perk is taken) are not in
-//! the public sources this was built from.
+//! whether the original selects a star by hover or by a click.
 //!
 //! # Sources
 //!
@@ -87,6 +90,12 @@ const RING_ROW_HEIGHT: f32 = 0.05;
 /// rest this far from each other (140), as shares of the window's width.
 const RING_FIRST: f32 = 230.0 / 1280.0;
 const RING_STEP: f32 = 140.0 / 1280.0;
+/// The vertical field of view the 3D sky is drawn with behind the movie
+/// (`sky_game::constellation`): a click on the sky is read against it.
+pub const SKY_FOV_DEGREES: f32 = 50.0;
+/// The sky a click can turn or open: from under the top bar (a share of
+/// the window's height) down to the row of names.
+const SKY_TOP: f32 = 0.12;
 /// Names to a side that fit the window.
 const RING_REACH: i32 = 4;
 /// How far a star's pointer reach is, as a share of the window's height.
@@ -517,10 +526,15 @@ impl StatsMenu {
     fn click(&mut self, at: (f32, f32)) {
         let on_names = (at.1 - RING_ROW).abs() < RING_ROW_HEIGHT;
         if self.tree.is_none() {
-            if !on_names {
+            let offset = if on_names {
+                ring_offset(at.0)
+            } else if at.1 > SKY_TOP && at.1 < RING_ROW {
+                let (w, h) = self.menu.size();
+                sky_offset(at.0, w.max(1) as f32 / h.max(1) as f32)
+            } else {
                 return;
-            }
-            match ring_offset(at.0) {
+            };
+            match offset {
                 0 => self.events.push(StatsEvent::ShowTree(self.skill())),
                 d => {
                     let n = RING.len() as i32;
@@ -778,6 +792,15 @@ fn ring_offset(x: f32) -> i32 {
     side * n.min(RING_REACH)
 }
 
+/// How many slots of the ring from the faced one the sky shows at `x` (a
+/// share of the width of a window `aspect` wide): the constellations stand
+/// [`SKILL_ANGLE`] apart before a camera [`SKY_FOV_DEGREES`] high.
+fn sky_offset(x: f32, aspect: f32) -> i32 {
+    let half = (SKY_FOV_DEGREES.to_radians() / 2.0).tan() * aspect;
+    let angle = ((x - 0.5) * 2.0 * half).atan().to_degrees();
+    ((angle / SKILL_ANGLE as f32).round() as i32).clamp(-RING_REACH, RING_REACH)
+}
+
 /// `v` (0 to 1) as the movie's percent.
 fn percent(v: f32) -> f32 {
     if v.is_finite() {
@@ -848,6 +871,26 @@ mod tests {
             parents,
             ..StatsPerk::default()
         }
+    }
+
+    #[test]
+    fn the_sky_is_read_by_the_slots_its_camera_shows() {
+        let wide = 16.0 / 9.0;
+        // The faced slot, then one and two slots off: 20 degrees is 0.22
+        // of a 16:9 window.
+        for (x, at) in [
+            (0.5, 0),
+            (0.41, 0),
+            (0.59, 0),
+            (0.28, -1),
+            (0.72, 1),
+            (0.0, -2),
+            (1.0, 2),
+        ] {
+            assert_eq!(sky_offset(x, wide), at, "{x}");
+        }
+        assert_eq!(sky_offset(f32::NAN, wide), 0);
+        assert!(sky_offset(1.0e30, wide) <= RING_REACH);
     }
 
     #[test]
