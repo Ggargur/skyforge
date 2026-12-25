@@ -26,7 +26,9 @@ mod edit_text {
     pub const HAS_FONT: u16 = 1 << 0;
     pub const HAS_MAX_LENGTH: u16 = 1 << 1;
     pub const HAS_TEXT_COLOR: u16 = 1 << 2;
+    pub const READ_ONLY: u16 = 1 << 3;
     pub const HAS_TEXT: u16 = 1 << 7;
+    pub const NO_SELECT: u16 = 1 << 12;
     pub const HTML: u16 = 1 << 9;
     pub const HAS_LAYOUT: u16 = 1 << 13;
     pub const HAS_FONT_CLASS: u16 = 1 << 15;
@@ -300,6 +302,43 @@ impl SwfFile {
         Ok(changed.len())
     }
 
+    /// Sets `NoSelect` on every text field that cannot be typed in
+    /// (`ReadOnly`); returns how many changed. Ruffle lets the mouse mark
+    /// the text of any field without the flag, and a number of the game's
+    /// read-only ones lack it (a perk's name among them).
+    pub fn unselectable_texts(&mut self) -> Result<usize, UiError> {
+        use edit_text::*;
+        let mut changed = 0;
+        for span in self.tags()? {
+            if span.code != TAG_DEFINE_EDIT_TEXT {
+                continue;
+            }
+            let data = &self.body[span.data..span.end];
+            let Some((at, flags)) = edit_text_flags(data) else {
+                continue;
+            };
+            if flags & READ_ONLY != 0 && flags & NO_SELECT == 0 {
+                let at = span.data + at;
+                self.body[at..at + 2].copy_from_slice(&(flags | NO_SELECT).to_le_bytes());
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Of each text field, in file order: whether it is read only, and
+    /// whether its text cannot be selected.
+    pub fn text_fields(&self) -> Result<Vec<(bool, bool)>, UiError> {
+        use edit_text::*;
+        Ok(self
+            .tags()?
+            .iter()
+            .filter(|s| s.code == TAG_DEFINE_EDIT_TEXT)
+            .filter_map(|s| edit_text_flags(&self.body[s.data..s.end]))
+            .map(|(_, f)| (f & READ_ONLY != 0, f & NO_SELECT != 0))
+            .collect())
+    }
+
     /// The initial texts of the movie's text fields, in file order.
     pub fn edit_texts(&self) -> Result<Vec<String>, UiError> {
         Ok(self
@@ -325,16 +364,22 @@ impl SwfFile {
     }
 }
 
-/// Where a `DefineEditText` tag's data holds its initial text (start,
-/// end), and whether it is HTML; None without one, or when it does not
-/// parse.
-fn edit_text_range(d: &[u8]) -> Option<(usize, usize, bool)> {
-    use edit_text::*;
+/// Where a `DefineEditText` tag's data holds its flags, and the flags.
+fn edit_text_flags(d: &[u8]) -> Option<(usize, u16)> {
     let mut pos = 2; // character id
     // RECT: 5-bit field size, four fields, byte aligned.
     let nbits = usize::from(*d.get(pos)? >> 3);
     pos += (5 + 4 * nbits).div_ceil(8);
     let flags = u16::from_le_bytes(d.get(pos..pos + 2)?.try_into().ok()?);
+    Some((pos, flags))
+}
+
+/// Where a `DefineEditText` tag's data holds its initial text (start,
+/// end), and whether it is HTML; None without one, or when it does not
+/// parse.
+fn edit_text_range(d: &[u8]) -> Option<(usize, usize, bool)> {
+    use edit_text::*;
+    let (mut pos, flags) = edit_text_flags(d)?;
     pos += 2;
     if flags & HAS_TEXT == 0 {
         return None;
@@ -633,6 +678,78 @@ mod tests {
             translate_edit_text(&edit_text_tag("$Gold", false)[..8], &t),
             None
         );
+    }
+
+    /// A loaded movie's read-only field answers `selectable` false, one
+    /// typed in still true.
+    #[test]
+    fn a_loaded_movies_read_only_fields_are_unselectable() {
+        use edit_text::*;
+        let field = |id: u16, read_only: bool, name: &str| {
+            let mut d = edit_text_tag("x", false);
+            d[..2].copy_from_slice(&id.to_le_bytes());
+            if read_only {
+                d[3] |= READ_ONLY as u8;
+            }
+            // PlaceObject2: a character and its name.
+            let mut p = vec![0x22, id as u8, 0];
+            p.extend_from_slice(&id.to_le_bytes());
+            p.extend_from_slice(name.as_bytes());
+            p.push(0);
+            [tag(TAG_DEFINE_EDIT_TEXT, &d), tag(26, &p)].concat()
+        };
+        let bytes = build_movie(
+            10,
+            64,
+            64,
+            &[field(1, true, "shown"), field(2, false, "typed")],
+        );
+        let null = ruffle_render::backend::null::NullRenderer::new(
+            ruffle_render::backend::ViewportDimensions {
+                width: 64,
+                height: 64,
+                scale_factor: 1.0,
+            },
+        );
+        let vfs = sky_vfs::Vfs::builder().build().unwrap();
+        let mut m = crate::Menu::with_budget(
+            crate::UiAssets::from_vfs(std::sync::Arc::new(vfs)),
+            "interface/t.swf",
+            &bytes,
+            Box::new(null),
+            (64, 64),
+            crate::ScriptBudget::MOD,
+        )
+        .unwrap();
+        m.advance(std::time::Duration::from_millis(100));
+        assert_eq!(m.get("_root.shown.selectable"), crate::Value::Bool(false));
+        assert_eq!(m.get("_root.typed.selectable"), crate::Value::Bool(true));
+    }
+
+    #[test]
+    fn read_only_text_fields_cannot_be_selected() {
+        use edit_text::*;
+        // The flags follow the id and the empty RECT.
+        let field = |flags: u16| {
+            let mut d = edit_text_tag("x", false);
+            let was = u16::from_le_bytes([d[3], d[4]]);
+            d[3..5].copy_from_slice(&(was | flags).to_le_bytes());
+            tag(TAG_DEFINE_EDIT_TEXT, &d)
+        };
+        let short = tag(TAG_DEFINE_EDIT_TEXT, &[7, 0]);
+        let tags = [
+            field(READ_ONLY),
+            field(0),
+            field(READ_ONLY | NO_SELECT),
+            short,
+        ];
+        let mut swf = SwfFile::parse(&build_movie(10, 8, 8, &tags)).unwrap();
+        assert_eq!(swf.unselectable_texts().unwrap(), 1);
+        assert_eq!(
+            swf.text_fields().unwrap(),
+            [(true, true), (false, false), (true, true)]
+        );
+        assert_eq!(swf.unselectable_texts().unwrap(), 0);
     }
 
     #[test]
