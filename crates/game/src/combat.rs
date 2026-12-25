@@ -3156,8 +3156,8 @@ impl Combat {
                 } else {
                     tactics.bash_attack
                 };
-                let bash_reach = self.config.bash.reach * me.scale
-                    + hull::apart(ai, (id, &me), (target, &foe));
+                let bash_reach =
+                    self.config.bash.reach * me.scale + hull::apart(ai, (id, &me), (target, &foe));
                 let bash = dist <= bash_reach
                     && rt.actor_value(id, "stamina").unwrap_or(0.0) >= cost
                     && self.rng.range(0.0, 1.0) < bash_chance;

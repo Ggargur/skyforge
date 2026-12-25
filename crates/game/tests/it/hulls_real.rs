@@ -107,7 +107,12 @@ fn the_player_stops_at_the_hide_of_a_cow_a_wolf_and_a_mammoth() {
         }
     }
     // An arrow across the wolf's hind part, past its upright capsule.
-    add_actor_capsule(&mut w, 7, &Mat4::IDENTITY, &skeleton("canine/character assets wolf"));
+    add_actor_capsule(
+        &mut w,
+        7,
+        &Mat4::IDENTITY,
+        &skeleton("canine/character assets wolf"),
+    );
     let hull = w.actor_hull(7).expect("hull");
     let from = Vec3::new(-200.0, -55.0, 40.0);
     let shot = hull.segment_hit(

@@ -147,14 +147,7 @@ impl Hull {
 
     /// Where along `from`..`to` (0 to 1) a ball of radius `pad` moving
     /// there first meets the hull.
-    pub fn segment_hit(
-        &self,
-        feet: Vec3,
-        yaw: f32,
-        from: Vec3,
-        to: Vec3,
-        pad: f32,
-    ) -> Option<f32> {
+    pub fn segment_hit(&self, feet: Vec3, yaw: f32, from: Vec3, to: Vec3, pad: f32) -> Option<f32> {
         let q = turn(yaw).inverse();
         let (a, b) = (q * (from - feet), q * (to - feet));
         if !(a.is_finite() && b.is_finite() && pad.is_finite()) {
@@ -234,6 +227,10 @@ mod tests {
             assert!(Hull::new([p]).is_none(), "{v}");
         }
         assert!(wolf().scaled(f32::NAN).is_none());
-        assert!(wolf().segment_hit(Vec3::ZERO, f32::NAN, Vec3::NAN, Vec3::X, 1.0).is_none());
+        assert!(
+            wolf()
+                .segment_hit(Vec3::ZERO, f32::NAN, Vec3::NAN, Vec3::X, 1.0)
+                .is_none()
+        );
     }
 }

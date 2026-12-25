@@ -2777,7 +2777,14 @@ fn the_players_blow_reaches_an_animals_head_and_not_only_its_middle() {
         a.equip(SWORD).expect("carried");
     }
     assert!(plain.swing(false).is_none(), "out of reach");
-    assert!(long.driver.ai.actor(long.npc).expect("npc").hull().is_some());
+    assert!(
+        long.driver
+            .ai
+            .actor(long.npc)
+            .expect("npc")
+            .hull()
+            .is_some()
+    );
     assert!(long.swing(false).is_some(), "its head is in reach");
 }
 

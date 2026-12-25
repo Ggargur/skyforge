@@ -2997,5 +2997,9 @@ fn actors_walk_round_a_long_animals_hull_which_turns_with_it() {
     for _ in 0..120 {
         p.step(&mut world, &north, 1.0 / 60.0);
     }
-    assert!(p.feet().y < at.y, "walked through its turned body: {}", p.feet());
+    assert!(
+        p.feet().y < at.y,
+        "walked through its turned body: {}",
+        p.feet()
+    );
 }

@@ -159,11 +159,14 @@ impl SkeletonRig {
                 .filter(|p| at(&p.node).z.abs() < 1.0)
                 .flat_map(|p| {
                     let node = at(&p.node);
-                    p.pieces.iter().filter_map(hull_part).map(move |h| HullPart {
-                        a: h.a - node,
-                        b: h.b - node,
-                        ..h
-                    })
+                    p.pieces
+                        .iter()
+                        .filter_map(hull_part)
+                        .map(move |h| HullPart {
+                            a: h.a - node,
+                            b: h.b - node,
+                            ..h
+                        })
                 }),
         )
         .or_else(|| bound.and_then(|(c, h)| Hull::lying(c, h)));
