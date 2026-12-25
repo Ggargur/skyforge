@@ -2937,3 +2937,40 @@ fn the_halves_of_a_bone_switch_send_a_shared_event_once() {
     raised.sort_unstable();
     assert_eq!(raised, [0, 1, 2]);
 }
+
+/// A switch that plays itself, with weights that are no numbers and a
+/// binding to no property: an update stays bounded.
+#[test]
+fn a_hostile_bone_switch_costs_a_bounded_update() {
+    let part = |bones: Vec<f32>, variable| BoneSwitchChild {
+        generator: Some(0),
+        bone_weights: Some(bones),
+        bindings: vec![VariableBinding {
+            property: true,
+            ..bind("spBoneWeight", variable)
+        }],
+    };
+    let owner = CharacterData {
+        bone_weights: vec![("Bad".into(), vec![f32::NAN, 1e30, -1.0])],
+        ..character("male")
+    };
+    let graph = BehaviorGraph {
+        name: "g".into(),
+        root: Some(0),
+        character_properties: vec!["Bad".into()],
+        nodes: vec![node(
+            "BSBoneSwitchGenerator",
+            "Switch",
+            NodeKind::BoneSwitch {
+                generator: Some(0),
+                children: vec![part(vec![1.0], 0), part(vec![1.0], 99), part(vec![], -1)],
+            },
+        )],
+        ..BehaviorGraph::default()
+    };
+    let p = Project::new(owner, vec![("Behaviors\\Root.hkx".into(), graph)]);
+    let mut a = Instance::new(&p);
+    for _ in 0..3 {
+        assert!(a.update(&p, 0.1).is_empty());
+    }
+}

@@ -1461,7 +1461,7 @@ impl Animator {
             let root = c
                 .mask
                 .map_or(1.0, |m| sky_hkx::graph::bone_weight(p.bone_weights(m), 0));
-            let w = c.weight * root;
+            let w = c.weight * root.max(0.0).min(1.0);
             all += w;
             if let Some(m) = p.motion(c.animation) {
                 known += w;

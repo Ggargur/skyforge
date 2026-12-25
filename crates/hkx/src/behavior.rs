@@ -12,7 +12,8 @@
 //!   of generators ([`BehaviorGraph`]).
 //!
 //! Generators are read into an arena ([`Node`]) from the graph's root:
-//! state machines, clips, blenders, manual selectors, behavior references
+//! state machines, clips, blenders, manual selectors, behavior references,
+//! bone switches
 //! and the wrappers that hand on one generator (modifier generators and
 //! the Bethesda generators below). A modifier generator also keeps its
 //! modifier, and the modifiers the runtime runs are read ([`Modifier`]):

@@ -114,6 +114,8 @@ impl Follower {
 /// weigh it hold. Under a bone switch one half holds the root and the
 /// other none, so the half that does moves the actor as if it were alone.
 pub fn on_root(clips: &[ClipSample], root: impl Fn(&ClipSample) -> f32) -> Vec<ClipSample> {
+    // A list may hold anything: within 0..1, no number being 0.
+    let root = |c: &ClipSample| root(c).max(0.0).min(1.0);
     let all: f32 = clips.iter().map(|c| c.weight * root(c)).sum();
     (clips.iter())
         .filter_map(|c| {
@@ -390,6 +392,8 @@ mod tests {
         assert_eq!(moved.len(), 1);
         assert_eq!((moved[0].animation, moved[0].weight), (2, 1.0));
         assert!(on_root(&halves, |_| 0.0).is_empty());
+        let bad = on_root(&halves, |c| if c.animation == 1 { f32::NAN } else { 1e30 });
+        assert_eq!((bad.len(), bad[0].weight), (1, 1.0));
     }
 
     #[test]
