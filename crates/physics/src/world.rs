@@ -105,6 +105,7 @@ use rapier3d::prelude::{
 mod cart;
 mod ragdoll;
 mod saved;
+mod strike;
 mod traps;
 pub use cart::{CartRig, CartWheel};
 pub use ragdoll::{
@@ -112,6 +113,7 @@ pub use ragdoll::{
     placed_pose,
 };
 pub use saved::{BodyState, MAX_RESTORED, RESTORE_GRACE_STEPS, RagdollBodyState, RagdollState};
+pub use strike::Struck;
 pub use traps::TrapContact;
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
@@ -3122,18 +3124,33 @@ impl CollisionWorld {
     }
 
     /// The Havok material of the part `subshape` (a triangle of the mesh,
-    /// a child of the compound) of a placed instance's fixed collider.
+    /// a child of the compound) of a placed instance's fixed collider or
+    /// simulated body.
     fn material_of(&self, handle: ColliderHandle, subshape: u32) -> Option<u32> {
         let c = self.physics.colliders.get(handle)?;
         if c.user_data & (TERRAIN_TAG | ACTOR_TAG) != 0 {
             return None;
         }
-        let key = u64::try_from(c.user_data).ok()?;
+        // A body after the first carries its part's id, not the instance's.
+        let key = instance_of(u64::try_from(c.user_data).ok()?);
         let e = self.entries.get(*self.by_key.get(&key)?)?;
-        let at = e.handles.iter().position(|h| *h == handle)?;
         let Some(ModelState::Ready(shapes)) = self.models.get(&e.mk) else {
             return None;
         };
+        // A simulated body's pieces.
+        if let Some(body) = c.parent() {
+            let part = e.bodies.iter().position(|h| *h == body)?;
+            // Those without a mass got no body.
+            let mut inserted =
+                (shapes.bodies.iter()).filter(|b| body_mass(&b.shape, b.mass).is_some());
+            let materials = &inserted.nth(part)?.materials;
+            let m = match materials.len() {
+                1 => materials[0],
+                _ => *materials.get(subshape as usize)?,
+            };
+            return (m != 0).then_some(m);
+        }
+        let at = e.handles.iter().position(|h| *h == handle)?;
         // Past the fixed colliders come the ones that can move.
         let moving = at.checked_sub(shapes.shapes().count());
         if let Some(moving) = moving {
@@ -4749,7 +4766,7 @@ mod tests {
             w.node(&[], 10, [crate::HAVOK_SCALE, 0.0, 0.0], 1.0); // 9
             w.collision_object(9, 11); // 10
             w.block("bhkRigidBody", Body::new(12, 4, 2.0, 1).bytes()); // 11
-            w.box_shape([0.1, 0.1, 0.1], 0.0); // 12
+            w.box_shape_of([0.1, 0.1, 0.1], 0.0, WOOD); // 12
         }
         w.bytes()
     }
@@ -5002,6 +5019,22 @@ mod tests {
         let free = &w.physics.bodies[w.bodies[&draw_id(1, 1)].handle];
         assert!(free.translation().z < to_havok(500.0) - 1.0);
         assert!(board_point(&w, Vec3::ZERO).distance(hook()) < 0.03);
+    }
+
+    #[test]
+    fn a_later_body_of_a_model_names_its_material_too() {
+        let mut w = world();
+        w.add_reference(1, "meshes/mixed.nif", at(0.0, 0.0, 500.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        w.step();
+        // The free box, a metre to the side, is the second body.
+        let above = Vec3::new(crate::HAVOK_SCALE, 0.0, 600.0);
+        let hit = w.strike_ray(above, Vec3::NEG_Z, 200.0).expect("the box");
+        assert_eq!(
+            w.physics.colliders[hit.collider].parent(),
+            Some(w.entries[0].bodies[1])
+        );
+        assert_eq!(hit.material, Some(WOOD));
     }
 
     // --- Waking ---

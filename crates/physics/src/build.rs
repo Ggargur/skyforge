@@ -46,6 +46,8 @@ pub struct BodyShape {
     /// The authored centre of mass (mass-weighted over the merged parts),
     /// in model space at the model's scale.
     pub centre_of_mass: Vector,
+    /// The Havok material of each piece of `shape`, in order (0: unknown).
+    pub materials: Arc<[u32]>,
 }
 
 impl std::fmt::Debug for BodyShape {
@@ -231,12 +233,17 @@ fn combine(mut prims: Vec<(Pose, SharedShape)>) -> Option<SharedShape> {
 /// The merged body of the dynamic parts `parts` at scale `s`.
 fn body_shape(parts: &[&Part], s: f32) -> Option<BodyShape> {
     let mut prims: Vec<(Pose, SharedShape)> = Vec::new();
+    let mut materials = Vec::new();
     for part in parts {
-        for piece in &part.pieces {
-            prims.extend(match piece {
+        for (k, piece) in part.pieces.iter().enumerate() {
+            let prim = match piece {
                 Piece::Mesh { .. } => hull(piece, s),
                 p => primitive(p, s),
-            });
+            };
+            if let Some(prim) = prim {
+                prims.push(prim);
+                materials.push(part.materials.get(k).copied().unwrap_or(0));
+            }
         }
     }
     let shape = combine(prims)?;
@@ -277,6 +284,7 @@ fn body_shape(parts: &[&Part], s: f32) -> Option<BodyShape> {
         } else {
             Vector::ZERO
         },
+        materials: materials.into(),
     })
 }
 

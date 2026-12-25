@@ -1828,6 +1828,18 @@ impl Runtime {
         lock(&self.shared).combat_style(actor)
     }
 
+    /// The `AIDT` of `actor`'s base, or of the template that gives it its
+    /// AI data.
+    pub fn ai_data(&self, actor: GlobalFormId) -> Option<sky_records::actors::AiData> {
+        lock(&self.shared).ai_data(actor)
+    }
+
+    /// Whether `actor`'s package allows what `flag` names
+    /// ([`sky_records::package::interrupt`]). One with no package may.
+    pub fn package_allows(&self, actor: GlobalFormId, flag: u16) -> bool {
+        lock(&self.shared).package_allows(actor, flag)
+    }
+
     /// Reads every magic record ahead of time; returns how many items.
     pub fn warm_magic(&mut self) -> usize {
         lock(&self.shared).warm_magic()

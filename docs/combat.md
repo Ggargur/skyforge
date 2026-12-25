@@ -390,6 +390,35 @@ fleeing, it faces the way it goes. An archer makes none of these moves: it
 stands to shoot.
 TODO(unverified): the 512 units and the half second.
 
+## Who comes near
+
+Short of a fight, an actor whose AI data has "Aggro Radius Behavior" minds
+the player by three radii, whatever its `Aggression`, unless it regards the
+player as a friend or an ally, is a teammate or a summon, is calmed, or runs a
+package without the "Aggro Radius Behavior" flag (CK wiki
+["AI Data Tab"](https://ck.uesp.net/wiki/AI_Data_Tab) and
+["Package Flags"](https://ck.uesp.net/wiki/Package_Flags)). The AI data of the
+template counts ("use AI data"). The player has to be detected.
+
+- Within **Warn** it stops, faces the player and plays the warning the idle
+  tree picks under `ActionIdleWarn` for its graph, again every few seconds,
+  until the player leaves. Humans have no such idle: they stand and face.
+- Within **Warn/Attack** it warns, and attacks if the player stays
+  `fWarningTimer` (5) seconds.
+- Within **Attack** it attacks. One struck while warning fights back.
+- A cowardly one (Confidence 0) never attacks this way: within Attack or
+  Warn/Attack it runs, until it is 1500 units past the larger of the two. A
+  way the navmesh does not lead is left for another, up to 92 degrees off
+  straight away.
+
+Nothing of it is saved: after a load it starts over from what the actor
+senses. TODO(unverified): that the "few seconds" of the CK wiki are
+`fWarningTimer`, that they start over once the player steps out, the 5 seconds
+between warnings, how far one that runs goes, the ways it tries, and that a
+package without the flag keeps the actor from all of it.
+
+## While fighting
+
 While an actor fights, a combat order (approach, face or flee) replaces its
 package procedure. A package flagged "Ignore Combat" (CK wiki "Package
 Flags") is the exception: its actor keeps its foe and counts as in combat,
@@ -752,6 +781,28 @@ flare (`fBloodSplatterFlare*`, `FXBloodFlare.dds`) is not drawn; the pictures'
 paths are the masters' (they are string settings). A decal on the ground near
 an edge can hang over it.
 
+### Blows and arrows on the world
+
+A swing or a bash that neither an actor nor a breakable thing takes is a ray
+from the eye along the view, as long as the weapon reaches
+(`sky_game::combat::world_blow`). An arrow meets what it sticks in, and the
+water it goes down through. The impact is that of the weapon's (the bow's)
+set for the material met: the Havok material of the collision shape, of a
+loose thing too; on the land the material of its texture; on water
+`MaterialWater`. The iron sword gives `WPNBlade1HandVsWoodImpact` on a
+barrel or a bucket, `...VsOtherImpact` on stone, `...VsDirtImpact` on earth.
+Its sound plays and its effect model sprays there. Sensors, grass and
+actors' capsules are not met.
+
+A loose thing met is shoved along the blow: a swing as 20 units of mass at
+400 units a second would, an arrow as 1 at up to 600. A 22 kg bucket slides
+some 11 units; an arrow hardly stirs it.
+
+TODO(unverified): the ray (the original uses the weapon's own collision),
+both shoves, and that a swing does not recoil. No decal is laid. A corpse in
+the way is shoved and gives no impact. Invisible collision stops the ray as
+it stops arrows.
+
 ## Ragdolls
 
 A dead actor becomes a ragdoll. Its bodies and joints come from the
@@ -874,10 +925,11 @@ its arrows 0.002 ms. Game settings are read once, never in a frame.
 cargo test -p sky-game --test it combat::
 cargo test -p sky-game --test it player_turn::
 cargo test -p sky-game --test it combat_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it comer_real:: -- --ignored --nocapture
 ```
 
 The first two run fights and the player's turn in a synthetic world. The
-third needs `SKYRIM_DATA`.
+last two need `SKYRIM_DATA`.
 
 The damage of vanilla actors includes their perks: a bandit's blows are
 halved by `crNerfDamage05`, and a guard's are a quarter harder on the player.
