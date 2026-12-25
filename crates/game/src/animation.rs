@@ -100,7 +100,7 @@
 //! The graph is asked for the speed the actor's gait calls for (the
 //! `Speed` variables, [`SPEED_VARIABLES`]), and its clips are the
 //! authority on how fast the feet go: [`Animator::pace`] is the speed
-//! the way it goes (ahead, back or sideways) of the root motion of the clips it plays (each clip's
+//! over the ground (ahead, back or sideways) of the root motion of the clips it plays (each clip's
 //! speed at its time, weighted by its weight on the root bone). While a
 //! walking actor has one, the AI moves it at that pace instead of its
 //! gait's (`sky_ai::Ai::set_pace`), so the feet do not slide: a wolf's
@@ -474,11 +474,8 @@ pub struct Animator {
     pair: Option<PairPlay>,
     /// Root motion not yet taken ([`Animator::take_root_motion`]).
     root_step: Offset,
-    /// How fast the clips move the actor the way it goes ([`Animator::pace`]).
+    /// How fast the clips move the actor over the ground ([`Animator::pace`]).
     pace: Option<f32>,
-    /// The way it last went, as `Direction` has it (turns clockwise from
-    /// its facing).
-    travel: f32,
     /// Seconds the clips of a walking actor stayed below [`MIN_PACE`].
     pace_still: f32,
     /// The clips' times at the last update, to measure how far each moved
@@ -577,7 +574,6 @@ impl Animator {
             pair: None,
             root_step: Offset::ZERO,
             pace: None,
-            travel: 0.0,
             pace_still: 0.0,
             pace_times: Vec::new(),
             pace_last: Vec::new(),
@@ -1117,7 +1113,6 @@ impl Animator {
             let heading = moved.y.atan2(moved.x);
             // Clockwise from the facing, in turns.
             let direction = (wrap_pi(yaw - heading) / std::f32::consts::TAU).rem_euclid(1.0);
-            self.travel = direction;
             if let Some(v) = self.vars.direction {
                 self.instance.set(v, direction);
             }
@@ -1395,7 +1390,7 @@ impl Animator {
     }
 
     /// How fast the root of the clips the graph plays moves the actor
-    /// the way it goes ([`Animator::pace`]): how far each clip's root went over
+    /// over the ground ([`Animator::pace`]): how far each clip's root went over
     /// this update (the graph plays its clips faster or slower than they
     /// were authored), weighted by the clip's weight on the root bone; a
     /// clip that has only just started goes at its authored speed.
@@ -1416,11 +1411,9 @@ impl Animator {
             return;
         }
         let p = &*self.project;
-        // The way it goes in the clips' own space (+y ahead, +x right):
-        // a step back or to the side counts as one ahead does.
-        let (x, y) = (self.travel * std::f32::consts::TAU).sin_cos();
-        let way = |v: Vec3| v.x * x + v.y * y;
-        let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, 0.0f32);
+        // The roots' motion over the ground: a step back or to the side
+        // counts as one ahead does.
+        let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, glam::Vec2::ZERO);
         for c in self.instance.clips() {
             let root = c
                 .mask
@@ -1431,8 +1424,10 @@ impl Animator {
                 known += w;
                 let before = self.pace_last.iter().find(|(a, _)| *a == c.animation);
                 sum += w * match before {
-                    Some(&(_, t)) if dt > 1e-4 => way(root_motion::travelled(m, t, c.time).at) / dt,
-                    _ => way(root_motion::velocity(m, c.time)),
+                    Some(&(_, t)) if dt > 1e-4 => {
+                        root_motion::travelled(m, t, c.time).at.truncate() / dt
+                    }
+                    _ => root_motion::velocity(m, c.time).truncate(),
                 };
             }
         }
@@ -1442,7 +1437,7 @@ impl Animator {
             self.pace_still = 0.0;
             return;
         }
-        let pace = (sum / known).max(0.0);
+        let pace = (sum / known).length();
         if pace < MIN_PACE {
             self.pace_still += dt;
         } else {
@@ -1453,7 +1448,7 @@ impl Animator {
         }
     }
 
-    /// How fast the clips the graph plays move the actor the way it goes
+    /// How fast the clips the graph plays move the actor over the ground
     /// (units per second): while it walks, the AI moves it at this
     /// pace in place of its gait's speed, so that its feet do not slide
     /// (see the module docs). `None` when it does not walk, when the
