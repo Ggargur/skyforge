@@ -54,8 +54,8 @@
 //! # Sources
 //!
 //! `interface/hudmenu.swf` of the game's data: public HUD write-ups,
-//! the running movie and, for the modes of its parts and Survival Mode's,
-//! its compiled ActionScript. It was compared with this module (docs/clean-room.md,
+//! the running movie and, for the modes of its parts, Survival Mode's and
+//! the parts of the sneaking eye, its compiled ActionScript. It was compared with this module (docs/clean-room.md,
 //! "The interface movies"); nothing of the movie's code is here.
 
 use std::sync::Arc;

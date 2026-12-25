@@ -316,20 +316,22 @@ impl<A: AudioOut> Session<A> {
         if !self.sneaking || self.turn.is_dead() {
             return None;
         }
-        if self.stealth_words.is_none() {
-            let names = self.names.as_ref()?;
+        if self.stealth_words.is_none()
+            && let Some(names) = self.names.as_ref()
+        {
             let settings = ["sSneakHidden", "sSneakDetected"];
             let mut texts = names.setting_texts(&self.world, &settings).into_iter();
             let mut next = || Arc::<str>::from(texts.next().flatten().unwrap_or_default());
             self.stealth_words = Some([next(), next()]);
         }
-        let [hidden, seen] = self.stealth_words.as_ref()?;
         let combat = self.ai.as_ref().map(|ai| &ai.driver.combat);
         let detected = combat.is_some_and(Combat::player_detected);
         Some(StealthHud {
             meter: combat.map_or(0.0, Combat::stealth_meter),
             detected,
-            text: Arc::clone(if detected { seen } else { hidden }),
+            // No words until the string tables are read; the eye shows.
+            text: (self.stealth_words.as_ref())
+                .map_or_else(|| "".into(), |w| Arc::clone(&w[usize::from(detected)])),
         })
     }
 

@@ -186,6 +186,28 @@ fn sneaking_puts_the_eye_in_the_crosshair_s_place() {
     step(&mut ui, &sneak(0.2, false, None), 200);
     assert_eq!(eye(&mut ui).2, 45.0, "the word has gone");
 
+    // What is aimed at is still named, and brings no crosshair back; nor
+    // does the crosshair's setting take the eye.
+    let at = HudState {
+        crosshair: Some(sky_ui::CrosshairTarget {
+            text: "Steal Apple".into(),
+        }),
+        ..sneak(0.2, false, None)
+    };
+    step(&mut ui, &at, 10);
+    assert!(!visible(&mut ui, "Crosshair"));
+    let m = ui.hud().expect("hud").menu_mut();
+    let named = m.get("_root.HUDMovieBaseInstance.RolloverNameInstance._visible");
+    assert_eq!(named, Value::Bool(true));
+    let text = m.get("_root.HUDMovieBaseInstance.RolloverNameInstance.text");
+    assert!(matches!(&text, Value::String(t) if t.contains("Steal Apple")), "{text:?}");
+    ui.hud().expect("hud").settings(false, 1.0);
+    step(&mut ui, &sneak(0.2, false, None), 10);
+    assert!(visible(&mut ui, "StealthMeterInstance"));
+    ui.hud().expect("hud").settings(true, 1.0);
+    step(&mut ui, &sneak(0.2, false, None), 10);
+    assert!(!visible(&mut ui, "Crosshair"), "still sneaking");
+
     // A mode of the game's (the cart's) over it, and gone while it lasts.
     step(&mut ui, &sneak(0.2, false, Some("CartMode")), 10);
     step(&mut ui, &sneak(0.2, false, None), 10);

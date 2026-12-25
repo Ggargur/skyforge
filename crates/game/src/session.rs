@@ -460,7 +460,7 @@ pub struct Session<A: AudioOut> {
     torch: bool,
     /// The player sneaks (as the fight has it).
     sneaking: bool,
-    /// `sSneakHidden` and `sSneakDetected`, read at the first crouch.
+    /// `sSneakHidden` and `sSneakDetected`, once the string tables are in.
     stealth_words: Option<[Arc<str>; 2]>,
     /// First or third person (F, the mouse wheel), and the zoom
     /// ([`crate::view`]).
