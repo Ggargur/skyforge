@@ -521,8 +521,15 @@ Activating a chair, a bed, a crafting station or a woodchopping block
 takes the free marker whose entry point is nearest the player, reserved
 so no NPC takes it (`sky_game::player_furniture`). The player's graph is
 told the enter and exit idles the idle tree picks for it, as an NPC's is,
-and holds the pose: the player stands on the marker facing its heading,
-and the body is drawn in third person while it sits. Moving, jumping or
+and holds the pose, and the body is drawn in third person while it sits.
+Of the sides the marker allows, the player enters from the one whose entry
+point is nearest. The enter clips of chairs and beds carry the body into
+the furniture from beside it (`Chair_FrontEnterVar1` by about 63 units, the
+side enters by 52), so the player starts there and follows the clip onto
+the marker, body, capsule and eye together
+(`sky_game::player_furniture::GettingOn`). While a weapon is being put away,
+or the exit of the furniture just left still fades out, it stays where it
+stood. Once the enter is over, moving, jumping or
 activating again gets it up; the player stays put until the exit clip
 ends. The graph's clip events reach the scripts, so a woodchopping
 block's `ResourceFurnitureScript` gives firewood on the chopping clip's
@@ -535,9 +542,13 @@ forget the furniture: the marker is released, a pending request dropped,
 and the player is no longer held on it. A marker more than 2048 units from
 the player (`SEAT_REACH`) is never taken.
 
-Unverified: the game walks the player to the entry point and plays the
-enter from there; here the player goes onto the marker and the enter clip
-plays in place. The game stays in first person on some furniture.
+TODO(unverified): no public source says how the game brings the player to
+the start of the enter clip, how it picks a side, or whether moving breaks
+the clip off. Ours: the player slides there from where it stood over 0.35 s
+(at once from more than 320 units, as `--sit` across a room), through
+whatever is in the way; it takes the nearest side; and it cannot get up
+until the enter is over (at most 10 s). The game stays in first person on
+some furniture.
 
 ### Layers
 
