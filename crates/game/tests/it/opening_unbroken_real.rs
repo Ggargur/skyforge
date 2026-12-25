@@ -263,6 +263,8 @@ struct Follower {
     /// Where Ralof was, and frames he has stood close by while it waited.
     leader_was: glam::Vec3,
     waited: u32,
+    /// Whether it last walked to the carpet inside the tower's door.
+    at_carpet: bool,
 }
 
 impl Follower {
@@ -281,6 +283,18 @@ impl Follower {
         input.keys.push(Self::key(KeyCode::KeyW, false));
         self.forward = false;
         step(r, &input);
+    }
+
+    /// Which of the first `count` points of the trail is nearest to `here`,
+    /// one on its level before one a turn of the stairs above or below.
+    fn nearest_of(&self, here: glam::Vec3, count: usize) -> usize {
+        let off = |p: &glam::Vec3| ((p.z - here.z).abs() >= 100.0, p.distance(here));
+        let trail = self.trail.iter().take(count).enumerate();
+        let near = trail.min_by(|a, b| {
+            let (a, b) = (off(a.1), off(b.1));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        });
+        near.map_or(0, |(i, _)| i)
     }
 
     fn watch(&mut self, r: &Headless) {
@@ -306,16 +320,22 @@ impl Follower {
             step(r, &input);
             return;
         }
-        // The trail is at Ralof's feet, the player's position 120 above
-        // its own: a point a turn of the stairs below is not reached.
+        // Both positions are feet: a point a turn of the stairs below or
+        // above is not reached.
         while self.at + 1 < self.trail.len()
             && self.trail[self.at].truncate().distance(here.truncate()) < 55.0
-            && (self.trail[self.at].z + 120.0 - here.z).abs() < 100.0
+            && (self.trail[self.at].z - here.z).abs() < 100.0
         {
             self.at += 1;
         }
         // Ralof stops short of the trigger inside the door.
         let inside = attack_done(r, 22) && !attack_done(r, 25);
+        // It walked there past points of the trail, some of them outside:
+        // it goes on from the nearest one, not back to the one it left.
+        if self.at_carpet && !inside {
+            self.at = self.nearest_of(here, self.trail.len());
+        }
+        self.at_carpet = inside;
         let to = if inside { CARPET } else { self.trail[self.at] } - here;
         let near = if inside { 30.0 } else { 90.0 };
         let go = r.session.player_controls().movement
@@ -323,7 +343,7 @@ impl Follower {
         // No actor walks through the player: one who stands in Ralof's way
         // on the stairs or at the door steps back.
         let leader = position(r, alias(r, RALOF));
-        let close = leader.distance(here - glam::Vec3::Z * 120.0) < 150.0;
+        let close = leader.distance(here) < 150.0;
         let stands = !go && close && leader.distance(self.leader_was) < 5.0;
         self.waited = if stands { self.waited + 1 } else { 0 };
         self.leader_was = leader;
@@ -357,11 +377,9 @@ impl Follower {
                 if self.caught.is_multiple_of(3) {
                     // A few steps back first: a straight line to the
                     // next point can have the stair's pillar in it.
-                    let off = |p: &glam::Vec3| (*p + glam::Vec3::Z * 120.0).distance(here);
-                    let trail = self.trail.iter().take(self.at + 1).enumerate();
-                    let near = trail.min_by(|a, b| off(a.1).total_cmp(&off(b.1)));
                     // A fall off the stairs leaves it far down the way.
-                    self.at = near.map_or(0, |(i, _)| i).min(self.at.saturating_sub(3));
+                    let near = self.nearest_of(here, self.at + 1);
+                    self.at = near.min(self.at.saturating_sub(3));
                     self.back = 8;
                 }
             }

@@ -1187,6 +1187,7 @@ mod tests {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         }
     }
 

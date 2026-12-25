@@ -24,8 +24,46 @@ the corners they wrap.
 
 ## Packages
 
-An actor runs the first package of its `PKID` list (or its template's) whose
-`PSDT` schedule allows the game time and whose conditions pass.
+An actor runs the first package whose `PSDT` schedule allows the game time and
+whose conditions pass, from this stack (CK wiki,
+[Package Stack](https://ck.uesp.net/wiki/Package_Stack); scene and alias
+packages lie above it):
+
+1. its own `PKID` list, or its template's with "use AI packages";
+2. the form list of its `DPLT` ("Default Package List"), or its template's
+   with "use default package list";
+3. the form list of the default object `PLST` ("Default Pack List",
+   `DefaultMasterPackageList`).
+
+Lists 2 and 3 are left out for an actor without a record (summoned or placed
+at play: where its editor location is, is not known) and for one without a
+`PKID` of its own that waits where it was put:
+
+- its scripts have "ambush" in their name (23 placed actors);
+- it has an activate parent (`XAPR`), which wakes it;
+- it is linked without a keyword to a furniture: a Falmer's wall pod, a dragon
+  priest's coffin, but also a chair. The master package's patrol branch would
+  take it there and does not run yet.
+
+The last two keep 503 more placed actors (of 7294 without a `PKID`) where they
+stand. TODO(unverified): what the original does with a summoned actor's lists
+and with an ambusher's.
+
+`HasLinkedRef` chooses between the branches of the default packages. Branches
+that ask about the package's own inputs do not run yet, so the default master
+package comes to its sandbox. TODO(unverified): whether an animal takes a
+chair or an idle marker where its sandbox package allows them; no rule by race
+is applied here.
+
+An actor farther than the full radius from the player walks the navmesh without
+collision, so no shut gate or locked door holds it. One running a package from
+a default list therefore does not walk for it until there is collision under it
+(the caged wolves of `CragslaneCavern01`, the spiders of `Harmugstahl01`). Its
+own, alias and scene packages walk at any distance.
+
+An actor whose race has "Can't Open Doors" (CK wiki
+[Race](https://ck.uesp.net/wiki/Race): skeevers, spiders, chaurus, dogs) opens
+no inner door.
 
 Packages are re-evaluated every real second, staggered, and on
 `EvaluatePackage`.

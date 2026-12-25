@@ -115,6 +115,7 @@ mod sight_real;
 mod skills_menu_real;
 mod skin_blood_real;
 mod sleep_real;
+mod speeds_real;
 mod spell_art_real;
 mod stealth;
 mod swings_real;

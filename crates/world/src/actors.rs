@@ -121,8 +121,8 @@ use sky_records::actors::{HeadPartType, TriKind, head_part_flags, template_flags
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
-    Arma, Armo, Clas, Clfm, Flst, FormRef, Hdpt, Lvli, Lvln, Lvsp, Npc, Otft, Race, RecordBody,
-    RecordView, Txst, Weap,
+    Achr, Arma, Armo, Clas, Clfm, Dobj, Flst, FormRef, Hdpt, Lvli, Lvln, Lvsp, Npc, Otft, Race,
+    RecordBody, RecordView, Refr, Txst, Weap,
 };
 
 use crate::face::{self, FaceChoice};
@@ -172,6 +172,8 @@ pub struct NpcInfo {
     pub face_texture: Option<GlobalFormId>,
     /// `PKID` AI packages, in priority order.
     pub packages: Vec<GlobalFormId>,
+    /// `DPLT`: the default package list.
+    pub default_packages: Option<GlobalFormId>,
     /// `CNTO` inventory: item (an `ARMO`, `LVLI`, weapon, ...) and count.
     pub inventory: Vec<(GlobalFormId, i32)>,
     /// `ACBS`: level, flags and the attribute offsets.
@@ -748,6 +750,36 @@ pub fn template_source(
         (id, npc) = (next_id, next);
     }
     Ok((id, npc))
+}
+
+/// Most packages taken from one default package list (vanilla's longest
+/// has about a hundred).
+const MAX_LIST_PACKAGES: usize = 512;
+
+/// The packages of base `base`, in priority order: its own (`PKID`), then
+/// those of its default package list (`DPLT`), then those of the list
+/// `last` (the default object "Default Pack List"), each once. The own
+/// packages follow the template for the "use AI packages" flag, the list
+/// for "use default package list" (CK wiki "Package Stack"; scene and
+/// alias packages lie above and are given by the runtime).
+pub fn package_stack(
+    db: &impl ActorRecords,
+    base: GlobalFormId,
+    seed: u64,
+    last: Option<GlobalFormId>,
+) -> Result<Vec<GlobalFormId>, AppearanceError> {
+    let mut out = template_source(db, base, template_flags::AI_PACKAGES, seed)?
+        .1
+        .packages;
+    let (_, lists) = template_source(db, base, template_flags::DEF_PACK_LIST, seed)?;
+    let mut seen: HashSet<GlobalFormId> = out.iter().copied().collect();
+    for list in [lists.default_packages, last].into_iter().flatten() {
+        if let Some(Form::List(forms)) = db.form(list) {
+            let forms = forms.into_iter().take(MAX_LIST_PACKAGES);
+            out.extend(forms.filter(|&p| seen.insert(p)));
+        }
+    }
+    Ok(out)
 }
 
 /// The armors an outfit item stands for, in order: an armor itself; a
@@ -1707,17 +1739,108 @@ impl World<'_> {
         resolve_appearance_with(self, base, reference.0, opts)
     }
 
-    /// The AI packages (`PKID`) of an actor with base `base` placed as
-    /// `reference`, in priority order: those of the NPC the template chain
-    /// gives for the "use AI packages" flag (leveled lists picked like
-    /// [`World::actor_appearance`] does).
+    /// The AI packages of an actor with base `base` placed as `reference`,
+    /// in priority order ([`package_stack`]), the default object `PLST`
+    /// ("Default Pack List") at the bottom.
+    ///
+    /// The lists are left out for a reference without a record (summoned
+    /// or placed at play: its editor location, which the lists' packages
+    /// send it to, is not known) and for one without a package of its own
+    /// that waits where it was put: its scripts have "ambush" in their
+    /// name, an activate parent wakes it (`XAPR`), or it is linked without
+    /// a keyword to a furniture (a wall pod, a coffin, a chair), which the
+    /// master package's patrol branch would take it to and the runtime
+    /// cannot run yet. TODO(unverified): what the original does with a
+    /// summoned actor's lists, and with an ambusher's.
     pub fn actor_packages(
         &self,
         base: GlobalFormId,
         reference: GlobalFormId,
     ) -> Result<Vec<GlobalFormId>, AppearanceError> {
-        template_source(self, base, template_flags::AI_PACKAGES, reference.0)
-            .map(|(_, npc)| npc.packages)
+        self.actor_package_stack(base, reference).map(|s| s.0)
+    }
+
+    /// [`World::actor_packages`], and how many of them, at the top, are the
+    /// actor's own (the rest come from the default lists).
+    pub fn actor_package_stack(
+        &self,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Result<(Vec<GlobalFormId>, usize), AppearanceError> {
+        let own = template_source(self, base, template_flags::AI_PACKAGES, reference.0)?;
+        let own = own.1.packages;
+        let count = own.len();
+        let placed = self.reference_cell(reference).is_some();
+        if !placed || (own.is_empty() && self.waits_where_put(base, reference)) {
+            return Ok((own, count));
+        }
+        let all = package_stack(self, base, reference.0, self.default_object(*b"PLST"))?;
+        Ok((all, count))
+    }
+
+    /// Whether the placed actor is to stay where it is until something
+    /// wakes it or a branch the runtime does not run moves it
+    /// ([`World::actor_packages`]).
+    fn waits_where_put(&self, base: GlobalFormId, reference: GlobalFormId) -> bool {
+        let order = self.load_order();
+        let placed = self.with_record(reference, |info, body| {
+            let r = Achr::decode(body, info.localized).ok()?.0;
+            let resolve = |f: FormRef| order.resolve(info.plugin, f.raw()).ok();
+            let unkeyed = (r.linked_refs.iter()).filter(|l| l.0.is_none_or(FormRef::is_null));
+            let linked: Vec<_> = unkeyed.filter_map(|l| resolve(l.1)).collect();
+            Some((!r.activate_parents.is_empty(), linked))
+        });
+        let (woken, linked) = placed.and_then(Result::ok).flatten().unwrap_or_default();
+        woken
+            || linked.into_iter().any(|l| self.is_furniture(l))
+            || self.has_ambush_script(base, reference)
+    }
+
+    /// Whether `reference` places a furniture.
+    fn is_furniture(&self, reference: GlobalFormId) -> bool {
+        let base = self.with_record(reference, |info, body| {
+            let r = Refr::decode(body, info.localized).ok()?.0;
+            self.load_order().resolve(info.plugin, r.base?.raw()).ok()
+        });
+        base.and_then(Result::ok).flatten().is_some_and(|base| {
+            let furniture = self.with_record(base, |info, _| info.signature.0 == *b"FURN");
+            matches!(furniture, Some(Ok(true)))
+        })
+    }
+
+    /// Whether the reference or its base's scripts have "ambush" in the
+    /// name.
+    fn has_ambush_script(&self, base: GlobalFormId, reference: GlobalFormId) -> bool {
+        let scripts = template_source(self, base, template_flags::SCRIPT, reference.0);
+        let base = scripts.map_or(base, |(id, _)| id);
+        [reference, base].into_iter().any(|id| {
+            let found = self.with_record(id, |_, body| {
+                let vmad = sky_records::vmad::vmad_of(body).ok().flatten();
+                vmad.is_some_and(|v| {
+                    v.scripts.iter().any(|s| {
+                        !s.is_removed() && s.name.as_str().to_ascii_lowercase().contains("ambush")
+                    })
+                })
+            });
+            matches!(found, Some(Ok(true)))
+        })
+    }
+
+    /// The default object `key` (`DOBJ`). Every version of every record
+    /// counts, a later one replacing the keys it sets: the DLC versions
+    /// leave some out.
+    pub fn default_object(&self, key: [u8; 4]) -> Option<GlobalFormId> {
+        let order = self.load_order();
+        let mut found = None;
+        for id in self.ids_with_signature(*b"DOBJ") {
+            let versions = self.with_record_versions(id, |info, body| {
+                let d = Dobj::decode(body, info.localized).ok()?;
+                order.resolve(info.plugin, d.get(&key)?.raw()).ok()
+            });
+            let versions = versions.and_then(Result::ok).unwrap_or_default();
+            found = versions.into_iter().flatten().last().or(found);
+        }
+        found
     }
 
     /// The FaceGen head paths to try for `npc`: under the plugin that
@@ -1826,6 +1949,7 @@ impl World<'_> {
                         face_presets: n.face_presets,
                         face_texture: n.face_texture.and_then(resolve),
                         packages: resolve_all(&n.packages),
+                        default_packages: n.default_packages.and_then(resolve),
                         inventory: n
                             .inventory
                             .iter()

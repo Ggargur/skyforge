@@ -66,10 +66,12 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use sky_hkx::graph::{ClipSample, Project};
+use sky_physics::Speeds;
 use sky_render::ClipMix;
 
 use crate::animation::{Animator, Pose, START_SPEED};
 use crate::combat::Swing;
+use crate::physics::StateSpeeds;
 use crate::root_motion::Offset;
 
 /// The graph's hand type of a spell, and of a shield in the left hand.
@@ -397,6 +399,8 @@ pub struct PlayerGraph {
     /// `SwimStart` or `SwimStop`, until a state takes it.
     swim_unsent: Option<&'static str>,
     last_feet: Option<Vec3>,
+    /// What each state of the graph moves at ([`PlayerGraph::gait_speeds`]).
+    speeds: StateSpeeds,
 }
 
 impl PlayerGraph {
@@ -412,6 +416,7 @@ impl PlayerGraph {
             landing: None,
             swim_unsent: None,
             last_feet: None,
+            speeds: StateSpeeds::new(),
         }
     }
 
@@ -425,6 +430,30 @@ impl PlayerGraph {
         let mut g = PlayerGraph::new(project);
         g.animator.set_variable("i1stPerson", 1.0);
         g
+    }
+
+    /// The movement types of the graph's states ([`RaceSpeeds::states`]).
+    ///
+    /// [`RaceSpeeds::states`]: crate::physics::RaceSpeeds::states
+    pub fn set_state_speeds(&mut self, speeds: StateSpeeds) {
+        self.speeds = speeds;
+    }
+
+    /// The walk and run of the state the body was in at the last update;
+    /// `None` when it has no movement type.
+    ///
+    /// The vanilla graphs tag the crouched walk but not the crouched idle,
+    /// so a sneaker in no tagged state has the sneaking type: else its
+    /// first step would be a standing run.
+    pub fn gait_speeds(&self) -> Option<(Speeds, Speeds)> {
+        let mut state = self.animator.state();
+        if state == 0
+            && self.stance.sneaking
+            && let Some(v) = self.animator.variable("iState_NPCSneaking")
+        {
+            state = v as i32;
+        }
+        self.speeds.get(&state).copied()
     }
 
     /// What the player did, sent with the next update.
@@ -658,12 +687,14 @@ impl PlayerGraph {
         let first_person = self.animator.variable("i1stPerson") == Some(1.0);
         let weight = self.animator.body_weight();
         let project = Arc::clone(self.animator.project());
+        let speeds = std::mem::take(&mut self.speeds);
         *self = if first_person {
             PlayerGraph::first_person(project)
         } else {
             PlayerGraph::new(project)
         };
         self.animator.set_body_weight(weight);
+        self.speeds = speeds;
     }
 
     /// The enter and exit events of the next furniture pose

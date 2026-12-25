@@ -310,8 +310,11 @@ impl Walk<'_, '_> {
             }
             "BSInterpValueModifier" => self.plain(at, &[80, 84, 92]),
             "BSEventOnDeactivateModifier" => self.plain(at, &[80]),
-            "BSiStateTaggingGenerator"
-            | "BSCyclicBlendTransitionGenerator"
+            "BSiStateTaggingGenerator" => {
+                self.plain(at, &[88, 92]);
+                self.child("wrapper.generator", at, 80, generator);
+            }
+            "BSCyclicBlendTransitionGenerator"
             | "BSSynchronizedClipGenerator"
             | "BSOffsetAnimationGenerator" => self.child("wrapper.generator", at, 80, generator),
             "BSBoneSwitchGenerator" => {
