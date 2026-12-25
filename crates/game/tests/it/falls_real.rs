@@ -66,6 +66,7 @@ fn the_towns_live_without_a_fall_and_a_thrown_one_is_hurt() {
             return;
         };
         town.settle();
+        town.read_ai();
         let mut most = 0.0f32;
         let mut run = std::collections::HashSet::new();
         for _ in 0..(180.0 / DT) as usize {

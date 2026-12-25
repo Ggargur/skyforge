@@ -17,5 +17,6 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 cpu-time = { workspace = true }
+tempfile = "3"
 sky-esp = { path = "../esp", features = ["testutil"] }
 sky-vfs = { path = "../vfs" }

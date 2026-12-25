@@ -25,9 +25,6 @@ pub(crate) const GAME_HOUR: u32 = 0x38;
 /// Plugin index of references created at runtime (created reference
 /// aliases): never a load-order position, and below the alias handle tag.
 pub const CREATED_PLUGIN: u32 = 0x3FFF_FFFF;
-/// Record header flags of references.
-const FLAG_DELETED: u32 = 0x20;
-const FLAG_PERSISTENT: u32 = 0x400;
 /// Longest parent-location chain followed (guards against cycles).
 const MAX_LOCATION_DEPTH: usize = 64;
 
@@ -889,17 +886,7 @@ impl State {
         if let Some(p) = &self.lookups.persistent {
             return p.clone();
         }
-        let world = self.world.clone();
-        let mut ids = world.ids_with_signature(*b"REFR");
-        ids.extend(world.ids_with_signature(*b"ACHR"));
-        ids.retain(|&id| {
-            world
-                .with_record(id, |info, _| {
-                    info.flags & FLAG_PERSISTENT != 0 && info.flags & FLAG_DELETED == 0
-                })
-                .and_then(Result::ok)
-                .unwrap_or(false)
-        });
+        let mut ids = self.world.persistent_references().to_vec();
         ids.sort_unstable();
         let ids = Arc::new(ids);
         self.lookups.persistent = Some(ids.clone());

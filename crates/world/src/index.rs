@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sky_esp::{Entries, Entry, Group, GroupLabel, GroupType, Plugin, Record, Signature};
@@ -10,6 +11,7 @@ use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
 use sky_records::RecordBody;
 
 use crate::error::{Error, Result};
+use crate::shared;
 
 /// Fast non-cryptographic hasher for already well-distributed integer keys.
 #[derive(Default)]
@@ -99,8 +101,11 @@ pub struct RecordInfo {
     pub localized: bool,
 }
 
-/// Index over a whole load order. Build once, query many times.
-pub struct World<'a> {
+/// What a [`World`] reads and never writes: the plugins, the records'
+/// places and the tables built from them on first use. Whatever goes here
+/// depends on nothing but the plugins, as several worlds may stand over one
+/// index.
+pub struct Index<'a> {
     pub(crate) order: LoadOrder,
     pub(crate) plugins: Vec<Plugin<'a>>,
     pub(crate) records: IdMap<Loc>,
@@ -121,13 +126,6 @@ pub struct World<'a> {
     /// Built on first use by [`World::reference_cell`] and
     /// [`World::cell_space`].
     pub(crate) lookups: crate::cells::Lookups,
-    /// Whether an asset (a normalised path) exists in the mounted
-    /// archives; set by [`World::with_asset_probe`].
-    pub(crate) asset_probe: Option<AssetProbe>,
-    /// Reads an asset ([`World::with_asset_reader`]).
-    pub(crate) asset_reader: Option<AssetReader>,
-    /// Game setting reads ([`crate::settings::float_settings`]).
-    pub(crate) settings_reads: AtomicUsize,
     /// Topic (`DIAL`) to its `INFO` records, merged over the load order
     /// (see [`World::topic_infos`]).
     pub(crate) topics: IdMap<Vec<GlobalFormId>>,
@@ -136,8 +134,33 @@ pub struct World<'a> {
     pub(crate) by_signature: std::sync::OnceLock<HashMap<[u8; 4], Vec<GlobalFormId>>>,
     /// [`World::activate_children`].
     pub(crate) activate_children: std::sync::OnceLock<crate::parents::ActivateChildren>,
+    /// [`World::persistent_references`].
+    pub(crate) persistent_references: std::sync::OnceLock<Vec<GlobalFormId>>,
+    /// [`World::unique_reference`]: each base's first actor.
+    pub(crate) unique_references: std::sync::OnceLock<HashMap<GlobalFormId, GlobalFormId>>,
+}
+
+/// A load order to query: a shared `Index`, and what one session writes
+/// or hangs on it. Build once, query many times.
+pub struct World<'a> {
+    pub(crate) index: Arc<Index<'a>>,
+    /// Whether an asset (a normalised path) exists in the mounted
+    /// archives; set by [`World::with_asset_probe`].
+    pub(crate) asset_probe: Option<AssetProbe>,
+    /// Reads an asset ([`World::with_asset_reader`]).
+    pub(crate) asset_reader: Option<AssetReader>,
+    /// Game setting reads ([`crate::settings::float_settings`]).
+    pub(crate) settings_reads: AtomicUsize,
     /// The player's level and the levels kept (see [`crate::leveling`]).
     pub(crate) leveling: crate::leveling::Leveling,
+}
+
+impl<'a> std::ops::Deref for World<'a> {
+    type Target = Index<'a>;
+
+    fn deref(&self) -> &Index<'a> {
+        &self.index
+    }
 }
 
 /// Answers whether a game asset exists (see [`World::with_asset_probe`]).
@@ -498,9 +521,8 @@ fn walk_cells(
     Ok(())
 }
 
-impl<'a> World<'a> {
-    /// Indexes `plugins`, which must be parallel to `order.plugins()`.
-    pub fn build(order: LoadOrder, plugins: Vec<Plugin<'a>>) -> Result<Self> {
+impl<'a> Index<'a> {
+    fn build(order: LoadOrder, plugins: Vec<Plugin<'a>>) -> Result<Self> {
         if plugins.len() != order.len() {
             return Err(Error::PluginCountMismatch {
                 plugins: plugins.len(),
@@ -574,7 +596,7 @@ impl<'a> World<'a> {
                 });
             }
         }
-        Ok(World {
+        Ok(Index {
             order,
             plugins,
             records,
@@ -588,12 +610,28 @@ impl<'a> World<'a> {
             topics,
             by_signature: std::sync::OnceLock::new(),
             activate_children: std::sync::OnceLock::new(),
+            persistent_references: Default::default(),
+            unique_references: Default::default(),
             lookups: crate::cells::Lookups::default(),
+        })
+    }
+}
+
+impl<'a> World<'a> {
+    /// Indexes `plugins`, which must be parallel to `order.plugins()`.
+    pub fn build(order: LoadOrder, plugins: Vec<Plugin<'a>>) -> Result<Self> {
+        Ok(World::over(Arc::new(Index::build(order, plugins)?)))
+    }
+
+    /// A world over `index`, with nothing written yet.
+    pub(crate) fn over(index: Arc<Index<'a>>) -> World<'a> {
+        World {
+            index,
             asset_probe: None,
             asset_reader: None,
             settings_reads: AtomicUsize::new(0),
             leveling: Default::default(),
-        })
+        }
     }
 
     /// Gives the world a way to ask whether an asset exists, so actors
@@ -842,7 +880,9 @@ impl<'a> World<'a> {
 impl World<'static> {
     /// Opens `names` from `data_dir` (memory-mapped, in parallel) and builds
     /// the index. `names` give the preferred load order; masters sort first
-    /// as in the original game.
+    /// as in the original game. While a world over the same files is held
+    /// (same names, paths, sizes and times, in the same order), the new one
+    /// shares its index.
     pub fn open(data_dir: impl AsRef<Path>, names: &[&str]) -> Result<Self> {
         let dir = data_dir.as_ref();
         let files: Vec<(&str, PathBuf)> = names.iter().map(|n| (*n, dir.join(n))).collect();
@@ -855,6 +895,16 @@ impl World<'static> {
     pub fn open_files<N: AsRef<str> + Sync, P: AsRef<Path> + Sync>(
         files: &[(N, P)],
     ) -> Result<Self> {
+        let index = match shared::key(files) {
+            Some(key) => shared::index_of(key, || Index::open_files(files))?,
+            None => Arc::new(Index::open_files(files)?),
+        };
+        Ok(World::over(index))
+    }
+}
+
+impl Index<'static> {
+    fn open_files<N: AsRef<str> + Sync, P: AsRef<Path> + Sync>(files: &[(N, P)]) -> Result<Self> {
         let opened = par_map(files.len(), |i| Plugin::open(files[i].1.as_ref()));
         let mut infos = Vec::with_capacity(files.len());
         let mut by_name = HashMap::new();
@@ -873,7 +923,7 @@ impl World<'static> {
             .iter()
             .filter_map(|p| by_name.remove(&p.name.to_ascii_lowercase()))
             .collect();
-        World::build(order, plugins)
+        Index::build(order, plugins)
     }
 }
 
