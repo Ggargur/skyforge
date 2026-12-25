@@ -142,11 +142,7 @@ impl FrameCopier {
             ],
         });
         let mut enc = device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_texture(
-            frame.as_image_copy(),
-            source.as_image_copy(),
-            frame.size(),
-        );
+        enc.copy_texture_to_texture(frame.as_image_copy(), source.as_image_copy(), frame.size());
         {
             let view = small.create_view(&Default::default());
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

@@ -398,7 +398,9 @@ pub fn read_info_from(mut file: impl std::io::Read) -> Result<SaveInfo> {
         // A length past the limit is refused by `split`, unread.
         let len = le_u32(&bytes, 16)?;
         if len <= MAX_HEADER {
-            file.take(u64::from(len)).read_to_end(&mut bytes).map_err(cut)?;
+            file.take(u64::from(len))
+                .read_to_end(&mut bytes)
+                .map_err(cut)?;
         }
     }
     read_info(&bytes)
@@ -509,9 +511,8 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
 fn read_screenshot(r: &mut Reader<'_>) -> Result<Screenshot> {
     let width = r.u32()?;
     let height = r.u32()?;
-    let len = u64::from(width.min(MAX_SCREENSHOT_SIDE))
-        * u64::from(height.min(MAX_SCREENSHOT_SIDE))
-        * 3;
+    let len =
+        u64::from(width.min(MAX_SCREENSHOT_SIDE)) * u64::from(height.min(MAX_SCREENSHOT_SIDE)) * 3;
     let rgb = r.bytes(len as usize)?.to_vec();
     Ok(Screenshot { width, height, rgb })
 }

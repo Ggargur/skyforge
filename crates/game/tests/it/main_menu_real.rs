@@ -214,11 +214,17 @@ fn the_card_in_the_load_list_shows_the_saves_picture() {
     for k in [UiKey::Down, UiKey::Down, UiKey::Enter] {
         tap(&mut s, k);
     }
-    let picture = "_root.MenuHolder.Menu_mc.SaveLoadListHolder.ScreenshotHolder.ScreenshotRect._width";
+    let picture =
+        "_root.MenuHolder.Menu_mc.SaveLoadListHolder.ScreenshotHolder.ScreenshotRect._width";
     let end = Instant::now() + Duration::from_secs(30);
     loop {
         steps(&mut s, None, 1);
-        let width = s.ui_mut().main_menu().expect("menu").menu_mut().get(picture);
+        let width = s
+            .ui_mut()
+            .main_menu()
+            .expect("menu")
+            .menu_mut()
+            .get(picture);
         if matches!(width, Value::Number(w) if w > 1.0) {
             break;
         }

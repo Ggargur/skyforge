@@ -475,17 +475,31 @@ fn the_card_of_a_save_shows_its_picture() {
         }
         settle(&mut m);
         let events = m.take_events();
-        assert_eq!(events.last(), Some(&JournalEvent::Screenshot(row)), "{events:?}");
+        assert_eq!(
+            events.last(),
+            Some(&JournalEvent::Screenshot(row)),
+            "{events:?}"
+        );
         let there = shot.is_some();
         m.show_screenshot(shot);
         settle(&mut m);
         let width = get(&mut m, &loaded);
         eprintln!("row {row}: {width:?}");
-        assert_eq!(matches!(width, Value::Number(w) if w > 1.0), there, "{width:?}");
+        assert_eq!(
+            matches!(width, Value::Number(w) if w > 1.0),
+            there,
+            "{width:?}"
+        );
     }
     for side in ["_width", "_height"] {
-        eprintln!("card {side}: {:?}", get(&mut m, &format!("{holder}.sizer.{side}")));
-        eprintln!("picture {side}: {:?}", get(&mut m, &format!("{holder}.{side}")));
+        eprintln!(
+            "card {side}: {:?}",
+            get(&mut m, &format!("{holder}.sizer.{side}"))
+        );
+        eprintln!(
+            "picture {side}: {:?}",
+            get(&mut m, &format!("{holder}.{side}"))
+        );
     }
     assert_eq!(m.menu_mut().stopped(), None);
 }
