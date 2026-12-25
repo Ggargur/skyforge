@@ -285,7 +285,8 @@ impl Combat {
     }
 
     /// The player's swing hits now, if it has not yet: the nearest actor
-    /// in reach in front of it takes the blow.
+    /// in reach in front of it takes the blow, a breakable thing before
+    /// it, and with neither the world ([`super::world_blow`]).
     pub(super) fn land_player_swing(
         &mut self,
         ai: &Ai,
@@ -316,7 +317,9 @@ impl Combat {
             return None;
         }
         let Some(target) = target else {
-            eprintln!("attack: nobody in reach");
+            if !self.swing_at_world(rt, collision, (feet, yaw), (swing, bash), reach) {
+                eprintln!("attack: nobody in reach");
+            }
             return None;
         };
         if bash {

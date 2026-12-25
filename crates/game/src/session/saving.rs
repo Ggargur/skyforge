@@ -437,6 +437,9 @@ impl<A: AudioOut> Session<A> {
         self.skills_request = false;
         // The journal shows the old game's quests.
         self.reset_journal();
+        // A save keeps no crouch: up at once, the HUD's eye with it, or
+        // the screen would tell of what the load made it forget.
+        self.sneaking = false;
         self.quest_markers = Default::default();
         self.forget_rest();
         // The furniture too: the player is not on the old game's chair.

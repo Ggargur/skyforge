@@ -448,6 +448,8 @@ impl State {
         self.controls.restrained.remove(&id);
         self.actors.ghosts.remove(&id);
         self.actors.pc_dialogue.remove(&id);
+        // TODO(unverified): that a reset puts the actor back on the meter.
+        self.actors.off_stealth_meter.remove(&id);
         self.actors.flying.remove(&id);
         // A reset parts a cart and its horse.
         self.tethers.retain(|&cart, t| cart != id && t.horse != id);

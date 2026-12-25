@@ -482,6 +482,17 @@ fn set_ghost(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `Actor.SetNotShowOnStealthMeter` (`abNotShow`).
+fn set_not_show_on_stealth_meter(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    if boolean(c, 0, true) {
+        st.actors.off_stealth_meter.insert(id);
+    } else {
+        st.actors.off_stealth_meter.remove(&id);
+    }
+    Ok(Value::None)
+}
+
 /// `ActorBase.SetInvulnerable` (`abInvulnerable` defaults to true): for
 /// every actor of the base.
 fn set_invulnerable(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -1206,6 +1217,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "CanFlyHere") => can_fly_here,
         ("Actor", "SetRace") => set_race,
         ("Actor", "SetGhost") => set_ghost,
+        ("Actor", "SetNotShowOnStealthMeter") => set_not_show_on_stealth_meter,
         ("Actor", "AllowPCDialogue") => allow_pc_dialogue,
         ("Location", "SetCleared") => set_cleared,
         ("Location", "IsCleared") => is_cleared,

@@ -109,6 +109,13 @@ pub(super) struct PlayerBodyView {
     pub(super) view_shown: Option<Option<crate::combat::Gear>>,
     /// The first person skeleton's camera node at rest (model space).
     pub(super) view_camera: Vec3,
+    /// How far the first person eye is off where it stands
+    /// ([`crate::player_body::eye_drop`]): set each frame from the posed
+    /// view model (and, sneaking, last frame's), 0 without one. Not saved.
+    pub(super) eye_drop: f32,
+    /// The eye is still coming up from a crouch
+    /// ([`crate::player_body::standing_eye_drop`]).
+    eye_rising: bool,
 }
 
 /// A body made and not yet drawn.
@@ -488,14 +495,32 @@ impl<A: AudioOut> Session<A> {
         // First person: the view model on the eye (not while seated: the
         // game turns to the third-person body then).
         let first = arms && !third && walking && ai.driver.view_graph().is_some();
+        // The camera node as the clip playing has it (as at rest until the
+        // view model is posed).
+        let posed = first
+            .then(|| scene.actor_node(VIEW_MODEL_KEY, crate::player_body::CAMERA_NODE))
+            .flatten()
+            .map(|m| m.w_axis.truncate())
+            .filter(|p| p.is_finite());
+        let rest = self.player_body.view_camera;
+        let before = self.player_body.eye_drop;
+        let dt = if paused { 0.0 } else { dt };
+        let rising = &mut self.player_body.eye_rising;
+        self.player_body.eye_drop = match posed {
+            Some(p) if self.sneaking => {
+                *rising = true;
+                crate::player_body::sneaking_eye_drop(p.z, before, rest.z, dt)
+            }
+            Some(p) => crate::player_body::standing_eye_drop(p.z, before, rising, rest.z, dt),
+            None => {
+                *rising = false;
+                0.0
+            }
+        };
         if first {
-            // The camera node as the clip playing has it (as at rest
-            // until the view model is posed).
-            let camera = scene
-                .actor_node(VIEW_MODEL_KEY, crate::player_body::CAMERA_NODE)
-                .map_or(self.player_body.view_camera, |m| m.w_axis.truncate());
+            let camera = posed.unwrap_or(rest);
             let place = crate::player_body::view_model_matrix(
-                self.camera.position,
+                self.camera.position + Vec3::Z * self.player_body.eye_drop,
                 yaw,
                 self.camera.pitch,
                 camera,
@@ -533,6 +558,14 @@ impl<A: AudioOut> Session<A> {
         } else if self.player_body.view_shown.take().is_some() {
             scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
         }
+    }
+
+    /// Where the player sees from: its eye (`camera`, which the feet are
+    /// taken from), lowered as the first person view model has it (in a
+    /// crouch). What is drawn before the eye, aimed and activated is from
+    /// here.
+    pub(super) fn drawn_eye(&self) -> Vec3 {
+        self.camera.position + Vec3::Z * self.player_body.eye_drop
     }
 
     /// The player's graphs hear the frame and move it: the capsule is
@@ -618,10 +651,11 @@ impl<A: AudioOut> Session<A> {
         let ready = |p: Vec3| ext.is_none_or(|e| e.ready_around(p, 0));
         let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
         let forward = self.camera.forward();
+        let eye = self.camera.position + Vec3::Z * self.player_body.eye_drop;
         crate::combat::player_turn::aim(
             &mut ai.driver,
             self.difficulty,
-            self.camera.position,
+            eye,
             forward,
             matches!(here, SpaceKey::Exterior(_)),
             (days.fract() * 24.0) as f32,
@@ -734,7 +768,7 @@ impl<A: AudioOut> Session<A> {
                     corpse_at: &corpses,
                     dt,
                     feet: player,
-                    eye: self.camera.position,
+                    eye,
                     forward,
                     cell: match here {
                         SpaceKey::Interior(c) => Some(c),
@@ -820,6 +854,24 @@ impl<A: AudioOut> Session<A> {
                 &mut self.screen_blood.blood,
                 scene,
                 Some(&self.rig.world),
+                self.audio.as_mut(),
+            );
+        }
+        if !o.world_blows.is_empty() {
+            let impacts = self
+                .impacts
+                .get_or_insert_with(|| crate::impacts::Impacts::new(Arc::clone(world)));
+            let worldspace = match self.travel.current() {
+                SpaceKey::Exterior(ws) => Some(ws),
+                SpaceKey::Interior(_) => None,
+            };
+            super::world_blows::world_blow_effects(
+                &o.world_blows,
+                rt,
+                impacts,
+                &mut self.hit_effects,
+                &mut self.rig.world,
+                worldspace,
                 self.audio.as_mut(),
             );
         }

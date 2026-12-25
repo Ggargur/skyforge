@@ -906,6 +906,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "IsEssential"),
     ("Actor", "IsGhost"),
     ("Actor", "SetGhost"),
+    ("Actor", "SetNotShowOnStealthMeter"),
     ("Actor", "GetLeveledActorBase"),
     ("Actor", "SetAllowFlying"),
     ("Actor", "SetAllowFlyingEx"),
