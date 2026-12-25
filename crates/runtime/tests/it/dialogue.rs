@@ -1000,3 +1000,165 @@ fn the_bribe_cost_and_crime_gold_tags_follow_the_actor_talked_with() {
     assert_eq!(rt.expand_text("<CrimeGold> gold"), "0 gold");
     rt.dialogue_end(own(KEEPER));
 }
+
+// -------------------------------------------- activation without a menu
+
+/// Speakers of [`lone_plugin`]: a hello and nothing else, a goodbye
+/// hello, a hello with links, a hello that runs on into a goodbye, a hello
+/// and a topic, a blocking greeting with a prompt, one without.
+const LONE: u32 = 0x0100_0B00;
+const LONE_BYE: u32 = 0x0100_0B01;
+const LONE_LINKS: u32 = 0x0100_0B02;
+const LONE_CHAIN: u32 = 0x0100_0B03;
+const LONE_TOPIC: u32 = 0x0100_0B04;
+const LONE_BLOCK: u32 = 0x0100_0B05;
+const LONE_MUTE_BLOCK: u32 = 0x0100_0B06;
+const LONE_ALL: [u32; 7] = [
+    LONE,
+    LONE_BYE,
+    LONE_LINKS,
+    LONE_CHAIN,
+    LONE_TOPIC,
+    LONE_BLOCK,
+    LONE_MUTE_BLOCK,
+];
+const LONE_QUEST: u32 = 0x0100_0D20;
+
+/// The NPC of the speaker `r`.
+fn base_of(r: u32) -> u32 {
+    r - 0x100
+}
+
+fn is(r: u32) -> Vec<u8> {
+    ctda(EQ, 1.0, GET_IS_ID, base_of(r), 0)
+}
+
+fn lone_plugin() -> Vec<u8> {
+    let sge = sky_records::quest::QUEST_START_GAME_ENABLED;
+    let mut f = tes4(0, 0, &["Test.esm"], None);
+    let npcs: Vec<u8> = LONE_ALL
+        .iter()
+        .flat_map(|&r| record(b"NPC_", 0, base_of(r), &sub(b"EDID", &zstr("Lone"))))
+        .collect();
+    f.extend(group(*b"NPC_", 0, &npcs));
+    f.extend(group(*b"QUST", 0, &quest(LONE_QUEST, "Lone", sge, 0, &[])));
+    let top = BRANCH_TOP_LEVEL;
+    let mut branches = branch(0x0100_3100, LONE_QUEST, top, 0x0100_1100);
+    for (b, t) in [(0x0100_3101, 0x0100_1101), (0x0100_3102, 0x0100_1102)] {
+        branches.extend(branch(b, LONE_QUEST, BRANCH_BLOCKING, t));
+    }
+    f.extend(group(*b"DLBR", 0, &branches));
+
+    let says = |id: u32, line, who: u32| info(id, line).cond(is(who));
+    let mut greet = says(0x0100_2206, "Stop there.", LONE_BLOCK);
+    greet.prompt = Some("What is it?");
+    let custom = |id, text, infos: &[I]| topic(id, "", text, LONE_QUEST, b"CUST", 50.0, infos);
+    let topics = [
+        topic(
+            0x0100_1103,
+            "",
+            None,
+            LONE_QUEST,
+            b"HELO",
+            50.0,
+            &[
+                says(0x0100_2200, "Hm.", LONE),
+                says(0x0100_2201, "Go away.", LONE_BYE).flags(INFO_GOODBYE),
+                says(0x0100_2202, "Well?", LONE_LINKS).links(&[0x0100_1104]),
+                says(0x0100_2203, "Listen.", LONE_CHAIN)
+                    .flags(INFO_INVISIBLE_CONTINUE)
+                    .links(&[0x0100_1105]),
+                says(0x0100_2204, "Yes?", LONE_TOPIC),
+            ],
+        ),
+        topic(
+            0x0100_1106,
+            "",
+            None,
+            LONE_QUEST,
+            b"GBYE",
+            50.0,
+            &[info(0x0100_2207, "Farewell.")],
+        ),
+        custom(0x0100_1100, Some("Ask."), &[says(0x0100_2205, "Ask away.", LONE_TOPIC)]),
+        custom(0x0100_1101, None, &[greet]),
+        custom(0x0100_1102, None, &[says(0x0100_2208, "Halt.", LONE_MUTE_BLOCK)]),
+        custom(0x0100_1104, Some("Fine."), &[info(0x0100_2209, "Good.")]),
+        custom(0x0100_1105, None, &[info(0x0100_220A, "Now go.").flags(INFO_GOODBYE)]),
+    ]
+    .concat();
+    f.extend(group(*b"DIAL", 0, &topics));
+
+    let refs: Vec<u8> = LONE_ALL
+        .iter()
+        .flat_map(|&r| placed(b"ACHR", r, 0x400, base_of(r), [0.0; 3], None, None))
+        .collect();
+    let label = 0x0100_0901u32.to_le_bytes();
+    let mut contents = record(b"CELL", 0, 0x0100_0901, &sub(b"EDID", &zstr("Alone")));
+    contents.extend(group(label, 6, &group(label, 8, &refs)));
+    let subblock = group(1i32.to_le_bytes(), 3, &contents);
+    f.extend(group(*b"CELL", 0, &group(1i32.to_le_bytes(), 2, &subblock)));
+    f
+}
+
+fn alone() -> Runtime {
+    let world = world_of(vec![("Test.esm", plugin()), ("Lone.esp", lone_plugin())]);
+    let mut src = MemorySource::default();
+    for s in library().iter().chain(game_scripts().iter()) {
+        src.insert(s.name(), s.build());
+    }
+    let mut rt = Runtime::new(world, src, MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    rt
+}
+
+/// Whether activating `speaker` opens the menu.
+fn opens(rt: &mut Runtime, speaker: u32) -> bool {
+    let lines = rt.dialogue_start(own(speaker));
+    let menu = rt.dialogue_opens_menu(own(speaker), &lines);
+    rt.dialogue_close(own(speaker));
+    menu
+}
+
+#[test]
+fn only_a_speaker_with_something_to_discuss_opens_the_menu() {
+    let mut rt = alone();
+    assert!(!opens(&mut rt, LONE));
+    assert!(!opens(&mut rt, LONE_BYE));
+    assert!(opens(&mut rt, LONE_LINKS));
+    // It ends in a goodbye, but does not start with one.
+    assert!(opens(&mut rt, LONE_CHAIN));
+    assert!(opens(&mut rt, LONE_TOPIC));
+    assert!(opens(&mut rt, LONE_BLOCK));
+    assert!(!opens(&mut rt, LONE_MUTE_BLOCK));
+    // A guard that arrests always has its say in the menu.
+    rt.set_arresting(Some(own(LONE_BYE)));
+    assert!(opens(&mut rt, LONE_BYE));
+    assert!(!opens(&mut rt, LONE));
+}
+
+#[test]
+fn a_blocking_greeting_with_a_prompt_lists_that_topic_alone() {
+    let mut rt = alone();
+    assert_eq!(texts(&rt.dialogue_start(own(LONE_BLOCK))), ["Stop there."]);
+    assert_eq!(list(&mut rt, LONE_BLOCK), ["What is it?"]);
+}
+
+#[test]
+fn a_free_line_is_no_conversation_and_keeps_the_speaker_busy() {
+    let mut rt = alone();
+    let mut said = Vec::new();
+    for who in [LONE, LONE_TOPIC] {
+        rt.dialogue_start(own(who));
+        said.push(rt.dialogue_say_free(own(who)));
+        assert_eq!(rt.dialogue_with(), None);
+    }
+    assert_ne!(said[0], said[1]);
+    assert_eq!(rt.ambient_speaking(), [own(LONE), own(LONE_TOPIC)]);
+    // Neither a bark nor another line of its own while it speaks.
+    assert!(!rt.favor_line(own(LONE), *b"HELO"));
+    rt.say_finished(said[0]);
+    assert_eq!(rt.ambient_speaking(), [own(LONE_TOPIC)]);
+    assert!(rt.favor_line(own(LONE), *b"HELO"));
+}
