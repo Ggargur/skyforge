@@ -663,9 +663,22 @@ drawn. `Renderer::lod_stats` reports what the last frame drew.
 **Meeting the loaded cells.** LOD hides under the cells drawn at full detail:
 objects and water per cell, terrain per pixel through a 32×32 cell mask,
 trees per tree. Terrain LOD vertices on loaded cells drop 1000 units so the
-LOD slopes under the loaded land's edge. Level-4 object shapes without one
-segment per cell (generated LOD may write them so) have their triangles
-regrouped by cell when they load, so they still hide per cell.
+LOD slopes under the loaded land's edge. Object shapes without one segment
+per cell (vanilla's above level 4, and generated LOD may write any so) have
+their triangles regrouped by the cell under their centre when they load, so
+they hide per cell too. A coarse block is under loaded cells only while the
+finer ones load, after a long jump. A triangle that reaches into a loaded
+cell from outside it is still drawn, and the LOD water of levels above 4 is
+not cut by cell.
+
+**The world map.** The map draws the same stream at its own distances (all
+level 16, nothing hidden). What the world wanted stays loaded while the map
+is up, and what the map wanted stays loaded after it closes, past the cache
+of 48; closing the map and opening it again swap in the same frame. The
+first opening reads the map's blocks, and the world's land stays drawn until
+each group of them is ready. These switches do not dissolve: an old block
+goes as the new one comes. A change of worldspace LOD (an interior too)
+drops the stream and both sets.
 
 **Generated LOD.** xLODGen and DynDOLOD write the same files as loose files,
 and the VFS lets loose files override the archives. A broken file is

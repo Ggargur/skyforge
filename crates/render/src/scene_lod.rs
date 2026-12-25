@@ -126,6 +126,12 @@ impl Scene {
         self.lod.dirty |= changed;
     }
 
+    /// Ends every dissolve in the next update: what is shown draws whole,
+    /// what is hidden not at all.
+    pub fn cut_lod_fades(&mut self) {
+        self.lod.fades.end_all();
+    }
+
     /// Whether any LOD is still fading in or out.
     pub fn lod_fading(&self) -> bool {
         !self.lod.fades.is_empty()

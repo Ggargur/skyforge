@@ -577,6 +577,9 @@ impl<A: AudioOut> Session<A> {
                         rotation,
                     }
                 };
+                let under = input.cursor.and_then(|c| {
+                    under_cursor(pins, c, aspect, |at| view.camera.project(at, aspect))
+                });
                 if view.placed != Some((view.camera, aspect)) {
                     let arrow = spot(view.player, true, view.heading - view.camera.heading());
                     let spots: Vec<MapSpot> = pins
@@ -584,13 +587,11 @@ impl<A: AudioOut> Session<A> {
                         .map(|p| spot(p.at, p.visible, 0.0))
                         .chain([arrow])
                         .collect();
-                    menu.place(&spots);
+                    menu.place_under(&spots, under);
                     view.placed = Some((view.camera, aspect));
+                } else {
+                    menu.select(under);
                 }
-                let under = input.cursor.and_then(|c| {
-                    under_cursor(pins, c, aspect, |at| view.camera.project(at, aspect))
-                });
-                menu.select(under);
             }
         }
         for event in events {
