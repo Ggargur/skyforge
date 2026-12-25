@@ -18,7 +18,7 @@ use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Block, Mesh, Nif};
 
 use crate::error::Result;
 use crate::material::{Material, Shading};
-use crate::mesh::{Aabb, PackedMesh, pack_mesh};
+use crate::mesh::{Aabb, PackedMesh, Vertex, pack_mesh};
 use crate::skin::{MorphVertex, ShapeSkin};
 
 /// Objects named `EditorMarker` are editor-only helpers inside otherwise
@@ -533,23 +533,37 @@ impl Model {
     /// Attaches the weight morph toward `other` (this model's `_0`/`_1`
     /// sibling; `heavy`: this one is `_1`). Shapes are paired in order and
     /// must agree in vertex count; returns how many got a morph.
+    ///
+    /// Vertices pair by number when the two shapes have the same index
+    /// buffer. Some shipped pairs do not (the same vertices in another
+    /// order, the arms of the male ragged robes in first person among
+    /// them): there each vertex takes the sibling's vertex of the same UV
+    /// that is nearest by place and normal. That departs from the original
+    /// on purpose, which very likely shows these garments torn too
+    /// (inferred from players' reports, see `docs/actors.md`).
     pub fn set_weight_sibling(&mut self, other: &Model, heavy: bool) -> usize {
         let mut n = 0;
         for (s, o) in self.shapes.iter_mut().zip(&other.shapes) {
             let Some(skin) = s.skin.as_mut() else {
                 continue;
             };
-            let morph = |m: &PackedMesh| -> Vec<MorphVertex> {
-                m.vertices
-                    .iter()
-                    .map(|v| MorphVertex {
-                        position: v.position.into(),
-                        normal: v.normal.into(),
-                        tangent: glam::Vec3::from_slice(&v.tangent[..3]),
-                    })
-                    .collect()
+            let morph = |v: &Vertex| MorphVertex {
+                position: v.position.into(),
+                normal: v.normal.into(),
+                tangent: glam::Vec3::from_slice(&v.tangent[..3]),
             };
-            if skin.set_morph(&morph(&s.mesh), &morph(&o.mesh)) {
+            let this: Vec<MorphVertex> = s.mesh.vertices.iter().map(morph).collect();
+            let reordered =
+                s.mesh.indices != o.mesh.indices && s.mesh.vertices.len() == o.mesh.vertices.len();
+            let sibling: Vec<MorphVertex> = if reordered {
+                sibling_order(&s.mesh.vertices, &o.mesh.vertices)
+                    .into_iter()
+                    .map(|j| morph(&o.mesh.vertices[j]))
+                    .collect()
+            } else {
+                o.mesh.vertices.iter().map(morph).collect()
+            };
+            if skin.set_morph(&this, &sibling) {
                 n += 1;
             }
         }
@@ -575,6 +589,48 @@ impl Model {
     pub fn world_bounds(&self, m: &Mat4) -> Option<Aabb> {
         self.bounds.map(|b| b.transformed(m))
     }
+}
+
+/// The most vertices [`sibling_order`] compares for one shape. Ours: a
+/// bound for a mesh whose vertices share one UV; no shipped shape comes
+/// near it.
+const PAIRING_BUDGET: usize = 4_000_000;
+
+/// For each vertex of `this`, the number of the vertex of `other` (as many
+/// vertices) it morphs toward: among those with the same UV, the least
+/// squared distance of places plus squared distance of unit normals (which
+/// tells apart the two sides of doubled cloth), its own number on a tie.
+/// Its own number too when no vertex has its UV, or past
+/// [`PAIRING_BUDGET`].
+fn sibling_order(this: &[Vertex], other: &[Vertex]) -> Vec<usize> {
+    let key = |v: &Vertex| v.uv.map(f32::to_bits);
+    let mut by_uv: HashMap<[u32; 2], Vec<usize>> = HashMap::new();
+    for (j, v) in other.iter().enumerate() {
+        by_uv.entry(key(v)).or_default().push(j);
+    }
+    let mut budget = PAIRING_BUDGET;
+    this.iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let Some(same) = by_uv.get(&key(v)) else {
+                return i;
+            };
+            let Some(rest) = budget.checked_sub(same.len()) else {
+                return i;
+            };
+            budget = rest;
+            let apart = |j: usize| {
+                let w = &other[j];
+                let squared =
+                    |a: [f32; 3], b: [f32; 3]| glam::Vec3::from(a).distance_squared(b.into());
+                squared(v.position, w.position) + squared(v.normal, w.normal)
+            };
+            same.iter()
+                .map(|&j| (apart(j), j != i, j))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .map_or(i, |(_, _, j)| j)
+        })
+        .collect()
 }
 
 /// Adds each morph file's named morphs to `mesh` when the file has as
@@ -743,6 +799,23 @@ mod tests {
         }
     }
 
+    /// One skinned shape of `(position, normal, uv)` vertices.
+    fn skinned(vertices: &[([f32; 3], [f32; 3], [f32; 2])], indices: &[u16]) -> Model {
+        let mesh = Mesh {
+            positions: vertices.iter().map(|v| v.0).collect(),
+            normals: vertices.iter().map(|v| v.1).collect(),
+            uvs: vertices.iter().map(|v| v.2).collect(),
+            indices: indices.to_vec(),
+            ..Mesh::default()
+        };
+        let mut m = Model::from_meshes([(mesh, mat("a"))]).unwrap();
+        m.shapes[0].skin = Some(ShapeSkin {
+            vertices: vec![bytemuck::Zeroable::zeroed(); vertices.len()],
+            ..ShapeSkin::default()
+        });
+        m
+    }
+
     fn mat(diffuse: &str) -> Material {
         Material {
             textures: TextureSlots {
@@ -799,6 +872,87 @@ mod tests {
         assert_eq!(meshes[0].positions, small.positions);
         assert!(meshes[1].positions.iter().all(|p| p[2] == 1.0));
         assert_eq!(meshes[2].positions, tri(0.0).positions);
+    }
+
+    /// A sibling file that holds its vertices in another order (its index
+    /// buffer says so): each vertex morphs to the one of its UV that is
+    /// nearest by place and normal, not to the one of its number.
+    #[test]
+    fn a_reordered_weight_sibling_is_paired_by_uv_place_and_normal() {
+        // Vertices 0 and 1 share a UV at different places (a seam), 2 and
+        // 3 a UV and a place with opposite normals (doubled cloth).
+        let (up, down) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]);
+        let this = [
+            ([0.0, 0.0, 0.0], up, [0.1, 0.1]),
+            ([9.0, 0.0, 0.0], up, [0.1, 0.1]),
+            ([0.0, 9.0, 0.0], up, [0.5, 0.5]),
+            ([0.0, 9.0, 0.0], down, [0.5, 0.5]),
+        ];
+        // The same, moved along x by a quarter, a half, and so on.
+        let mut other = this;
+        for (v, dx) in other.iter_mut().zip(1u8..) {
+            v.0[0] += 0.25 * f32::from(dx);
+        }
+        let order = [3, 2, 0, 1];
+        let permuted = order.map(|i| other[i]);
+        let indices = [0, 1, 2, 0, 3, 1];
+        let remapped =
+            indices.map(|i| order.iter().position(|&o| o == usize::from(i)).unwrap() as u16);
+        let moves = |sibling: &Model| {
+            let mut m = skinned(&this, &indices);
+            assert_eq!(m.set_weight_sibling(sibling, false), 1);
+            let skin = m.shapes[0].skin.take().unwrap();
+            for v in &skin.vertices {
+                assert_eq!(v.morph_directions().0, Vec3::ZERO, "a twin turned it");
+            }
+            skin.vertices.iter().map(|v| v.morph[0]).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            moves(&skinned(&permuted, &remapped)),
+            [0.25, 0.5, 0.75, 1.0]
+        );
+        // Equal index buffers: by number, wherever the UVs are.
+        let shuffled = skinned(&permuted, &indices);
+        let by_number: Vec<f32> = (0..4).map(|i| permuted[i].0[0] - this[i].0[0]).collect();
+        let mut m = skinned(&this, &indices);
+        assert_eq!(m.set_weight_sibling(&shuffled, false), 1);
+        let got: Vec<f32> = m.shapes[0]
+            .skin
+            .as_ref()
+            .unwrap()
+            .vertices
+            .iter()
+            .map(|v| v.morph[0])
+            .collect();
+        assert_eq!(got, by_number);
+    }
+
+    /// Mod meshes: no vertex of the sibling has the UV (its own number is
+    /// kept), and every vertex has one UV (the search stays bounded).
+    #[test]
+    fn an_unmatched_or_degenerate_sibling_keeps_the_numbers() {
+        let at = |x: f32, uv: f32| ([x, 0.0, 0.0], [0.0, 0.0, 1.0], [uv, 0.0]);
+        let mut m = skinned(&[at(0.0, 0.1), at(1.0, 0.2), at(2.0, f32::NAN)], &[0, 1, 2]);
+        let other = skinned(&[at(5.0, 0.7), at(7.0, 0.8), at(f32::MAX, 0.9)], &[2, 1, 0]);
+        assert_eq!(m.set_weight_sibling(&other, false), 1);
+        let got: Vec<f32> = m.shapes[0]
+            .skin
+            .as_ref()
+            .unwrap()
+            .vertices
+            .iter()
+            .map(|v| v.morph[0])
+            .collect();
+        assert_eq!(got, [5.0, 6.0, f32::MAX]);
+
+        let flat: Vec<_> = (0..60_000).map(|i| at(i as f32, 0.0)).collect();
+        let mut m = skinned(&flat, &[0, 1, 2]);
+        let other = skinned(&flat, &[2, 1, 0]);
+        let start = std::time::Instant::now();
+        assert_eq!(m.set_weight_sibling(&other, false), 1);
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+        let skin = m.shapes[0].skin.as_ref().unwrap();
+        assert!(skin.vertices.iter().all(|v| v.morph == [0.0; 3]));
     }
 
     #[test]

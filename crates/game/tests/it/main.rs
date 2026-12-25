@@ -51,6 +51,7 @@ mod first_person_real;
 mod flight_real;
 mod followers_real;
 mod footsteps_real;
+mod free_hello_real;
 mod furniture_motion_real;
 mod gate_real;
 mod grass_real;
