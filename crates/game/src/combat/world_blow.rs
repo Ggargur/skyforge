@@ -67,13 +67,16 @@ fn meet(
     if let Some(water) = water_crossed(world, from, end) {
         return Some((water, Vec3::Z, Ground::Water, None));
     }
-    let s = solid?;
+    solid.map(solid_met)
+}
+
+fn solid_met(s: Struck) -> (Vec3, Vec3, Ground, Option<Struck>) {
     let ground = match s.material {
         _ if s.terrain => Ground::Land,
         Some(m) => Ground::Havok(m),
         None => Ground::Unknown,
     };
-    Some((s.point, s.normal, ground, Some(s)))
+    (s.point, s.normal, ground, Some(s))
 }
 
 /// Where the segment goes down through water's surface.
@@ -157,7 +160,10 @@ impl Combat {
         };
         let met = match water_crossed(world, from, to) {
             Some(water) => Some((water, Vec3::Z, Ground::Water, None)),
-            None if stuck => meet(world, to - dir * AROUND, to + dir * AROUND),
+            // The water over a shallow bed was met on the way: not again.
+            None if stuck => world
+                .strike_ray(to - dir * AROUND, dir, 2.0 * AROUND)
+                .map(solid_met),
             None => None,
         };
         let Some((at, normal, ground, hit)) = met else {
@@ -202,5 +208,27 @@ mod tests {
         assert_eq!(water_crossed(&world, above, above - Vec3::Z), None);
         let aside = Vec3::X * 500.0;
         assert_eq!(water_crossed(&world, above + aside, under + aside), None);
+    }
+
+    #[test]
+    fn an_arrow_in_a_shallow_bed_splashes_once_and_meets_the_bed() {
+        let source: ModelSource = Arc::new(|_: &str| Err("none".into()));
+        let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+        world.set_water(1, Vec2::splat(-100.0), Vec2::splat(100.0), 0.0);
+        let bed = world.insert_box(Vec3::Z * -14.0, Vec3::new(100.0, 100.0, 10.0));
+        world.step();
+        let mut combat = Combat::default();
+        let who = (GlobalFormId(1), None);
+        let v = Vec3::NEG_Z * 3000.0;
+        // One step ends just under the surface, the next in the bed.
+        let (above, under, end) = (Vec3::Z * 40.0, Vec3::Z * -1.0, Vec3::Z * -4.0);
+        combat.arrow_meets_world(&world, who, (above, under), v, false);
+        combat.arrow_meets_world(&world, who, (under, end), v, true);
+        let blows = combat.take_world_blows();
+        assert_eq!(blows.len(), 2);
+        assert_eq!((blows[0].ground, blows[0].hit), (Ground::Water, None));
+        assert_eq!(blows[1].ground, Ground::Unknown);
+        assert_eq!(blows[1].hit.map(|h| h.collider), Some(bed));
+        assert!(combat.take_world_blows().is_empty());
     }
 }
