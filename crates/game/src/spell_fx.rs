@@ -134,7 +134,8 @@ pub struct SpellFx {
 }
 
 /// A hand casting: the caster, its draw key, the hand, the item, seconds
-/// held, the hand's transform when not posed, the aim.
+/// held, the hand's transform when not posed, the way it faces or aims
+/// and the point its stream is aimed at.
 type Hand<'a> = (
     GlobalFormId,
     String,
@@ -142,7 +143,7 @@ type Hand<'a> = (
     &'a MagicItem,
     f32,
     Option<Mat4>,
-    Vec3,
+    (Vec3, Option<Vec3>),
 );
 
 /// The hands an NPC's cast shows its casting art in: the right, and for a
@@ -202,6 +203,14 @@ fn hand_art_place(
                 .map(|m| (m, true))
         })
         .or(fallback.map(|m| (m, false)))
+}
+
+/// The way a stream leaves `from`: at the point `at` when it is aimed at
+/// one, `ahead` otherwise (and at a point that is no point).
+fn towards(from: Vec3, at: Option<Vec3>, ahead: Vec3) -> Vec3 {
+    at.map(|a| a - from)
+        .filter(|d| d.is_finite() && d.length_squared() > 1.0)
+        .unwrap_or(ahead)
 }
 
 /// A transform at `at` turning +Y along `dir`.
@@ -339,9 +348,9 @@ impl SpellFx {
     /// The casting art on the hands, and the streams held.
     fn draw_hands(&mut self, f: &mut FxFrame<'_, '_>, rt: &Runtime, scene: &mut dyn SceneSink) {
         let mut hands: Vec<Hand<'_>> = Vec::new();
-        for (id, item, dual) in f.combat.npc_casts() {
+        for (id, item, dual, at) in f.combat.npc_casts() {
             let placed = (f.place)(id);
-            let aim = placed.map_or(Vec3::Y, |(_, yaw, _)| Vec3::new(yaw.cos(), yaw.sin(), 0.0));
+            let ahead = placed.map_or(Vec3::Y, |(_, yaw, _)| Vec3::new(yaw.cos(), yaw.sin(), 0.0));
             // An NPC's cast is shown charged, in the right hand and, for a
             // dual cast, the left too.
             for &hand in npc_hands(dual) {
@@ -355,7 +364,7 @@ impl SpellFx {
                     item,
                     item.charge_time,
                     fallback,
-                    aim,
+                    (ahead, at),
                 ));
             }
         }
@@ -375,13 +384,13 @@ impl SpellFx {
                     &**item,
                     held,
                     fallback,
-                    aim,
+                    (aim, None),
                 ));
             }
         }
         let mut drawn = HashSet::new();
         let mut player_hands = [None; 2];
-        for (id, key, hand, item, held, fallback, aim) in hands {
+        for (id, key, hand, item, held, fallback, (ahead, at)) in hands {
             let right = hand == HAND_RIGHT;
             let Some((m, in_view)) = hand_art_place(
                 |k, n| scene.actor_node_world(k, n),
@@ -416,7 +425,8 @@ impl SpellFx {
                 && let Some(model) = proj.model.as_deref()
             {
                 let k = fx_key(TAG_STREAM, id.0, hand as u64);
-                scene.set_effect(k, model, along(m.w_axis.truncate(), aim), None);
+                let from = m.w_axis.truncate();
+                scene.set_effect(k, model, along(from, towards(from, at, ahead)), None);
                 drawn.insert(k);
             }
         }
@@ -798,6 +808,17 @@ mod tests {
         assert_ne!(a & ((1 << 56) - 1), 0);
         // Never an arrow's key (bit 62 alone).
         assert_ne!(a >> 62, 1);
+    }
+
+    #[test]
+    fn a_stream_pitches_to_the_point_it_is_aimed_at() {
+        let from = Vec3::new(0.0, 0.0, 100.0);
+        let at = Vec3::new(0.0, 300.0, -200.0);
+        assert_eq!(towards(from, Some(at), Vec3::X), at - from);
+        assert_eq!(towards(from, None, Vec3::X), Vec3::X);
+        for bad in [from, Vec3::NAN, Vec3::splat(f32::INFINITY)] {
+            assert_eq!(towards(from, Some(bad), Vec3::X), Vec3::X);
+        }
     }
 
     #[test]

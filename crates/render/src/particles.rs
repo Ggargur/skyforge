@@ -26,7 +26,7 @@
 //! drawn as plain particles. Colliders, bombs, spawn-on-death and the
 //! wind and Havok modifiers are not simulated.
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use sky_nif::{
     AnimData, Controller, ControllerKind, EmitterShape, Interpolator, KeyGroup, Nif, PSysKind,
     PSysModifier, ParticleData, ParticleSystem, Ref,
@@ -217,6 +217,12 @@ fn frame_of(nif: &Nif, r: Ref) -> Option<Mat4> {
         .map(|t| transform_to_mat4(&t))
 }
 
+/// `m` without its rotation: its translation and scale.
+fn unturned(m: Mat4) -> Mat4 {
+    let (scale, _, translation) = m.to_scale_rotation_translation();
+    Mat4::from_scale_rotation_translation(scale, Quat::IDENTITY, translation)
+}
+
 fn float_track(nif: &Nif, interp: Ref, timing: Timing) -> Option<Track<f32>> {
     let i = nif.get_ref::<Interpolator>(interp)?;
     let Interpolator::Float { value, data } = i else {
@@ -334,6 +340,21 @@ impl ParticleSystemDesc {
                 continue;
             }
             desc.add_modifier(nif, m, &controllers);
+        }
+        // An add-on model sends its particles by the node that names it:
+        // many turn a node inside a quarter turn, the same as the naming
+        // node's, and both applied drop a flame straight down. No page
+        // says it; the game's models show it (docs/rendering.md).
+        // TODO(unverified): that the original ignores these turns and
+        // keeps the translations, and what it does with those of the
+        // gravity nodes (kept here).
+        if nif
+            .roots()
+            .any(|(i, _)| nif.type_name(i) == Some("BSMasterParticleSystem"))
+        {
+            for e in &mut desc.emitters {
+                e.frame = unturned(e.frame);
+            }
         }
         (!desc.emitters.is_empty()).then_some(desc)
     }

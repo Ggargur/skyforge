@@ -949,6 +949,24 @@ fn an_npc_mage_casts_from_afar_while_it_has_the_magicka() {
     assert_eq!(blows.first().map(|b| b.kind), Some(BlowKind::Melee));
 }
 
+/// The art of an NPC's cast is pointed at its foe's chest, up or down.
+#[test]
+fn an_npcs_cast_is_aimed_at_the_chest_of_its_foe() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 400.0));
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.driver.combat.start(a.npc, player);
+    let mut aimed = None;
+    a.run(20.0, |a, _| {
+        aimed = a.driver.combat.npc_casts().find_map(|c| c.3);
+        aimed.is_some()
+    });
+    let chest = PlayerConfig::default().height * sky_game::combat::CHEST;
+    let at = aimed.expect("a cast at the player");
+    assert!(at.distance(Vec3::Z * chest) < 1.0, "{at}");
+}
+
 #[test]
 fn an_npc_heals_itself_when_it_is_low() {
     let mut a = arena(
@@ -1827,7 +1845,7 @@ fn an_npc_with_the_perk_casts_a_dual_cast_with_both_hands() {
         if a.driver
             .combat
             .npc_casts()
-            .any(|(id, _, dual)| id == a.npc && dual)
+            .any(|(id, _, dual, _)| id == a.npc && dual)
         {
             dual_frames += 1;
             assert!(
@@ -1855,7 +1873,7 @@ fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
     let single = a.rt.spell_cost(a.npc, &item);
     let blows = a.run(20.0, |a, b| {
         assert!(!a.rt.is_dual_casting(a.npc));
-        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual, _)| !dual));
         !b.is_empty()
     });
     close(blows[0].damage, 25.0);
@@ -1863,7 +1881,7 @@ fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
     // The perk, but magicka for one cast and not for the dual cost.
     let mut a = npc_mage(true, single * 1.5);
     let blows = a.run(20.0, |a, b| {
-        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual, _)| !dual));
         !b.is_empty()
     });
     close(blows[0].damage, 25.0);
@@ -1876,18 +1894,18 @@ fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
 fn a_dual_cast_ends_with_the_caster_running_or_a_load() {
     let mut a = npc_mage(true, 400.0);
     a.run(5.0, |a, _| {
-        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+        a.driver.combat.npc_casts().any(|(_, _, dual, _)| dual)
     });
     assert!(a.rt.is_dual_casting(a.npc));
     // A load: what it cast is gone, and the runtime hears so at once;
     // if it casts again, that is a cast of the loaded game.
     a.driver.combat.loaded();
     a.tick();
-    let again = a.driver.combat.npc_casts().any(|(_, _, dual)| dual);
+    let again = a.driver.combat.npc_casts().any(|(_, _, dual, _)| dual);
     assert_eq!(a.rt.is_dual_casting(a.npc), again);
     // It leaves (a cell unloads): the flag goes.
     a.run(5.0, |a, _| {
-        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+        a.driver.combat.npc_casts().any(|(_, _, dual, _)| dual)
     });
     assert!(a.rt.is_dual_casting(a.npc));
     a.driver.remove_actor(a.npc);
