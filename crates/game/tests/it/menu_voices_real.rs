@@ -1,6 +1,6 @@
 //! A menu that stops the world holds the voices and their lines (issue
 //! #525, playtest point 39): Vex's hello in the Ragged Flagon, with the
-//! journal opened halfway. Needs a GPU and SKYRIM_DATA.
+//! inventory opened halfway. Needs a GPU and SKYRIM_DATA.
 //!
 //! ```sh
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
@@ -17,6 +17,7 @@ use sky_game::boot::GameLog;
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::{RecordingScene, UiTarget};
 use sky_loadorder::GlobalFormId;
+use sky_ui::Value;
 use winit::keyboard::KeyCode;
 
 use crate::common::{DT, Headless};
@@ -78,6 +79,20 @@ fn her_voice(r: &Headless) -> Option<VoiceId> {
         .map(|(&id, _)| id)
 }
 
+/// Whether the movie shows its subtitle.
+fn subtitle_visible(r: &mut Headless) -> bool {
+    let hud = r.session.ui_mut().and_then(|u| u.hud()).expect("hud");
+    let m = hud.menu_mut();
+    let root = "_root.HUDMovieBaseInstance.HudElements";
+    let Value::Number(n) = m.get(&format!("{root}.length")) else {
+        panic!("no HudElements");
+    };
+    (0..n as usize)
+        .find(|i| m.get(&format!("{root}.{i}._name")) == Value::String("SubtitleTextHolder".into()))
+        .map(|i| m.get(&format!("{root}.{i}._visible")) == Value::Bool(true))
+        .expect("the subtitle's part")
+}
+
 fn subtitle(r: &mut Headless) -> Option<String> {
     let hud = r.session.ui_mut().and_then(|u| u.hud()).expect("hud");
     hud.shown_subtitle().map(str::to_owned)
@@ -85,7 +100,7 @@ fn subtitle(r: &mut Headless) -> Option<String> {
 
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
-fn a_line_waits_under_the_journal_and_ends_after_its_voice() {
+fn a_line_waits_under_the_inventory_and_ends_after_its_voice() {
     let Ok(data) = std::env::var("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return;
@@ -102,17 +117,21 @@ fn a_line_waits_under_the_journal_and_ends_after_its_voice() {
     steps(&mut r, 20);
     let voice = her_voice(&r).expect("speaking");
     let said = subtitle(&mut r).expect("a subtitle");
-    tap(&mut r, KeyCode::KeyJ);
-    assert!(r.session.world_paused(), "the journal");
+    assert!(subtitle_visible(&mut r));
+    tap(&mut r, KeyCode::KeyI);
+    assert!(r.session.world_paused(), "the inventory");
+    steps(&mut r, 2);
+    assert!(!subtitle_visible(&mut r), "put away");
     let at = audio(&r.session).played_seconds(voice).expect("playing");
     // Far longer than any line.
     steps(&mut r, 1800);
     assert_eq!(audio(&r.session).played_seconds(voice), Some(at), "held");
-    assert_eq!(audio(&r.session).categories[&VOICE_CATEGORY].1, true);
+    assert!(audio(&r.session).categories[&VOICE_CATEGORY].1);
     tap(&mut r, KeyCode::Tab);
-    r.until("the journal gone", 10, |s, _| !s.world_paused());
+    r.until("the inventory gone", 10, |s, _| !s.world_paused());
     steps(&mut r, 2);
     assert_eq!(subtitle(&mut r).as_ref(), Some(&said), "given back");
+    assert!(subtitle_visible(&mut r));
     let on = audio(&r.session).played_seconds(voice).expect("playing on");
     assert!(on > at, "{on} {at}");
     // The voice ends, and the line 0.5 s after it.

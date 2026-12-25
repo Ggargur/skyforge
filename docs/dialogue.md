@@ -67,6 +67,11 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
 - **Subtitles.** The conversation's lines show in the dialogue menu; a scripted line shows
   on the HUD's subtitle field (`ShowSubtitle`, "Name: text") for the nearest speaker in
   range.
+- **Menus.** Under a menu that stops the world, and under the loading screen, a line waits:
+  its voice pauses where it is (in the data `AudioCategoryVOCGeneral` lies under
+  `AudioCategoryPausedDuringMenu`), the lips' clock and the line's own timing stand, and
+  the HUD [puts the subtitle away](ui.md). Under the dialogue and crafting menus, which
+  stop nothing, voices go on. A scene's action ends with its line, so it waits too.
 - **Speaker cache.** When the crosshair rests on an actor, the runtime prepares it
   (`dialogue_prepare`): for each greeting and goodbye topic and each top-level or blocking
   branch's topic of the

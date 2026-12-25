@@ -42,6 +42,14 @@ for each.
   `DialogueMode`: the compass, the notifications and quest updates show;
   the crosshair and its prompt, which would stand over the speaker's name,
   do not.
+- Under the menus that stop the world the subtitle is put away, so that it
+  comes back with its line, which [waits](dialogue.md) with its voice. The
+  HUD takes the movie's `InventoryMode`, `BarterMode`, `BookMode`,
+  `TweenMode` or `WorldMapMode`, none of which shows the subtitle (read
+  from the running movie). The container and magic menus take the
+  inventory's mode (`TODO(unverified)`: the movie has none for them). Under
+  the message box and the favourites the HUD stays as it was
+  (`TODO(unverified)`), and under the other menus it is not drawn.
 
 **Texts**
 
