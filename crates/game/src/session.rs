@@ -409,6 +409,9 @@ struct Saves {
     /// The saves waiting for a frame to take their picture from, each with
     /// the space it was made in.
     shutters: Vec<(Shutter, SpaceKey)>,
+    /// Frames presented in a row with all they draw loaded, since the last
+    /// change of place: a picture waits for [`saving::SETTLED_FRAMES`].
+    settled: u32,
     /// Seconds played, loading screens left out; a load brings its own.
     played: f64,
     /// The saves being listed to load one after the player's death.
@@ -1017,6 +1020,7 @@ impl<A: AudioOut> Session<A> {
                 reshow: None,
                 shutters: Vec::new(),
                 played: 0.0,
+                settled: u32::MAX,
                 after_death: None,
                 death_older: None,
             },
@@ -1195,6 +1199,10 @@ impl<A: AudioOut> Session<A> {
                 load.failed
             );
         }
+        self.saves.settled = match load.drawn_pending {
+            0 => self.saves.settled.saturating_add(1),
+            _ => 0,
+        };
         self.frame += 1;
     }
 

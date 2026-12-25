@@ -68,6 +68,7 @@ impl<A: AudioOut> Session<A> {
             }
             return;
         }
+        self.saves.settled = 0;
         self.leave_sky();
         match a.space {
             SpaceKey::Interior(_) => {

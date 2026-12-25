@@ -21,6 +21,10 @@ use crate::saves::{self, Loaded, Shutter};
 use crate::sink::SceneSink;
 use crate::travel::{SpaceKey, Trip};
 
+/// Frames with nothing left to load before a save's picture is taken after
+/// a door: the first ones there can hold the ground without its houses.
+pub(super) const SETTLED_FRAMES: u32 = 10;
+
 /// A save captured while another was being written.
 pub(super) struct PendingSave {
     pub(super) save: sky_save::SaveGame,
@@ -128,7 +132,8 @@ impl<A: AudioOut> Session<A> {
         let (here, travelling) = (self.travel.current(), self.travel.is_waiting());
         let shutters = &mut self.saves.shutters;
         shutters.retain(|(_, space)| !travelling && *space == here);
-        if view.fade > 0.0 || view.map_view || view.constellation.is_some() {
+        let seen = view.fade <= 0.0 && !view.map_view && view.constellation.is_none();
+        if !seen || self.saves.settled < SETTLED_FRAMES {
             return Vec::new();
         }
         shutters.drain(..).map(|(s, _)| s).collect()
@@ -336,6 +341,9 @@ impl<A: AudioOut> Session<A> {
         // A load asked for takes the place of the one after a death.
         self.saves.after_death = None;
         self.saves.death_older = None;
+        // A save still waiting for its picture is written now, for the
+        // load asked for may be of it.
+        self.saves.shutters.clear();
         self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
         Ok(())
     }
@@ -413,6 +421,7 @@ impl<A: AudioOut> Session<A> {
         // and the time played is the loaded one's.
         self.saves.shutters.clear();
         self.saves.played = l.info.play_seconds as f64;
+        self.saves.settled = 0;
         // A save that went in takes the place of the main menu's choice.
         self.menu_load = None;
         // A save of another space: the cells shown now are left behind,
