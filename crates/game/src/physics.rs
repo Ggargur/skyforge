@@ -324,7 +324,7 @@ pub fn terrain_hidden(mesh: &TerrainMesh) -> [bool; 4] {
 /// ([`sky_physics::capsule_of_bound`]), or the player's at that scale
 /// when the skeleton has none.
 pub fn add_actor_capsule(world: &mut CollisionWorld, key: u64, transform: &Mat4, skeleton: &str) {
-    let (scale, _, feet) = transform.to_scale_rotation_translation();
+    let (scale, rotation, feet) = transform.to_scale_rotation_translation();
     let s = scale.x.abs();
     let (radius, height) = world.skeleton_capsule(skeleton, s).unwrap_or_else(|| {
         let c = PlayerConfig::default();
@@ -332,6 +332,10 @@ pub fn add_actor_capsule(world: &mut CollisionWorld, key: u64, transform: &Mat4,
     });
     world.set_actor(key, feet, radius, height);
     world.set_actor_skeleton(key, skeleton);
+    // Actors face +y in their model.
+    let ahead = rotation * Vec3::Y;
+    let hull = world.skeleton_hull(skeleton, s).map(Arc::new);
+    world.set_actor_hull(key, hull, ahead.y.atan2(ahead.x));
 }
 
 /// A [`SceneSink`] that also keeps a [`CollisionWorld`] in step with what

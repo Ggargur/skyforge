@@ -58,6 +58,7 @@ mod gate_real;
 mod grass_real;
 mod guard_real;
 mod holes_real;
+mod hulls_real;
 mod interaction_real;
 mod interrupt_flags_real;
 mod item_menus_real;

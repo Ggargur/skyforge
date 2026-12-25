@@ -2742,3 +2742,99 @@ fn a_fighter_flanks_facing_its_foe() {
     assert!(frames > 30 && went > 50.0, "{frames} {went}");
     assert!(worst < 30f32.to_radians(), "{}", worst.to_degrees());
 }
+
+/// [`arena`] with the other as long as an animal: a hull reaching 150
+/// ahead and behind, on a floor.
+fn long_arena(gear: Gear, at: Vec3) -> Arena {
+    hull_arena(gear, at, 150.0)
+}
+
+/// [`long_arena`] with the hull reaching `length` ahead and behind.
+fn hull_arena(gear: Gear, at: Vec3, length: f32) -> Arena {
+    let mut a = arena(gear, at);
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+    let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+    w.insert_box(Vec3::new(0.0, 0.0, -10.0), Vec3::new(4000.0, 4000.0, 10.0));
+    assert!(w.settle(std::time::Duration::from_secs(5)));
+    w.set_actor(a.npc.0, at, 22.0, 128.0);
+    let (centre, half) = (Vec3::new(0.0, 0.0, 64.0), Vec3::new(22.0, length, 64.0));
+    let hull = sky_physics::Hull::lying(centre, half).map(Arc::new);
+    // Facing the player, as the actor is.
+    w.set_actor_hull(a.npc.0, hull, std::f32::consts::PI);
+    a.collision = Some(w);
+    a
+}
+
+#[test]
+fn the_players_blow_reaches_an_animals_head_and_not_only_its_middle() {
+    // Its middle 260 away, past a sword's 141 and its own 22; its head
+    // 110 away.
+    let at = Vec3::new(260.0, 0.0, 0.0);
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut plain = arena(gear.clone(), at);
+    let mut long = long_arena(gear, at);
+    for a in [&mut plain, &mut long] {
+        a.give(SWORD, 1);
+        a.equip(SWORD).expect("carried");
+    }
+    assert!(plain.swing(false).is_none(), "out of reach");
+    assert!(
+        long.driver
+            .ai
+            .actor(long.npc)
+            .expect("npc")
+            .hull()
+            .is_some()
+    );
+    assert!(long.swing(false).is_some(), "its head is in reach");
+}
+
+#[test]
+fn an_animal_bites_from_where_its_head_is() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut a = long_arena(gear, Vec3::new(260.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.driver.combat.start(a.npc, player);
+    let blows = a.run(20.0, |_, b| !b.is_empty());
+    assert!(!blows.is_empty(), "it never reached the player");
+    let feet = a.driver.ai.actor(a.npc).expect("npc").feet();
+    assert!(feet.truncate().length() > 200.0, "walked into it: {feet}");
+}
+
+/// The bolt lands on the head, 300 from the middle: the blast (200 wide)
+/// is measured to the hide, not to the feet.
+#[test]
+fn a_blast_on_an_animals_head_reaches_it() {
+    let at = Vec3::new(1200.0, 0.0, 0.0);
+    let lost = [BOLT, BURSTING_BOLT].map(|bolt| {
+        let mut a = hull_arena(Gear::default(), at, 300.0);
+        a.give(CROSSBOW, 1);
+        a.give(bolt, 1);
+        a.equip(CROSSBOW).expect("carried");
+        a.equip(bolt).expect("carried");
+        a.tick();
+        let before = a.av(a.npc, "Health");
+        assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+        a.run(5.0, |_, _| false);
+        let eye = Vec3::Z * 96.0;
+        // At the height of the body, at the head end.
+        let aim = (Vec3::new(900.0, 0.0, 80.0) - eye).normalize();
+        a.driver
+            .combat
+            .player_loose(&mut a.rt, eye, aim)
+            .expect("a shot");
+        a.run(1.0, |_, _| false);
+        before - a.av(a.npc, "Health")
+    });
+    assert!(lost[0] > 0.0, "the bolt missed: {lost:?}");
+    close(lost[1] - lost[0], 40.0);
+}
