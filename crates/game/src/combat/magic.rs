@@ -203,6 +203,10 @@ struct NpcCast {
     /// Cast with both hands ([`Runtime::dual_cast_item`]): `item` is the
     /// dual cast.
     dual: bool,
+    /// The chest of the foe it casts at, as of the last step: the art of
+    /// a stream points there. `None` for a heal and before the first
+    /// step; rebuilt every step, so never saved.
+    at: Option<Vec3>,
 }
 
 /// What an NPC can cast in a fight.
@@ -486,6 +490,7 @@ impl Spells {
                     time: super::shout::NPC_SHOUT_AIM,
                     shout: Some((s.shout, s.words)),
                     dual: false,
+                    at: None,
                 },
             );
             self.owe(id, "shoutStart");
@@ -549,6 +554,7 @@ impl Spells {
                 time,
                 shout: None,
                 dual,
+                at: None,
             },
         );
         // NPCs cast with the right hand, and a dual cast with the left
@@ -617,11 +623,13 @@ impl Combat {
 
     /// The NPCs casting and what (shouts included).
     /// With whether each casts with both hands.
-    pub fn npc_casts(&self) -> impl Iterator<Item = (GlobalFormId, &MagicItem, bool)> + '_ {
+    pub fn npc_casts(
+        &self,
+    ) -> impl Iterator<Item = (GlobalFormId, &MagicItem, bool, Option<Vec3>)> + '_ {
         self.spells
             .npc
             .iter()
-            .map(|(&id, c)| (id, &*c.item, c.dual))
+            .map(|(&id, c)| (id, &*c.item, c.dual, c.at))
     }
 
     /// The spell the player charges or keeps up in a hand.
@@ -1038,6 +1046,7 @@ impl Combat {
                 self.end_cast(id, c);
                 continue;
             }
+            c.at = foe.as_ref().filter(|_| !c.heal).map(Spot::chest);
             if let Some((shout, words)) = c.shout {
                 if c.time > 0.0 {
                     self.spells.npc.insert(id, c);
@@ -2052,6 +2061,7 @@ mod tests {
                 time: 1.0,
                 shout,
                 dual: false,
+                at: None,
             };
             spells.npc.insert(actor, cast);
             spells.cancel(actor);

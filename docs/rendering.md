@@ -811,6 +811,22 @@ system is not drawn while a texture of its is on the way (on the white
 fallback each quad would be a flat square, #449). A texture that fails to
 load leaves the white fallback.
 
+**Add-on models.** A model with a `BSMasterParticleSystem` root is played
+on the `BSValueNode`s that name it (`ADDN`), and sends its particles by the
+naming node: rotations inside its own file do not count, its translations
+do. No public page says how the original composes the two (the Creation
+Kit's [AddOnNode](https://ck.uesp.net/wiki/AddOnNode) page only says the
+model is put where the node is); the game's models show it. 13 of the 92
+turn an emitter inside: the flame, frost, firebolt, spit and dart smoke ones
+by a quarter turn that the naming node already holds (on spell projectiles
+its +Z lies along the flight axis), so that applying both drops a flame straight
+down, and the take-off dust so that both together send four nodes of a ring
+straight up. The drain and whisper auras' emitters point down inside and now
+go along the naming node too. The street mist's emitter is tilted 2 degrees
+and a small dust puff's 4, which is dropped with the rest.
+TODO(unverified): that the original does the same, and what it does with a
+turned gravity or drag node inside such a file (kept).
+
 **Soft particles.** A material with the `Soft_Effect` flag
 (`SkyrimShaderPropertyFlags1` bit 30, nif.xml) fades out where it meets
 the geometry behind it, over its `BSEffectShaderProperty`'s *Soft Falloff

@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use glam::{Mat4, Vec3};
+use sky_render::effect_model::EffectGraph;
+use sky_render::particles::emit_direction;
 use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_vfs::Vfs;
 
@@ -160,4 +162,73 @@ fn spell_art_plays() {
         200.0,
     );
     assert!(impact > 0.005, "the impact covers {:.2}%", impact * 100.0);
+}
+
+/// Where each emitter of the add-on model `addon` sends its particles when
+/// the node `node` of a placed model names it: the direction, and the one
+/// the emitter's own angles give in the node's frame alone.
+fn emission(vfs: &Vfs, node: Mat4, addon: &str) -> Vec<(Vec3, Vec3)> {
+    let nif = sky_nif::Nif::parse(&vfs.read(addon).expect(addon)).expect(addon);
+    let graph = EffectGraph::from_nif(&nif).expect(addon);
+    let pose = graph.pose(None, 0.0, Mat4::IDENTITY, Vec3::ZERO);
+    let mut out = Vec::new();
+    for (system, at) in &graph.systems {
+        let shift = pose.world[*at] * system.frame.inverse();
+        for e in &system.emitters {
+            let d = emit_direction(e.declination, e.planar_angle);
+            let sent = (node * shift * e.frame).transform_vector3(d);
+            out.push((sent.normalize(), node.transform_vector3(d).normalize()));
+        }
+    }
+    assert!(!out.is_empty(), "{addon} emits");
+    out
+}
+
+/// An add-on model (root `BSMasterParticleSystem`) sends its particles by
+/// the node that names it: the quarter turn many of them carry inside is
+/// not added to it. Flames fell straight down, and the dragon's take-off
+/// dust went straight up instead of out along the ground.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn addon_models_emit_along_the_node_that_names_them() {
+    let vfs = vanilla_vfs();
+    for (model, value, addon) in [
+        ("magic/firesprayfx01", 34, "mpsflamesfire"),
+        ("magic/icesprayprojectile01", 18, "mpsfrostmagicespray"),
+        ("magic/fireballprojectile01", 35, "mpsfireboltfire01"),
+        ("magic/magchaurusspitprojectile", 55, "mpschaurusspit"),
+        (
+            "effects/impacteffects/fxdragontakeoffdust",
+            27,
+            "mpsdragontakeoffdust",
+        ),
+        ("effects/ambient/fxmiststreet01", 58, "mpsmiststreet01"),
+    ] {
+        let path = format!("meshes/{model}.nif");
+        let nif = sky_nif::Nif::parse(&vfs.read(&path).expect(&path)).expect(&path);
+        let graph = EffectGraph::from_nif(&nif).expect(&path);
+        let pose = graph.pose(None, 0.0, Mat4::IDENTITY, Vec3::ZERO);
+        let nodes: Vec<Mat4> = graph
+            .addons
+            .iter()
+            .filter(|a| a.1 == value)
+            .map(|a| pose.world[a.0])
+            .collect();
+        assert!(!nodes.is_empty(), "{model} names add-on {value}");
+        let mut ways = Vec::new();
+        for node in nodes {
+            for (sent, wanted) in emission(&vfs, node, &format!("meshes/mps/{addon}.nif")) {
+                assert!(sent.distance(wanted) < 1e-3, "{model}: {sent} {wanted}");
+                ways.push(sent);
+            }
+        }
+        match value {
+            // The mist leaves level, sideways from its upright node.
+            58 => assert!(ways.iter().all(|w| w.z.abs() < 0.01), "{ways:?}"),
+            // The dust: a ring along the ground.
+            27 => assert!(ways.iter().all(|w| w.z.abs() < 0.2), "{ways:?}"),
+            // A projectile or a spray flies along +Y.
+            _ => assert!(ways.iter().all(|w| w.y > 0.99), "{model}: {ways:?}"),
+        }
+    }
 }

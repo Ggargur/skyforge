@@ -949,6 +949,65 @@ fn an_npc_mage_casts_from_afar_while_it_has_the_magicka() {
     assert_eq!(blows.first().map(|b| b.kind), Some(BlowKind::Melee));
 }
 
+/// The art of an NPC's cast is pointed at its foe's chest, up or down.
+#[test]
+fn an_npcs_cast_is_aimed_at_the_chest_of_its_foe() {
+    let mut a = arena(bare, Vec3::new(600.0, 0.0, 400.0));
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.driver.combat.start(a.npc, player);
+    let mut aimed = None;
+    a.run(20.0, |a, _| {
+        aimed = a.driver.combat.npc_casts().find_map(|c| c.3);
+        aimed.is_some()
+    });
+    let chest = PlayerConfig::default().height * sky_game::combat::CHEST;
+    let at = aimed.expect("a cast at the player");
+    assert!(at.distance(Vec3::Z * chest) < 1.0, "{at}");
+}
+
+/// The stream an NPC keeps up is drawn from its hand at its foe's chest,
+/// its top up: here from above and due north, where the shortest turn
+/// of the model lays it on its back.
+#[test]
+fn an_npcs_stream_is_drawn_at_its_foe_with_its_top_up() {
+    use sky_game::spell_fx::{FxFrame, SpellFx};
+    let mut data = vec![0u8; 92];
+    data[2] = 0x08;
+    data[12..16].copy_from_slice(&mx::FLAME_RANGE.to_le_bytes());
+    let body = [sub(b"MODL", &zstr("spray.nif")), sub(b"DATA", &data)].concat();
+    let mut f = tes4(0, 0, &["Doors.esm", "Magic.esp"], None);
+    let flame = 0x0100_0000 | mx::FLAME_PROJECTILE;
+    f.extend(group(*b"PROJ", 0, &record(b"PROJ", 0, flame, &body)));
+    let at = Vec3::new(0.0, 300.0, 200.0);
+    let mut a = arena_with(vec![("Spray.esp", f)], bare, at);
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FLAMES)));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(20.0, |a, _| {
+        a.driver.combat.npc_casts().any(|c| c.3.is_some())
+    });
+    let mut scene = sky_game::sink::RecordingScene::default();
+    let frame = FxFrame {
+        world: &a.world,
+        rt: Some(&a.rt),
+        combat: &mut a.driver.combat,
+        art: &mut Default::default(),
+        place: &|_| Some((at, 0.0, 128.0)),
+        thing: &|_| None,
+        clock: 1.0,
+    };
+    SpellFx::default().update(frame, &mut scene);
+    let drawn = scene.effects.values().find(|e| e.0.ends_with("spray.nif"));
+    let m = drawn.expect("a stream").1;
+    let chest = Vec3::Z * PlayerConfig::default().height * sky_game::combat::CHEST;
+    let way = (chest - m.w_axis.truncate()).normalize();
+    assert!(m.y_axis.truncate().distance(way) < 1e-3, "{m} {way}");
+    assert!(m.x_axis.z.abs() < 1e-3 && m.z_axis.z > 0.1, "{m}");
+}
+
 #[test]
 fn an_npc_heals_itself_when_it_is_low() {
     let mut a = arena(
@@ -1827,7 +1886,7 @@ fn an_npc_with_the_perk_casts_a_dual_cast_with_both_hands() {
         if a.driver
             .combat
             .npc_casts()
-            .any(|(id, _, dual)| id == a.npc && dual)
+            .any(|(id, _, dual, _)| id == a.npc && dual)
         {
             dual_frames += 1;
             assert!(
@@ -1855,7 +1914,7 @@ fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
     let single = a.rt.spell_cost(a.npc, &item);
     let blows = a.run(20.0, |a, b| {
         assert!(!a.rt.is_dual_casting(a.npc));
-        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual, _)| !dual));
         !b.is_empty()
     });
     close(blows[0].damage, 25.0);
@@ -1863,7 +1922,7 @@ fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
     // The perk, but magicka for one cast and not for the dual cost.
     let mut a = npc_mage(true, single * 1.5);
     let blows = a.run(20.0, |a, b| {
-        assert!(a.driver.combat.npc_casts().all(|(_, _, dual)| !dual));
+        assert!(a.driver.combat.npc_casts().all(|(_, _, dual, _)| !dual));
         !b.is_empty()
     });
     close(blows[0].damage, 25.0);
@@ -1876,18 +1935,18 @@ fn an_npc_without_the_perk_or_the_magicka_casts_one_handed() {
 fn a_dual_cast_ends_with_the_caster_running_or_a_load() {
     let mut a = npc_mage(true, 400.0);
     a.run(5.0, |a, _| {
-        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+        a.driver.combat.npc_casts().any(|(_, _, dual, _)| dual)
     });
     assert!(a.rt.is_dual_casting(a.npc));
     // A load: what it cast is gone, and the runtime hears so at once;
     // if it casts again, that is a cast of the loaded game.
     a.driver.combat.loaded();
     a.tick();
-    let again = a.driver.combat.npc_casts().any(|(_, _, dual)| dual);
+    let again = a.driver.combat.npc_casts().any(|(_, _, dual, _)| dual);
     assert_eq!(a.rt.is_dual_casting(a.npc), again);
     // It leaves (a cell unloads): the flag goes.
     a.run(5.0, |a, _| {
-        a.driver.combat.npc_casts().any(|(_, _, dual)| dual)
+        a.driver.combat.npc_casts().any(|(_, _, dual, _)| dual)
     });
     assert!(a.rt.is_dual_casting(a.npc));
     a.driver.remove_actor(a.npc);

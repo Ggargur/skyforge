@@ -101,6 +101,11 @@ animations, sounds and save files are read and decoded on worker threads. The
 main thread only takes finished results, within a time budget. Things appear
 when they are ready.
 
+**GPU budget.** Streamed meshes and textures stay resident up to 2 GiB;
+past it the least recently used that nothing draws are dropped. A texture
+that comes back is bound again in every material that uses it, whoever asked
+for it: a model drawn later finds it resident and asks for nothing.
+
 **Per-frame budgets.** Systems that could run long are capped each frame:
 
 | System | Budget |
