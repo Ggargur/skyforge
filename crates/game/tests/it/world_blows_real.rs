@@ -58,6 +58,16 @@ fn face_point(w: &mut Walker, at: Vec3) {
     w.r.session.look(yaw, to.z.atan2(to.truncate().length()));
 }
 
+/// Whether the view meets `target` before anything else.
+fn sees(w: &Walker, target: u64) -> bool {
+    let camera = w.r.session.camera();
+    let (eye, dir) = (camera.position, camera.forward());
+    let c = w.r.session.collision();
+    let first = c.world_ray(eye, dir, 141.0);
+    let own = c.ray_hit(target, eye, dir, 141.0).flatten();
+    own.zip(first).is_some_and(|(o, f)| (o - f).abs() < 1.0)
+}
+
 /// One swing; the impact it met the world with.
 fn swing(w: &mut Walker) -> Option<GlobalFormId> {
     w.r.step(&Input::act(Act::Attack));
@@ -116,11 +126,12 @@ fn a_sword_meets_the_ground() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_sword_meets_a_barrel() {
-    let Some(mut w) = inside(MARE, BARREL, 0.0, 75.0, 45.0) else {
+    let Some(mut w) = inside(MARE, BARREL, 30.0, 75.0, 45.0) else {
         return;
     };
     give(&mut w, &[(IRON_SWORD, 1)]);
     face(&mut w, BARREL);
+    assert!(sees(&w, BARREL));
     assert_eq!(swing(&mut w), Some(BLADE_WOOD));
 }
 
@@ -155,9 +166,10 @@ fn an_arrow_is_heard_in_the_ground_and_in_wood() {
         "{ground:?}"
     );
     assert!(ground.1 > 0, "nothing played");
-    let Some(w) = inside(MARE, BARREL, 0.0, 110.0, 45.0) else {
+    let Some(w) = inside(MARE, BARREL, 30.0, 75.0, 45.0) else {
         return;
     };
+    assert!(sees(&w, BARREL));
     let wood = shoot(w, Some(BARREL));
     assert_eq!(wood.0, Some(ARROW_WOOD));
 }

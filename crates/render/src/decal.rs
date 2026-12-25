@@ -115,7 +115,16 @@ pub fn model_for_key(key: &str) -> Option<Result<Model, String>> {
         ..Material::default()
     };
     m.textures.diffuse = (!texture.is_empty()).then(|| texture.to_owned());
-    Some(Model::from_meshes([(quad(uv), m)]).map_err(|e| e.to_string()))
+    let mut model = match Model::from_meshes([(quad(uv), m)]) {
+        Ok(model) => model,
+        Err(e) => return Some(Err(e.to_string())),
+    };
+    // A particle of its own, not a placed model's effect shape, which the
+    // scene leaves to its effects and does not draw with the rest.
+    for s in &mut model.shapes {
+        s.effect = false;
+    }
+    Some(Ok(model))
 }
 
 #[cfg(test)]
@@ -155,6 +164,8 @@ mod tests {
         let m = model_for_key(&key).expect("a sprite key").expect("a model");
         let s = &m.shapes[0];
         assert_eq!(s.material.shading, Shading::Effect);
+        // Drawn with what moves.
+        assert!(!s.effect);
         assert_eq!(s.material.emissive_color, [0.5, 0.0, 0.0]);
         assert_eq!(s.material.opacity, 0.8);
         // The cell's corners.
