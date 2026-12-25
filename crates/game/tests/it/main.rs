@@ -15,6 +15,7 @@ mod auto_doors_real;
 mod blood;
 mod boat_ride_real;
 mod books_real;
+mod bow_ammo_real;
 mod calendar_real;
 mod carts_real;
 mod cells;

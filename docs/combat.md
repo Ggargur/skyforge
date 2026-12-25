@@ -130,6 +130,16 @@ item is, and what equipping it takes off, comes from the records:
 - armor takes off whatever covers one of its biped slots;
 - ammunition replaces the ammunition equipped.
 
+A bow or crossbow the player equips (menu, favourites, a script, the start
+options) takes the weakest ammunition carried that fits it (least damage, then
+lowest FormID), unless some that fits is already on: what was chosen stays
+(UESP, "Skyrim:Archery"). So it does when the last of a kind is shot, dropped,
+stored or sold (the source says it of the bound bow's arrows, UESP
+"Skyrim:Conjuration Spells"; bound weapons are not ported), and at the draw
+with none on, for arrows picked up with the bow in hand
+(TODO(unverified): no source says when the original does that). Ammunition
+taken off by hand stays off until the draw. NPCs keep their own choice.
+
 The gear the player fights with is worked out from the equipped forms, again
 after every load. Which hand holds what is saved too. The Papyrus item natives (`AddItem`, `EquipItem`, ...) are
 not bound to it yet.

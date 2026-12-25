@@ -252,26 +252,6 @@ pub fn next_weapon(db: &impl ActorRecords, inv: &Inventory) -> Option<Option<Glo
     })
 }
 
-/// The ammunition carried that `weapon` shoots, the most damaging first;
-/// None for a melee weapon or with none that fits.
-pub fn ammo_for(
-    db: &impl ActorRecords,
-    inv: &Inventory,
-    weapon: GlobalFormId,
-) -> Option<GlobalFormId> {
-    let Some(Form::Weapon(w)) = db.form(weapon) else {
-        return None;
-    };
-    inv.items
-        .keys()
-        .filter_map(|&f| match db.form(f) {
-            Some(Form::Ammo(a)) if w.shoots(&a) => Some((f, a.damage)),
-            _ => None,
-        })
-        .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
-        .map(|(f, _)| f)
-}
-
 /// What the player's death asks of the frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeathStep {
@@ -350,6 +330,7 @@ mod tests {
     use sky_world::actors::{AmmoInfo, WeaponInfo};
 
     use super::*;
+    use crate::inventory::weakest_ammo;
 
     struct Db(HashMap<GlobalFormId, Form>);
     impl ActorRecords for Db {
@@ -426,6 +407,30 @@ mod tests {
     }
 
     #[test]
+    fn a_bow_takes_its_weakest_arrows_and_never_bolts() {
+        let id = GlobalFormId;
+        let db = Db(HashMap::from([
+            (id(1), weapon(1)),
+            (id(3), weapon(7)),
+            (id(4), weapon(9)),
+            (id(10), ammo(8.0, false)),
+            (id(11), ammo(12.0, false)),
+            (id(12), ammo(30.0, true)),
+            (id(13), ammo(8.0, false)),
+            (id(14), ammo(f32::NAN, false)),
+        ]));
+        let mut inv = Inventory::default();
+        assert_eq!(weakest_ammo(&db, &inv, id(3)), None);
+        for a in [10, 11, 12, 13, 14] {
+            inv.items.insert(id(a), 5);
+        }
+        assert_eq!(weakest_ammo(&db, &inv, id(3)), Some(id(10)));
+        assert_eq!(weakest_ammo(&db, &inv, id(4)), Some(id(12)));
+        assert_eq!(weakest_ammo(&db, &inv, id(1)), None);
+        assert_eq!(weakest_ammo(&db, &inv, id(99)), None);
+    }
+
+    #[test]
     fn weapons_come_round_in_turn_and_then_bare_hands() {
         let id = GlobalFormId;
         let db = Db(HashMap::from([
@@ -446,28 +451,6 @@ mod tests {
         inv.equipped.remove(&id(1));
         inv.equipped.insert(id(3));
         assert_eq!(next_weapon(&db, &inv), Some(None));
-    }
-
-    #[test]
-    fn a_bow_takes_its_best_arrows_and_never_bolts() {
-        let id = GlobalFormId;
-        let db = Db(HashMap::from([
-            (id(1), weapon(1)),
-            (id(3), weapon(7)),
-            (id(4), weapon(9)),
-            (id(10), ammo(8.0, false)),
-            (id(11), ammo(12.0, false)),
-            (id(12), ammo(30.0, true)),
-        ]));
-        let mut inv = Inventory::default();
-        assert_eq!(ammo_for(&db, &inv, id(3)), None);
-        for a in [10, 11, 12] {
-            inv.items.insert(id(a), 5);
-        }
-        assert_eq!(ammo_for(&db, &inv, id(3)), Some(id(11)));
-        assert_eq!(ammo_for(&db, &inv, id(4)), Some(id(12)));
-        assert_eq!(ammo_for(&db, &inv, id(1)), None);
-        assert_eq!(ammo_for(&db, &inv, id(99)), None);
     }
 
     #[test]

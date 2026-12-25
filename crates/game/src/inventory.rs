@@ -150,8 +150,49 @@ pub fn equip(
     if !on {
         return Err(EquipError::NotCarried);
     }
+    // NPCs choose their own ammunition.
+    if weapon && holder == rt.player() {
+        off.extend(arm(db, rt, holder).unwrap_or_default());
+    }
     off.dedup();
     Ok(off)
+}
+
+/// The weakest ammunition carried that `weapon` shoots: the least damage,
+/// then the lowest form. None for a melee weapon or with none that fits.
+pub fn weakest_ammo(
+    db: &impl ActorRecords,
+    inv: &Inventory,
+    weapon: GlobalFormId,
+) -> Option<GlobalFormId> {
+    let Some(Form::Weapon(w)) = db.form(weapon) else {
+        return None;
+    };
+    inv.items
+        .keys()
+        .filter_map(|&f| match db.form(f) {
+            Some(Form::Ammo(a)) if w.shoots(&a) => Some((f, a.damage)),
+            _ => None,
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        .map(|(f, _)| f)
+}
+
+/// With a bow or crossbow equipped and no ammunition that fits it on,
+/// puts on the weakest that does (UESP "Archery": the original does so
+/// when a bow is equipped; "Conjuration Spells": and when the bound
+/// bow's arrows are spent). Ammunition that fits stays: it was chosen.
+/// What it took off, or `None` when nothing was put on.
+pub fn arm(
+    db: &impl ActorRecords,
+    rt: &mut Runtime,
+    holder: GlobalFormId,
+) -> Option<Vec<GlobalFormId>> {
+    let inv = rt.inventory(holder);
+    let gear = gear_of(db, &inv);
+    let bow = gear.ranged.as_ref().filter(|_| !gear.can_shoot())?;
+    let ammo = weakest_ammo(db, &inv, bow.form)?;
+    equip(db, rt, holder, ammo).ok()
 }
 
 /// Equips the one-handed weapon `form` in `holder`'s left hand; returns
