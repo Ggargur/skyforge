@@ -269,7 +269,8 @@ impl<A: AudioOut> Session<A> {
         let (travel, world, vfs) = (&self.travel, &self.world, &self.vfs);
         let lod = &mut self.lod;
         // The world map takes the stream over: its worldspace's LOD, from
-        // the ground it looks at, at one level and nothing hidden.
+        // the ground it looks at, at one level and nothing hidden. The
+        // stream keeps the world's blocks meanwhile.
         let map = self.map.view.as_ref().map(|v| (v.space, v.camera.focus));
         let here = match (map, travel.current()) {
             _ if !lod.on => None,

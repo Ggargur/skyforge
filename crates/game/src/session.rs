@@ -1216,7 +1216,6 @@ impl<A: AudioOut> Session<A> {
             self.move_player(dt);
         }
         self.update_travel(dt, scene);
-        self.update_lod(scene);
         self.start_wanted_opening();
         self.start_menu_load();
         if !paused {
@@ -1226,6 +1225,9 @@ impl<A: AudioOut> Session<A> {
         self.update_scripts(dt, paused, scene);
         self.update_ui_messages();
         self.update_map(dt, scene);
+        // After the map, which takes the distant land over in the frame
+        // it opens and gives it back in the frame it closes.
+        self.update_lod(scene);
         if !paused {
             self.discover_markers();
         }

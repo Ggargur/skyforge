@@ -173,7 +173,8 @@ close it. The movie is loaded at each opening and dropped as it closes.
   turns (dragged sideways) and tilts (up and down), the wheel zooms and the
   movement keys pan. The window holds no pointer under a menu, so the turn
   is the cursor's movement, 0.25 degrees a pixel (unverified).
-- The blood on the player's screen is not drawn over the world map.
+- The blood on the player's screen is not drawn over the world map
+  (TODO(unverified): no source says what the game does).
 - **Markers:** found ones with their icon, those only visible as their
   outline, the name of the one under the cursor at its icon, and the player's
   arrow. The movie is drawn in the frame its icons or the name moved, so they

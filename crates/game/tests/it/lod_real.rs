@@ -568,3 +568,33 @@ fn terrain_lod_normal_maps_store_up_in_green() {
     assert!(g > 200.0 && g > r + 50.0 && g > b + 50.0);
     let _ = LodSettings::DEFAULT;
 }
+
+/// Vanilla's object LOD above level 4 has no segment per cell, so after a
+/// long jump (the map closed, a fast travel) its shapes would draw over the
+/// loaded cells: every one is cut up by cell as it loads.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn coarse_object_lod_can_be_hidden_per_cell() {
+    let setup = open_worldspace(&data_dir(), None, None, "Tamriel", (5, -3)).expect("open");
+    let lod = sky_game::lod::source(&setup.world, &setup.vfs, setup.worldspace).expect("lod");
+    for level in [8, 16] {
+        // The block over Fort Greymoor, west of Whiterun.
+        let b = lod.settings.block_at(level, (-3, 0));
+        let loaded = sky_game::lod::load_block(&setup.vfs, &lod.world, b);
+        assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+        let shapes: Vec<_> = loaded
+            .meshes
+            .iter()
+            .filter(|m| m.kind == LodKind::Objects)
+            .flat_map(|m| &m.shapes)
+            .collect();
+        assert!(!shapes.is_empty(), "objects at level {level}");
+        for s in &shapes {
+            let cells: HashSet<_> = s.cells.iter().map(|(c, _)| *c).collect();
+            assert_eq!(cells.len(), s.cells.len());
+            assert!(cells.len() > 1, "level {level}: {cells:?}");
+            assert!(cells.iter().all(|c| b.contains_cell(*c)), "{cells:?}");
+            assert!(s.visible_ranges(|_| true).is_empty());
+        }
+    }
+}
