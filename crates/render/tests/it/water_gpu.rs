@@ -12,8 +12,8 @@ use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Material};
 use sky_render::skin::SkinVertex;
 use sky_render::{
     ColorGrade, FlyCamera, Gpu, GradeChange, Indices, Lighting, Offscreen, PackedMesh,
-    PrecipitationFrame, RelatedWaters, Renderer, ShadingSpace, SkyFrame, UnderFog, Vertex,
-    WaterPlane, WaterStyle,
+    PrecipitationFrame, RelatedWaters, Renderer, ScreenBloodFrame, ScreenSplat, ShadingSpace,
+    SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
 };
 
 const SIZE: u32 = 64;
@@ -660,6 +660,33 @@ fn from_under_water_the_view_model_is_not_mirrored() {
     let (blended, opaque) = (seen(blended(), false), seen(plain(true), true));
     assert!(opaque[0] > 200, "the part is not there: {opaque:?}");
     assert!(close(blended, opaque), "{blended:?} vs {opaque:?}");
+}
+
+/// The blood on the lens is the player's, not the map's.
+#[test]
+#[ignore = "needs a GPU"]
+fn the_map_view_has_no_blood_on_the_lens() {
+    let splat = ScreenBloodFrame {
+        color: "red",
+        alpha: "shape",
+        splats: vec![ScreenSplat {
+            center: [0.5, 0.5],
+            size: 0.8,
+            turn: 0.0,
+            opacity: 1.0,
+            cell: 0,
+        }],
+    };
+    let frame = |map: bool, blood: bool| {
+        view_with(water("Blue", BLUE), 600.0, None, |r| {
+            r.write_rgba_texture("red", 1, 1, &[255; 4]).unwrap();
+            r.write_rgba_texture("shape", 1, 1, &[255; 4]).unwrap();
+            r.set_map_view(map);
+            r.set_screen_blood(blood.then(|| splat.clone()));
+        })
+    };
+    assert_ne!(frame(false, true), frame(false, false));
+    assert_eq!(frame(true, true), frame(true, false));
 }
 
 /// Snow falls around the eye, wherever that is: the map's camera, over

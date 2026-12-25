@@ -80,6 +80,40 @@ fn the_map_shows_its_markers_rolls_over_and_clicks_them() {
         frames(&mut ui, 5);
         let title = get(&mut ui, "WorldMap.MarkerDescriptionObj.Title.text");
         assert_eq!(title, Value::String("Riverwood".into()), "round {round}");
+        // The name stands at its marker: the camera still, then moved
+        // under it, and it goes with no marker selected.
+        let at = |ui: &mut UiLayer, clip: &str| {
+            ["_x", "_y"].map(|p| number(get(ui, &format!("WorldMap.{clip}.{p}"))))
+        };
+        let at_marker = |ui: &mut UiLayer, i: usize| {
+            let name = at(ui, "MarkerDescriptionHolder");
+            let [x, y] = at(ui, &format!("Markers.{i}"));
+            let [left, top] = at(ui, "MarkerContainer");
+            let marker = [x + left, y + top];
+            // The stage keeps twentieths of a pixel.
+            assert!(
+                (name[0] - marker[0]).abs() < 0.11 && (name[1] - marker[1]).abs() < 0.11,
+                "round {round}: the name at {name:?}, its marker at {marker:?}"
+            );
+        };
+        at_marker(&mut ui, 0);
+        let moved: Vec<_> = spots
+            .iter()
+            .map(|s| MapSpot {
+                at: [s.at[0], 0.3],
+                ..*s
+            })
+            .collect();
+        ui.map().unwrap().place(&moved);
+        at_marker(&mut ui, 0);
+        ui.map().unwrap().select(Some(2));
+        at_marker(&mut ui, 2);
+        ui.map().unwrap().select(None);
+        let selected = get(&mut ui, "WorldMap.SelectedMarker");
+        assert_eq!(selected, Value::Undefined, "round {round}");
+        ui.map().unwrap().place(&spots);
+        ui.map().unwrap().select(Some(0));
+        frames(&mut ui, 5);
         ui.mouse(UiMouse::Down { x: 320.0, y: 360.0 });
         ui.mouse(UiMouse::Up { x: 320.0, y: 360.0 });
         assert_eq!(ui.take_map_events(), [MapEvent::Picked(0)], "round {round}");
@@ -119,5 +153,36 @@ fn the_local_map_says_a_place_is_cleared() {
         frames(&mut ui, 5);
         let text = get(&mut ui, "WorldMap.LocalMapMenu.ClearedText.text");
         assert_eq!(text, Value::String(shown.into()));
+    }
+    // Its own list puts the name at its marker too.
+    let menu = ui.map().expect("map");
+    menu.set_markers(vec![MapIcon {
+        name: "Embershard Mine".into(),
+        icon: 3,
+        undiscovered: false,
+        lines: Vec::new(),
+    }]);
+    menu.place(&[MapSpot {
+        shown: true,
+        at: [0.4, 0.6],
+        rotation: 0.0,
+    }]);
+    menu.select(Some(0));
+    let mut at = |clip: &str| {
+        ["_x", "_y"].map(|p| {
+            let path = format!("WorldMap.LocalMapMenu.IconDisplay.{clip}.{p}");
+            match get(&mut ui, &path) {
+                Value::Number(n) => n,
+                v => panic!("{path}: {v:?}"),
+            }
+        })
+    };
+    let [name, marker, holder] =
+        ["MarkerDescriptionHolder", "Markers.0", "MarkerContainer"].map(&mut at);
+    for i in 0..2 {
+        assert!(
+            (name[i] - marker[i] - holder[i]).abs() < 0.11,
+            "{name:?} {marker:?} {holder:?}"
+        );
     }
 }
