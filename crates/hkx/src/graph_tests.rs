@@ -3,8 +3,8 @@
 use crate::behavior::{
     BehaviorGraph, Blender, BlenderChild, BoneSwitchChild, CharacterData, Clip, ClipMode,
     ClipTrigger, EventMode, Modifier, ModifierKind, Node, NodeKind, ProjectData, State,
-    StateMachine, Transition, Variable, VariableBinding, VariableType, blender_flags, clip_flags,
-    transition_flags, StateTag,
+    StateMachine, StateTag, Transition, Variable, VariableBinding, VariableType, blender_flags,
+    clip_flags, transition_flags,
 };
 use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project, bone_weight};
 use crate::writer_behavior::{write_behavior, write_character, write_project};
@@ -1189,9 +1189,9 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
                 "BSSynchronizedClipGenerator",
                 "Sync",
                 NodeKind::Wrapper {
-            generator: Some(3),
-            tag: None,
-        },
+                    generator: Some(3),
+                    tag: None,
+                },
             ),
             node(
                 "hkbManualSelectorGenerator",

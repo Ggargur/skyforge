@@ -185,7 +185,11 @@ impl RaceSpeeds {
     /// sprint gait has.
     pub fn states(&self, project: &Project, base: Movement) -> StateSpeeds {
         let sprint = self.by_id.get(&GlobalFormId::new(0, SPRINTING_MT));
-        let finite = |s: &Speeds| [s.forward, s.back, s.left, s.right].iter().all(|v| v.is_finite());
+        let finite = |s: &Speeds| {
+            [s.forward, s.back, s.left, s.right]
+                .iter()
+                .all(|v| v.is_finite())
+        };
         let mut out = StateSpeeds::new();
         for v in &project.variables {
             let name = v.name.to_ascii_lowercase();

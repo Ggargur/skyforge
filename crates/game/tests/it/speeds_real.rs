@@ -9,14 +9,14 @@ use sky_ai::furniture::{MarkerUse, Side};
 use sky_game::animation::vfs_projects;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
+use sky_game::combat::Swing;
 use sky_game::exterior::open_worldspace;
+use sky_game::physics::{RaceSpeeds, movement};
+use sky_game::player::Act;
+use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
-use sky_game::physics::{RaceSpeeds, movement};
-use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
-use sky_game::combat::Swing;
-use sky_game::player::Act;
 use sky_world::World;
 use winit::keyboard::KeyCode;
 
@@ -97,7 +97,11 @@ fn the_bow_the_guard_a_swing_and_sneaking_set_the_player_s_pace() {
             power: false,
         });
         let seen = run(&mut g, &mut f, 0.3);
-        assert!((pace(&g) - swung).abs() < 0.5, "{hands:?}: {seen:?} {:?}", g.states());
+        assert!(
+            (pace(&g) - swung).abs() < 0.5,
+            "{hands:?}: {seen:?} {:?}",
+            g.states()
+        );
         run(&mut g, &mut f, 3.0);
         assert_eq!(pace(&g), 370.0, "swung: {:?}", g.states());
     }
@@ -114,7 +118,12 @@ fn the_bow_the_guard_a_swing_and_sneaking_set_the_player_s_pace() {
         for _ in 0..60 {
             g.update(&f, DT);
         }
-        assert_eq!(pace(&g), 222.0, "crouched still {hands:?}: {:?}", g.states());
+        assert_eq!(
+            pace(&g),
+            222.0,
+            "crouched still {hands:?}: {:?}",
+            g.states()
+        );
         f.sneaking = false;
         run(&mut g, &mut f, 2.0);
         assert_eq!(pace(&g), 370.0, "stood up {hands:?}: {:?}", g.states());

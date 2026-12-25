@@ -1,11 +1,11 @@
 //! Movement values and collision layers read from a synthetic plugin.
 
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
-use sky_hkx::behavior::{BehaviorGraph, CharacterData, Variable, VariableType};
-use sky_hkx::graph::Project;
 use sky_game::physics::{
     RaceSpeeds, character_layers, collision_layers, game_setting_f32, movement,
 };
+use sky_hkx::behavior::{BehaviorGraph, CharacterData, Variable, VariableType};
+use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{LayerMask, Layers, Movement, Speeds};
 use sky_world::testutil::world_of;

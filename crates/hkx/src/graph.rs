@@ -97,8 +97,8 @@ use std::sync::Arc;
 use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
-    ProjectData, StateMachine, Transition, VariableBinding, VariableType, blender_flags,
-    clip_flags, effect_self_transition, machine_self_transition, transition_flags, StateTag,
+    ProjectData, StateMachine, StateTag, Transition, VariableBinding, VariableType, blender_flags,
+    clip_flags, effect_self_transition, machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
@@ -961,7 +961,9 @@ impl Project {
                 NodeKind::Selector { generators, .. } => {
                     stack.extend(generators.iter().flatten().map(|&c| (g, c, outer)));
                 }
-                NodeKind::Wrapper { generator: Some(c), .. }
+                NodeKind::Wrapper {
+                    generator: Some(c), ..
+                }
                 | NodeKind::ModifierGenerator {
                     generator: Some(c), ..
                 } => stack.push((g, *c, outer)),
@@ -1414,9 +1416,8 @@ impl Project {
             };
             match &n.kind {
                 NodeKind::Clip(_) => out.push((graph, id)),
-                NodeKind::Wrapper { generator, .. } | NodeKind::ModifierGenerator { generator, .. } => {
-                    stack.extend(*generator)
-                }
+                NodeKind::Wrapper { generator, .. }
+                | NodeKind::ModifierGenerator { generator, .. } => stack.extend(*generator),
                 NodeKind::Selector { generators, .. } => stack.extend(generators.iter().flatten()),
                 NodeKind::BoneSwitch { .. } => stack.extend(switched(&n.kind)),
                 NodeKind::Blender(b) => stack.extend(b.children.iter().filter_map(|c| c.generator)),
@@ -3217,7 +3218,9 @@ impl Instance {
                     UNKNOWN_LENGTH
                 }
             }
-            NodeKind::Wrapper { generator: Some(g), .. } => {
+            NodeKind::Wrapper {
+                generator: Some(g), ..
+            } => {
                 let param = self.bound(p, graph, node, "fBlendParameter").or(param);
                 self.cycle(p, graph, *g, depth + 1, param, budget)
             }
@@ -3259,7 +3262,9 @@ impl Instance {
                 any
             }
             Some(
-                NodeKind::Wrapper { generator: Some(g), .. }
+                NodeKind::Wrapper {
+                    generator: Some(g), ..
+                }
                 | NodeKind::BoneSwitch {
                     generator: Some(g), ..
                 }
