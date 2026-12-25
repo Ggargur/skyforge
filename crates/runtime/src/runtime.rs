@@ -2709,6 +2709,29 @@ impl Runtime {
         lock(&self.shared).location_cleared(location)
     }
 
+    /// Whether the actor's record keeps it off the stealth meter
+    /// ("Doesn't affect stealth meter"): foxes, rabbits, deer.
+    pub fn base_off_stealth_meter(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).base_off_stealth_meter(actor)
+    }
+
+    /// `Actor.SetNotShowOnStealthMeter`: while not hostile to the player,
+    /// the actor does not count on the stealth meter (CK wiki
+    /// "SetNotShowOnStealthMeter - Actor"; the host knows who is hostile).
+    pub fn set_not_shown_on_stealth_meter(&mut self, actor: GlobalFormId, on: bool) {
+        let mut st = lock(&self.shared);
+        if on {
+            st.actors.off_stealth_meter.insert(actor);
+        } else {
+            st.actors.off_stealth_meter.remove(&actor);
+        }
+    }
+
+    /// What `SetNotShowOnStealthMeter` last said of the actor.
+    pub fn is_not_shown_on_stealth_meter(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).actors.off_stealth_meter.contains(&actor)
+    }
+
     /// `Actor.SetGhost`.
     pub fn set_ghost(&mut self, actor: GlobalFormId, on: bool) {
         lock(&self.shared).actors.ghosts.insert(actor, on);

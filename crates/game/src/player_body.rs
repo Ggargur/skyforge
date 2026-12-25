@@ -44,9 +44,11 @@ pub const CAMERA_NODE: &str = "camera1st [cam1]";
 /// `NPC LookNode [Look]` bone, about model X, additive, fed by the
 /// `PitchOffset` variable the game sets) turns everything under the look
 /// node, and the vanilla skeleton puts the look node on `Camera1st [Cam1]`
-/// (both at (0, 0, 120.5), neither animated by the clips). Turning the
-/// whole skeleton about the camera node is that twist: the arms keep
-/// their place on the screen at any pitch, where the clips put them.
+/// (both at (0, 0, 120.5) at rest and standing). Turning the whole
+/// skeleton about the camera node is that twist: the arms keep their
+/// place on the screen at any pitch, where the clips put them. The clips
+/// that move the node (the crouched ones hold it at 86.4) move the eye
+/// with it ([`eye_drop`]).
 ///
 /// Unverified: that the game sets `PitchOffset` to the camera's pitch,
 /// all of it (no graph expression sets it).
@@ -54,6 +56,62 @@ pub fn view_model_matrix(eye: Vec3, yaw: f32, pitch: f32, camera: Vec3) -> Mat4 
     crate::ai::actor_matrix(eye, yaw, 1.0)
         * Mat4::from_rotation_x(pitch)
         * Mat4::from_translation(-camera)
+}
+
+/// How far the first person eye is off where it stands: what the posed
+/// camera node's height `posed` is off its height at rest `rest` (model
+/// space, game units). The sneaking clips hold the node at 86.4 to the
+/// rest's 120.5, and UESP "Skyrim:Sneak" says the first person view "will
+/// be lower as if sneaking". Never more than an eye's height either way,
+/// and nothing when either is no height.
+///
+/// TODO(unverified): that the original's camera follows the node one to
+/// one, the small moves of swings and landings included; no public source
+/// says so.
+pub fn eye_drop(posed: f32, rest: f32) -> f32 {
+    let most = crate::adapt::EYE_HEIGHT;
+    if posed.is_finite() && rest.is_finite() && rest > 0.0 {
+        (posed - rest).clamp(-most, most)
+    } else {
+        0.0
+    }
+}
+
+/// Where the crouched clips of the first person project hold the camera
+/// node (model space).
+const CROUCHED_NODE: f32 = 86.4;
+
+/// How fast a sneaker's eye comes down when its pose does not take it
+/// there, game units a second. TODO(unverified): chosen to take about the
+/// quarter second of a blend.
+const CROUCH_RATE: f32 = 120.0;
+
+/// [`eye_drop`] while sneaking, `before` being last frame's: down to the
+/// crouched clips' height at least, whatever plays. The vanilla graph
+/// poses the standing camera (120.5) under a raised guard and near it
+/// (107) in a punch of a crouched player, which would lift the eye over
+/// its sneaking height.
+///
+/// TODO(unverified): that the original's view stays down then; UESP
+/// "Skyrim:Sneak" only says the first person view is lower sneaking.
+pub fn sneaking_eye_drop(posed: f32, before: f32, rest: f32, dt: f32) -> f32 {
+    let held = (before - CROUCH_RATE * dt).max(eye_drop(CROUCHED_NODE, rest));
+    eye_drop(posed, rest).min(held)
+}
+
+/// [`eye_drop`] out of sneaking, `before` being last frame's. While
+/// `rising` (the eye was held down by the crouch) it comes up no faster
+/// than it went down: a raised guard poses the standing node already, so
+/// standing up with it would otherwise move the view in one frame.
+/// `rising` ends once the pose is reached.
+pub fn standing_eye_drop(posed: f32, before: f32, rising: &mut bool, rest: f32, dt: f32) -> f32 {
+    let posed = eye_drop(posed, rest);
+    if !*rising {
+        return posed;
+    }
+    let eased = posed.min(before + CROUCH_RATE * dt);
+    *rising = eased < posed;
+    eased
 }
 
 /// The graph's hand type (`iRightHandType`, `iLeftHandType`) of a `WEAP`
@@ -203,6 +261,55 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    #[test]
+    fn the_eye_goes_by_what_the_camera_node_leaves_its_rest() {
+        let most = crate::adapt::EYE_HEIGHT;
+        assert_eq!(eye_drop(120.5, 120.5), 0.0);
+        assert!((eye_drop(86.4, 120.5) + 34.1).abs() < 1e-4);
+        assert!((eye_drop(124.0, 120.5) - 3.5).abs() < 1e-4);
+        // A skeleton's or a clip's nonsense.
+        for (posed, rest) in [(f32::NAN, 120.5), (86.4, f32::INFINITY), (86.4, 0.0)] {
+            assert_eq!(eye_drop(posed, rest), 0.0, "{posed} {rest}");
+        }
+        assert_eq!(eye_drop(-1e30, 120.5), -most);
+        assert_eq!(eye_drop(1e30, 120.5), most);
+    }
+
+    #[test]
+    fn a_sneaker_s_eye_comes_down_and_stays_down() {
+        let (rest, low) = (120.5, eye_drop(CROUCHED_NODE, 120.5));
+        // Crouching by the clips, then a guard that poses the standing node.
+        assert_eq!(sneaking_eye_drop(86.4, low, rest, 0.1), low);
+        assert_eq!(sneaking_eye_drop(120.5, low, rest, 0.1), low);
+        // A crouch under that guard comes down over some frames, no lower.
+        let step = sneaking_eye_drop(120.5, 0.0, rest, 0.1);
+        assert!((step + 12.0).abs() < 1e-4, "{step}");
+        assert_eq!(sneaking_eye_drop(120.5, step, rest, 10.0), low);
+        // A clip lower than the crouch has its way, and lets back.
+        let dip = sneaking_eye_drop(72.0, low, rest, 0.1);
+        assert!((dip + 48.5).abs() < 1e-4, "{dip}");
+        assert_eq!(sneaking_eye_drop(86.4, dip, rest, 0.1), low);
+        // No height at rest: the eye stays.
+        assert_eq!(sneaking_eye_drop(86.4, 0.0, 0.0, 0.1), 0.0);
+    }
+
+    #[test]
+    fn standing_up_brings_the_eye_up_at_the_rate_it_went_down() {
+        let (rest, low) = (120.5, eye_drop(CROUCHED_NODE, 120.5));
+        let mut rising = true;
+        // The standing node at once (a raised guard): a step at a time.
+        let step = standing_eye_drop(120.5, low, &mut rising, rest, 0.1);
+        assert!(rising && (step - (low + CROUCH_RATE * 0.1)).abs() < 1e-4);
+        assert_eq!(standing_eye_drop(120.5, step, &mut rising, rest, 10.0), 0.0);
+        // Up: the clips are followed again, both ways, at once.
+        assert!(!rising);
+        assert_eq!(standing_eye_drop(72.0, 0.0, &mut rising, rest, 0.01), -48.5);
+        assert_eq!(
+            standing_eye_drop(120.5, -48.5, &mut rising, rest, 0.01),
+            0.0
+        );
     }
 
     #[test]
