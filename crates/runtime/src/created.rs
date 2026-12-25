@@ -252,6 +252,7 @@ impl State {
         a.essential.remove(&id);
         a.ghosts.remove(&id);
         a.pc_dialogue.remove(&id);
+        a.off_stealth_meter.remove(&id);
         a.flying.remove(&id);
         a.leveled_asked.retain(|_, r| *r != id);
         a.packages.remove(&id);
@@ -261,6 +262,7 @@ impl State {
         let inv = &mut self.inventories;
         inv.by_holder.remove(&id);
         inv.filled.remove(&id);
+        inv.taken.remove(&id);
         inv.held.retain(|&r, &mut h| r != id && h != id);
         inv.stacks.remove(&id);
         inv.dropped.remove(&id);
@@ -304,6 +306,7 @@ impl RuntimeSnapshot {
         self.essential.retain(|(a, _)| !out(a));
         self.ghosts.retain(|(a, _)| !out(a));
         self.pc_dialogue.retain(|(a, _)| !out(a));
+        self.off_stealth_meter.retain(|a| !out(a));
         self.flying.retain(|(a, _)| !out(a));
         self.packages.retain(|(a, _)| !out(a));
         self.evaluate.retain(|a| !out(a));
@@ -317,6 +320,7 @@ impl RuntimeSnapshot {
         self.paused.retain(|h| !handles.contains(h));
         self.inventories.retain(|i| !out(&i.holder));
         self.items.filled.retain(|a| !out(a));
+        self.items.taken.retain(|(a, _)| !out(a));
         self.items.held.retain(|(r, h)| !out(r) && !out(h));
         self.items.stacks.retain(|(r, _, _)| !out(r));
         self.items.dropped.retain(|(r, _)| !out(r));

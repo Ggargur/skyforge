@@ -1828,6 +1828,18 @@ impl Runtime {
         lock(&self.shared).combat_style(actor)
     }
 
+    /// The `AIDT` of `actor`'s base, or of the template that gives it its
+    /// AI data.
+    pub fn ai_data(&self, actor: GlobalFormId) -> Option<sky_records::actors::AiData> {
+        lock(&self.shared).ai_data(actor)
+    }
+
+    /// Whether `actor`'s package allows what `flag` names
+    /// ([`sky_records::package::interrupt`]). One with no package may.
+    pub fn package_allows(&self, actor: GlobalFormId, flag: u16) -> bool {
+        lock(&self.shared).package_allows(actor, flag)
+    }
+
     /// Reads every magic record ahead of time; returns how many items.
     pub fn warm_magic(&mut self) -> usize {
         lock(&self.shared).warm_magic()
@@ -2584,6 +2596,26 @@ impl Runtime {
         lock(&self.shared).inventories.revision
     }
 
+    /// The armor, weapons and ammunition `actor` had the last of taken
+    /// from it, sorted: what it no longer has on. A living actor that
+    /// gets one back is rid of the note; a body keeps it. A trade or a
+    /// script's outfit forgets them all, and nothing is noted of the living
+    /// one it dressed, which wears what it carries.
+    pub fn taken_gear(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        let st = lock(&self.shared);
+        let forms = st.inventories.taken.get(&actor);
+        forms.map_or_else(Vec::new, |f| f.iter().copied().collect())
+    }
+
+    /// The dead actors with [`Runtime::taken_gear`], sorted.
+    pub fn actors_with_taken_gear(&self) -> Vec<GlobalFormId> {
+        let mut st = lock(&self.shared);
+        let all: Vec<_> = st.inventories.taken.keys().copied().collect();
+        all.into_iter()
+            .filter(|&a| st.is_dead(a) == Some(true))
+            .collect()
+    }
+
     /// The actors in combat with `target` (whose combat target it is),
     /// in no order.
     pub fn attackers_of(&self, target: GlobalFormId) -> Vec<GlobalFormId> {
@@ -2670,6 +2702,29 @@ impl Runtime {
     /// Whether a script marked the location cleared.
     pub fn location_cleared(&self, location: GlobalFormId) -> bool {
         lock(&self.shared).location_cleared(location)
+    }
+
+    /// Whether the actor's record keeps it off the stealth meter
+    /// ("Doesn't affect stealth meter"): foxes, rabbits, deer.
+    pub fn base_off_stealth_meter(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).base_off_stealth_meter(actor)
+    }
+
+    /// `Actor.SetNotShowOnStealthMeter`: while not hostile to the player,
+    /// the actor does not count on the stealth meter (CK wiki
+    /// "SetNotShowOnStealthMeter - Actor"; the host knows who is hostile).
+    pub fn set_not_shown_on_stealth_meter(&mut self, actor: GlobalFormId, on: bool) {
+        let mut st = lock(&self.shared);
+        if on {
+            st.actors.off_stealth_meter.insert(actor);
+        } else {
+            st.actors.off_stealth_meter.remove(&actor);
+        }
+    }
+
+    /// What `SetNotShowOnStealthMeter` last said of the actor.
+    pub fn is_not_shown_on_stealth_meter(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).actors.off_stealth_meter.contains(&actor)
     }
 
     /// `Actor.SetGhost`.

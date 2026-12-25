@@ -6,12 +6,13 @@ use sky_runtime::Message;
 use crate::help::with_key_names;
 use std::time::{Duration, Instant};
 
-use sky_ui::{UiAssets, UiLayer};
+use sky_ui::{StealthHud, UiAssets, UiLayer};
 use sky_vfs::Vfs;
 use std::sync::Arc;
 
 use super::{Session, UiConfig};
 use crate::audio::AudioOut;
+use crate::combat::Combat;
 use crate::keys::apply_key;
 use crate::names::Names;
 use crate::physics::Mode;
@@ -313,12 +314,38 @@ impl<A: AudioOut> Session<A> {
         self.sky_menu = Some(self.constellation.frame(skill, trees, shown));
     }
 
+    /// The sneaking player's eye and word, from what the actors detect;
+    /// none standing or dead.
+    fn hud_stealth(&mut self) -> Option<StealthHud> {
+        if !self.sneaking || self.turn.is_dead() {
+            return None;
+        }
+        if self.stealth_words.is_none()
+            && let Some(names) = self.names.as_ref()
+        {
+            let settings = ["sSneakHidden", "sSneakDetected"];
+            let mut texts = names.setting_texts(&self.world, &settings).into_iter();
+            let mut next = || Arc::<str>::from(texts.next().flatten().unwrap_or_default());
+            self.stealth_words = Some([next(), next()]);
+        }
+        let combat = self.ai.as_ref().map(|ai| &ai.driver.combat);
+        let detected = combat.is_some_and(Combat::eye_detected);
+        Some(StealthHud {
+            meter: combat.map_or(0.0, Combat::stealth_meter),
+            detected,
+            // No words until the string tables are read; the eye shows.
+            text: (self.stealth_words.as_ref())
+                .map_or_else(|| "".into(), |w| Arc::clone(&w[usize::from(detected)])),
+        })
+    }
+
     /// The HUD follows the game; the menus run for `dt`.
     pub(super) fn update_ui(&mut self, dt: f32) {
         if self.ui.is_none() {
             return;
         }
         let markers = self.hud_compass();
+        let stealth = self.hud_stealth();
         let Some(ui) = self.ui.as_mut() else {
             return;
         };
@@ -326,6 +353,7 @@ impl<A: AudioOut> Session<A> {
         let mut state = hud_state(runtime, self.camera.yaw, self.prompt.as_deref());
         state.markers = markers;
         state.mode = runtime.and_then(|rt| rt.player_controls().hud_mode);
+        state.stealth = stealth;
         ui.update(Duration::from_secs_f32(dt), &state);
         for a in ui.take_answers() {
             if let Some(ticket) = a.request.ticket {

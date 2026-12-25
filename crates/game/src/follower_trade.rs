@@ -95,8 +95,22 @@ pub fn refuses_give(
 /// What `actor` wears and holds of what it carries. `dual`: whether it
 /// holds a second weapon in its left hand.
 pub fn best_gear(world: &World<'_>, rt: &Runtime, actor: GlobalFormId, dual: bool) -> Gear {
+    best_gear_with(world, rt, actor, dual, &[])
+}
+
+/// [`best_gear`] as if `actor` still carried one of each of `also`.
+pub(crate) fn best_gear_with(
+    world: &World<'_>,
+    rt: &Runtime,
+    actor: GlobalFormId,
+    dual: bool,
+    also: &[GlobalFormId],
+) -> Gear {
     let made = MadeRecords::new(world, rt, actor);
     let mut inv = rt.inventory(actor);
+    for &form in also {
+        inv.items.entry(form).or_insert(1);
+    }
     // What its record gives that no one can carry, which an inventory
     // never holds, stays on it.
     let pieces = rt.outfit_pieces(actor);

@@ -44,6 +44,10 @@ pub const MAX_COUNT: u32 = 1_000_000;
 /// Item references kept with their holder, and dropped references
 /// remembered, at most.
 pub const MAX_HELD: usize = 65_536;
+/// Actors whose taken gear is noted at most ([`Runtime::taken_gear`](crate::Runtime::taken_gear)).
+pub const MAX_TAKEN_ACTORS: usize = 8192;
+/// Pieces noted as taken from one actor at most.
+pub const MAX_TAKEN_PIECES: usize = 64;
 /// Events waiting for the runtime, notes and equip requests waiting for
 /// the game, at most (the oldest go).
 pub const MAX_EVENTS: usize = 1024;
@@ -212,6 +216,10 @@ pub struct ItemsSnapshot {
     pub filled: Vec<GlobalFormId>,
     /// What containers roll their leveled lists with.
     pub seed: u64,
+    /// Armor, weapons and ammunition actors had the last of taken from
+    /// them ([`Runtime::taken_gear`](crate::Runtime::taken_gear)), by
+    /// actor and item.
+    pub taken: Vec<(GlobalFormId, GlobalFormId)>,
     /// Picked-up references and their holders, by reference.
     pub held: Vec<(GlobalFormId, GlobalFormId)>,
     /// References standing for a stack: count and stolen count, by
@@ -235,6 +243,9 @@ pub(crate) struct Inventories {
     /// What containers roll their leveled lists with (kept with the
     /// game, so a load rolls them the same).
     pub(crate) seed: u64,
+    /// By actor, the armor, weapons and ammunition it had the last of
+    /// taken from it, and has not had again while alive.
+    pub(crate) taken: BTreeMap<GlobalFormId, BTreeSet<GlobalFormId>>,
     /// Item references taken into an inventory, with their holder: a drop
     /// puts the same reference back.
     pub(crate) held: BTreeMap<GlobalFormId, GlobalFormId>,
@@ -273,6 +284,7 @@ impl Inventories {
             revision: _,
             filled,
             seed,
+            taken,
             held,
             stacks,
             dropped,
@@ -289,6 +301,10 @@ impl Inventories {
         let items = ItemsSnapshot {
             filled: filled.iter().copied().collect(),
             seed: *seed,
+            taken: taken
+                .iter()
+                .flat_map(|(&a, forms)| forms.iter().map(move |&f| (a, f)))
+                .collect(),
             held: held.iter().map(|(&r, &h)| (r, h)).collect(),
             stacks: stacks.iter().map(|(&r, &(n, s))| (r, n, s)).collect(),
             dropped: dropped.iter().map(|(&r, c)| (r, c.clone())).collect(),
@@ -341,6 +357,15 @@ impl Inventories {
         let max = MAX_HELD;
         self.filled = items.filled.iter().copied().take(MAX_HOLDERS).collect();
         self.seed = items.seed;
+        self.taken.clear();
+        for &(actor, form) in &items.taken {
+            if self.taken.len() < MAX_TAKEN_ACTORS || self.taken.contains_key(&actor) {
+                let forms = self.taken.entry(actor).or_default();
+                if forms.len() < MAX_TAKEN_PIECES {
+                    forms.insert(form);
+                }
+            }
+        }
         self.held = items.held.iter().copied().take(max).collect();
         self.stacks = items
             .stacks
@@ -419,8 +444,50 @@ impl State {
                 *e = e.saturating_add(s).min(now);
             }
             all.revision = next_revision();
+            self.note_given(holder, form);
         }
         added
+    }
+
+    /// `actor` had the last of `form` taken from it: noted when it is
+    /// something worn or held. Not of a living one a trade or a script's
+    /// outfit dressed: what it carries says what it wears.
+    fn note_taken(&mut self, actor: GlobalFormId, form: GlobalFormId) {
+        use sky_world::items::ItemType;
+        let gear = self
+            .item_info(form)
+            .is_some_and(|i| matches!(i.kind, ItemType::Weapon | ItemType::Armor | ItemType::Ammo));
+        if !gear || actor == self.player || !self.is_actor(actor) {
+            return;
+        }
+        let dressed =
+            self.followers.dressed.contains(&actor) || self.outfit_pieces(actor).is_some();
+        if dressed && self.is_dead(actor) != Some(true) {
+            return;
+        }
+        let taken = &mut self.inventories.taken;
+        if taken.len() >= MAX_TAKEN_ACTORS && !taken.contains_key(&actor) {
+            return;
+        }
+        let forms = taken.entry(actor).or_default();
+        if forms.len() < MAX_TAKEN_PIECES {
+            forms.insert(form);
+        }
+    }
+
+    /// `holder` got `form`: alive, it has it on again. A body does not
+    /// (UESP "Skyrim:Dead Thrall": a thrall equips what was put on it
+    /// once raised).
+    fn note_given(&mut self, holder: GlobalFormId, form: GlobalFormId) {
+        if !self.inventories.taken.contains_key(&holder) || self.is_dead(holder) == Some(true) {
+            return;
+        }
+        if let Some(forms) = self.inventories.taken.get_mut(&holder) {
+            forms.remove(&form);
+            if forms.is_empty() {
+                self.inventories.taken.remove(&holder);
+            }
+        }
     }
 
     /// Takes up to `count` of `form` from `holder`; returns how many were
@@ -477,6 +544,7 @@ impl State {
             inv.stolen.remove(&form);
             unequipped = inv.equipped.remove(&form);
         }
+        let gone = taken > 0 && left == 0;
         let before = inv.hands;
         inv.fix_hands();
         if inv.items.is_empty() {
@@ -485,6 +553,9 @@ impl State {
         self.copies_follow_hands(holder, before);
         if left == 0 && holder == self.player {
             self.forget_favorite(form);
+        }
+        if gone {
+            self.note_taken(holder, form);
         }
         let all = &mut self.inventories;
         if taken > 0 {

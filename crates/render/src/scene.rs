@@ -1019,6 +1019,27 @@ impl Scene {
         };
     }
 
+    /// Draws the actor `key` with `recipe` from now on where it is: it
+    /// is not taken out, so what it lies as (its ragdoll's bones) stays.
+    /// Nothing for an actor not placed.
+    pub fn set_actor_recipe(&mut self, key: &str, recipe: &ActorRecipe) {
+        let key = normalize_path(key);
+        let Some(actor) = self.actors.iter_mut().find(|a| a.0 == key) else {
+            return;
+        };
+        let recipe = Arc::new(recipe.normalized());
+        self.skeletons.request(&recipe.skeleton);
+        if let Some(a) = &recipe.animation {
+            self.projects.request(&a.project);
+        }
+        for p in &recipe.parts {
+            self.models.request(&p.model);
+        }
+        actor.2 = recipe;
+        self.actors_dirty = true;
+        self.fx.placed.actors_dirty = true;
+    }
+
     /// Keeps only the instances `keep` accepts (e.g. when cells unload);
     /// actors are matched by their key. Their assets stay resident until
     /// the budget needs the room.

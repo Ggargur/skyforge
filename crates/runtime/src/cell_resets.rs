@@ -387,6 +387,7 @@ impl State {
     pub(crate) fn holds_inventory(&self, holder: GlobalFormId) -> bool {
         self.inventories.filled.contains(&holder)
             || self.inventories.by_holder.contains_key(&holder)
+            || self.inventories.taken.contains_key(&holder)
     }
 
     /// Empties `holder`'s inventory; it is filled from its record again
@@ -412,6 +413,7 @@ impl State {
         self.followers.dressed.remove(&holder);
         self.inventories.by_holder.remove(&holder);
         self.inventories.filled.remove(&holder);
+        self.inventories.taken.remove(&holder);
         for (form, count) in kept {
             self.give_quietly(holder, form, count, 0);
         }
@@ -446,6 +448,8 @@ impl State {
         self.controls.restrained.remove(&id);
         self.actors.ghosts.remove(&id);
         self.actors.pc_dialogue.remove(&id);
+        // TODO(unverified): that a reset puts the actor back on the meter.
+        self.actors.off_stealth_meter.remove(&id);
         self.actors.flying.remove(&id);
         // A reset parts a cart and its horse.
         self.tethers.retain(|&cart, t| cart != id && t.horse != id);

@@ -550,6 +550,10 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.set_actor_look(key, look);
     }
 
+    fn set_actor_recipe(&mut self, key: &str, recipe: &std::sync::Arc<sky_render::ActorRecipe>) {
+        self.scene.set_actor_recipe(key, recipe);
+    }
+
     fn warm_actor_face(&mut self, key: &str) {
         self.scene.warm_actor_face(key);
     }

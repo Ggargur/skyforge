@@ -30,6 +30,10 @@ const ACBS_DOESNT_BLEED: u32 = 0x0001_0000;
 const ACBS_ESSENTIAL: u32 = 0x2;
 /// `ACBS` flag: protected (only the player can kill it).
 const ACBS_PROTECTED: u32 = 0x800;
+/// `ACBS` flag "Doesn't affect stealth meter": the meter does not react
+/// when the actor detects the player (CK wiki "Actor"; UESP "Mod File
+/// Format/NPC"; the bit is xEdit's too).
+const ACBS_OFF_STEALTH_METER: u32 = 0x40;
 /// `ACBS` flag: unique.
 const ACBS_UNIQUE: u32 = 0x20;
 /// `ACBS` flag: the actor respawns when its cell resets (CK "Actor
@@ -120,6 +124,8 @@ pub(crate) struct ActorData {
     pub(crate) invulnerable: HashMap<GlobalFormId, bool>,
     /// References `Actor.AllowPCDialogue` changed.
     pub(crate) pc_dialogue: HashMap<GlobalFormId, bool>,
+    /// References `Actor.SetNotShowOnStealthMeter` last set true.
+    pub(crate) off_stealth_meter: BTreeSet<GlobalFormId>,
     /// Locations `Location.SetCleared` changed.
     pub(crate) cleared: HashMap<GlobalFormId, bool>,
     /// References `Actor.SetAllowFlying` changed.
@@ -162,6 +168,18 @@ impl State {
     }
 
     /// The base `NPC_` of an actor, the player included.
+    /// The `AIDT` that counts for `actor`: its base's, or its template's
+    /// ("use AI data").
+    pub(crate) fn ai_data(&mut self, actor: GlobalFormId) -> Option<sky_records::actors::AiData> {
+        use sky_records::actors::template_flags::AI_DATA;
+        let base = self.npc_base(actor)?;
+        let world = self.world.clone();
+        sky_world::actors::template_source(&*world, base, AI_DATA, actor.0)
+            .ok()?
+            .1
+            .ai
+    }
+
     pub(crate) fn npc_base(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
         if id == self.player {
             Some(self.player_base)
@@ -935,6 +953,24 @@ impl State {
             && !self.is_unique_base(npc)
             && !self.base_essential(npc)
             && !self.is_essential(actor).unwrap_or(true)
+    }
+
+    /// Whether the actor's base has the "Doesn't affect stealth meter"
+    /// flag. It is base data: an NPC that uses a template's base data has
+    /// the template's (TODO(unverified): that "Use Base Data" covers this
+    /// flag, as taken for Respawn).
+    pub fn base_off_stealth_meter(&mut self, actor: GlobalFormId) -> bool {
+        let Some(base) = self.actor_base(actor) else {
+            return false;
+        };
+        let world = self.world.clone();
+        sky_world::actors::template_source(
+            &*world,
+            base,
+            sky_records::actors::template_flags::BASE_DATA,
+            actor.0,
+        )
+        .is_ok_and(|(npc, _)| self.base_flag(npc, ACBS_OFF_STEALTH_METER))
     }
 
     /// Whether an `NPC_` base has the unique flag.

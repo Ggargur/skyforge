@@ -254,6 +254,10 @@ pub trait SceneSink {
     /// [`sky_render::Scene::set_actor_look`]. Nothing by default.
     fn set_actor_look(&mut self, _key: &str, _look: Option<HeadLook>) {}
 
+    /// Draws the actor `key` with `recipe` where it is, see
+    /// [`sky_render::Scene::set_actor_recipe`].
+    fn set_actor_recipe(&mut self, key: &str, recipe: &std::sync::Arc<sky_render::ActorRecipe>);
+
     /// Reads the morph files of the actor `key`'s face ahead of its first
     /// [`SceneSink::set_actor_face`]. Nothing by default.
     fn warm_actor_face(&mut self, _key: &str) {}
@@ -700,6 +704,10 @@ impl SceneSink for Scene {
         Scene::set_actor_look(self, key, look);
     }
 
+    fn set_actor_recipe(&mut self, key: &str, recipe: &std::sync::Arc<sky_render::ActorRecipe>) {
+        Scene::set_actor_recipe(self, key, recipe);
+    }
+
     fn warm_actor_face(&mut self, key: &str) {
         Scene::warm_actor_face(self, key);
     }
@@ -853,6 +861,8 @@ pub struct RecordingScene {
     pub skin_addons: HashMap<(String, u32), sky_render::SkinAddons>,
     /// Actor nodes the scene reports (actor, lowercase node).
     pub nodes: HashMap<(String, String), Mat4>,
+    /// The same in the actor's own space ([`SceneSink::actor_node`]).
+    pub model_nodes: HashMap<(String, String), Mat4>,
     /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
     pub faces: HashMap<String, FaceExpression>,
     /// The heads turned ([`SceneSink::set_actor_look`]).
@@ -916,6 +926,12 @@ impl SceneSink for RecordingScene {
             Some(l) => self.looks.insert(key.to_owned(), l),
             None => self.looks.remove(key),
         };
+    }
+
+    fn set_actor_recipe(&mut self, key: &str, recipe: &std::sync::Arc<sky_render::ActorRecipe>) {
+        for i in self.instances.iter_mut().filter(|i| i.model == key) {
+            i.actor = Some(std::sync::Arc::clone(recipe));
+        }
     }
 
     fn add_instances(&mut self, instances: Vec<Instance>) {
@@ -1034,6 +1050,11 @@ impl SceneSink for RecordingScene {
         if self.effects.remove(&key).is_some() {
             self.effects_removed.push((key, linger));
         }
+    }
+
+    fn actor_node(&self, key: &str, name: &str) -> Option<Mat4> {
+        let at = (key.to_owned(), name.to_owned());
+        self.model_nodes.get(&at).copied()
     }
 
     fn actor_node_world(&self, key: &str, node: &str) -> Option<Mat4> {

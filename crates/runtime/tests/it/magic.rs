@@ -1480,6 +1480,20 @@ fn a_ghost_takes_nothing_from_others_and_is_one_after_a_load() {
 }
 
 #[test]
+fn one_a_script_takes_off_the_stealth_meter_stays_off_after_a_load() {
+    let (mut rt, _) = booted();
+    let npc = gid(GUARD);
+    assert!(!rt.is_not_shown_on_stealth_meter(npc));
+    native(&mut rt, npc, "Actor", "SetNotShowOnStealthMeter", true);
+    assert!(rt.is_not_shown_on_stealth_meter(npc));
+    let (mut copy, _) = booted();
+    copy.restore(&rt.snapshot());
+    assert!(copy.is_not_shown_on_stealth_meter(npc));
+    native(&mut copy, npc, "Actor", "SetNotShowOnStealthMeter", false);
+    assert!(!copy.is_not_shown_on_stealth_meter(npc));
+}
+
+#[test]
 fn an_invulnerable_base_is_struck_and_not_hurt() {
     let (mut rt, _) = booted();
     let (player, npc) = (rt.player(), gid(GUARD));

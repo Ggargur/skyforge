@@ -62,7 +62,8 @@
 //! everyone; an actor out of rays senses the frame after), and the
 //! runtime is told who has detected it. A hit by the sneaking player on
 //! one that has not is a sneak attack ([`Blow::sneak`]). The stealth
-//! meter ([`Combat::stealth_meter`]) is the most any of them notices.
+//! meter ([`Combat::stealth_meter`]) is the most any of those that count
+//! on it notices ([`Combat::eye_detected`]).
 //! One that fights the player and has not sensed it for
 //! [`LOSE_SIGHT_TIME`] while it sneaks gives up.
 //!
@@ -90,6 +91,9 @@
 //! then blocks or power attacks, and flees once its health falls below
 //! what its `Confidence` stands ([`flee_below`]). Death goes through the
 //! runtime's `Kill` path; essential and protected actors bleed out.
+//!
+//! Short of a fight, an actor minds the player who comes near by the
+//! radii of its AI data: it warns, attacks or runs ([`comer`]).
 //!
 //! An actor that carries a bow or crossbow with ammunition for it
 //! ([`Gear::can_shoot`]) shoots from afar and takes its melee weapon when
@@ -149,8 +153,13 @@ use crate::archery::{self, Arrow, Flight, TrapShot};
 use crate::player_graph::{PlayerAct, PlayerGraph};
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
+use crate::idles::{IdleTree, project_behavior};
+use sky_conditions::Subjects;
+use sky_records::package::interrupt;
+
 pub mod attacks;
 mod blast;
+pub mod comer;
 mod hull;
 pub use blast::WentOff;
 pub mod detection;
@@ -164,6 +173,7 @@ pub mod style;
 pub mod summon;
 pub mod swing;
 mod traps;
+pub mod world_blow;
 
 pub use attacks::Swing;
 use attacks::angle_between;
@@ -585,6 +595,45 @@ pub fn shoots_at(can_shoot: bool, has_melee: bool, in_hand: Option<bool>, dist: 
     }
 }
 
+/// What takes a creature out of the stance its warning ends in: its own
+/// graph has one of them (the giant's takes `weapUnequip` alone).
+const STANCE_OUT: [&str; 2] = ["combatStanceStop", "weapUnequip"];
+
+/// The run of one at `from` away from `threat`, `turned` radians off the
+/// straight way.
+fn flight(from: Vec3, threat: Vec3, turned: f32) -> Order {
+    let away = (from - threat).truncate().normalize_or(Vec2::X);
+    let away = Vec2::from_angle(turned).rotate(away) * FLEE_DISTANCE;
+    Order::Go {
+        goal: from + away.extend(0.0),
+        gait: Gait::Run,
+        tolerance: 128.0,
+        face: None,
+    }
+}
+
+/// The event of the warning `actor` gives `at`: what the idle tree picks
+/// under `ActionIdleWarn` for its graph.
+fn warning(
+    idles: Option<&IdleTree>,
+    rt: &Runtime,
+    actor: GlobalFormId,
+    at: GlobalFormId,
+    a: &Animator,
+) -> Option<String> {
+    let tree = idles?;
+    let root = tree.action("ActionIdleWarn")?;
+    let graph = project_behavior(a.project());
+    let who = Subjects {
+        subject: Some(actor),
+        target: Some(at),
+    };
+    rt.with_queries(|q| {
+        tree.pick(root, &graph, who, q)
+            .map(|idle| idle.event.clone())
+    })
+}
+
 /// Whether an actor of `assistance` helps one it regards with `reaction`
 /// in a fight (CK: 0 helps nobody, 1 allies, 2 friends and allies).
 pub fn helps(assistance: f32, reaction: u32) -> bool {
@@ -880,6 +929,11 @@ pub struct Fighter {
     /// ([`detection::detection_level`]).
     pub detects_player: bool,
     pub level: f32,
+    /// What of `level` is there with nothing to notice
+    /// ([`detection::rest_level`]).
+    rest: f32,
+    /// Whether its record keeps it off the stealth meter, once asked.
+    off_meter: Option<bool>,
     /// Nothing stood between its eyes and the player at the last look.
     line: bool,
     /// Seconds it has fought a sneaking player it does not sense.
@@ -892,6 +946,13 @@ pub struct Fighter {
     noticing: bool,
     /// A guard's crime faction (None: not a guard), once asked.
     law: Option<Option<GlobalFormId>>,
+    /// Its aggro radii, once asked, and what it does about the player
+    /// who came near ([`comer`]).
+    radii: Option<Option<comer::Radii>>,
+    comer: comer::Comer,
+    /// Its graph was sent a warning and may still stand in the combat
+    /// stance the warning ends in.
+    warned: bool,
     /// Seconds before it asks for the arrest again.
     arrest_in: f32,
     /// The line to its foe (an archer's shot, or whether it keeps its
@@ -948,6 +1009,11 @@ impl Maneuver {
 }
 
 impl Fighter {
+    /// What it does about the player who came near ([`comer`]).
+    pub fn minding(&self) -> comer::Minding {
+        self.comer.minding
+    }
+
     /// The move about its foe it is making ([`style`]).
     pub fn maneuver(&self) -> Option<style::Move> {
         self.maneuver.map(|m| m.mv)
@@ -1010,11 +1076,16 @@ impl Fighter {
             sense_in: look_in,
             detects_player: false,
             level: f32::NEG_INFINITY,
+            rest: 0.0,
+            off_meter: None,
             line: true,
             unseen: 0.0,
             unsensed: 0.0,
             noticing: false,
             law: None,
+            radii: None,
+            comer: comer::Comer::default(),
+            warned: false,
             arrest_in: 0.0,
             aim_line: true,
             aim_in: 0.0,
@@ -1261,6 +1332,9 @@ pub struct CombatConfig {
     pub armor_skill: (f32, f32),
     pub detection: detection::DetectionSettings,
     pub death_force: DeathForce,
+    /// `fWarningTimer`: seconds one warned may stay before the attack
+    /// ([`comer`]).
+    pub warning_timer: f32,
 }
 
 /// How hard a killing blow throws the corpse: `fDeathForceDamageMin`/
@@ -1332,6 +1406,7 @@ impl Default for CombatConfig {
             armor_skill: (NPC_ARMOR_SKILL, PLAYER_ARMOR_SKILL),
             detection: Default::default(),
             death_force: DeathForce::default(),
+            warning_timer: 5.0,
         }
     }
 }
@@ -1383,6 +1458,7 @@ impl CombatConfig {
                 "fDeathForceForceMax",
                 "fDeathForceRangedForceMin",
                 "fDeathForceRangedForceMax",
+                "fWarningTimer",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -1430,6 +1506,7 @@ impl CombatConfig {
                 force: pair(37, d.death_force.force),
                 ranged: pair(39, d.death_force.ranged),
             },
+            warning_timer: or(41, d.warning_timer),
         }
     }
 }
@@ -1497,6 +1574,8 @@ struct Stealth {
     ray_start: usize,
     /// The most anyone notices of the player, as a meter.
     meter: f32,
+    /// Someone that counts on the meter has detected the player.
+    detected: bool,
     /// What the runtime was last told.
     told_sneaking: bool,
     told_blocking: bool,
@@ -1593,6 +1672,8 @@ pub struct Combat {
     /// weapon now in its hand (0 melee, 1 ranged).
     weapon_changes: Vec<(GlobalFormId, Option<u8>)>,
     blows: Vec<Blow>,
+    /// Swings and arrows that met the world ([`world_blow`]).
+    world_blows: Vec<world_blow::WorldBlow>,
     arrows: Arrows,
     /// Who casts what ([`magic`]).
     spells: magic::Spells,
@@ -1666,6 +1747,7 @@ impl Combat {
             fighters: HashMap::new(),
             weapon_changes: Vec::new(),
             blows: Vec::new(),
+            world_blows: Vec::new(),
             spell_hits: Vec::new(),
             impacts: Vec::new(),
             arrows: Arrows::default(),
@@ -1961,10 +2043,25 @@ impl Combat {
         })
     }
 
-    /// The stealth meter: 0 while nobody notices the player, 1 once
-    /// someone has detected it.
+    /// The stealth meter, what the HUD's eye shows: 0 while nobody
+    /// notices the player, 1 once someone has detected it. Only actors
+    /// that count on it move it ([`Combat::eye_detected`]).
     pub fn stealth_meter(&self) -> f32 {
         self.stealth.meter
+    }
+
+    /// Whether the eye shows the player detected: an actor that counts on
+    /// the meter has detected it. Left out are those whose record says
+    /// "Doesn't affect stealth meter"; those a script set so
+    /// (`SetNotShowOnStealthMeter`), while not hostile to the player; the
+    /// player's teammates (UESP "Skyrim:Sneak", "Followers": unlike the
+    /// temporary followers of quests, regular ones do not open the eye)
+    /// and its summoned. They all detect, witness and count for sneak
+    /// attacks and experience as anyone does.
+    /// TODO(unverified): that every teammate is such a regular follower,
+    /// and that the player's summoned are left out as its followers are.
+    pub fn eye_detected(&self) -> bool {
+        self.stealth.detected
     }
 
     /// Whether any running actor has detected the player.
@@ -2086,6 +2183,8 @@ impl Combat {
         for a in std::mem::take(&mut self.arrows.list) {
             self.arrows.drop_id(a.id);
         }
+        // What the world was just met by is left there.
+        self.world_blows.clear();
         // What was about to go off stays where it was.
         self.spells.blasts.clear();
     }
@@ -2103,6 +2202,7 @@ impl Combat {
         self.player_paired.clear();
         self.decapitated.clear();
         self.blows.clear();
+        self.world_blows.clear();
         self.player.blocking = false;
         self.player.draw = None;
         self.player_end_swing();
@@ -2133,6 +2233,8 @@ impl Combat {
             f.attack_arc = None;
             f.target = None;
             f.synced = None;
+            f.radii = None;
+            f.comer.leave();
             if matches!(f.phase, Phase::Casting | Phase::Paired) {
                 f.enter(Phase::Ready);
             }
@@ -2343,6 +2445,7 @@ impl Combat {
                 if let Some(f) = self.fighters.get_mut(&id) {
                     f.target = None;
                     f.synced = None;
+                    f.comer.leave();
                     f.level = f32::NEG_INFINITY;
                     f.noticing = false;
                     f.unsensed = 0.0;
@@ -2395,7 +2498,7 @@ impl Combat {
                 let distance = to.length();
                 let near = !player_dead && distance < set.reach(self.player.exterior);
                 let sensed = if !near {
-                    Some((f32::NEG_INFINITY, false))
+                    Some((f32::NEG_INFINITY, 0.0, false))
                 } else {
                     let line = match collision {
                         None => Some(true),
@@ -2428,13 +2531,16 @@ impl Combat {
                         };
                         let sneaker = &self.stealth.sneaker;
                         let level = detection::detection_level(set, sneaker, &sight);
-                        (level, detection::noticing(set, sneaker, &sight, level))
+                        let rest = detection::rest_level(set, sneaker, &sight);
+                        let noticing = detection::noticing(set, sneaker, &sight, level);
+                        (level, rest, noticing)
                     })
                 };
                 // Out of rays: it looks again next frame.
-                if let Some((level, noticing)) = sensed {
+                if let Some((level, rest, noticing)) = sensed {
                     fighter.sense_in = DETECT_EVERY;
                     fighter.level = level;
+                    fighter.rest = rest;
                     fighter.noticing = noticing;
                     let on = level > 0.0;
                     if on != fighter.detects_player {
@@ -2460,6 +2566,7 @@ impl Combat {
                 if fighter.phase != Phase::Down {
                     let blocking = fighter.phase == Phase::Blocking;
                     fighter.enter(Phase::Down);
+                    fighter.comer.leave();
                     fighter.target = None;
                     fighter.synced = None;
                     if let Some(a) = animators.get_mut(&id) {
@@ -2506,6 +2613,7 @@ impl Combat {
                     let blocking = fighter.phase == Phase::Blocking;
                     fighter.enter(Phase::Paralyzed);
                     self.spells.cancel(id);
+                    fighter.comer.leave();
                     if blocking && let Some(a) = animators.get_mut(&id) {
                         a.set_variable("iWantBlock", 0.0);
                         a.send_event("blockStop");
@@ -2612,6 +2720,43 @@ impl Combat {
                     rt.note_assaulted(id);
                 }
             }
+            // Short of a fight, it minds the player who comes near.
+            let ignores = ai
+                .actor(id)
+                .and_then(|a| a.package())
+                .is_some_and(|p| p.ignore_combat);
+            let radii = *fighter
+                .radii
+                .get_or_insert_with(|| rt.ai_data(id).and_then(|d| comer::Radii::of(&d)));
+            let mut minds = comer::Act::Nothing;
+            if let Some(radii) = radii {
+                let free = fighter.target.is_none()
+                    && arresting.is_none()
+                    && !ignores
+                    && !spellbound.calmed
+                    && !spellbound.afraid
+                    && !player_dead
+                    && self.summoned.iter().all(|s| s.creature != id)
+                    && !rt.is_player_teammate(id)
+                    && !helps(2.0, rt.regard(id, player_id))
+                    && rt.package_allows(id, interrupt::AGGRO_RADIUS);
+                minds = if free {
+                    let coward = rt.actor_value(id, "confidence").unwrap_or(2.0) < 1.0;
+                    fighter.comer.react(
+                        radii,
+                        coward,
+                        fighter.detects_player,
+                        player.distance(me.feet),
+                        self.config.warning_timer,
+                        dt,
+                    )
+                } else {
+                    fighter.comer.leave()
+                };
+                if minds == comer::Act::Attack {
+                    fighter.target = Some(player_id);
+                }
+            }
             if in_runtime != fighter.target {
                 rt.set_combat_target(id, fighter.target);
             }
@@ -2666,10 +2811,6 @@ impl Combat {
             }
             // A package that ignores combat moves it instead of the fight:
             // it keeps its foe and does what the peaceful do.
-            let ignores = ai
-                .actor(id)
-                .and_then(|a| a.package())
-                .is_some_and(|p| p.ignore_combat);
             let Some(target) = fighter.target.filter(|_| !ignores) else {
                 // Peace: a block, draw, stagger or flight ends; the weapon
                 // goes back after a while.
@@ -2696,8 +2837,36 @@ impl Combat {
                 }
                 self.spells.cancel(id);
                 self.spells.forget(id);
-                if ai.combat(id).is_some() {
-                    ai.set_combat(id, None);
+                // What it does about one who came near, if anything.
+                let order = match minds {
+                    comer::Act::Warn { play } => {
+                        if play && let Some(a) = anim.as_deref_mut() {
+                            let idles = self.idles.as_deref();
+                            if let Some(event) = warning(idles, rt, id, player_id, a) {
+                                fighter.warned |= a.send_event(&event);
+                            }
+                        }
+                        let to = player - me.feet;
+                        Some(Order::Face(to.y.atan2(to.x)))
+                    }
+                    comer::Act::Flee => {
+                        let way = fighter.comer.way(ai.combat_stopped(id), dt);
+                        Some(flight(me.feet, player, way))
+                    }
+                    comer::Act::Nothing | comer::Act::Attack => None,
+                };
+                if order.is_some() || ai.combat(id).is_some() {
+                    ai.set_combat(id, order);
+                }
+                // The warning over, out of the stance, once the graph
+                // takes it (not in the middle of the warning's clip).
+                if fighter.warned
+                    && minds == comer::Act::Nothing
+                    && let Some(a) = anim.as_deref_mut()
+                    && let Some(out) = STANCE_OUT.iter().find(|e| a.would_take(e))
+                {
+                    a.send_event(out);
+                    fighter.warned = false;
                 }
                 if fighter.drawn && fighter.calm > CALM_TIME && fighter.phase == Phase::Ready {
                     fighter.enter(Phase::Sheathing);
@@ -2715,6 +2884,7 @@ impl Combat {
                 continue;
             };
             fighter.calm = 0.0;
+            fighter.warned = false;
             let Some(foe) = Self::spot_of(ai, scales, (player_id, player), target) else {
                 continue;
             };
@@ -2727,16 +2897,7 @@ impl Combat {
                     fighter.enter(Phase::Fleeing);
                     rt.flee_bark(id);
                 }
-                let away = (-to.truncate()).normalize_or(Vec2::X) * FLEE_DISTANCE;
-                ai.set_combat(
-                    id,
-                    Some(Order::Go {
-                        goal: me.feet + away.extend(0.0),
-                        gait: Gait::Run,
-                        tolerance: 128.0,
-                        face: None,
-                    }),
-                );
+                ai.set_combat(id, Some(flight(me.feet, foe.feet, 0.0)));
                 continue;
             }
             // The bow from afar, the blade up close.
@@ -3293,13 +3454,7 @@ impl Combat {
         } else {
             self.stealth.hidden_for = 0.0;
         }
-        // The meter: the most any of them notices.
-        let set = &self.config.detection;
-        self.stealth.meter = self
-            .fighters
-            .values()
-            .map(|f| detection::meter(set, f.level))
-            .fold(0.0, f32::max);
+        self.fill_stealth_meter(rt, player_id);
         self.stealth.ray_start = starved.map_or(0, |k| start + k);
         self.lead_summons(ai, scales, rt, (player_id, player));
         // Assaults nobody saw: reported once someone has the player
@@ -3318,6 +3473,41 @@ impl Combat {
         }
         self.wanted = wanted;
         self.last_time = t0.elapsed();
+    }
+
+    /// The meter: the most any of those that count on it notices
+    /// ([`Combat::eye_detected`] says who does).
+    fn fill_stealth_meter(&mut self, rt: &Runtime, player: GlobalFormId) {
+        let (mut meter, mut detected) = (0.0_f32, false);
+        for (&id, f) in &mut self.fighters {
+            let noticed = detection::meter(f.rest, f.level);
+            if noticed <= 0.0 && !f.detects_player {
+                continue;
+            }
+            let summoned = self
+                .summoned
+                .iter()
+                .any(|s| s.creature == id && s.caster == player);
+            if summoned
+                || rt.is_player_teammate(id)
+                || *f
+                    .off_meter
+                    .get_or_insert_with(|| rt.base_off_stealth_meter(id))
+            {
+                continue;
+            }
+            if rt.is_not_shown_on_stealth_meter(id) && f.target != Some(player) {
+                let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
+                let on_sight = attacks_on_sight(aggression, rt.regard(id, player));
+                if !on_sight || rt.magic_flags(id).calmed {
+                    continue;
+                }
+            }
+            meter = meter.max(noticed);
+            detected |= f.detects_player;
+        }
+        self.stealth.meter = meter;
+        self.stealth.detected = detected;
     }
 
     /// What the others can sense of the player this frame: how it moves
@@ -3863,10 +4053,23 @@ impl Combat {
                 (_, Some(w)) => {
                     a.position = from + seg * w;
                     a.stuck = Some(0.0);
+                    if let Some(c) = collision {
+                        let who = (a.shooter, a.weapon);
+                        self.arrow_meets_world(c, who, (from, a.position), a.velocity, true);
+                    }
                     keep.push(a);
                 }
                 _ if a.spent() => self.arrows.drop_id(a.id),
-                _ => keep.push(a),
+                _ => {
+                    // A splash on the way.
+                    if let Some(c) = collision
+                        && a.spell.is_none()
+                    {
+                        let who = (a.shooter, a.weapon);
+                        self.arrow_meets_world(c, who, (from, to), a.velocity, false);
+                    }
+                    keep.push(a)
+                }
             }
         }
         // Arrows loosed meanwhile (none today) stay.

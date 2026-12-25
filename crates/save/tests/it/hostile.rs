@@ -414,6 +414,7 @@ fn hostile_item_state_is_refused() {
         held: vec![(gid(0x900), gid(LEVER))],
         stacks: vec![(gid(0x901), 5, 2)],
         dropped: vec![(gid(0x901), vec![copy(3, 40.0)])],
+        taken: vec![(gid(LEVER), gid(0x902))],
     };
     assert_eq!(with(good.clone()).expect("fine").0.runtime.items, good);
     for (what, bad) in [
@@ -456,6 +457,20 @@ fn hostile_item_state_is_refused() {
             "dropped twice",
             ItemsSnapshot {
                 dropped: vec![(gid(0x901), vec![copy(0, 1.0)]); 2],
+                ..good.clone()
+            },
+        ),
+        (
+            "taken twice",
+            ItemsSnapshot {
+                taken: vec![(gid(LEVER), gid(0x902)); 2],
+                ..good.clone()
+            },
+        ),
+        (
+            "too much taken from one",
+            ItemsSnapshot {
+                taken: (0..65).map(|n| (gid(LEVER), gid(0x900 + n))).collect(),
                 ..good.clone()
             },
         ),
