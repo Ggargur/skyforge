@@ -7,6 +7,16 @@
 //! `GameDelegate.call("buttonPress", [index])` when a button is clicked or
 //! chosen with the keyboard.
 //!
+//! One choice is lit, and the mouse and the keys move it. The movie is told
+//! the platform (keyboard and mouse), on which its buttons take no focus
+//! (`disableFocus`): the game keeps the chosen button and lights it as the
+//! movie lights the one under the mouse.
+//!
+//! TODO(unverified): what the original lights before the mouse or a key is
+//! used (here none, and Enter answers the first button, also under a
+//! resting cursor), and that the choice stays lit with the mouse off the
+//! buttons.
+//!
 //! # Sources
 //!
 //! `interface/messagebox.swf` of the game's data: the names from
@@ -45,6 +55,8 @@ pub struct MessageBox {
     queue: VecDeque<MessageRequest>,
     answers: Vec<MessageAnswer>,
     initialized: bool,
+    /// The button the mouse or the keys chose, of the open message.
+    chosen: Option<usize>,
     /// When the box was last drawn.
     drawn: Option<std::time::Instant>,
 }
@@ -57,6 +69,7 @@ impl MessageBox {
             queue: VecDeque::new(),
             answers: Vec::new(),
             initialized: false,
+            chosen: None,
             drawn: None,
         }
     }
@@ -155,8 +168,13 @@ impl MessageBox {
         };
         // A new message is drawn on the next render.
         self.drawn = None;
+        self.chosen = None;
         if !self.initialized {
             self.menu.invoke(&format!("{ROOT}.InitExtensions"), &[]);
+            // Keyboard and mouse, before the buttons are made: they are to
+            // take no focus, which would stay lit beside the mouse's.
+            self.menu
+                .invoke(&format!("{ROOT}.SetPlatform"), &[0.into(), false.into()]);
             self.initialized = true;
         }
         self.menu.delegate(
@@ -180,6 +198,7 @@ impl MessageBox {
         }
         self.menu.advance(dt);
         self.handle_calls();
+        self.light();
     }
 
     /// Answers the open message from the movie's calls; whether it did.
@@ -229,7 +248,7 @@ impl MessageBox {
     }
 
     /// A key while a message is open. The movie gets it first; Enter (the
-    /// focused button), Escape (the last button) and Tab/Left/Right (focus)
+    /// chosen button), Escape (the last button) and Tab/Left/Right (choice)
     /// are then done on the movie's buttons the way the mouse would,
     /// since its keyboard path relies on the game's own input routing.
     ///
@@ -246,10 +265,10 @@ impl MessageBox {
         if self.handle_calls() || !down {
             return;
         }
-        let focused = self.focused().unwrap_or(0).min(count.saturating_sub(1));
+        let chosen = self.choice().unwrap_or(0).min(count.saturating_sub(1));
         match key {
             UiKey::Enter | UiKey::Space => {
-                self.menu.click(&button(focused));
+                self.menu.click(&button(chosen));
                 self.handle_calls();
             }
             UiKey::Escape if must_choose => {}
@@ -257,29 +276,81 @@ impl MessageBox {
                 self.menu.click(&button(count.saturating_sub(1)));
                 self.handle_calls();
             }
-            UiKey::Tab | UiKey::Right | UiKey::Down => self.focus((focused + 1) % count),
-            UiKey::Left | UiKey::Up => self.focus((focused + count - 1) % count),
+            UiKey::Tab | UiKey::Right | UiKey::Down => self.choose((chosen + 1) % count),
+            UiKey::Left | UiKey::Up => self.choose((chosen + count - 1) % count),
             _ => {}
         }
     }
 
-    /// The button with keyboard focus.
-    fn focused(&mut self) -> Option<usize> {
+    /// The chosen button: the movie's focused one, for a movie that keeps
+    /// the focus, else the game's.
+    fn choice(&mut self) -> Option<usize> {
         match self.menu.invoke("Selection.getFocus", &[]) {
             Value::String(s) => s.rsplit_once(".Button")?.1.parse().ok(),
             _ => None,
         }
+        .or(self.chosen)
     }
 
-    fn focus(&mut self, index: usize) {
-        self.menu
-            .invoke("Selection.setFocus", &[Value::String(button(index))]);
+    fn choose(&mut self, index: usize) {
+        self.chosen = Some(index);
+        if self.takes_focus(index) {
+            self.menu
+                .invoke("Selection.setFocus", &[Value::String(button(index))]);
+        }
+        self.light();
+    }
+
+    /// Whether the movie lets button `index` have the focus: a mod's movie
+    /// that knows no platform does.
+    fn takes_focus(&mut self, index: usize) -> bool {
+        let path = format!("{}.disableFocus", button(index));
+        self.menu.get(&path) != Value::Bool(true)
+    }
+
+    /// Lights the chosen button and no other, as the movie lights the one
+    /// under the mouse.
+    fn light(&mut self) {
+        let Some(count) = self.open.as_ref().map(|o| o.buttons.len()) else {
+            return;
+        };
+        for i in 0..count {
+            if self.takes_focus(i) {
+                continue;
+            }
+            let Value::String(state) = self.menu.get(&format!("{}.state", button(i))) else {
+                continue;
+            };
+            let to = match (self.chosen == Some(i), state.as_str()) {
+                // A button pressed is the movie's to show.
+                (true, "over" | "down") | (false, "up" | "out") => continue,
+                (true, _) => "over",
+                (false, _) => "out",
+            };
+            self.menu
+                .invoke(&format!("{}.setState", button(i)), &[to.into()]);
+        }
     }
 
     pub fn mouse(&mut self, m: UiMouse) {
-        if self.open.is_some() {
-            self.menu.mouse(m);
+        let Some(count) = self.open.as_ref().map(|o| o.buttons.len()) else {
+            return;
+        };
+        self.menu.mouse(m);
+        if !matches!(m, UiMouse::Move { .. } | UiMouse::Down { .. }) {
+            return;
         }
+        // The button under the mouse, on the movie's own stage.
+        let at = [
+            self.menu.get("_root._xmouse"),
+            self.menu.get("_root._ymouse"),
+        ];
+        let under = (0..count).find(|&i| {
+            let path = format!("{}.HitArea.hitTest", button(i));
+            self.menu.invoke(&path, &at) == Value::Bool(true)
+        });
+        self.chosen = under.or(self.chosen);
+        self.light();
     }
 }
 

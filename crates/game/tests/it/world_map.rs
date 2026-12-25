@@ -439,16 +439,75 @@ fn the_wheel_zooms_and_the_right_button_turns_until_the_focus_is_lost() {
     pointer(&mut r, Pointer::Wheel { notches: -2.0 });
     let zoomed = placed(&mut r, riverwood);
     assert_ne!(zoomed, first);
-    let motion = Pointer::Motion { dx: 40.0, dy: 0.0 };
-    pointer(&mut r, motion);
-    assert_eq!(placed(&mut r, riverwood), zoomed, "no button held");
+    // Under a menu the window gives the cursor, never a raw motion.
+    let mut at = (600.0, 300.0);
+    let mut drag = |r: &mut Headless, dx: f64, dy: f64| {
+        at = (at.0 + dx, at.1 + dy);
+        pointer(r, Pointer::Cursor { x: at.0, y: at.1 });
+        placed(r, riverwood)
+    };
+    drag(&mut r, 0.0, 0.0);
+    assert_eq!(drag(&mut r, 40.0, 40.0), zoomed, "no button held");
     button(&mut r, PointerButton::Right, true);
-    pointer(&mut r, motion);
-    let turned = placed(&mut r, riverwood);
-    assert_ne!(turned, zoomed);
+    // The first move after the press is where the drag starts from.
+    assert_eq!(drag(&mut r, 40.0, 0.0), zoomed);
+    let turned = drag(&mut r, 40.0, 0.0);
+    assert_ne!(turned, zoomed, "sideways turns");
+    let tilted = drag(&mut r, 0.0, 40.0);
+    assert_ne!(tilted, turned, "up and down tilts");
+    // Past the limits more of the same drag does nothing.
+    let limit = drag(&mut r, 4000.0, 4000.0);
+    assert_eq!(drag(&mut r, 400.0, 400.0), limit);
+    assert_ne!(drag(&mut r, -40.0, -40.0), limit);
+    // A right press that turned the map did nothing else.
+    button(&mut r, PointerButton::Right, false);
+    assert!(r.session.ui_mut().is_some_and(|u| u.map_open()));
+    assert_eq!(players_marker(&r), None);
+    let released = placed(&mut r, riverwood);
+    assert_eq!(drag(&mut r, 40.0, 0.0), released, "let go");
+    button(&mut r, PointerButton::Right, true);
+    drag(&mut r, 1.0, 0.0);
     pointer(&mut r, Pointer::FocusLost);
-    pointer(&mut r, motion);
-    assert_eq!(placed(&mut r, riverwood), turned);
+    let lost = placed(&mut r, riverwood);
+    assert_eq!(drag(&mut r, 40.0, 0.0), lost);
+}
+
+/// A right button let go under a loading screen, whose pointer is not
+/// read, does not leave the next map turning.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_loading_screen_ends_the_right_drag() {
+    let mut r = whiterun();
+    let riverwood = GlobalFormId::new(0, RIVERWOOD);
+    discover(&mut r, riverwood);
+    button(&mut r, PointerButton::Right, true);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let inn = rt.parent_cell(GlobalFormId(108151)).expect("Dragonsreach");
+    let jarl = ObjRef::new(form_handle(GlobalFormId(108151)), "ObjectReference");
+    let player = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let mut args = vec![Value::Object(jarl)];
+    args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    args.push(Value::Bool(false));
+    rt.vm_mut().call_method(player, "MoveTo", args);
+    r.until("the loading screen", 60, |s, _| s.loading_screen_up());
+    button(&mut r, PointerButton::Right, false);
+    r.until("indoors", 240, |s, _| {
+        s.space() == SpaceKey::Interior(inn) && s.stands() && !s.loading_screen_up()
+    });
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+    tap(&mut r, KeyCode::KeyL);
+    // Off the middle, which a turn goes round.
+    button(&mut r, PointerButton::Left, true);
+    pointer(&mut r, Pointer::Cursor { x: 300.0, y: 300.0 });
+    pointer(&mut r, Pointer::Cursor { x: 500.0, y: 400.0 });
+    button(&mut r, PointerButton::Left, false);
+    wait(&mut r, 3);
+    let still = placed(&mut r, riverwood);
+    for x in [600.0, 500.0, 400.0] {
+        pointer(&mut r, Pointer::Cursor { x, y: 400.0 });
+    }
+    assert_eq!(placed(&mut r, riverwood), still);
 }
 
 /// Indoors the map shows the world outside, and a trip is refused.

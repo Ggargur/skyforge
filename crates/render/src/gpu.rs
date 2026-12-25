@@ -1989,7 +1989,8 @@ impl Renderer {
             self.draw_batches(&mut pass, &vm.blended);
             self.draw_particle_list(&mut pass, &plan.particles, &plan.particles.view_model_draws);
         }
-        if !plain {
+        // The blood is on the player's lens: the map has none of it.
+        if !plain && !map {
             self.screen_blood.draw(&mut enc, target);
         }
         if let Some(g) = &grade {

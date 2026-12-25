@@ -61,8 +61,12 @@ with a name is left out when there is none.
 **Message box**
 
 - `Debug.MessageBox` and `Message.Show`, with further boxes queued.
-- Answer with the mouse, or with keys: Enter or Space click the focused
-  button, Escape the last one, Tab and the arrows move focus. Escape does
+- Answer with the mouse, or with keys: one choice is lit, moved by both
+  (the mouse moved onto a button, Tab and the arrows), and Enter or Space
+  click it; Escape clicks the last one. A new box lights none, and Enter
+  then answers the first. The movie is told the platform is keyboard and
+  mouse, on which its buttons take no focus. Unverified: what the original
+  lights before the mouse or a key is used. Escape does
   nothing on a `Message.Show` box of several buttons, whose last one may be
   the "Yes" (TODO(unverified): what it does there in the original).
 - **`Message.Show`** (`sky_runtime`'s `message` module has the sources): a
@@ -166,9 +170,14 @@ close it. The movie is loaded at each opening and dropped as it closes.
   parent's map (Whiterun shows Tamriel). The camera takes its heights,
   first pitch and the cells it may look at from `WRLD` `MNAM`
   (`sky_game::world_map`). The left button drags the ground, the right one
-  turns, the wheel zooms and the movement keys pan.
+  turns (dragged sideways) and tilts (up and down), the wheel zooms and the
+  movement keys pan. The window holds no pointer under a menu, so the turn
+  is the cursor's movement, 0.25 degrees a pixel (unverified).
+- The blood on the player's screen is not drawn over the world map.
 - **Markers:** found ones with their icon, those only visible as their
-  outline, the name of the one under the cursor, and the player's arrow.
+  outline, the name of the one under the cursor at its icon, and the player's
+  arrow. The movie is drawn in the frame its icons or the name moved, so they
+  stay on the land; otherwise at its own frame rate.
 - **Indoors** the world map shows the world outside the nearest load door
   that leads there. Without one there is only the [local map](#local-map).
 - **Quest targets:** the [targets](#quest-targets) of the tracked quests,
