@@ -134,5 +134,6 @@ mod viewer_saves_real;
 mod water;
 mod water_real;
 mod word_wall_real;
+mod world_blows_real;
 mod world_map;
 mod wound_real;

@@ -781,6 +781,28 @@ flare (`fBloodSplatterFlare*`, `FXBloodFlare.dds`) is not drawn; the pictures'
 paths are the masters' (they are string settings). A decal on the ground near
 an edge can hang over it.
 
+### Blows and arrows on the world
+
+A swing or a bash that neither an actor nor a breakable thing takes is a ray
+from the eye along the view, as long as the weapon reaches
+(`sky_game::combat::world_blow`). An arrow meets what it sticks in, and the
+water it goes down through. The impact is that of the weapon's (the bow's)
+set for the material met: the Havok material of the collision shape, of a
+loose thing too; on the land the material of its texture; on water
+`MaterialWater`. The iron sword gives `WPNBlade1HandVsWoodImpact` on a
+barrel or a bucket, `...VsOtherImpact` on stone, `...VsDirtImpact` on earth.
+Its sound plays and its effect model sprays there. Sensors, grass and
+actors' capsules are not met.
+
+A loose thing met is shoved along the blow: a swing as 20 units of mass at
+400 units a second would, an arrow as 1 at up to 600. A 22 kg bucket slides
+some 11 units; an arrow hardly stirs it.
+
+TODO(unverified): the ray (the original uses the weapon's own collision),
+both shoves, and that a swing does not recoil. No decal is laid. A corpse in
+the way is shoved and gives no impact. Invisible collision stops the ray as
+it stops arrows.
+
 ## Ragdolls
 
 A dead actor becomes a ragdoll. Its bodies and joints come from the
