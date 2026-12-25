@@ -390,6 +390,35 @@ fleeing, it faces the way it goes. An archer makes none of these moves: it
 stands to shoot.
 TODO(unverified): the 512 units and the half second.
 
+## Who comes near
+
+Short of a fight, an actor whose AI data has "Aggro Radius Behavior" minds
+the player by three radii, whatever its `Aggression`, unless it regards the
+player as a friend or an ally, is a teammate or a summon, is calmed, or runs a
+package without the "Aggro Radius Behavior" flag (CK wiki
+["AI Data Tab"](https://ck.uesp.net/wiki/AI_Data_Tab) and
+["Package Flags"](https://ck.uesp.net/wiki/Package_Flags)). The AI data of the
+template counts ("use AI data"). The player has to be detected.
+
+- Within **Warn** it stops, faces the player and plays the warning the idle
+  tree picks under `ActionIdleWarn` for its graph, again every few seconds,
+  until the player leaves. Humans have no such idle: they stand and face.
+- Within **Warn/Attack** it warns, and attacks if the player stays
+  `fWarningTimer` (5) seconds.
+- Within **Attack** it attacks. One struck while warning fights back.
+- A cowardly one (Confidence 0) never attacks this way: within Attack or
+  Warn/Attack it runs, until it is 1500 units past the larger of the two. A
+  way the navmesh does not lead is left for another, up to 92 degrees off
+  straight away.
+
+Nothing of it is saved: after a load it starts over from what the actor
+senses. TODO(unverified): that the "few seconds" of the CK wiki are
+`fWarningTimer`, that they start over once the player steps out, the 5 seconds
+between warnings, how far one that runs goes, the ways it tries, and that a
+package without the flag keeps the actor from all of it.
+
+## While fighting
+
 While an actor fights, a combat order (approach, face or flee) replaces its
 package procedure. A package flagged "Ignore Combat" (CK wiki "Package
 Flags") is the exception: its actor keeps its foe and counts as in combat,
@@ -874,10 +903,11 @@ its arrows 0.002 ms. Game settings are read once, never in a frame.
 cargo test -p sky-game --test it combat::
 cargo test -p sky-game --test it player_turn::
 cargo test -p sky-game --test it combat_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it comer_real:: -- --ignored --nocapture
 ```
 
 The first two run fights and the player's turn in a synthetic world. The
-third needs `SKYRIM_DATA`.
+last two need `SKYRIM_DATA`.
 
 The damage of vanilla actors includes their perks: a bandit's blows are
 halved by `crNerfDamage05`, and a guard's are a quarter harder on the player.

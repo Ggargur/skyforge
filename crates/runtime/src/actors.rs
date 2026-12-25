@@ -162,6 +162,18 @@ impl State {
     }
 
     /// The base `NPC_` of an actor, the player included.
+    /// The `AIDT` that counts for `actor`: its base's, or its template's
+    /// ("use AI data").
+    pub(crate) fn ai_data(&mut self, actor: GlobalFormId) -> Option<sky_records::actors::AiData> {
+        use sky_records::actors::template_flags::AI_DATA;
+        let base = self.npc_base(actor)?;
+        let world = self.world.clone();
+        sky_world::actors::template_source(&*world, base, AI_DATA, actor.0)
+            .ok()?
+            .1
+            .ai
+    }
+
     pub(crate) fn npc_base(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
         if id == self.player {
             Some(self.player_base)
