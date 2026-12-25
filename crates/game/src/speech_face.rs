@@ -1,6 +1,6 @@
 //! The face of an actor that speaks: the lip sync of its voice file, the
-//! emotion of the line, and where its head points while it talks to the
-//! player. Pure maths between the lip data ([`sky_audio::Lip`]) and the
+//! emotion of the line, and the angles of a head that looks at a point
+//! (which [`crate::head_track`] turns toward). Pure maths between the lip data ([`sky_audio::Lip`]) and the
 //! renderer's face and look ([`sky_render::FaceExpression`],
 //! [`sky_render::HeadLook`]).
 //!

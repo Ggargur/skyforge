@@ -55,6 +55,14 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
 - **Turning.** For the whole conversation the speaker stands with its package paused
   (`Ai::talk`), turns to the player, and its head follows the player's eyes (limited in
   yaw and pitch, plus the lip file's head angles).
+- **Heads** (`head_track`). What a line directs comes first; else a person (race keyword
+  `ActorTypeNPC`, not a mannequin) who is awake, on its feet or seated, neither fighting
+  nor running, looks at the player within `fAIBestHeadTrackDistance` (500, halved
+  indoors) and in front of it, else at someone speaking within
+  `fAIMaxHeadTrackDistance` (400, halved). It turns at `fHeadTrackSpeedMin`..`Max` degrees
+  a second, holds a target for `fAIHoldDefaultHeadTrackTimer` (5 s) once out of reach,
+  and lets go at once when asleep, knocked or bled down, dead or in a killmove. A sneaking
+  player it has not detected is not looked at. Nothing of it is saved.
 - **Leaving.** Walking more than `TALK_RANGE` away, or into another space, cuts the line
   and ends the conversation without a goodbye. The speaker's death does the same (its
   line is cut, its end fragment runs, the menu closes and its face and head are let go);
@@ -90,7 +98,9 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
 
 Choices not confirmed by a public source (`TODO(unverified)` in the code): the talk range
 (400 units), the subtitle range, the "Name: text" format, `bGeneralSubtitles` always on,
-the head limits and the signs of the lip file's head angles, and how the emotion value
+the head limits and the signs of the lip file's head angles, how the two head-track
+distances share the work, what the hold and the speed angles mean, the angle at which a
+head gives up (90 degrees), and how the emotion value
 scales the morph.
 
 `Actor.GetDialogueTarget` is the player for the actor in the conversation,
