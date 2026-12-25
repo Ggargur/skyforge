@@ -24,6 +24,8 @@ pub(super) struct State {
     rows: Vec<PathBuf>,
     /// The save directory being read on a worker.
     listing: Option<Receiver<Vec<SaveEntry>>>,
+    /// The picture of the row last asked for being read on a worker.
+    picture: Option<Receiver<Option<Vec<u8>>>>,
 }
 
 impl<A: AudioOut> Session<A> {
@@ -88,6 +90,7 @@ impl<A: AudioOut> Session<A> {
             self.tween_request = false;
             self.journal.rows.clear();
             self.journal.listing = None;
+            self.journal.picture = None;
         }
         opened
     }
@@ -122,6 +125,19 @@ impl<A: AudioOut> Session<A> {
 
     /// What the journal asked for this frame.
     pub(super) fn update_journal(&mut self) {
+        if let Some(rx) = &self.journal.picture {
+            let png = match rx.try_recv() {
+                Ok(png) => Some(png),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(None),
+            };
+            if let Some(png) = png {
+                self.journal.picture = None;
+                if let Some(j) = self.ui.as_mut().and_then(|u| u.journal()) {
+                    j.show_screenshot(png);
+                }
+            }
+        }
         if let Some(rx) = &self.journal.listing {
             match rx.try_recv() {
                 Ok(entries) => {
@@ -217,6 +233,11 @@ impl<A: AudioOut> Session<A> {
                     }
                 }
             }
+            // A row chosen since takes the place of one still being read.
+            JournalEvent::Screenshot(i) => {
+                let path = self.journal.rows.get(i).cloned().unwrap_or_default();
+                self.journal.picture = Some(journal::read_picture(path));
+            }
             JournalEvent::Option(id, value) => self.set_option(id, value),
             JournalEvent::SaveSettings => self.settings.save(),
             JournalEvent::Quit => self.quit = true,
@@ -228,6 +249,7 @@ impl<A: AudioOut> Session<A> {
                 self.journal.selected = quest.or(self.journal.selected);
                 self.journal.rows.clear();
                 self.journal.listing = None;
+                self.journal.picture = None;
                 // J closes before the movie asks for it.
                 self.settings.save();
             }

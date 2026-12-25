@@ -17,6 +17,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, UNIX_EPOCH};
 
 use sky_loadorder::GlobalFormId;
@@ -433,6 +434,30 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.path.cmp(&a.1.path)));
     found.truncate(MAX_SAVES);
     found.into_iter().map(|(_, e)| e).collect()
+}
+
+/// Reads the picture of the save at `path` on a worker, as PNG: None when
+/// it has none that can be read.
+pub fn read_picture(path: PathBuf) -> Receiver<Option<Vec<u8>>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let shot = std::fs::File::open(path)
+            .ok()
+            .and_then(|f| sky_save::read_info_from(f).ok())
+            .and_then(|i| i.screenshot);
+        let _ = tx.send(shot.and_then(|s| png_of(&s)));
+    });
+    rx
+}
+
+fn png_of(shot: &sky_save::Screenshot) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, shot.width, shot.height);
+    e.set_color(png::ColorType::Rgb);
+    let mut w = e.write_header().ok()?;
+    w.write_image_data(&shot.rgb).ok()?;
+    w.finish().ok()?;
+    Some(out)
 }
 
 /// A save's line: what it is.

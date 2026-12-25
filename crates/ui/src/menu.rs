@@ -413,7 +413,15 @@ struct Navigator {
     spawner: LocalSpawner,
     /// What the movie imports from `gfxfontlib.swf`.
     fonts: Vec<String>,
+    screenshot: Screenshot,
 }
+
+/// The address the save lists' movies load a save's picture from, as
+/// [`url_to_path`] gives it.
+const SCREENSHOT_PATH: &str = "bgssaveloadheader_screenshot";
+
+/// The PNG that address answers with, when there is one.
+type Screenshot = Arc<Mutex<Option<Vec<u8>>>>;
 
 impl Navigator {
     /// Another movie than the font library (one the menu imports or
@@ -548,7 +556,9 @@ impl NavigatorBackend for Navigator {
     fn fetch(&self, request: Request) -> OwnedFuture<Box<dyn SuccessResponse>, ErrorResponse> {
         let url = request.url().to_string();
         let path = url_to_path(&url);
-        let body = if path.rsplit('/').next() == Some("gfxfontlib.swf") {
+        let body = if path.trim_end_matches('/').ends_with(SCREENSHOT_PATH) {
+            self.screenshot.lock().ok().and_then(|p| p.clone())
+        } else if path.rsplit('/').next() == Some("gfxfontlib.swf") {
             Some(self.assets.font_library().subset(&self.fonts))
         } else if path.ends_with(".swf") {
             self.assets.read(&path).map(|b| self.serve_movie(b))
@@ -611,6 +621,7 @@ pub struct Menu {
     held: bool,
     /// The fields [`Menu::fit_text`] left shrunk, by path.
     fitted: std::collections::HashMap<String, Fitted>,
+    screenshot: Screenshot,
 }
 
 /// A field [`Menu::fit_text`] shrank: for which text, from which size.
@@ -633,6 +644,14 @@ impl Menu {
             .read(path)
             .ok_or_else(|| UiError::NotFound(path.to_string()))?;
         Menu::from_bytes(assets, path, &bytes, renderer, size)
+    }
+
+    /// What a load of `img://BGSSaveLoadHeader_Screenshot` gets from now
+    /// on: a PNG, or nothing.
+    pub(crate) fn set_screenshot(&mut self, png: Option<Vec<u8>>) {
+        if let Ok(mut p) = self.screenshot.lock() {
+            *p = png;
+        }
     }
 
     /// [`Menu::load`] with the movie's bytes given (`path` still names it
@@ -683,7 +702,9 @@ impl Menu {
             assets: Arc::clone(&assets),
             spawner: pool.spawner(),
             fonts,
+            screenshot: Screenshot::default(),
         };
+        let screenshot = Arc::clone(&navigator.screenshot);
         let player = PlayerBuilder::new()
             .with_boxed_renderer(renderer)
             .with_navigator(navigator)
@@ -714,6 +735,7 @@ impl Menu {
         lock(&player).set_script_guard(Some(Box::new(move || g.refuse())));
         register_alias_fonts(&mut lock(&player), &assets.font_library(), &unimported);
         let mut menu = Menu {
+            screenshot,
             name: file.trim_end_matches(".swf").to_string(),
             player,
             pool,

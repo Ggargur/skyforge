@@ -20,13 +20,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, SyncSender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::VmLog;
 use sky_runtime::Runtime;
-use sky_save::{PlayerState, ReadReport, SaveGame, SaveInfo, WorldState};
+use sky_save::{PlayerState, ReadReport, SaveGame, SaveInfo, Screenshot, WorldState};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -64,6 +64,37 @@ pub struct LoadTimes {
     /// A fresh runtime with the snapshot restored (scripts link here).
     pub restore: Duration,
     pub bytes: usize,
+}
+
+/// The size of the picture a save keeps, the whole view squeezed into it:
+/// the size in the header of the original's `.ess` saves (UESP,
+/// <https://en.uesp.net/wiki/Skyrim_Mod:Save_File_Format>).
+// TODO(unverified): whether the original squeezes a 16:9 view into it or
+// cuts the sides off; squeezed here, since the save movies stretch the
+// picture into their card's rectangle whatever its size.
+pub const PICTURE_SIZE: (u32, u32) = (320, 192);
+
+/// How long a writer waits for its picture: a frame that can be seen may
+/// be a loading screen away, and a save never waits on it for good.
+const PICTURE_WAIT: Duration = Duration::from_secs(10);
+
+/// Where the picture of a captured save goes. Dropped, the save is written
+/// without one.
+#[derive(Debug, Clone)]
+pub struct Shutter(SyncSender<Screenshot>);
+
+impl Shutter {
+    /// The shutter, and what the save's writer waits on.
+    pub fn pair() -> (Shutter, Receiver<Screenshot>) {
+        let (tx, rx) = sync_channel(1);
+        (Shutter(tx), rx)
+    }
+
+    /// `rgb`, of [`PICTURE_SIZE`], is the save's picture.
+    pub fn take(&self, rgb: Vec<u8>) {
+        let (width, height) = PICTURE_SIZE;
+        let _ = self.0.try_send(Screenshot { width, height, rgb });
+    }
 }
 
 /// A save written by [`spawn_write`].
@@ -171,6 +202,8 @@ pub fn capture(
                 place: String::new(),
                 level: rt.player_level(),
                 name: rt.character().name,
+                // The session fills these in.
+                ..SaveInfo::default()
             },
             player,
             runtime,
@@ -226,9 +259,12 @@ pub fn spawn_write(
     world: Arc<World<'static>>,
     path: PathBuf,
     snapshot: Duration,
+    picture: Receiver<Screenshot>,
 ) -> Receiver<Result<Written, String>> {
     let (tx, rx) = channel();
+    let mut save = save;
     std::thread::spawn(move || {
+        save.info.screenshot = picture.recv_timeout(PICTURE_WAIT).ok();
         let r = (|| {
             let t = Instant::now();
             let bytes = sky_save::write(&save, world.load_order());

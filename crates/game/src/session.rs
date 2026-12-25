@@ -95,6 +95,7 @@ use crate::names::Names;
 use crate::physics::{Mode, PhysicsData, PhysicsSink, Rig, vfs_source};
 use crate::player::Act;
 use crate::saves::Flow;
+use crate::saves::Shutter;
 use crate::scripts::{CellKey, HostConfig, ScriptHost};
 use crate::setup::CellSetup;
 use crate::sink::{LoadStats, RenderSink, SceneSink};
@@ -345,6 +346,9 @@ pub struct FrameView {
     pub map_view: bool,
     /// The journal's "Main Menu" was chosen: this game is to be put down.
     pub main_menu: bool,
+    /// Saves waiting for their picture: take it from this frame, under the
+    /// interface. Dropped, they are written without one.
+    pub shutters: Vec<Shutter>,
 }
 
 impl FrameView {
@@ -366,6 +370,7 @@ impl FrameView {
             view_model_fov: crate::view::vertical_fov(crate::view::DEFAULT_VIEW_MODEL_FOV),
             constellation: None,
             map_view: false,
+            shutters: Vec::new(),
             main_menu: false,
         }
     }
@@ -401,6 +406,11 @@ struct Saves {
     /// Frames spent showing the references again after a load, and the
     /// longest script frame among them (logged when done).
     reshow: Option<(u32, Duration)>,
+    /// The saves waiting for a frame to take their picture from, each with
+    /// the space it was made in.
+    shutters: Vec<(Shutter, SpaceKey)>,
+    /// Seconds played, loading screens left out; a load brings its own.
+    played: f64,
     /// The saves being listed to load one after the player's death.
     after_death: Option<std::sync::mpsc::Receiver<Vec<crate::journal::SaveEntry>>>,
     /// Set while the load under way is the one after the player's death:
@@ -1005,6 +1015,8 @@ impl<A: AudioOut> Session<A> {
                 loading: None,
                 flow: Flow::default(),
                 reshow: None,
+                shutters: Vec::new(),
+                played: 0.0,
                 after_death: None,
                 death_older: None,
             },
@@ -1102,7 +1114,9 @@ impl<A: AudioOut> Session<A> {
         self.update_screen_blood(world_dt, render);
         self.update_screen_look(render);
         self.update_emittance(scene);
-        self.frame_view(world_dt, fade)
+        let mut view = self.frame_view(world_dt, fade);
+        view.shutters = self.take_shutters(&view);
+        view
     }
 
     /// Whether the world stands still: a menu that pauses is up
@@ -1302,6 +1316,9 @@ impl<A: AudioOut> Session<A> {
             self.tick_times.pop_front();
         }
         self.tick_times.push_back(work.elapsed());
+        if !(self.covered || self.loading.up || self.travel.is_waiting()) {
+            self.saves.played += f64::from(dt);
+        }
         let fade = if self.covered || self.loading.up || self.loading.settling.is_some() {
             1.0
         } else {

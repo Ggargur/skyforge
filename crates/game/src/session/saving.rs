@@ -5,17 +5,19 @@
 use sky_runtime::SaveRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
 
-use super::Session;
+use sky_save::Screenshot;
+
+use super::{FrameView, Session};
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::journal;
 use crate::physics::{Mode, PhysicsSink};
-use crate::saves::{self, Loaded};
+use crate::saves::{self, Loaded, Shutter};
 use crate::sink::SceneSink;
 use crate::travel::{SpaceKey, Trip};
 
@@ -24,6 +26,7 @@ pub(super) struct PendingSave {
     pub(super) save: sky_save::SaveGame,
     pub(super) path: PathBuf,
     pub(super) snapshot: Duration,
+    pub(super) picture: Receiver<Screenshot>,
 }
 
 impl<A: AudioOut> Session<A> {
@@ -90,7 +93,16 @@ impl<A: AudioOut> Session<A> {
             return self.refuse_save(what, "the scripts are still starting");
         };
         save.info.place = place;
+        save.info.play_seconds = self.saves.played as u64;
+        save.info.race = self.race_name().unwrap_or_default();
+        let (shutter, picture) = Shutter::pair();
+        // As many as can be waiting to be written.
+        if self.saves.shutters.len() > saves::MAX_QUEUED_SAVES {
+            self.saves.shutters.remove(0);
+        }
+        self.saves.shutters.push((shutter, self.travel.current()));
         let pending = PendingSave {
+            picture,
             save,
             path,
             snapshot: snapshot + game_state,
@@ -101,6 +113,40 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         self.write_save(pending, world);
+    }
+
+    /// The name of the player's race, for the save's card.
+    fn race_name(&self) -> Option<String> {
+        let rt = self.runtime()?;
+        let race = rt.actor_race(rt.player())?;
+        self.names.as_ref()?.full(&self.world, race)
+    }
+
+    /// The saves waiting for a picture that `view` shows: it is of the
+    /// world, where they were made. What was made elsewhere gets none.
+    pub(super) fn take_shutters(&mut self, view: &FrameView) -> Vec<Shutter> {
+        let (here, travelling) = (self.travel.current(), self.travel.is_waiting());
+        let shutters = &mut self.saves.shutters;
+        shutters.retain(|(_, space)| !travelling && *space == here);
+        if view.fade > 0.0 || view.map_view || view.constellation.is_some() {
+            return Vec::new();
+        }
+        shutters.drain(..).map(|(s, _)| s).collect()
+    }
+
+    /// Writes what is still to be written, before the program ends.
+    pub fn finish_saves(&mut self) {
+        self.saves.shutters.clear();
+        while let Some(rx) = self.saves.writing.take() {
+            match rx.recv() {
+                Ok(Ok(w)) => eprintln!("save: {} written", w.path.display()),
+                Ok(Err(e)) => eprintln!("save: not written: {e}"),
+                Err(_) => eprintln!("save: the writer died"),
+            }
+            if let Some(next) = self.saves.flow.writing_done() {
+                self.write_save(next, self.world.clone());
+            }
+        }
     }
 
     /// Whether a package's furniture still holds the player after the
@@ -121,7 +167,9 @@ impl<A: AudioOut> Session<A> {
     }
 
     fn write_save(&mut self, p: PendingSave, world: Arc<sky_world::World<'static>>) {
-        self.saves.writing = Some(saves::spawn_write(p.save, world, p.path, p.snapshot));
+        self.saves.writing = Some(saves::spawn_write(
+            p.save, world, p.path, p.snapshot, p.picture,
+        ));
         self.saves.flow.writing_started();
     }
 
@@ -361,6 +409,10 @@ impl<A: AudioOut> Session<A> {
     fn apply_load(&mut self, mut l: Loaded, scene: &mut dyn SceneSink) {
         let t = Instant::now();
         let covered = std::mem::take(&mut self.covered);
+        // A save still waiting for its picture is of the game left behind,
+        // and the time played is the loaded one's.
+        self.saves.shutters.clear();
+        self.saves.played = l.info.play_seconds as f64;
         // A save that went in takes the place of the main menu's choice.
         self.menu_load = None;
         // A save of another space: the cells shown now are left behind,
