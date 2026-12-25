@@ -967,6 +967,47 @@ fn an_npcs_cast_is_aimed_at_the_chest_of_its_foe() {
     assert!(at.distance(Vec3::Z * chest) < 1.0, "{at}");
 }
 
+/// The stream an NPC keeps up is drawn from its hand at its foe's chest,
+/// its top up: here from above and due north, where the shortest turn
+/// of the model lays it on its back.
+#[test]
+fn an_npcs_stream_is_drawn_at_its_foe_with_its_top_up() {
+    use sky_game::spell_fx::{FxFrame, SpellFx};
+    let mut data = vec![0u8; 92];
+    data[2] = 0x08;
+    data[12..16].copy_from_slice(&mx::FLAME_RANGE.to_le_bytes());
+    let body = [sub(b"MODL", &zstr("spray.nif")), sub(b"DATA", &data)].concat();
+    let mut f = tes4(0, 0, &["Doors.esm", "Magic.esp"], None);
+    let flame = 0x0100_0000 | mx::FLAME_PROJECTILE;
+    f.extend(group(*b"PROJ", 0, &record(b"PROJ", 0, flame, &body)));
+    let at = Vec3::new(0.0, 300.0, 200.0);
+    let mut a = arena_with(vec![("Spray.esp", f)], bare, at);
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FLAMES)));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.driver.combat.start(a.npc, player);
+    a.run(20.0, |a, _| {
+        a.driver.combat.npc_casts().any(|c| c.3.is_some())
+    });
+    let mut scene = sky_game::sink::RecordingScene::default();
+    let frame = FxFrame {
+        world: &a.world,
+        rt: Some(&a.rt),
+        combat: &mut a.driver.combat,
+        art: &mut Default::default(),
+        place: &|_| Some((at, 0.0, 128.0)),
+        thing: &|_| None,
+        clock: 1.0,
+    };
+    SpellFx::default().update(frame, &mut scene);
+    let drawn = scene.effects.values().find(|e| e.0.ends_with("spray.nif"));
+    let m = drawn.expect("a stream").1;
+    let chest = Vec3::Z * PlayerConfig::default().height * sky_game::combat::CHEST;
+    let way = (chest - m.w_axis.truncate()).normalize();
+    assert!(m.y_axis.truncate().distance(way) < 1e-3, "{m} {way}");
+    assert!(m.x_axis.z.abs() < 1e-3 && m.z_axis.z > 0.1, "{m}");
+}
+
 #[test]
 fn an_npc_heals_itself_when_it_is_low() {
     let mut a = arena(

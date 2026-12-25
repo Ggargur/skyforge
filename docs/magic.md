@@ -58,7 +58,10 @@ controller sequences, billboards, animated effect shaders and particles
   right hand, charged. The hand's light is at the art.
 - **Streams.** A flame, beam or barrier (`PROJ` type flame, beam or
   barrier: a ward's disc) held goes from the hand along the aim as its
-  projectile's model.
+  projectile's model, an NPC's at its foe's chest. The model is turned by a
+  heading and a pitch alone, so that its +Z stays on top: the dragon's fire
+  rises along it, the poison spray falls against it. `TODO(unverified)`:
+  that the original never tilts one.
 - **Missiles.** A spell in flight is its projectile's model played as an
   effect; when it lands its particles die out where they are.
 - **Impacts.** Where a fire-and-forget spell lands (a target or a wall), its

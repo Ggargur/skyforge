@@ -821,9 +821,10 @@ by a quarter turn that the naming node already holds (on spell projectiles
 its +Z lies along the flight axis), so that applying both drops a flame straight
 down, and the take-off dust so that both together send four nodes of a ring
 straight up. The drain and whisper auras' emitters point down inside and now
-go along the naming node too. The street mist's emitter is tilted 2.3 degrees, which is dropped
-with the rest. TODO(unverified): that the original does the same, and what
-it does with a turned gravity or drag node inside such a file (kept).
+go along the naming node too. The street mist's emitter is tilted 2 degrees
+and a small dust puff's 4, which is dropped with the rest.
+TODO(unverified): that the original does the same, and what it does with a
+turned gravity or drag node inside such a file (kept).
 
 **Soft particles.** A material with the `Soft_Effect` flag
 (`SkyrimShaderPropertyFlags1` bit 30, nif.xml) fades out where it meets

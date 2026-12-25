@@ -213,12 +213,16 @@ fn towards(from: Vec3, at: Option<Vec3>, ahead: Vec3) -> Vec3 {
         .unwrap_or(ahead)
 }
 
-/// A transform at `at` turning +Y along `dir`.
+/// A transform at `at` turning +Y along `dir` by a heading and a pitch
+/// alone, so that the model's +Z stays on top. A stream has a top: the
+/// dragon's fire rises along its +Z and the poison spray falls against
+/// it. The shortest turn from +Y would lay it over, onto its back near
+/// due south. TODO(unverified): that the original never tilts one.
 fn along(at: Vec3, dir: Vec3) -> Mat4 {
-    Mat4::from_rotation_translation(
-        Quat::from_rotation_arc(Vec3::Y, dir.normalize_or(Vec3::Y)),
-        at,
-    )
+    let d = dir.normalize_or(Vec3::Y);
+    let turn = Quat::from_rotation_z((-d.x).atan2(d.y))
+        * Quat::from_rotation_x(d.z.atan2(d.truncate().length()));
+    Mat4::from_rotation_translation(turn, at)
 }
 
 impl SpellFx {
@@ -826,6 +830,25 @@ mod tests {
         let m = along(Vec3::new(1.0, 2.0, 3.0), Vec3::X * 5.0);
         assert!((m.transform_vector3(Vec3::Y) - Vec3::X).length() < 1e-5);
         assert_eq!(m.w_axis.truncate(), Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn a_stream_keeps_its_top_up_whichever_way_it_goes() {
+        for heading in 0..24 {
+            for pitch in [-80.0f32, -20.0, 0.0, 5.0, 45.0] {
+                let (h, p) = ((heading as f32 * 15.0).to_radians(), pitch.to_radians());
+                let d = Vec3::new(h.sin() * p.cos(), h.cos() * p.cos(), p.sin());
+                let m = along(Vec3::ZERO, d * 300.0);
+                assert!((m.y_axis.truncate() - d).length() < 1e-5, "{d}: {m}");
+                assert!(m.x_axis.z.abs() < 1e-5 && m.z_axis.z > 0.1, "{d}: {m}");
+            }
+        }
+        for d in [Vec3::Z, -Vec3::Z] {
+            assert!((along(Vec3::ZERO, d).y_axis.truncate() - d).length() < 1e-5);
+        }
+        for d in [Vec3::ZERO, Vec3::NAN, Vec3::INFINITY, Vec3::splat(1e30)] {
+            assert!(along(Vec3::ZERO, d).is_finite());
+        }
     }
 
     #[test]
