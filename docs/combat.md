@@ -250,7 +250,7 @@ have +90). A creature:
   it faced as the swing began, and takes the turn of the clips' root motion.
   The same page says the Rotating Attack flag "indicates the attack rotates
   the actor's character controller".
-  A mirrored clip (bit 4 of the clip generator's flags) turns and steps the
+  A mirrored clip (flag 0x4 of the clip generator) turns and steps the
   other way.
 
 TODO(unverified): that the original holds the heading during such a swing;
