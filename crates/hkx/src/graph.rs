@@ -127,6 +127,30 @@ const MAX_PID_SUM: f32 = 1.0e6;
 /// Fastest a bound clip plays (times its authored speed).
 const MAX_PLAYBACK_SPEED: f32 = 16.0;
 
+/// The weight of `bone` in a list of bone weights
+/// (`hkbBoneWeightArray`): a bone past the list's end weighs 1.
+///
+/// This is a reading of the game's data, not a documented rule. The human
+/// skeleton has 99 bones, the fingers of the right hand being 82 to 96.
+/// `MRh_Equip_TorchBlend` and `MRhOnlyForceEquip` (`0_master.hkx`) blend
+/// a list of 82 weights (body and right arm) with one of 99 with only the
+/// left arm on: at 0 past the end nothing would move the right hand's
+/// fingers. `Bow_AttackUpperLowerBody1stPBlend` (`1hm_behavior.hkx`)
+/// gives the bow the list `[0]`, and in
+/// `Magic_1stP_UpperBodyRHandBlend` (`magicbehavior.hkx`) every child has
+/// one to four zeros: at 0 past the end these blends would move no bone at
+/// all.
+///
+/// Not done (#525): a child may bind its list to a property of the
+/// character, whose file (`hkbCharacterData`) holds one for its own rig;
+/// the graph's list is used instead. For a rider (`SaddleOffsetBlend`,
+/// `horsebehavior.hkx`) that is the horse's, of 53 weights, where a human's
+/// is 99 zeros: the fingers and twist bones, past its end, take half of
+/// their pose from `Saddle_offset.hkx` and should take none.
+pub fn bone_weight(weights: &[f32], bone: usize) -> f32 {
+    weights.get(bone).copied().unwrap_or(1.0)
+}
+
 /// A clip to blend: an animation of the character at a time and weight.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ClipSample {
@@ -840,15 +864,16 @@ impl Project {
                                     Some(&k) => k,
                                     None => {
                                         let (a, b) = (&masks[outer as usize], &masks[*m as usize]);
-                                        let n = a.len().min(b.len());
+                                        let n = a.len().max(b.len());
                                         if product_floats + n > MAX_NESTED_FLOATS {
                                             // Past the budget: the inner
                                             // weights alone.
                                             *m
                                         } else {
                                             product_floats += n;
-                                            let product: Vec<f32> =
-                                                (0..n).map(|i| a[i] * b[i]).collect();
+                                            let product: Vec<f32> = (0..n)
+                                                .map(|i| bone_weight(a, i) * bone_weight(b, i))
+                                                .collect();
                                             let k = intern(&product, &mut masks);
                                             nested.insert(key, k);
                                             k
@@ -893,7 +918,7 @@ impl Project {
     }
 
     /// The weight of each bone of the rig for the bone weights `mask` of
-    /// a [`ClipSample`] (bones past the end weigh 0).
+    /// a [`ClipSample`], as listed; read a bone's with [`bone_weight`].
     pub fn bone_weights(&self, mask: u32) -> &[f32] {
         self.masks.get(mask as usize).map_or(&[], |m| m)
     }

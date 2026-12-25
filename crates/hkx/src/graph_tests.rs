@@ -1263,6 +1263,31 @@ fn bone_weighted_layers_play_together_with_their_bones() {
     // The weights still sum to 1 over the clips.
     let total: f32 = clips.iter().map(|c| c.weight).sum();
     assert!(approx(total, 1.0), "{clips:?}");
+    // Lists of unlike length: the product is as long as the longer one,
+    // the missing weights being 1.
+    for (outer, inner) in [
+        (vec![1.0, 0.0], vec![0.5, 0.5, 0.5]),
+        (vec![0.5, 0.5, 0.5], vec![1.0, 0.0]),
+    ] {
+        let p = bare(
+            vec![
+                plain_blender("Outer", vec![layer(1, outer)]),
+                plain_blender("Inner", vec![layer(2, inner)]),
+                clip(
+                    "Body",
+                    "Animations\\male\\Idle.hkx",
+                    ClipMode::Looping,
+                    vec![],
+                ),
+            ],
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut a = Instance::new(&p);
+        a.update(&p, 0.1);
+        let mask = a.clips()[0].mask.expect("masked");
+        assert_eq!(p.bone_weights(mask), [0.5, 0.0, 0.5]);
+    }
     // An empty bone weight array weighs every bone.
     let p = bare(
         vec![

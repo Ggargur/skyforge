@@ -341,9 +341,9 @@ pub struct Model {
     /// Set once [`Model::set_weight_sibling`] attached a weight morph:
     /// whether this file is the heavy (`_1`) one.
     pub weight_heavy: Option<bool>,
-    /// The root node's name, lowercase: for an unskinned actor part, the
-    /// skeleton node it hangs from (a shield's `SHIELD`).
-    pub root: Option<String>,
+    /// For an unskinned actor part, the skeleton node it hangs from,
+    /// lowercase: the root's `Prn` string extra data, else its own name.
+    pub hangs_from: Option<String>,
     /// Its moving parts (sequences, billboards, particles), when it has
     /// any.
     pub effects: Option<std::sync::Arc<crate::effect_model::EffectGraph>>,
@@ -408,12 +408,7 @@ impl Model {
             .filter(|s| draw_effects || !s.effect)
             .filter_map(|s| Some(s.mesh.bounds?.transformed(&s.mesh.transform)))
             .reduce(|a, b| a.union(&b));
-        let root = nif
-            .and_then(|n| {
-                let (i, _) = n.roots().next()?;
-                Some(n.get::<sky_nif::NiNode>(i)?.av.name()?.to_ascii_lowercase())
-            })
-            .filter(|r| !r.is_empty());
+        let hangs_from = nif.and_then(hangs_from);
         let effects = nif
             .and_then(crate::effect_model::EffectGraph::from_nif)
             .map(std::sync::Arc::new);
@@ -422,7 +417,7 @@ impl Model {
             unshaded,
             bounds,
             weight_heavy: None,
-            root,
+            hangs_from,
             effects,
         })
     }
@@ -624,6 +619,32 @@ pub fn parse_part_key(key: &str) -> Option<(&str, Option<u32>, Vec<u32>)> {
         .map(|n| n.parse().ok())
         .collect::<Option<Vec<u32>>>()?;
     Some((model, node, nodes))
+}
+
+/// The skeleton node an actor's unskinned part with this model hangs
+/// from, lowercase: the root's `Prn` string extra data (most shields have
+/// a root named after the shield and `Prn` = `SHIELD`), else the root's
+/// own name.
+fn hangs_from(nif: &Nif) -> Option<String> {
+    let (i, _) = nif.roots().next()?;
+    let av = &nif.get::<sky_nif::NiNode>(i)?.av;
+    let prn = av.net.extra_data.iter().find_map(|&r| {
+        let e = nif.get_ref::<sky_nif::ExtraData>(r)?;
+        match &e.value {
+            sky_nif::ExtraValue::String(Some(node))
+                if !node.is_empty()
+                    && e.name
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case("Prn")) =>
+            {
+                Some(node.as_str())
+            }
+            _ => None,
+        }
+    });
+    prn.or(av.name())
+        .filter(|n| !n.is_empty())
+        .map(str::to_ascii_lowercase)
 }
 
 /// The parent of each block of `nif` (the first node listing it as a
@@ -897,6 +918,70 @@ mod tests {
             f.extend(v.to_le_bytes());
         }
         f
+    }
+
+    /// A NIF of one node named `root`, with a `Prn` extra data saying
+    /// `prn` when there is one.
+    fn nif_of_a_root(root: &str, prn: Option<&str>) -> Vec<u8> {
+        let strings: Vec<&str> = [Some(root), Some("Prn"), prn]
+            .into_iter()
+            .flatten()
+            .collect();
+        let refs: &[i32] = if prn.is_some() { &[1] } else { &[] };
+        let mut node = Vec::new();
+        for v in [0, refs.len() as i32].iter().chain(refs).chain(&[-1, 14]) {
+            node.extend(v.to_le_bytes());
+        }
+        for v in [0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 1f32] {
+            node.extend(v.to_le_bytes());
+        }
+        for v in [-1i32, 0, 0] {
+            node.extend(v.to_le_bytes()); // collision, children, effects
+        }
+        let mut blocks = vec![node];
+        if prn.is_some() {
+            blocks.push([1i32, 2].iter().flat_map(|v| v.to_le_bytes()).collect());
+        }
+        let mut f = b"Gamebryo File Format, Version 20.2.0.7\n".to_vec();
+        f.extend(0x1402_0007u32.to_le_bytes());
+        f.push(1);
+        for v in [12u32, blocks.len() as u32, 100] {
+            f.extend(v.to_le_bytes());
+        }
+        f.extend([1, 0, 1, 0, 1, 0]); // three empty export strings
+        f.extend(2u16.to_le_bytes());
+        for t in ["NiNode", "NiStringExtraData"] {
+            f.extend((t.len() as u32).to_le_bytes());
+            f.extend(t.as_bytes());
+        }
+        (0..blocks.len() as u16).for_each(|i| f.extend(i.to_le_bytes()));
+        blocks
+            .iter()
+            .for_each(|b| f.extend((b.len() as u32).to_le_bytes()));
+        f.extend((strings.len() as u32).to_le_bytes());
+        f.extend(100u32.to_le_bytes());
+        for t in &strings {
+            f.extend((t.len() as u32).to_le_bytes());
+            f.extend(t.as_bytes());
+        }
+        f.extend(0u32.to_le_bytes()); // groups
+        blocks.iter().for_each(|b| f.extend(b));
+        for v in [1u32, 0] {
+            f.extend(v.to_le_bytes());
+        }
+        f
+    }
+
+    /// A shield's root is named after the shield; its `Prn` names the node.
+    #[test]
+    fn a_model_hangs_from_its_prn_and_else_from_its_roots_name() {
+        let hangs = |prn| {
+            let bytes = nif_of_a_root("IronShield", prn);
+            Model::from_nif_bytes(&bytes).unwrap().hangs_from
+        };
+        assert_eq!(hangs(Some("SHIELD")).as_deref(), Some("shield"));
+        assert_eq!(hangs(None).as_deref(), Some("ironshield"));
+        assert_eq!(hangs(Some("")).as_deref(), Some("ironshield"));
     }
 
     #[test]

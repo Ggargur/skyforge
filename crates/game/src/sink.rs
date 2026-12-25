@@ -186,6 +186,14 @@ pub trait SceneSink {
     /// whole list. Nothing by default.
     fn set_actor_alphas(&mut self, _alphas: &[(String, f32)]) {}
 
+    /// Hangs the effect `key` set this frame from the node `node` of the
+    /// actor `actor`, so it is placed after the frame's poses. Nothing by
+    /// default.
+    fn hang_effect(&mut self, _key: u64, _actor: &str, _node: &str) {}
+
+    /// [`hang_effect`](Self::hang_effect) for a model membrane.
+    fn hang_model_membrane(&mut self, _id: u64, _actor: &str, _node: &str) {}
+
     /// Ends the model membrane `id`. Nothing by default.
     fn remove_model_membrane(&mut self, _id: u64) {}
 
@@ -631,6 +639,14 @@ impl SceneSink for Scene {
         Scene::set_model_membrane(self, id, model, transform, view_model, material);
     }
 
+    fn hang_effect(&mut self, key: u64, actor: &str, node: &str) {
+        Scene::hang_effect(self, key, actor, node);
+    }
+
+    fn hang_model_membrane(&mut self, id: u64, actor: &str, node: &str) {
+        Scene::hang_model_membrane(self, id, actor, node);
+    }
+
     fn set_actor_alphas(&mut self, alphas: &[(String, f32)]) {
         Scene::set_actor_alphas(self, alphas);
     }
@@ -813,6 +829,9 @@ pub struct RecordingScene {
     /// Models drawn with a membrane by id: model, transform and whether
     /// in the view model pass.
     pub model_membranes: HashMap<u64, (String, Mat4, bool)>,
+    /// The actor and node each effect and model membrane was hung from.
+    pub hung_effects: std::collections::HashMap<u64, (String, String)>,
+    pub hung_membranes: std::collections::HashMap<u64, (String, String)>,
     /// Addon models over actors by (actor, slot).
     pub skin_addons: HashMap<(String, u32), sky_render::SkinAddons>,
     /// Actor nodes the scene reports (actor, lowercase node).
@@ -1030,6 +1049,16 @@ impl SceneSink for RecordingScene {
     ) {
         self.model_membranes
             .insert(id, (model.to_owned(), transform, view_model));
+    }
+
+    fn hang_effect(&mut self, key: u64, actor: &str, node: &str) {
+        self.hung_effects
+            .insert(key, (actor.to_owned(), node.to_owned()));
+    }
+
+    fn hang_model_membrane(&mut self, id: u64, actor: &str, node: &str) {
+        self.hung_membranes
+            .insert(id, (actor.to_owned(), node.to_owned()));
     }
 
     fn remove_model_membrane(&mut self, id: u64) {

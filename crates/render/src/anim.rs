@@ -156,8 +156,8 @@ pub struct Layer<'a> {
     /// total of 1 ([`sky_hkx::graph::ClipSample::raw_weight`]); an
     /// additive clip takes no share of the normal blend.
     pub raw_weight: f32,
-    /// The weight of each Havok bone (bones past the end weigh 0); `None`:
-    /// every bone at full weight.
+    /// The weight of each Havok bone ([`sky_hkx::graph::bone_weight`]);
+    /// `None`: every bone at full weight.
     pub bones: Option<&'a [f32]>,
 }
 
@@ -302,7 +302,7 @@ impl Rig {
             }
             for (bone, (acc, q)) in scratch.sum.iter_mut().zip(&scratch.bones).enumerate() {
                 let w = match layer.bones {
-                    Some(b) => w * b.get(bone).copied().unwrap_or(0.0).max(0.0),
+                    Some(b) => w * sky_hkx::graph::bone_weight(b, bone).max(0.0),
                     None => w,
                 };
                 if w <= 0.0 {
@@ -561,6 +561,29 @@ pub(crate) mod tests {
             raw_weight: weight,
             bones: None,
         }
+    }
+
+    /// A list of bone weights shorter than the rig leaves the bones past
+    /// its end at the layer's weight; a bone listed as 0 takes none.
+    #[test]
+    fn bones_past_the_end_of_a_weight_list_weigh_one() {
+        let (skel, idle) = files();
+        let nif = nif();
+        let mut rig = Rig::new(&nif, skel, Arc::clone(&idle), "actor").unwrap();
+        rig.phase = 0.0;
+        let (mut scratch, mut world, mut want) = (PoseScratch::default(), Vec::new(), Vec::new());
+        // Bone 0 (the root) listed and off: the arm, past the end, is posed.
+        let under = |bones| Layer {
+            bones: Some(bones),
+            ..layer(&idle, 0.75, 1.0)
+        };
+        rig.blend(&nif, &[under(&[0.0])], &mut scratch, &mut world);
+        rig.pose(&nif, 0.75, &mut scratch, &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-3);
+        // Listed and 0: the rest pose.
+        rig.blend(&nif, &[under(&[0.0, 0.0])], &mut scratch, &mut world);
+        nif.world(&[], &mut want);
+        assert!((origin(world[3]) - origin(want[3])).length() < 1e-4);
     }
 
     /// Additive layers (binding blend hint 1) are deltas composed onto the
