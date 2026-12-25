@@ -1136,6 +1136,35 @@ mod tests {
     }
 
     #[test]
+    fn gait_speeds_replace_the_walk_and_run_until_taken_back() {
+        let mut p = Player::new(PlayerConfig::default(), Vec3::ZERO);
+        let ahead = |p: &Player, gait| {
+            p.wish_velocity(&MoveInput {
+                wish: Vec2::X,
+                gait,
+                ..Default::default()
+            })
+            .x
+        };
+        p.set_gait_speeds(Some((Speeds::all(120.0), Speeds::all(135.0))));
+        assert_eq!(ahead(&p, Gait::Walk), 120.0);
+        assert_eq!(ahead(&p, Gait::Run), 135.0);
+        // The sprint keeps its own.
+        assert_eq!(ahead(&p, Gait::Sprint), 500.0);
+        for (bad, kept) in [
+            (f32::NAN, 0.0),
+            (-5.0, 0.0),
+            (f32::INFINITY, MAX_GAIT_SPEED),
+            (1.0e30, MAX_GAIT_SPEED),
+        ] {
+            p.set_gait_speeds(Some((Speeds::all(bad), Speeds::all(bad))));
+            assert_eq!(ahead(&p, Gait::Run), kept, "{bad}");
+        }
+        p.set_gait_speeds(None);
+        assert_eq!(ahead(&p, Gait::Run), 370.0);
+    }
+
+    #[test]
     fn a_speed_scale_scales_the_run() {
         let mut w = empty_world();
         floor(&mut w, 0.0);

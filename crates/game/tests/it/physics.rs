@@ -1,6 +1,8 @@
 //! Movement values and collision layers read from a synthetic plugin.
 
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_hkx::behavior::{BehaviorGraph, CharacterData, Variable, VariableType};
+use sky_hkx::graph::Project;
 use sky_game::physics::{
     RaceSpeeds, character_layers, collision_layers, game_setting_f32, movement,
 };
@@ -541,4 +543,55 @@ fn a_race_that_names_its_types_gets_them_and_the_flight() {
     let cow = speeds.movement(&w, GlobalFormId::new(0, 0x221), base);
     assert_eq!(cow.default.run.forward, 146.0);
     assert_eq!(cow.modes.swim.map(|m| m.run.forward), Some(525.0));
+}
+
+#[test]
+fn a_graph_s_states_take_the_types_its_variables_name() {
+    let named = |id: u32, mnam: &str, speed: f32| {
+        let mut sped = Vec::new();
+        for v in [0.0, 0.0, 0.0, 0.0, speed, speed * 2.0, speed, speed] {
+            sped.extend(f32::to_le_bytes(v));
+        }
+        let mut b = sub(b"EDID", &zstr(mnam));
+        b.extend(sub(b"MNAM", &zstr(mnam)));
+        b.extend(sub(b"SPED", &sped));
+        record(b"MOVT", 0, id, &b)
+    };
+    let mut types = named(0x100, "NPCDefault", 80.0);
+    types.extend(named(0x101, "NPCBlocking", 81.0));
+    types.extend(named(0x102, "NPCSneaking", f32::NAN));
+    types.extend(named(0x103, "NPCBleedout", f32::INFINITY));
+    // `NPC_Sprinting_MT` is the sprint gait's.
+    types.extend(named(0x34d9c, "NPCSprinting", 500.0));
+    let mut f = tes4(1, 6, &[], None);
+    f.extend(group(*b"MOVT", 0, &types));
+    let w = world_of(vec![("Skyrim.esm", f)]).unwrap();
+    let variable = |name: &str, initial: f32| Variable {
+        name: name.into(),
+        kind: VariableType::Int32,
+        initial,
+    };
+    let graph = BehaviorGraph {
+        variables: vec![
+            variable("iState", 0.0),
+            variable("iState_NPCDefault", 0.0),
+            variable("iState_NPCSprinting", 1.0),
+            variable("iState_NPCSneaking", 2.0),
+            variable("iState_NPCBlocking", 4.0),
+            variable("iState_NPCBleedout", 5.0),
+            variable("iState_NoSuchType", 7.0),
+            variable("iState_", 8.0),
+        ],
+        ..BehaviorGraph::default()
+    };
+    let p = Project::new(CharacterData::default(), vec![("a.hkx".into(), graph)]);
+    let base = Movement::default();
+    let states = RaceSpeeds::read(&w).states(&p, base);
+    let mut found: Vec<i32> = states.keys().copied().collect();
+    found.sort_unstable();
+    assert_eq!(found, [0, 4]);
+    let (walk, run) = states[&4];
+    assert_eq!((walk.forward, run.forward), (81.0, 162.0));
+    // A direction without a speed keeps the base's.
+    assert_eq!(run.left, base.run.left);
 }
