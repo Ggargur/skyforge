@@ -38,7 +38,7 @@ use sky_world::PersistentActor;
 use sky_world::World;
 
 use super::{Away, LiveAi, cell_at, space_now, spread_point, still};
-use crate::ai::{CellAi, Place, RefCache, place_of, space_of_cell};
+use crate::ai::{CellAi, Place, Places, RefCache, space_of_cell};
 use crate::scripts::{CellKey, ScriptHost};
 
 /// For each cell, the persistent actors a package sends there from
@@ -134,10 +134,10 @@ fn sent_to(world: &World<'_>, refs: &mut RefCache, a: &PersistentActor) -> Vec<G
         capsule: PlayerConfig::default(),
         modes: Default::default(),
     };
-    for p in &spec.packages {
-        let Some(place) = place_of(world, refs, &spec, p) else {
-            continue;
-        };
+    let places: Vec<Place> = (spec.packages.iter())
+        .flat_map(|p| Places::of(world, refs, &spec, p).all().collect::<Vec<_>>())
+        .collect();
+    for place in places {
         if !place.at.is_finite() {
             continue;
         }
@@ -393,7 +393,7 @@ pub(super) fn spaces_of(world: &World<'_>, c: &CellAi) -> Vec<crate::travel::Spa
     let mut out = Vec::new();
     out.extend(space_of_cell(world, c.cell));
     let places = c.actors.iter().flat_map(|a| {
-        let own = a.places.iter().flatten().map(|p| p.space);
+        let own = a.places.iter().flat_map(Places::all).map(|p| p.space);
         a.home.into_iter().chain(own)
     });
     for s in places {

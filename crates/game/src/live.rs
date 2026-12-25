@@ -140,7 +140,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
-use sky_ai::{AiConfig, GameTime, TickStats};
+use sky_ai::{AiConfig, GameTime, PackageLocation, TickStats};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, PlayerConfig};
 use sky_render::ActorRecipe;
@@ -149,7 +149,7 @@ use sky_world::{CellSpace, Transform, World};
 
 use crate::adapt::{CellRef, Draw, actor_key};
 use crate::ai::{
-    AiDriver, AiFrame, CellActor, CellAi, Place, RefCache, WayOut, Ways, actor_matrix,
+    AiDriver, AiFrame, CellActor, CellAi, Place, Places, RefCache, WayOut, Ways, actor_matrix,
     load_package, sense_actors, space_of_cell, yaw_of,
 };
 use crate::animation::{ProjectSource, vfs_projects};
@@ -288,7 +288,7 @@ struct Known {
     scale: f32,
     recipe: Option<Arc<ActorRecipe>>,
     project: Option<Arc<sky_hkx::graph::Project>>,
-    places: Vec<Option<Place>>,
+    places: Vec<Places>,
     /// The packages its quest aliases give it, tried before its own.
     aliased: Vec<Aliased>,
     home: Option<SpaceKey>,
@@ -301,7 +301,7 @@ struct Known {
 struct Aliased {
     quest: GlobalFormId,
     package: sky_ai::Package,
-    place: Option<Place>,
+    places: Places,
 }
 
 /// What the cell reader reads besides records: furniture markers and the
@@ -732,13 +732,28 @@ fn put(
     cell
 }
 
-/// The place of `known`'s package `package`.
-fn place_of(known: &Known, package: GlobalFormId) -> Option<Place> {
-    if let Some(a) = known.aliased.iter().find(|a| a.package.id == package) {
-        return a.place;
+/// Where `known`'s package `package` sends it: by the branch that reads
+/// `location` ([`Places::at`]).
+fn place_of(
+    known: &Known,
+    package: &sky_ai::Package,
+    location: Option<PackageLocation>,
+) -> Option<Place> {
+    if let Some(a) = known.aliased.iter().find(|a| a.package.id == package.id) {
+        return a.places.at(package, location);
     }
-    let i = known.spec.packages.iter().position(|q| q.id == package)?;
-    known.places.get(i).copied().flatten()
+    let i = known
+        .spec
+        .packages
+        .iter()
+        .position(|q| q.id == package.id)?;
+    known.places.get(i)?.at(package, location)
+}
+
+/// [`place_of`] the package and branch `a` runs.
+fn place_run(known: &Known, a: &sky_ai::AiActor) -> Option<Place> {
+    let p = a.package()?;
+    place_of(known, p, a.choice().map_or(p.location, |c| c.location))
 }
 
 /// The spaces a space is reached through, nearest first (fewest doors),
@@ -1761,8 +1776,8 @@ impl LiveAi {
                 .known
                 .values()
                 .flat_map(|k| {
-                    let aliased = k.aliased.iter().filter_map(|a| a.place);
-                    let own = k.places.iter().flatten().copied();
+                    let aliased = k.aliased.iter().flat_map(|a| a.places.all());
+                    let own = k.places.iter().flat_map(Places::all);
                     own.chain(aliased).map(|p| p.space)
                 })
                 .collect();
@@ -1790,11 +1805,11 @@ impl LiveAi {
             .filter_map(|g| {
                 let mut package = load_package(world, g.package)?;
                 package.bind_aliases(&|a| rt.alias_ref(g.quest, u32::try_from(a).ok()?));
-                let place = crate::ai::place_of(world, &mut refs, &k.spec, &package);
+                let places = Places::of(world, &mut refs, &k.spec, &package);
                 Some(Aliased {
                     quest: g.quest,
                     package,
-                    place,
+                    places,
                 })
             })
             .collect();
@@ -1872,10 +1887,10 @@ impl LiveAi {
             };
             // A package whose place is elsewhere (one it waited to reach
             // a door for) is still to be followed: not "done".
-            let package = a
-                .package()
-                .map(|p| p.id)
-                .filter(|&p| place_of(k, p).is_none_or(|pl| pl.space == space));
+            let package = place_run(k, a)
+                .is_none_or(|pl| pl.space == space)
+                .then(|| a.package().map(|p| p.id))
+                .flatten();
             self.away.insert(
                 a.reference,
                 Away {
@@ -2062,6 +2077,18 @@ impl LiveAi {
         runtime: Option<&Runtime>,
         time: &GameTime,
     ) -> Option<(&'k sky_ai::Package, Option<Place>, Option<GlobalFormId>)> {
+        // The place is that of the branch its tree runs now.
+        let place = |p: &sky_ai::Package, quest: Option<GlobalFormId>, places: &Places| {
+            let location = match (&p.tree, runtime) {
+                (Some(_), Some(rt)) => {
+                    let mut pass =
+                        |c: &[sky_conditions::Cond]| rt.package_conditions_pass(quest, actor, c);
+                    p.resolve(&mut pass, 0).location
+                }
+                _ => p.location,
+            };
+            places.at(p, location)
+        };
         for a in &known.aliased {
             let passes = sky_ai::select(std::slice::from_ref(&a.package), time, |p| {
                 runtime.is_some_and(|rt| {
@@ -2069,14 +2096,16 @@ impl LiveAi {
                 })
             });
             if passes.is_some() {
-                return Some((&a.package, a.place, Some(a.quest)));
+                let at = place(&a.package, Some(a.quest), &a.places);
+                return Some((&a.package, at, Some(a.quest)));
             }
         }
         let i = sky_ai::select(&known.spec.packages, time, |p| {
             runtime.is_some_and(|rt| rt.conditions_pass(actor, &p.conditions))
         })?;
         let package = known.spec.packages.get(i)?;
-        Some((package, known.places.get(i).copied().flatten(), None))
+        let at = known.places.get(i).and_then(|p| place(package, None, p));
+        Some((package, at, None))
     }
 
     /// Where the runtime has an actor away, with the package chosen now.
@@ -2897,7 +2926,7 @@ impl LiveAi {
         let here = self.here?;
         let p = a.package()?;
         let k = self.known.get(&a.reference)?;
-        let place = place_of(k, p.id)?;
+        let place = place_run(k, a)?;
         (place.space != here).then_some((p.id, place))
     }
 

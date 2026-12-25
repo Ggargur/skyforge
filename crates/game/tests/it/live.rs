@@ -14,7 +14,7 @@ use sky_ai::navmesh::{Edge, NavMeshData, NavTri};
 use sky_ai::package::Target;
 use sky_ai::{ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation, ProcedureKind};
 use sky_game::adapt::{CellRef, Draw, actor_key};
-use sky_game::ai::{CellActor, CellAi, Place};
+use sky_game::ai::{CellActor, CellAi, Place, Places};
 use sky_game::boot::GameLog;
 use sky_game::exterior::load_cell_with_refs;
 use sky_game::live::{
@@ -99,6 +99,14 @@ fn packages() -> Vec<Package> {
     ]
 }
 
+/// The place of a package without branches.
+fn own(own: Option<Place>) -> Places {
+    Places {
+        own,
+        ..Places::default()
+    }
+}
+
 fn innkeeper() -> CellActor {
     let spec = ActorSpec {
         reference: gid(ACTOR),
@@ -116,7 +124,7 @@ fn innkeeper() -> CellActor {
         scale: 1.0,
         recipe: None,
         project: None,
-        places: vec![
+        places: [
             Some(Place {
                 space: SpaceKey::Exterior(gid(fx::TOWN)),
                 at: BED,
@@ -129,7 +137,9 @@ fn innkeeper() -> CellActor {
                 cell: Some(gid(fx::INN)),
                 radius: 300.0,
             }),
-        ],
+        ]
+        .map(own)
+        .to_vec(),
         home: Some(SpaceKey::Interior(gid(fx::INN))),
         starts_dead: false,
     }
@@ -2402,7 +2412,7 @@ fn stay() -> Package {
 fn with_package(package: Package) -> CellActor {
     let mut a = innkeeper();
     a.spec.packages = vec![package];
-    a.places = vec![None];
+    a.places = vec![own(None)];
     a
 }
 
@@ -2667,7 +2677,7 @@ fn mounted_in_town() -> Game {
             };
             let mut rider = actor(ACTOR);
             rider.spec.packages = vec![package(0x1003, 22, true), package(0x1004, -1, true)];
-            rider.places = vec![town(far), town(BED)];
+            rider.places = vec![own(town(far)), own(town(BED))];
             let mut horse = actor(HORSE);
             horse.spec.packages = vec![package(0x1005, 22, false), package(0x1006, -1, false)];
             let inn = Place {
@@ -2676,7 +2686,7 @@ fn mounted_in_town() -> Game {
                 cell: Some(gid(fx::INN)),
                 radius: 0.0,
             };
-            horse.places = vec![Some(inn), town(BED)];
+            horse.places = vec![own(Some(inn)), own(town(BED))];
             vec![rider, horse]
         });
         Some(CellAi {
