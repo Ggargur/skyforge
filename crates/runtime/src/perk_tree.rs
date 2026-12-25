@@ -216,6 +216,18 @@ impl State {
     /// The player takes the next rank of node `index` of `skill`'s tree
     /// with a perk point (see the module docs): the perk taken.
     pub fn take_perk(&mut self, skill: &str, index: u32) -> Result<GlobalFormId, PerkRefusal> {
+        let next = self.perk_ready(skill, index)?;
+        let player = self.player;
+        if !self.add_perk(player, next) {
+            return Err(PerkRefusal::Locked);
+        }
+        let left = self.perk_points() - 1;
+        self.set_perk_points(left);
+        Ok(next)
+    }
+
+    /// The perk [`Self::take_perk`] would take now, or why it would not.
+    pub fn perk_ready(&mut self, skill: &str, index: u32) -> Result<GlobalFormId, PerkRefusal> {
         let tree = self.perk_tree(skill).ok_or(PerkRefusal::NoNode)?;
         let state = self.node_state(&tree, index).ok_or(PerkRefusal::NoNode)?;
         if state.ranks.0 >= state.ranks.1 {
@@ -227,12 +239,6 @@ impl State {
         if !state.open {
             return Err(PerkRefusal::Locked);
         }
-        let player = self.player;
-        if !self.add_perk(player, state.next) {
-            return Err(PerkRefusal::Locked);
-        }
-        let left = self.perk_points() - 1;
-        self.set_perk_points(left);
         Ok(state.next)
     }
 }
@@ -277,6 +283,11 @@ impl Runtime {
     /// The ranks of the node whose first perk is `first`.
     pub fn perk_ranks(&self, first: GlobalFormId) -> Vec<GlobalFormId> {
         lock(&self.shared).perk_ranks(first)
+    }
+
+    /// The perk [`Runtime::take_perk`] would take now.
+    pub fn perk_ready(&mut self, skill: &str, index: u32) -> Result<GlobalFormId, PerkRefusal> {
+        lock(&self.shared).perk_ready(skill, index)
     }
 
     /// The player takes the next rank of a node with a perk point.

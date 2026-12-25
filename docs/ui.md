@@ -990,7 +990,8 @@ which already had been. No logic of a movie was found copied into ours.
 
 ## Input routing
 
-An open message box takes the keys it knows and the mouse, then the
+An open message box takes the keys it knows and the mouse (Tab goes to the
+next button, but answers No to the question before a perk), then the
 journal, the level-up menu, the skills menu, the training menu, the sleep and
 wait menu, an open book
 (the keys only), the lockpicking menu, the crafting menu, an open item menu
@@ -1032,6 +1033,12 @@ Two places translate:
   translation first. A field whose `noTranslate` is true is left alone.
 
 A key without a translation shows as the key, as in the original.
+
+As a movie is served, every `DefineEditText` that cannot be typed in
+(`ReadOnly`) also gets `NoSelect`: Ruffle lets the mouse mark the text of a
+field without it, and a number of the game's read-only fields lack it.
+TODO(unverified): that a drag marks nothing in the original is a player's
+report; no source says so.
 
 ## Modded menus
 

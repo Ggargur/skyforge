@@ -220,3 +220,34 @@ fn a_skill_at_100_offers_to_become_legendary() {
     m.key(UiKey::Space, true);
     assert!(m.take_events().is_empty());
 }
+
+/// A click on the sky: on a neighbour's part it turns to it, on the faced
+/// constellation it opens the tree; a drag and the bars do nothing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_click_on_the_sky_faces_or_opens_a_skill() {
+    let mut m = StatsMenu::new(load(sky_ui::stats_menu::PATH));
+    m.open(StatsPlayer::default(), skills());
+    for _ in 0..30 {
+        m.update(Duration::from_millis(33));
+    }
+    let click = |m: &mut StatsMenu, x: f64, y: f64| {
+        let (x, y) = (x * 1280.0, y * 720.0);
+        m.mouse(sky_ui::UiMouse::Move { x, y });
+        m.mouse(sky_ui::UiMouse::Down { x, y });
+        m.mouse(sky_ui::UiMouse::Up { x, y });
+    };
+    click(&mut m, 0.72, 0.4);
+    assert_eq!(m.skill(), "smithing");
+    click(&mut m, 0.28, 0.4);
+    assert_eq!(m.skill(), "enchanting");
+    click(&mut m, 0.28, 0.4);
+    assert_eq!(m.skill(), "alteration");
+    // Above the sky and under the names: nothing.
+    click(&mut m, 0.72, 0.05);
+    click(&mut m, 0.72, 0.85);
+    assert_eq!(m.skill(), "alteration");
+    assert!(m.take_events().is_empty());
+    click(&mut m, 0.5, 0.4);
+    assert_eq!(m.take_events(), [StatsEvent::ShowTree("alteration")]);
+}

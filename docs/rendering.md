@@ -871,6 +871,13 @@ hung from the first person view model's hand nodes: its shapes and particles
 are drawn in the view model pass (its projection, over a cleared depth
 buffer), so the art sits on the hands as drawn.
 
+**Close up.** `Scene::set_moving_close_up` draws a moving instance in a pass
+of its own, over the world and under the view model, with the camera of
+`CloseUp`: drawn back along its view and narrowed, so a thing `focus` units
+ahead keeps its size on screen and what reaches toward the eye grows little.
+The lights and the fog stay those of where it is. The lockpicking view uses
+it.
+
 **Addon nodes.** A `BSValueNode` named `AddOnNode##` in an effect model
 plays, as an effect of its own following the node, the model of the `ADDN`
 record whose node index is the node's value (`Scene::set_addon_models`,

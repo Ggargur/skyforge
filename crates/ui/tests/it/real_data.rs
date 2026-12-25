@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use ruffle_render::backend::ViewportDimensions;
 use ruffle_render::backend::null::NullRenderer;
+use sky_ui::patch::SwfFile;
 use sky_ui::{Menu, UiAssets, Value};
 use sky_vfs::Vfs;
 
@@ -1063,4 +1064,29 @@ fn the_hud_shows_survival_penalties_until_the_mode_is_off() {
     };
     assert_eq!(run(&survival), [20.0, 40.0, 30.0]);
     assert_eq!(run(&sky_ui::HudState::default()), [0.0, 0.0, 0.0]);
+}
+
+/// Every read-only text field of every shipped movie comes out of the
+/// patch unselectable, and the ones typed in stay as they were.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn no_shipped_movies_read_only_text_can_be_selected() {
+    let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let vfs = Vfs::builder()
+        .archive(dir.join("Skyrim - Interface.bsa"))
+        .build()
+        .expect("vfs");
+    let (mut movies, mut marked, mut typed) = (0, 0, 0);
+    for path in vfs.list("interface/").filter(|p| p.ends_with(".swf")) {
+        let mut swf = SwfFile::parse(&vfs.read(path).expect("read")).expect(path);
+        let before = swf.text_fields().expect(path);
+        marked += swf.unselectable_texts().expect(path);
+        for ((read_only, was), (_, now)) in before.into_iter().zip(swf.text_fields().expect(path)) {
+            assert_eq!(now, was || read_only, "{path}");
+            typed += usize::from(!read_only);
+        }
+        movies += 1;
+    }
+    eprintln!("{movies} movies, {marked} fields marked, {typed} typed in");
+    assert!(movies > 30 && marked > 0 && typed > 0);
 }
