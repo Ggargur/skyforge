@@ -925,6 +925,9 @@ fn entry_point(world: &World<'_>, refs: &mut RefCache, cell: GlobalFormId) -> Op
 #[derive(Debug, Default)]
 pub struct RefCache {
     refs: HashMap<GlobalFormId, Option<Placed>>,
+    /// Packages read once, for one pass over many actors
+    /// ([`RefCache::actor_packages`]).
+    packages: HashMap<GlobalFormId, Option<Package>>,
 }
 
 #[derive(Debug, Clone)]
@@ -941,6 +944,24 @@ impl RefCache {
     /// References kept: past it the cache starts over (the references
     /// packages name are few; a long session must not grow it forever).
     pub const LIMIT: usize = 4096;
+
+    /// [`actor_packages`], each package decoded once: the default lists
+    /// put the same ones under most actors.
+    pub fn actor_packages(
+        &mut self,
+        world: &World<'_>,
+        base: GlobalFormId,
+        reference: GlobalFormId,
+    ) -> Vec<Package> {
+        let ids = world.actor_packages(base, reference).unwrap_or_default();
+        let read = &mut self.packages;
+        ids.into_iter()
+            .filter_map(|p| {
+                let one = read.entry(p).or_insert_with(|| load_package(world, p));
+                one.clone()
+            })
+            .collect()
+    }
 
     /// References cached.
     pub fn len(&self) -> usize {

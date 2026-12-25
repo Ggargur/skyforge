@@ -47,6 +47,10 @@ package comes to its sandbox. TODO(unverified): whether an animal takes a
 chair or an idle marker where its sandbox package allows them; no rule by race
 is applied here.
 
+An actor farther than the full radius from the player walks the navmesh without
+collision, so a shut gate with a mesh under it does not hold one that a default
+list sets walking (the caged spiders of `Harmugstahl01`).
+
 Packages are re-evaluated every real second, staggered, and on
 `EvaluatePackage`.
 
