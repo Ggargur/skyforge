@@ -1529,10 +1529,12 @@ impl AiDriver {
             })
             .is_none_or(|u| u == player)
         })?;
-        let seat = PlayerSeat::of(f, index)?;
+        let mut seat = PlayerSeat::of(f, index)?;
         if !crate::player_furniture::within_reach(seat.marker.at, from) {
             return None;
         }
+        // Kept out of `seat.marker`, which follows the set's own.
+        seat.pose.1 = crate::player_furniture::entry_side(&seat.marker, from);
         let ask = FurnitureAsk {
             actor: player,
             furniture,
@@ -1546,6 +1548,7 @@ impl AiDriver {
         if !self.ai.furniture.reserve(seat.seat, player) {
             return None;
         }
+        self.ai.furniture.set_side(seat.seat, player, seat.pose.1);
         self.combat.player_end_swing();
         if let (Some(tree), Some(g)) = (self.idles.as_deref(), self.player.as_mut()) {
             let events = pose_events(tree, g.project(), &ask, keyed);
@@ -1625,9 +1628,11 @@ impl AiDriver {
         }
         for a in self.animators.values_mut() {
             a.stop_pair();
+            a.stop_lunge();
         }
         for g in self.player_graphs() {
             g.stop_pair();
+            g.stop_lunge();
         }
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));

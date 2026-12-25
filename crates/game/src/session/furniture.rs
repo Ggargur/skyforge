@@ -11,7 +11,7 @@ use crate::adapt::EYE_HEIGHT;
 use crate::animation::EXIT_DONE;
 use crate::audio::AudioOut;
 use crate::physics::Mode;
-use crate::player_furniture::Rise;
+use crate::player_furniture::{GettingOn, Rise};
 use sky_runtime::PackagePhase;
 
 /// Frames an activated furniture's marker is waited for (its cell's
@@ -52,7 +52,7 @@ impl<A: AudioOut> Session<A> {
         jump: bool,
     ) {
         let moving = input.wish.length_squared() > 0.0;
-        let settled = self.furniture.seated.is_some();
+        let settled = self.furniture.seated.is_some() && self.furniture.getting_on.is_none();
         // Not while getting up: the graph still plays the exit of the
         // furniture left.
         if self.furniture.getting_up.is_none()
@@ -105,6 +105,7 @@ impl<A: AudioOut> Session<A> {
                             target.0, seat.seat.marker, seat.pose
                         );
                         self.furniture.seated = Some(seat);
+                        self.furniture.getting_on = Some(GettingOn::new(feet, self.camera.yaw));
                         // TODO(unverified): the view starts along the
                         // marker; looking is as the scripts left it.
                         if self.furniture.by_package == Some(target) {
@@ -137,7 +138,7 @@ impl<A: AudioOut> Session<A> {
             }
         }
         // Seated: activating gets up (and activates nothing).
-        let activate = settled && self.activate.take().is_some();
+        let activate = self.furniture.seated.is_some() && self.activate.take().is_some();
         if self.furniture.seated.is_some()
             && crate::player_furniture::wants_up(settled, moving, jump, activate)
         {
@@ -145,8 +146,9 @@ impl<A: AudioOut> Session<A> {
         }
         if let Some(seat) = self.furniture.seated {
             *input = sky_physics::MoveInput::default();
-            if self.rig.player().feet().distance(seat.marker.at) > 1.0 {
-                self.rig.hold_at(seat.marker.at);
+            let at = (self.furniture.getting_on).map_or(seat.marker.at, |g| g.at.0);
+            if self.rig.player().feet().distance(at) > 1.0 {
+                self.rig.hold_at(at);
             }
         }
         // Held until the exit clip ends ([`Session::rise`]).
@@ -191,9 +193,32 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// Getting onto furniture, after the graphs were advanced (when
+    /// `animated`): where the body is this frame, the capsule and the eye
+    /// there too. `None` when the player is not getting on.
+    pub(super) fn get_on(&mut self, dt: f32, animated: bool) -> Option<(Vec3, f32)> {
+        let marker = self.furniture.seated?.marker;
+        let mut on = self.furniture.getting_on?;
+        if animated {
+            let graph = self.ai.as_ref().and_then(|a| a.driver.player_graph());
+            let target = graph.and_then(|g| g.placement());
+            let over = !on.advance(
+                target.unwrap_or((marker.at, marker.yaw)),
+                graph.is_some_and(|g| g.entering()),
+                graph.is_some_and(|g| g.busy()),
+                dt,
+            );
+            self.furniture.getting_on = (!over).then_some(on);
+        }
+        self.put_player(on.at.0);
+        Some(on.at)
+    }
+
     /// The player gets up from the furniture it is on.
     pub(super) fn stand_up(&mut self) {
-        let Some(seat) = self.furniture.stand_up() else {
+        let graph = self.ai.as_ref().and_then(|a| a.driver.player_graph());
+        let entering = graph.is_some_and(|g| g.entering());
+        let Some(seat) = self.furniture.stand_up(entering) else {
             return;
         };
         eprintln!(

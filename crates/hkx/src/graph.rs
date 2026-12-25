@@ -58,7 +58,9 @@
 //!   (`turnSpeedMult = fabs(TurnDelta/90)`, `iState = ...`;
 //!   [`Assignment`]), `hkbDampingModifier` (`TurnDeltaDamped`,
 //!   `SpeedDamped`), `BSInterpValueModifier` and `BSIsActiveModifier`
-//!   (the `bIsActive0..4` variables while it runs). These are the
+//!   (the `bIsActive0..4` variables while it runs) and
+//!   `BSEventOnDeactivateModifier` (its event once it no longer runs, but
+//!   not while another with the same event does). These are the
 //!   modifiers the vanilla graphs use most (117 behavior files: 663 lists,
 //!   647 `BSIsActiveModifier`, 444 expression evaluators, 154 event-driven
 //!   modifiers, 119 `BSLookAtModifier`, 36 interpolators, 30 dampers; the
@@ -114,6 +116,9 @@ const MAX_CYCLE_VISITS: usize = 256;
 const MAX_EXPRESSIONS: usize = 256;
 /// Modifiers one update runs at most.
 const MAX_MODIFIERS: usize = 1024;
+/// Updates a second a `BSInterpValueModifier`'s gain is taken to be for.
+const INTERP_RATE: f32 = 60.0;
+
 /// The members `BSIsActiveModifier` sets.
 const IS_ACTIVE_MEMBERS: [&str; 5] = [
     "bIsActive0",
@@ -172,7 +177,21 @@ pub struct ClipSample {
     /// The bones it blends ([`Project::bone_weights`]); `None`: all of
     /// them at full weight.
     pub mask: Option<u32>,
+    /// Under a blender whose parameter is the actor's own speed
+    /// ([`OWN_SPEED_VARIABLES`]): the clip's speed follows the actor's, so
+    /// its root motion must not move the actor.
+    pub paced: bool,
 }
+
+/// The variables that hold the actor's own horizontal speed, that movement
+/// blends are placed by.
+pub const OWN_SPEED_VARIABLES: [&str; 5] = [
+    "Speed",
+    "SpeedSampled",
+    "SpeedDamped",
+    "SampledSpeed",
+    "HorseSpeedSampled",
+];
 
 /// A variable of a [`Project`].
 #[derive(Debug, Clone, PartialEq)]
@@ -1553,6 +1572,9 @@ pub struct Instance {
     /// The variables `BSIsActiveModifier`s set last update, and what they
     /// fall back to when no such modifier runs any more.
     flags: Vec<(u16, f32)>,
+    /// `(modifier, event)` of the `BSEventOnDeactivateModifier`s that ran
+    /// last update: each raises its event once it no longer does.
+    closing: Vec<(u64, u16)>,
     /// `(clip, event)` carried by this update's sync leaders (scratch).
     led: Vec<(u64, u16)>,
     /// `(clip, event)` this update's sync followers would raise (scratch).
@@ -1575,6 +1597,8 @@ struct Ctx {
     param: Option<f32>,
     /// Bone weights of a blender's child above.
     mask: Option<u32>,
+    /// A blender above goes by the actor's own speed ([`ClipSample::paced`]).
+    paced: bool,
     /// Under a synchronised blender, not the child with the most weight:
     /// its triggers give way to the leader's.
     follower: bool,
@@ -1845,6 +1869,7 @@ impl Instance {
                 sync_from: None,
                 param: None,
                 mask: None,
+                paced: false,
                 follower: false,
                 entered: None,
                 depth: 0,
@@ -1854,7 +1879,7 @@ impl Instance {
             self.forced.clear();
         }
         self.raise_followed();
-        self.run_modifiers(p);
+        self.run_modifiers(p, dt.max(0.0));
         let tick = self.tick;
         self.slots.retain(|_, s| s.seen == tick);
         self.nested.clear();
@@ -1864,7 +1889,10 @@ impl Instance {
         while i < self.out.len() {
             let c = self.out[i];
             if let Some(j) = self.out[..i].iter().position(|o| {
-                o.animation == c.animation && o.mask == c.mask && (o.time - c.time).abs() < 1e-4
+                o.animation == c.animation
+                    && o.mask == c.mask
+                    && o.paced == c.paced
+                    && (o.time - c.time).abs() < 1e-4
             }) {
                 self.out[j].weight += c.weight;
                 self.out[j].raw_weight += c.raw_weight;
@@ -2020,6 +2048,18 @@ impl Instance {
         (var != NO_ID).then_some(var)
     }
 
+    /// Whether `member` of `node` is fed by one of the
+    /// [`OWN_SPEED_VARIABLES`].
+    fn by_own_speed(p: &Project, graph: u16, node: &Node, member: &str) -> bool {
+        Self::binding_var(p, graph, node, member)
+            .and_then(|v| p.variables.get(usize::from(v)))
+            .is_some_and(|v| {
+                OWN_SPEED_VARIABLES
+                    .iter()
+                    .any(|n| v.name.eq_ignore_ascii_case(n))
+            })
+    }
+
     /// Stores an expression's value in a variable: an integer variable
     /// truncates it, a boolean one holds 0 or 1.
     fn assign(&mut self, p: &Project, var: u16, value: f32) {
@@ -2124,9 +2164,10 @@ impl Instance {
     /// expressions (`event if (condition)`; the host sends the events it
     /// owns), look-at, foot IK, ragdoll, `BSSpeedSamplerModifier` (the
     /// host sets the sampled speed) and the other modifier classes.
-    fn run_modifiers(&mut self, p: &Project) {
+    fn run_modifiers(&mut self, p: &Project, dt: f32) {
         let mods = std::mem::take(&mut self.mods);
         let mut flags: Vec<(u16, f32)> = Vec::new();
+        let mut closing: Vec<(u64, u16)> = Vec::new();
         for &(graph, id) in &mods {
             let Some(node) = p.node(graph, id) else {
                 continue;
@@ -2184,6 +2225,14 @@ impl Instance {
                         read(self, "gain", *gain),
                     );
                     if let Some(out) = Self::binding_var(p, graph, node, "result") {
+                        // `gain` of the way per update at 60 a second,
+                        // whatever the frame rate. TODO(unverified): that
+                        // the original's is per update and not per time.
+                        let gain = if gain.is_nan() {
+                            0.0
+                        } else {
+                            1.0 - (1.0 - gain.clamp(0.0, 1.0)).powf(dt.min(1.0) * INTERP_RATE)
+                        };
                         self.assign(p, out, source + (target - source) * gain);
                     }
                 }
@@ -2194,6 +2243,11 @@ impl Instance {
                             self.set(var, on);
                             flags.push((var, 1.0 - on));
                         }
+                    }
+                }
+                ModifierKind::OnDeactivate { event } => {
+                    if let Some(e) = Self::event_of(p, graph, *event) {
+                        closing.push((key(graph, id), e));
                     }
                 }
                 ModifierKind::List { .. } | ModifierKind::EventDriven { .. } => {}
@@ -2207,6 +2261,19 @@ impl Instance {
             }
         }
         self.flags = flags;
+        // A modifier that stopped raises its event, unless another that
+        // raises the same one still runs: the attack state's `attackStop`
+        // would end the killmove or the draw that took over from it.
+        // TODO(unverified): that the original sends it then too.
+        let before = std::mem::take(&mut self.closing);
+        let mut stopped: Vec<u16> = Vec::new();
+        for (k, e) in before {
+            if !closing.iter().any(|&(c, f)| c == k || f == e) && !stopped.contains(&e) {
+                stopped.push(e);
+                self.send(e);
+            }
+        }
+        self.closing = closing;
         self.mods = mods;
         self.mods.clear();
     }
@@ -2276,8 +2343,18 @@ impl Instance {
             NodeKind::Wrapper { generator } => {
                 self.slot(key(graph, id), Rt::Plain);
                 let param = self.bound(p, graph, node, "fBlendParameter").or(ctx.param);
+                let paced = inner.paced || Self::by_own_speed(p, graph, node, "fBlendParameter");
                 if let Some(c) = generator {
-                    self.walk(p, graph, *c, Ctx { param, ..inner });
+                    self.walk(
+                        p,
+                        graph,
+                        *c,
+                        Ctx {
+                            param,
+                            paced,
+                            ..inner
+                        },
+                    );
                 }
             }
             NodeKind::ModifierGenerator {
@@ -2680,6 +2757,7 @@ impl Instance {
                     weight: ctx.weight,
                     raw_weight: ctx.weight * ctx.scale,
                     mask: ctx.mask,
+                    paced: ctx.paced,
                 });
             }
             return;
@@ -2789,6 +2867,7 @@ impl Instance {
                 weight: ctx.weight,
                 raw_weight: ctx.weight * ctx.scale,
                 mask: ctx.mask,
+                paced: ctx.paced,
             });
         }
     }
@@ -2931,6 +3010,7 @@ impl Instance {
                     sync_from: None,
                     param,
                     mask: None,
+                    paced: false,
                     follower: false,
                     entered: None,
                     depth: 0,
@@ -3086,6 +3166,7 @@ impl Instance {
         if let Some(s) = self.slots.get_mut(&key(graph, id)) {
             s.rt = Rt::Blend { phase };
         }
+        let paced = ctx.paced || Self::by_own_speed(p, graph, node, "blendParameter");
         let (child_sync, child_from) = if ctx.sync.is_none() && sync {
             (Some(phase), active.then_some(before))
         } else {
@@ -3125,6 +3206,7 @@ impl Instance {
                         sync_from: child_from,
                         param: None,
                         mask,
+                        paced,
                         follower: ctx.follower || leader.is_some_and(|l| l != i),
                         ..ctx
                     },

@@ -18,7 +18,7 @@ const EXIT: u32 = 4;
 const ENTER: u32 = 5;
 const GET_UP: u32 = 6;
 
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 22] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -33,6 +33,8 @@ const EVENTS: [&str; 21] = [
     "IdleChairEnterInstant",
     "SitDown",
     "attackStart",
+    // No state takes it.
+    "bashStart",
     "RagdollInstant",
     "GetUpStart",
     "GetUpExit",
@@ -966,6 +968,49 @@ fn an_attack_s_clips_move_the_actor_by_their_root_motion() {
 }
 
 #[test]
+fn a_refused_attack_moves_nobody_and_leaves_one_under_way_be() {
+    let p = project_with_root_motion();
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    let moved = |a: &mut Animator, n: usize| {
+        let mut y = 0.0;
+        for _ in 0..n {
+            a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+            y += a.take_root_motion().at.y;
+        }
+        y
+    };
+    // Refused from standing: a clip that starts later is not its own.
+    assert!(a.send_event("bashStart"));
+    assert_eq!(moved(&mut a, 1), 0.0);
+    assert!(a.attack_refused());
+    assert!(a.send_event("IdleChairFrontEnter"));
+    assert_eq!(moved(&mut a, 30), 0.0);
+    // Refused during a lunge: the lunge goes on.
+    let mut b = Animator::new(p, 0.0);
+    assert!(b.send_event("attackStart"));
+    let first = moved(&mut b, 5);
+    assert!(b.send_event("bashStart"));
+    let y = first + moved(&mut b, 30);
+    assert!((y + 60.0).abs() < 1.0, "{y}");
+}
+
+#[test]
+fn a_load_ends_a_lunge() {
+    let mut a = Animator::new(project_with_root_motion(), 0.0);
+    a.send_event("attackStart");
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    // What a load calls on every graph.
+    a.stop_lunge();
+    assert_eq!(a.take_root_motion(), Offset::ZERO);
+    for _ in 0..30 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        assert_eq!(a.take_root_motion(), Offset::ZERO);
+    }
+}
+
+#[test]
 fn getting_up_from_a_ragdoll_plays_the_clip_and_holds_the_actor_until_it_ends() {
     let p = project();
     let mut a = Animator::new(Arc::clone(&p), 0.0);
@@ -1119,6 +1164,33 @@ fn the_pace_is_how_far_the_root_went_at_the_rate_the_graph_plays_the_clip() {
             let pace = a.pace().unwrap();
             assert!((pace - 80.0).abs() < 3.0, "frame {i}: {pace}");
         }
+    }
+}
+
+#[test]
+fn the_pace_counts_a_step_back_or_to_the_side() {
+    // Facing +x: the clip's root goes back, or right (+x in the clip's
+    // own space), and the actor goes that way.
+    for (root, way) in [
+        ([0.0, -50.0, 0.0], Vec3::NEG_X),
+        ([50.0, 0.0, 0.0], Vec3::NEG_Y),
+        ([-50.0, 0.0, 0.0], Vec3::Y),
+    ] {
+        let mut p = (*project_walking_at(true, 1.0)).clone();
+        p.set_motion(
+            WALK as usize,
+            sky_hkx::animdata::Motion {
+                duration: 1.0,
+                translations: vec![(1.0, root)],
+                rotations: Vec::new(),
+            },
+        );
+        let mut a = Animator::new(Arc::new(p), 0.0);
+        for i in 0..90 {
+            a.update(way * i as f32, 0.0, 80.0, None, DT);
+        }
+        let pace = a.pace().expect("a walking actor has a pace");
+        assert!((pace - 50.0).abs() < 1.5, "{way:?}: {pace}");
     }
 }
 
@@ -1317,7 +1389,7 @@ fn the_player_is_held_until_its_exit_clip_ends() {
     };
     play(&mut g, &mut f, 0.0, 3.0);
     assert_eq!(on.rise(Some(&mut g)), None, "seated, not getting up");
-    assert_eq!(on.stand_up(), Some(seat));
+    assert_eq!(on.stand_up(false), Some(seat));
     assert!(!g.busy(), "the graph has not heard yet");
     assert!(on.busy(), "held all the same");
     f.pose = None;
@@ -1340,6 +1412,17 @@ fn the_player_is_held_until_its_exit_clip_ends() {
     let end = end.expect("the clip has root motion");
     assert!((end - Vec3::new(50.0, 0.0, 0.0)).length() < 1.0, "{end}");
     assert!(!on.busy());
+    // Taken again at once: the graph still fades out of the exit, and says
+    // that it is not on the furniture yet.
+    f.pose = Some(seat.pose);
+    g.update(&f, DT);
+    assert!(!g.animator().posed() && g.entering(), "{:?}", g.states());
+    let waited = (0..100).take_while(|_| {
+        g.update(&f, DT);
+        g.entering()
+    });
+    assert!(waited.count() < 70, "never on it: {:?}", g.states());
+    assert!(g.animator().posed());
 }
 
 /// A load or a door while getting up: the graph does not play the exit

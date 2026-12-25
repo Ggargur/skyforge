@@ -126,6 +126,7 @@
 //! swing's, and that a bash is not reduced by a block.
 
 use std::collections::HashMap;
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -169,7 +170,7 @@ pub use magic::{
     MAX_SPELL_RANGE, NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS,
     SpellBook, TOUCH_REACH,
 };
-pub use style::Tactics;
+pub use style::{Move, Tactics};
 
 /// `fCombatDistance` when the load order has none: units per point of
 /// `WEAP` reach.
@@ -223,6 +224,16 @@ const KILLMOVE_DAMAGE: f32 = 1.0e9;
 pub const SIDESTEP_TIME: f32 = 0.8;
 /// How near a move's goal counts as there.
 pub const MOVE_TOLERANCE: f32 = 32.0;
+/// Within this distance a fighter that sees its foe keeps its face to it on
+/// the move. TODO(unverified): no public source says how near; chosen to take
+/// in the moves about a foe at arm's length.
+pub const FACE_FOE_WITHIN: f32 = 512.0;
+/// A move that goes no further than [`STALL_WAY`] for this long is over
+/// (blocked by a wall or the crowd). TODO(unverified): the original's rule
+/// is not documented.
+pub const STALL_TIME: f32 = 0.5;
+/// Units that count as making way.
+pub const STALL_WAY: f32 = 8.0;
 pub const POWER_CHANCE: f32 = 0.25;
 pub const BLOCK_CHANCE: f32 = 0.3;
 /// Seconds a block is held.
@@ -746,13 +757,13 @@ impl Gear {
     /// bow) in the graph's own numbering
     /// ([`crate::player_body::graph_hand_type`]): the weapon in hand (0
     /// fists), and in the left hand the second weapon when it wields
-    /// two, else the shield it raises.
+    /// two, else the shield it raises, or the weapon in hand again when
+    /// it takes both ([`crate::player_body::takes_both_hands`]).
     pub fn graph_hands(&self, ranged: bool) -> crate::player_graph::Hands {
         let ty = |w: &EquippedWeapon| crate::player_body::graph_hand_type(w.info.animation_type);
         let right = self.in_hand(ranged).map_or(0, ty);
-        // TODO(unverified): the left hand's type beside a bow or a
-        // two-handed weapon.
         let left = match self.left.as_ref().filter(|_| !ranged && self.dual()) {
+            _ if crate::player_body::takes_both_hands(right) => right,
             Some(w) => ty(w),
             None if self.raised_shield(ranged).is_some() => crate::player_graph::HAND_SHIELD,
             None => 0,
@@ -882,12 +893,13 @@ pub struct Fighter {
     law: Option<Option<GlobalFormId>>,
     /// Seconds before it asks for the arrest again.
     arrest_in: f32,
-    /// An archer's line to its foe, and the seconds to its next check.
+    /// The line to its foe (an archer's shot, or whether it keeps its
+    /// face to the foe on the move), and the seconds to its next check.
     aim_line: bool,
     aim_in: f32,
     /// What it does about its foe between attacks, and for how many
     /// seconds more ([`style`]).
-    maneuver: Option<(style::Move, f32)>,
+    maneuver: Option<Maneuver>,
     /// It has stalked its foe (once a fight).
     stalked: bool,
     /// It has seen its foe aim at it (this aim).
@@ -908,7 +920,58 @@ pub struct Fighter {
     resume: Option<GlobalFormId>,
 }
 
+/// A move about the foe under way.
+#[derive(Debug, Clone, Copy)]
+struct Maneuver {
+    mv: style::Move,
+    /// Seconds left of it.
+    left: f32,
+    /// Where it last made way, and the seconds since: blocked for
+    /// [`STALL_TIME`], the move is over.
+    from: Vec3,
+    still: f32,
+}
+
+impl Maneuver {
+    fn new(mv: style::Move, left: f32) -> Maneuver {
+        Maneuver {
+            mv,
+            left,
+            from: Vec3::MAX,
+            still: 0.0,
+        }
+    }
+}
+
 impl Fighter {
+    /// The move about its foe it is making ([`style`]).
+    pub fn maneuver(&self) -> Option<style::Move> {
+        self.maneuver.map(|m| m.mv)
+    }
+
+    /// Looks whether the world stands between `from` and `to`, every
+    /// [`AIM_CHECK_EVERY`] seconds and out of the frame's `rays`; true when
+    /// it is due and none are left.
+    fn look(
+        &mut self,
+        collision: Option<&CollisionWorld>,
+        from: Vec3,
+        to: Vec3,
+        rays: &mut usize,
+    ) -> bool {
+        let Some(c) = collision.filter(|_| self.aim_in <= 0.0) else {
+            return false;
+        };
+        if *rays == 0 {
+            return true;
+        }
+        *rays -= 1;
+        self.aim_in = AIM_CHECK_EVERY;
+        let seg = to - from;
+        self.aim_line = c.world_ray(from, seg, seg.length()).is_none();
+        false
+    }
+
     /// Seconds before it next picks an attack (or tries to).
     pub fn pause(&self) -> f32 {
         self.pause
@@ -1400,6 +1463,9 @@ pub struct PlayerFight {
     pub exterior: bool,
     /// The runtime's inventory revision its gear was made from.
     revision: Option<u64>,
+    /// The ammunition that was on when its gear was last made: run out,
+    /// the bow takes another. Not saved.
+    ammo: Option<GlobalFormId>,
     /// Its melee swing or bash under way ([`swing`]).
     swing: Option<swing::PlayerSwing>,
     /// The next swing of a combo started.
@@ -1755,6 +1821,11 @@ impl Combat {
         self.fighters.get(&actor)
     }
 
+    /// Fights `actor` by `tactics` in place of its combat style's (tests).
+    pub fn set_tactics(&mut self, actor: GlobalFormId, tactics: Tactics) {
+        self.tactics.insert(actor, tactics);
+    }
+
     /// The "Flight" tab of `actor`'s combat style (the default's before
     /// it has been looked at in a fight): what a dragon does
     /// ([`sky_ai::dragon::Brain`]).
@@ -1981,6 +2052,7 @@ impl Combat {
         self.player.draw = None;
         self.player_end_swing();
         self.player.revision = None;
+        self.player.ammo = None;
         self.player.sneaking = false;
         self.stealth = Stealth::default();
         self.arrests.clear();
@@ -2027,7 +2099,14 @@ impl Combat {
         self.player.revision = Some(rev);
         let player = rt.player();
         let made = crate::crafting::MadeRecords::new(db, rt, player);
-        let gear = crate::inventory::gear_of(&made, &rt.inventory(player));
+        let mut gear = crate::inventory::gear_of(&made, &rt.inventory(player));
+        // The last of the ammunition that was on is shot, dropped or
+        // sold: the bow takes the weakest of what is left.
+        let spent = self.player.ammo.filter(|&a| rt.item_count(player, a) == 0);
+        if spent.is_some() && crate::inventory::arm(&made, rt, player).is_some() {
+            gear = crate::inventory::gear_of(&made, &rt.inventory(player));
+        }
+        self.player.ammo = gear.ammo.as_ref().map(|a| a.form);
         if !gear.can_shoot() {
             self.player.draw = None;
         }
@@ -2523,6 +2602,7 @@ impl Combat {
                             goal: player,
                             gait: Gait::Run,
                             tolerance: ARREST_REACH * 0.6,
+                            face: None,
                         }
                     }),
                 );
@@ -2598,6 +2678,7 @@ impl Combat {
                         goal: me.feet + away.extend(0.0),
                         gait: Gait::Run,
                         tolerance: 128.0,
+                        face: None,
                     }),
                 );
                 continue;
@@ -2839,23 +2920,14 @@ impl Combat {
                             goal: foe.feet,
                             gait: Gait::Run,
                             tolerance: (range * 0.8).max(64.0),
+                            face: None,
                         }),
                     );
                     continue;
                 }
                 // Something in the way of the shot: it comes closer.
-                if collision.is_some() && fighter.aim_in <= 0.0 && self.stealth.rays == 0 {
+                if fighter.look(collision, me.chest(), foe.chest(), &mut self.stealth.rays) {
                     starved = starved.or(Some(k));
-                }
-                if let Some(c) = collision
-                    && fighter.aim_in <= 0.0
-                    && self.stealth.rays > 0
-                {
-                    self.stealth.rays -= 1;
-                    fighter.aim_in = AIM_CHECK_EVERY;
-                    let from = me.chest();
-                    let seg = foe.chest() - from;
-                    fighter.aim_line = c.world_ray(from, seg, seg.length()).is_none();
                 }
                 if !fighter.aim_line {
                     ai.set_combat(
@@ -2864,6 +2936,7 @@ impl Combat {
                             goal: foe.feet,
                             gait: Gait::Run,
                             tolerance: 96.0,
+                            face: None,
                         }),
                     );
                     continue;
@@ -2893,8 +2966,10 @@ impl Combat {
                 if !fighter.stalked {
                     fighter.stalked = true;
                     if tactics.stalk_time > 0.0 {
-                        fighter.maneuver =
-                            Some((style::Move::Stalk(reach * 2.0), tactics.stalk_time));
+                        fighter.maneuver = Some(Maneuver::new(
+                            style::Move::Stalk(reach * 2.0),
+                            tactics.stalk_time,
+                        ));
                     }
                 }
                 if aiming.contains(&target) {
@@ -2906,7 +2981,8 @@ impl Combat {
                         } else {
                             -0.5
                         };
-                        fighter.maneuver = Some((style::Move::Sidestep(side), SIDESTEP_TIME));
+                        fighter.maneuver =
+                            Some(Maneuver::new(style::Move::Sidestep(side), SIDESTEP_TIME));
                     }
                 } else {
                     fighter.threat_seen = false;
@@ -2915,20 +2991,53 @@ impl Combat {
             if staggered.contains(&target) {
                 fighter.pause -= dt * tactics.attack_staggered;
             }
-            if let Some((mv, left)) = fighter.maneuver {
-                let left = left - dt;
-                let goal = style::move_goal(mv, me.feet, foe.feet);
-                let arrived = goal.truncate().distance(me.feet.truncate()) < MOVE_TOLERANCE;
-                let between = matches!(mv, style::Move::Stalk(_) | style::Move::Sidestep(_))
+            // Near a foe it sees, it keeps its face to it on the move;
+            // round a wall or far off, it faces the way it goes.
+            let near = dist <= FACE_FOE_WITHIN;
+            if near
+                && (fighter.maneuver.is_some() || dist > reach * 0.9)
+                && fighter.look(collision, me.chest(), foe.chest(), &mut self.stealth.rays)
+            {
+                starved = starved.or(Some(k));
+            }
+            let face = (near && fighter.aim_line).then_some(facing);
+            if let Some(mut m) = fighter.maneuver {
+                m.left -= dt;
+                let goal = style::move_goal(m.mv, me.feet, foe.feet);
+                let way = (goal - me.feet).truncate();
+                let arrived = way.length() < MOVE_TOLERANCE;
+                let between = matches!(m.mv, style::Move::Stalk(_) | style::Move::Sidestep(_))
                     || fighter.pause > 0.0;
-                if left > 0.0 && between && !(arrived && matches!(mv, style::Move::Flank(_))) {
-                    fighter.maneuver = Some((mv, left));
+                // With no sideways speed, what would take a step aside is
+                // stood out, facing the foe.
+                let stands = face.is_some()
+                    && way.dot(Vec2::from_angle(facing)).abs() < way.length() * FRAC_1_SQRT_2
+                    && !ai.actor(id).is_some_and(|a| {
+                        let s = a.movement().run;
+                        s.left > 0.0 && s.right > 0.0
+                    });
+                if arrived || stands || me.feet.distance(m.from) > STALL_WAY {
+                    (m.from, m.still) = (me.feet, 0.0);
+                } else {
+                    m.still += dt;
+                }
+                if m.left > 0.0
+                    && between
+                    && m.still < STALL_TIME
+                    && !(arrived && matches!(m.mv, style::Move::Flank(_)))
+                {
+                    fighter.maneuver = Some(m);
                     ai.set_combat(
                         id,
-                        Some(Order::Go {
-                            goal,
-                            gait: Gait::Run,
-                            tolerance: MOVE_TOLERANCE,
+                        Some(if stands {
+                            Order::Face(facing)
+                        } else {
+                            Order::Go {
+                                goal,
+                                gait: Gait::Run,
+                                tolerance: MOVE_TOLERANCE,
+                                face,
+                            }
                         }),
                     );
                     continue;
@@ -2942,6 +3051,7 @@ impl Combat {
                         goal: foe.feet,
                         gait: Gait::Run,
                         tolerance: (reach * 0.6).max(32.0),
+                        face,
                     }),
                 );
                 continue;
@@ -3035,7 +3145,7 @@ impl Combat {
                     self.rng.range(0.0, 1.0),
                 ];
                 fighter.maneuver = style::pick_move(&tactics, rolls, ally, reach)
-                    .map(|m| (m, fighter.pause + SWING_MAX));
+                    .map(|m| Maneuver::new(m, fighter.pause + SWING_MAX));
             }
             let speeds = self.swing_speeds(rt, id);
             if let Some(a) = anim {
@@ -4454,6 +4564,16 @@ impl Combat {
         blow
     }
 
+    /// Puts ammunition on a bow or crossbow the player has in hand with
+    /// none that fits ([`crate::inventory::arm`]).
+    pub fn player_arm(&mut self, db: &impl ActorRecords, rt: &mut Runtime) {
+        let player = rt.player();
+        let made = crate::crafting::MadeRecords::new(db, rt, player);
+        if crate::inventory::arm(&made, rt, player).is_some() {
+            self.sync_player(db, rt);
+        }
+    }
+
     /// The player starts drawing its bow (or loading its crossbow); the
     /// draw goes on until [`Combat::player_loose`].
     pub fn player_draw(&mut self, rt: &Runtime) -> Result<(), NoShot> {
@@ -5148,7 +5268,8 @@ mod tests {
             ranged: Some(w(9)),
             ..Default::default()
         };
-        assert_eq!(crossbow.graph_hands(true).right, 12);
+        let h = crossbow.graph_hands(true);
+        assert_eq!((h.right, h.left), (12, 12), "in both hands");
         let shield = Gear {
             weapon: Some(w(4)),
             armor: vec![WornArmor {

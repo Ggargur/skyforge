@@ -10,7 +10,7 @@ use sky_ai::{ActorSpec, AiConfig, GameTime};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
-use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase, SWING_MAX};
+use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase, SWING_MAX, Tactics};
 use sky_game::inventory::{EquipError, equip, unequip};
 use sky_game::player_graph::PlayerAct;
 use sky_game::sight::Eye;
@@ -210,6 +210,11 @@ fn arena(gear: Gear, at: Vec3) -> Arena {
 
 /// [`arena`] with the other running `packages`.
 fn arena_running(gear: Gear, at: Vec3, packages: Vec<sky_ai::Package>) -> Arena {
+    arena_of(gear, at, packages, PlayerConfig::default())
+}
+
+/// [`arena_running`] with the other's body moving as `capsule` says.
+fn arena_of(gear: Gear, at: Vec3, packages: Vec<sky_ai::Package>, capsule: PlayerConfig) -> Arena {
     let world = world_of(vec![
         ("Doors.esm", doors_plugin()),
         ("Gear.esp", gear_plugin()),
@@ -232,7 +237,7 @@ fn arena_running(gear: Gear, at: Vec3, packages: Vec<sky_ai::Package>) -> Arena 
             yaw: std::f32::consts::PI,
             editor_cell: Some(fx::gid(fx::INN)),
             cell: Some(fx::gid(fx::INN)),
-            capsule: PlayerConfig::default(),
+            capsule,
             modes: Default::default(),
         },
         1.0,
@@ -712,6 +717,12 @@ fn the_player_draws_looses_and_runs_out_of_arrows() {
     a.give(BOLT, 3);
     a.give(ARROW, 2);
     a.equip(BOW).expect("carried");
+    assert!(
+        a.rt.inventory(player).equipped.contains(&gear_id(ARROW)),
+        "the bow takes its arrows"
+    );
+    assert!(unequip(&mut a.rt, player, gear_id(ARROW)));
+    a.tick();
     assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::NoAmmo));
     a.equip(BOLT).expect("carried");
     assert_eq!(
@@ -2596,4 +2607,138 @@ fn a_summon_keeps_its_foe_when_its_caster_strikes_it() {
     a.tick();
     a.swing(false).expect("in reach");
     assert_eq!(a.driver.combat.fighter(npc).unwrap().target, Some(other));
+}
+
+/// The innkeeper a sword's length from the player, fighting it by moves:
+/// circling or falling back after each swing.
+fn moving_fighter(circle: f32, fallback: f32, speeds: impl Fn(&mut sky_physics::Speeds)) -> Arena {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut capsule = PlayerConfig::default();
+    speeds(&mut capsule.movement.run);
+    let mut a = arena_of(gear, Vec3::new(100.0, 0.0, 0.0), Vec::new(), capsule);
+    let mut t = Tactics::of(Some(&Default::default()));
+    (t.circle, t.fallback, t.flank, t.stalk_time) = (circle, fallback, None, 0.0);
+    (t.block_chance, t.avoid_threat) = (0.0, 0.0);
+    t.attack_pause = (2.0, 2.0);
+    a.driver.combat.set_tactics(a.npc, t);
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 100_000.0);
+    a.driver.combat.start(a.npc, player);
+    a
+}
+
+/// How far the fighter's heading is from the player, radians.
+fn off_the_foe(a: &Arena) -> f32 {
+    let x = a.driver.ai.actor(a.npc).expect("actor");
+    let to = a.player - x.feet();
+    let d = to.y.atan2(to.x) - x.yaw();
+    (d + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// Runs `a` for 30 seconds: the frames it spent moving about its foe, the
+/// worst angle off the foe in them, and how far it went in them.
+fn watch_moves(a: &mut Arena) -> (usize, f32, f32) {
+    let (mut frames, mut worst, mut went) = (0, 0.0f32, 0.0);
+    let mut last = None;
+    a.run(30.0, |a, _| {
+        let moving = a
+            .driver
+            .combat
+            .fighter(a.npc)
+            .is_some_and(|f| f.maneuver().is_some() && f.phase == Phase::Ready);
+        let at = a.driver.ai.actor(a.npc).expect("actor").feet();
+        if moving {
+            frames += 1;
+            // The arena has no capsules: nearer than two of them, the
+            // foe goes round it faster than any body turns.
+            if at.distance(a.player) > 2.0 * PlayerConfig::default().radius {
+                worst = worst.max(off_the_foe(a).abs());
+            }
+            went += last.map_or(0.0, |l: Vec3| l.distance(at));
+        }
+        last = moving.then_some(at);
+        false
+    });
+    (frames, worst, went)
+}
+
+/// Issue #525: between two swings a fighter circles and backs off facing
+/// its foe.
+#[test]
+fn a_fighter_circles_and_backs_off_facing_its_foe() {
+    for (circle, fallback) in [(1.0, 0.0), (0.0, 1.0)] {
+        let mut a = moving_fighter(circle, fallback, |_| {});
+        let (frames, worst, went) = watch_moves(&mut a);
+        assert!(frames > 100 && went > 100.0, "{circle}: {frames} {went}");
+        assert!(
+            worst < 30f32.to_radians(),
+            "{circle}: {}",
+            worst.to_degrees()
+        );
+    }
+}
+
+/// A wolf's movement type has no sideways speed: it stands facing its foe
+/// where another would circle.
+#[test]
+fn a_fighter_without_a_side_speed_stands_where_it_would_circle() {
+    let mut a = moving_fighter(1.0, 0.0, |s| (s.left, s.right) = (0.0, 0.0));
+    let (frames, worst, went) = watch_moves(&mut a);
+    assert!(frames > 100, "{frames}");
+    assert!(went < 2.0, "{went}");
+    assert!(worst < 30f32.to_radians(), "{}", worst.to_degrees());
+}
+
+/// A move that gets nowhere (no speed backwards here, a wall in the game)
+/// ends after half a second.
+#[test]
+fn a_blocked_move_ends_after_half_a_second() {
+    let mut a = moving_fighter(0.0, 1.0, |s| s.back = 0.0);
+    let mut held = 0;
+    let mut longest = 0;
+    a.run(30.0, |a, _| {
+        let f = a.driver.combat.fighter(a.npc);
+        let moving = f.is_some_and(|f| f.maneuver().is_some() && f.phase == Phase::Ready);
+        held = if moving { held + 1 } else { 0 };
+        longest = longest.max(held);
+        false
+    });
+    let seconds = longest as f32 * DT;
+    assert!(seconds > 0.3 && seconds < 0.7, "{seconds}");
+}
+
+/// Issue #525: with an ally on the same foe it flanks, facing the foe too.
+#[test]
+fn a_fighter_flanks_facing_its_foe() {
+    let mut a = moving_fighter(0.0, 0.0, |_| {});
+    let mut t = Tactics::of(Some(&Default::default()));
+    (t.circle, t.fallback, t.flank) = (0.0, 0.0, Some(1.5));
+    (t.stalk_time, t.block_chance, t.avoid_threat) = (0.0, 0.0, 0.0);
+    t.attack_pause = (2.0, 2.0);
+    a.driver.combat.set_tactics(a.npc, t);
+    let ally = fx::gid(fx::INN_PATRON);
+    a.driver.add_actor(
+        ActorSpec {
+            reference: ally,
+            packages: Vec::new(),
+            feet: Vec3::new(-100.0, 0.0, 0.0),
+            yaw: 0.0,
+            editor_cell: Some(fx::gid(fx::INN)),
+            cell: Some(fx::gid(fx::INN)),
+            capsule: PlayerConfig::default(),
+            modes: Default::default(),
+        },
+        1.0,
+        None,
+        Gear::default(),
+    );
+    a.rt.set_actor_value(ally, "Health", 500.0);
+    a.driver.combat.start(ally, a.rt.player());
+    let (frames, worst, went) = watch_moves(&mut a);
+    assert!(frames > 30 && went > 50.0, "{frames} {went}");
+    assert!(worst < 30f32.to_radians(), "{}", worst.to_degrees());
 }

@@ -1584,6 +1584,11 @@ impl State {
         ok
     }
 
+    /// The poison on `holder`'s weapon, if any.
+    pub fn poison_of(&self, holder: GlobalFormId) -> Option<GlobalFormId> {
+        self.magic.poisons.get(&holder).copied()
+    }
+
     /// Takes the poison off `holder`'s weapon (a hit used it).
     pub fn take_poison(&mut self, holder: GlobalFormId) -> Option<GlobalFormId> {
         self.magic.poisons.remove(&holder)

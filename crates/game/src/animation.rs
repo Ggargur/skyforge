@@ -89,10 +89,12 @@
 //! Further clips with root motion in the same sequence play in place.
 //!
 //! An attack ([`is_attack_event`], sent through [`Animator::send_event`])
-//! moves the actor by the root motion of the clips that start after it,
-//! the heaviest of them each update ([`root_motion::Follower`]), until the
-//! graph raises `attackStop` (`bashStop`) or [`LUNGE_TIMEOUT`]: a power
-//! attack's lunge. The host takes it ([`Animator::take_root_motion`]) and
+//! that the graph takes moves the actor by the root motion of the clips
+//! that start after it, the heaviest of them each update
+//! ([`root_motion::Follower`]), until the graph raises `attackStop`
+//! (`bashStop` for a bash) or [`LUNGE_TIMEOUT`]: a power attack's lunge.
+//! Clips under a blend by the actor's own speed
+//! ([`ClipSample::paced`]) add nothing. The host takes it ([`Animator::take_root_motion`]) and
 //! moves the actor through the collision.
 //!
 //! # Locomotion pace
@@ -100,7 +102,7 @@
 //! The graph is asked for the speed the actor's gait calls for (the
 //! `Speed` variables, [`SPEED_VARIABLES`]), and its clips are the
 //! authority on how fast the feet go: [`Animator::pace`] is the speed
-//! along the facing of the root motion of the clips it plays (each clip's
+//! over the ground (ahead, back or sideways) of the root motion of the clips it plays (each clip's
 //! speed at its time, weighted by its weight on the root bone). While a
 //! walking actor has one, the AI moves it at that pace instead of its
 //! gait's (`sky_ai::Ai::set_pace`), so the feet do not slide: a wolf's
@@ -120,9 +122,11 @@
 //! turn rate as `TurnDelta`, [`INSTANT_REACH`], and placing only the
 //! first clip of an enter or exit sequence by its root motion (the
 //! original moves the actor by every clip's), and taking an attack's
-//! window from its event to `attackStop` for its root motion (the
-//! original's graphs say when the animation drives the actor,
-//! `bAnimationDriven`, through modifiers that are not run).
+//! window from its event to `attackStop` for its root motion, and leaving
+//! out the clips placed by the actor's speed. TODO(unverified): how the
+//! original tells that a clip drives the actor (the Creation Kit wiki's
+//! List of Animation Variables names `bAnimationDriven`, which the graphs'
+//! modifiers set and nothing here reads).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -458,10 +462,8 @@ pub struct Animator {
     /// enter event and where the actor stood: when no state takes it,
     /// the enter event goes out instead.
     instant: Option<(u16, String, (Vec3, f32))>,
-    /// An attack under way ([`is_attack_event`]): seconds since it was
-    /// sent, and the animations that played before it (its root motion
-    /// is the clips that start after).
-    lunge: Option<(f32, Vec<u32>)>,
+    /// An attack under way ([`is_attack_event`]) that the graph took.
+    lunge: Option<Lunge>,
     /// The attack or bash event sent and not yet answered, and the answer
     /// to the last one ([`Animator::attack_refused`]).
     attack_sent: Option<u16>,
@@ -474,7 +476,7 @@ pub struct Animator {
     pair: Option<PairPlay>,
     /// Root motion not yet taken ([`Animator::take_root_motion`]).
     root_step: Offset,
-    /// How fast the clips move the actor forward ([`Animator::pace`]).
+    /// How fast the clips move the actor over the ground ([`Animator::pace`]).
     pace: Option<f32>,
     /// Seconds the clips of a walking actor stayed below [`MIN_PACE`].
     pace_still: f32,
@@ -492,6 +494,19 @@ pub struct Animator {
     mounted: bool,
     seating: bool,
     leaving_saddle: f32,
+}
+
+/// An attack whose clips may move the actor.
+#[derive(Debug, Clone)]
+struct Lunge {
+    /// Seconds since the graph took it.
+    elapsed: f32,
+    /// The animations that played before it: its root motion is that of
+    /// the clips that start after.
+    before: Vec<u32>,
+    /// It ends on `bashStop`, not `attackStop`: the swing a bash cut
+    /// short raises the latter while the bash plays.
+    bash: bool,
 }
 
 /// A graph's side of a pair.
@@ -731,8 +746,6 @@ impl Animator {
             }
         }
         if is_attack_event(name) {
-            self.lunge = Some((0.0, self.playing.clone()));
-            self.follower.reset();
             self.attack_sent = p.event(name);
             self.attack_taken = None;
         }
@@ -760,6 +773,14 @@ impl Animator {
             drawn: self.drawn_state(),
         });
         self.play(event);
+    }
+
+    /// Ends the lunge of an attack under way: a load left it behind, and
+    /// it moves nobody in the game loaded.
+    pub fn stop_lunge(&mut self) {
+        self.lunge = None;
+        self.attack_sent = None;
+        self.root_step = Offset::ZERO;
     }
 
     /// Takes a graph playing its side of a pair out of it: the pair broke,
@@ -1179,7 +1200,21 @@ impl Animator {
         self.instance.update(p, dt);
         crate::combat::shout::after_update(self);
         if let Some(e) = self.attack_sent.take() {
-            self.attack_taken = Some(self.instance.taken().contains(&e));
+            let taken = self.instance.taken().contains(&e);
+            self.attack_taken = Some(taken);
+            // A refused attack moves nobody, and leaves one under way be.
+            if taken {
+                let bash = p
+                    .events
+                    .get(usize::from(e))
+                    .is_some_and(|n| n.to_ascii_lowercase().starts_with("bash"));
+                self.lunge = Some(Lunge {
+                    elapsed: 0.0,
+                    before: self.playing.clone(),
+                    bash,
+                });
+                self.follower.reset();
+            }
         }
         if let Some(g) = &mut self.getting_up {
             g.elapsed += dt;
@@ -1390,7 +1425,7 @@ impl Animator {
     }
 
     /// How fast the root of the clips the graph plays moves the actor
-    /// forward ([`Animator::pace`]): how far each clip's root went over
+    /// over the ground ([`Animator::pace`]): how far each clip's root went over
     /// this update (the graph plays its clips faster or slower than they
     /// were authored), weighted by the clip's weight on the root bone; a
     /// clip that has only just started goes at its authored speed.
@@ -1411,7 +1446,9 @@ impl Animator {
             return;
         }
         let p = &*self.project;
-        let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, 0.0f32);
+        // The roots' motion over the ground: a step back or to the side
+        // counts as one ahead does.
+        let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, glam::Vec2::ZERO);
         for c in self.instance.clips() {
             let root = c
                 .mask
@@ -1422,8 +1459,10 @@ impl Animator {
                 known += w;
                 let before = self.pace_last.iter().find(|(a, _)| *a == c.animation);
                 sum += w * match before {
-                    Some(&(_, t)) if dt > 1e-4 => root_motion::travelled(m, t, c.time).at.y / dt,
-                    _ => root_motion::velocity(m, c.time).y,
+                    Some(&(_, t)) if dt > 1e-4 => {
+                        root_motion::travelled(m, t, c.time).at.truncate() / dt
+                    }
+                    _ => root_motion::velocity(m, c.time).truncate(),
                 };
             }
         }
@@ -1433,7 +1472,7 @@ impl Animator {
             self.pace_still = 0.0;
             return;
         }
-        let pace = (sum / known).max(0.0);
+        let pace = (sum / known).length();
         if pace < MIN_PACE {
             self.pace_still += dt;
         } else {
@@ -1444,8 +1483,8 @@ impl Animator {
         }
     }
 
-    /// How fast the clips the graph plays move the actor along its
-    /// facing (units per second): while it walks, the AI moves it at this
+    /// How fast the clips the graph plays move the actor over the ground
+    /// (units per second): while it walks, the AI moves it at this
     /// pace in place of its gait's speed, so that its feet do not slide
     /// (see the module docs). `None` when it does not walk, when the
     /// pose has no root motion data, or when its clips have not moved it
@@ -1454,26 +1493,29 @@ impl Animator {
         self.pace
     }
 
-    /// Adds up the root motion of the clips of an attack under way.
+    /// Adds up the root motion of the clips of an attack under way. A clip
+    /// whose speed follows the actor's own ([`ClipSample::paced`]) adds
+    /// none: the actor's input moves it already.
     fn follow_lunge(&mut self, dt: f32) {
-        let Some((elapsed, before)) = &mut self.lunge else {
+        let Some(lunge) = &mut self.lunge else {
             return;
         };
-        *elapsed += dt;
+        lunge.elapsed += dt;
         let p = &*self.project;
         let clips: Vec<ClipSample> = self
             .instance
             .clips()
             .iter()
-            .filter(|c| !before.contains(&c.animation))
+            .filter(|c| !c.paced && !lunge.before.contains(&c.animation))
             .copied()
             .collect();
+        let (elapsed, bash) = (lunge.elapsed, lunge.bash);
         let step = self.follower.step(&clips, |a| p.motion(a));
         if self.rooted.is_none() && self.pose.is_none() {
             self.root_step.at += step.at;
         }
-        let over = *elapsed > LUNGE_TIMEOUT || self.raised("attackStop") || self.raised("bashStop");
-        if over {
+        let stop = if bash { "bashStop" } else { "attackStop" };
+        if elapsed > LUNGE_TIMEOUT || self.raised(stop) {
             self.lunge = None;
         }
     }
@@ -1499,6 +1541,8 @@ impl Animator {
         self.settle = None;
         self.getting_up = None;
         self.rooted = None;
+        self.lunge = None;
+        self.attack_sent = None;
         self.moving = false;
         self.turning = 0;
         self.unsent = None;

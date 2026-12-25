@@ -3062,6 +3062,7 @@ mod tests {
                 weight: 1.0,
                 raw_weight: 1.0,
                 mask: None,
+                paced: false,
             }]))
         };
         scene.set_actor_motion("a", Mat4::IDENTITY, mix(0));
@@ -3082,6 +3083,7 @@ mod tests {
             weight,
             raw_weight: weight,
             mask: None,
+            paced: false,
         };
         let loading = |clips: &[ClipSample]| mostly_loading(clips, |i| i == 0, |i| i == 9);
         assert!(!loading(&[sample(0, 1.0)]));

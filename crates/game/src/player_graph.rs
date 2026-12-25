@@ -274,8 +274,7 @@ fn equip(h: Hands) -> [Cmd; 6] {
 /// the left one so, and that it clears both when the weapon goes away.
 fn equipped(drawn: Option<Hands>) -> [Cmd; 2] {
     let (right, left) = drawn.map_or((0, 0), |h| {
-        // Greatsword, battleaxe or warhammer, bow, crossbow.
-        let both = matches!(h.right, 5 | 6 | 7 | 12);
+        let both = crate::player_body::takes_both_hands(h.right);
         (h.right, if both { h.right } else { h.left })
     });
     [
@@ -623,6 +622,14 @@ impl PlayerGraph {
         self.animator.set_variable("leftWeaponSpeedMult", left);
     }
 
+    /// Whether the graph of a player on furniture is not on it yet: it
+    /// still fades out of the furniture left just before (a new pose waits
+    /// for that) or has not heard of the pose, or no state has taken the
+    /// enter event ([`Animator::entering`]).
+    pub fn entering(&self) -> bool {
+        !self.animator.posed() || self.animator.entering()
+    }
+
     /// Where the body is drawn while the root motion of a furniture clip
     /// places it ([`Animator::placement`]).
     pub fn placement(&self) -> Option<(Vec3, f32)> {
@@ -691,6 +698,11 @@ impl PlayerGraph {
             Some(file) => crate::combat::killmove::play_victim(&mut self.animator, event, file),
             None => self.animator.play_pair(event, true),
         }
+    }
+
+    /// [`Animator::stop_lunge`].
+    pub fn stop_lunge(&mut self) {
+        self.animator.stop_lunge();
     }
 
     /// [`Animator::stop_pair`].

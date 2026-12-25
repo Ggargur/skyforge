@@ -16,9 +16,9 @@
 //! and the wrappers that hand on one generator (modifier generators and
 //! the Bethesda generators below). A modifier generator also keeps its
 //! modifier, and the modifiers the runtime runs are read ([`Modifier`]):
-//! lists, expression evaluators, event-driven ones, dampers, interpolators
-//! and the `BSIsActiveModifier`; every other modifier class is a
-//! [`NodeKind::Other`] node.
+//! lists, expression evaluators, event-driven ones, dampers, interpolators,
+//! the `BSIsActiveModifier` and the `BSEventOnDeactivateModifier`; every
+//! other modifier class is a [`NodeKind::Other`] node.
 //!
 //! # Layouts (64-bit, Havok 2010.2)
 //!
@@ -56,8 +56,9 @@
 //! | `hkbEvaluateExpressionModifier` | `expressions` 80 (`hkbExpressionDataArray`: `expressionsData` 16, 24 bytes each: the expression text 0, `eventMode` 16) |
 //! | `hkbEventDrivenModifier` | `modifier` 80, `activateOnEventId` 88, `deactivateOnEventId` 92, `activeByDefault` 96 |
 //! | `hkbDampingModifier` | `kP` 80, `kI` 84, `kD` 88, `enableScalarDamping` 92 |
-//! | `BSIsActiveModifier` | `bIsActive0` 76, `bInvertActive0` 77, `bIsActive1` 78, ... 5 pairs |
-//! | `BSInterpValueModifier` | `source` 76, `target` 80, `result` 84, `gain` 88 |
+//! | `BSIsActiveModifier` | `bIsActive0` 80, `bInvertActive0` 81, `bIsActive1` 82, ... 5 pairs |
+//! | `BSEventOnDeactivateModifier` | `event` 80 (its id; the payload follows) |
+//! | `BSInterpValueModifier` | `source` 80, `target` 84, `result` 88, `gain` 92 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
 //! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSBoneSwitchGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
 //! | `hkbStateMachine` (sync) | `syncVariableIndex` 124, `startStateMode` 134 |
@@ -74,8 +75,11 @@
 //! numbers are the same everywhere, so their values say little of their
 //! offsets: `bitIndex` is always -1, `enableScalarDamping` and the `enable`
 //! of a state always 1, `scale` always 1.0; `selectedGeneratorIndex` always
-//! 0, and `source`, `target` and `gain` of `BSInterpValueModifier` always
-//! 0.0. TODO(unverified): those four offsets rest on HKX2Library alone.
+//! 0 (TODO(unverified): that offset rests on HKX2Library alone). The
+//! modifiers' own members start where `hkbModifier` ends, at 80: `gain` of
+//! `BSInterpValueModifier` is 0.0 to 1.0 at 92 (0.1 for the human graphs'
+//! `SpeedDamped`) and its `source` and `target` are 0, their values coming
+//! from the bound variables.
 
 use std::collections::HashMap;
 
@@ -449,6 +453,9 @@ pub enum ModifierKind {
     /// `BSInterpValueModifier`: `result` moves from `source` toward
     /// `target` by `gain`.
     Interp { source: f32, target: f32, gain: f32 },
+    /// `BSEventOnDeactivateModifier`: raises `event` once it stops
+    /// running.
+    OnDeactivate { event: i32 },
 }
 
 /// One generator of a graph.
@@ -725,7 +732,8 @@ impl GraphReader<'_, '_> {
             | "hkbEventDrivenModifier"
             | "hkbDampingModifier"
             | "BSIsActiveModifier"
-            | "BSInterpValueModifier" => NodeKind::Modifier(self.modifier(&class, at)?),
+            | "BSInterpValueModifier"
+            | "BSEventOnDeactivateModifier" => NodeKind::Modifier(self.modifier(&class, at)?),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
             | "BSBoneSwitchGenerator"
@@ -783,14 +791,17 @@ impl GraphReader<'_, '_> {
             "BSIsActiveModifier" => {
                 let mut invert = [false; 5];
                 for (i, v) in invert.iter_mut().enumerate() {
-                    *v = pf.u8(field(at, 77 + 2 * i as u32)?, "bInvertActive")? != 0;
+                    *v = pf.u8(field(at, 81 + 2 * i as u32)?, "bInvertActive")? != 0;
                 }
                 ModifierKind::IsActive { invert }
             }
+            "BSEventOnDeactivateModifier" => ModifierKind::OnDeactivate {
+                event: pf.i32(field(at, 80)?, "event.id")?,
+            },
             _ => ModifierKind::Interp {
-                source: pf.f32(field(at, 76)?, "source")?,
-                target: pf.f32(field(at, 80)?, "target")?,
-                gain: pf.f32(field(at, 88)?, "gain")?,
+                source: pf.f32(field(at, 80)?, "source")?,
+                target: pf.f32(field(at, 84)?, "target")?,
+                gain: pf.f32(field(at, 92)?, "gain")?,
             },
         };
         Ok(Modifier {
