@@ -93,8 +93,7 @@ fn heads_in_the_bannered_mare_turn_to_the_player_near_them() {
         let d = a.feet().distance(feet);
         let look = r.scene.looks.get(&actor_key(a.reference)).copied();
         eprintln!("{:08x} at {d:.0}: {look:?}", a.reference.0);
-        // Nobody past the farthest head tracking reaches indoors but one
-        // still holding a speaker's look.
+        // Those out of the player's reach indoors who look at nobody.
         idle_far += usize::from(look.is_none() && d > 250.0);
         if a.reference == PATRON {
             patron = look.map(|l| (l, d));
