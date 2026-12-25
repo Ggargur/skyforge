@@ -197,7 +197,11 @@ fn addon_models_emit_along_the_node_that_names_them() {
         ("magic/icesprayprojectile01", 18, "mpsfrostmagicespray"),
         ("magic/fireballprojectile01", 35, "mpsfireboltfire01"),
         ("magic/magchaurusspitprojectile", 55, "mpschaurusspit"),
-        ("effects/impacteffects/fxdragontakeoffdust", 27, "mpsdragontakeoffdust"),
+        (
+            "effects/impacteffects/fxdragontakeoffdust",
+            27,
+            "mpsdragontakeoffdust",
+        ),
         ("effects/ambient/fxmiststreet01", 58, "mpsmiststreet01"),
     ] {
         let path = format!("meshes/{model}.nif");
