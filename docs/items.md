@@ -84,6 +84,17 @@ A container is filled from its record the first time it is opened (or a
 script asks for its items), once. A body is searched the same way: its record
 items and what the runtime holds for it (arrows stuck in it).
 
+A body wears what is left on it (UESP "Skyrim talk:Waking Nightmare" speaks
+of one stripped naked). The runtime notes the armor, weapons and ammunition
+an actor had the last of taken from it (`Runtime::taken_gear`), by the menu
+or a script; the dead one is drawn with what it wore less those, its race's
+skin beneath, where it lies ([`dress`](../crates/game/src/live/dress.rs)).
+A living actor that gets a piece back is rid of the note; a body keeps it, as
+a thrall wears its own armor again only once raised (UESP "Skyrim:Dead
+Thrall"). A reset or a respawn forgets the notes. The port draws no quiver,
+and a bow stays without its arrows. TODO(unverified): that nothing put back
+shows on a body, and what the original does with the quiver.
+
 A locked container opens with its key or a lockpick
 ([Lockpicking](#lockpicking)); the activate prompt says what lock it has.
 
@@ -507,8 +518,8 @@ bones in `book02.nif` and the poses seen in the viewer.
 
 Section `INVT` (version 3) holds every inventory with its equipped and
 stolen items and what each hand holds, the containers already filled,
-the roll seed, the held references and the dropped stacks
-([Saves](saves.md)).
+the roll seed, the held references, the dropped stacks and what actors had
+taken from them ([Saves](saves.md)).
 Section `BOOK` (version 1) holds the books the player has read.
 Section `OWNR` (version 1) holds the owners scripts gave references and the
 faction rank, by reference. A save without it has the owners the records
@@ -574,6 +585,8 @@ cargo test -p sky-world items
 SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it items_real:: -- --ignored --nocapture
 SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-ui --test it item_menus:: -- --ignored --nocapture
 SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --test it books_real:: -- --ignored --nocapture
+cargo test -p sky-runtime --test it taken_gear::
+SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game --test it looted_real:: -- --ignored --nocapture
 ```
 
 The real-data tests roll the Embershard Mine boss chest (the same in one game,

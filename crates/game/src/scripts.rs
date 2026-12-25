@@ -397,6 +397,9 @@ struct Table {
     lights_dirty: bool,
     /// Instances in `add` to be let fall once the scene has them.
     release: Vec<u64>,
+    /// Lying actors whose look changed: the scene draws the new one where
+    /// they are.
+    looks: Vec<GlobalFormId>,
     /// Doors that are open (their collision is off).
     open_doors: HashSet<GlobalFormId>,
     /// Door states waiting for the scene to have the instance.
@@ -554,12 +557,24 @@ impl Table {
             return false;
         };
         let mut new = recipe.clone();
-        if (new.dead, new.decapitated) != (old_recipe.dead, old_recipe.decapitated) {
+        // How it lies is the drawn one's: dead, its head, the pose it was
+        // placed in.
+        if (new.dead, new.decapitated) != (old_recipe.dead, old_recipe.decapitated)
+            || new.placed_pose.is_none() && old_recipe.placed_pose.is_some()
+        {
             let r = Arc::make_mut(&mut new);
             (r.dead, r.decapitated) = (old_recipe.dead, old_recipe.decapitated);
+            r.placed_pose = r
+                .placed_pose
+                .take()
+                .or_else(|| old_recipe.placed_pose.clone());
         }
+        let lies = old_recipe.dead;
         *old_recipe = new;
-        if let Some(old) = e.shown.take() {
+        // Taken out and added again, a body would be a new ragdoll, awake.
+        if lies {
+            self.looks.push(id);
+        } else if let Some(old) = e.shown.take() {
             take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
         }
         true
@@ -807,6 +822,14 @@ impl Table {
         }
         if !add.is_empty() {
             scene.add_references(add);
+        }
+        for id in std::mem::take(&mut self.looks) {
+            let shown = self.entries.get(&id).filter(|e| e.shown.is_some());
+            if let Some(d) = shown.and_then(|e| e.draw.as_ref())
+                && let Some(recipe) = &d.actor
+            {
+                scene.set_actor_recipe(&d.model, recipe);
+            }
         }
         for key in std::mem::take(&mut self.release) {
             scene.release(key);
@@ -1103,6 +1126,7 @@ impl ScriptHost {
             open_doors: _,
             // Drained each frame, before a load can come.
             release: _,
+            looks: _,
             door_calls: _,
             closing: _,
             doors: _,
