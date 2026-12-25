@@ -84,11 +84,11 @@ directly with **K** ("Quick Stats").
   cannot be taken asks nothing.
 
 - The mouse: on the ring a click on another skill's name turns to it and
-  a click on the faced one's opens its tree; so does a click on the sky
-  where a neighbour's or the faced constellation stands (the same page:
-  one goes through the skills by clicking with the mouse; the areas are
-  ours, unverified). In a tree the pointer over a star selects it, a click
-  on a star asks to take its perk and a click on the skill's name leaves
+  a click on the faced one's opens its tree; so does a click among a
+  neighbour's or the faced skill's stars (the same page: one goes through
+  the skills by clicking with the mouse; the areas are ours, unverified).
+  In a tree the pointer over a star selects it without moving the camera,
+  a click on a star moves it there and asks to take its perk and a click on the skill's name leaves
   the tree. A click is a press and a release in the
   same place. The movie itself answers the mouse with nothing to the game
   (tried over the whole ring), so these rules are the menu's own
@@ -115,19 +115,35 @@ frame's plan is the sky scene's alone):
   degrees apart, clockwise from +Y).
 - `Interface\INTPerkStars01.nif` (a perk star: a billboarded flare and
   two glows) and `Interface\INTPerkLine01.nif` (the beam between two
-  stars) for the tree, drawn in a second scene over the dome: the blended
+  stars) for the trees, drawn in a second scene over the dome: the blended
   domes would sort nearer than the stars.
 
-The camera stands in the middle of the ring and looks out at the faced
-skill's slot. Turning to another skill swings it round by the shorter way,
-easing out (`1 - exp(-9 dt)` of what is left each frame); opening a tree
-moves it 30 units toward the constellation. The tree's stars hang 40
-units in front of the camera at the places the menu puts the perks'
-names, so that the movie's names sit on their stars for any window shape;
-a taken perk's star is bigger than an open one's and that bigger than a
-locked one's, the selected one half again, and a beam leaving a taken
-perk is wider. Without the models in the data the movie draws its flat
-stars as before.
+All eighteen trees stand in the sky at once, each beyond its slot's
+`Point`, and only the faced skill's picture is drawn (UESP's
+[picture of the menu](https://en.uesp.net/wiki/File:SR-menu-Skills_Menu.jpg)).
+A perk's star is at the `Point`, plus 5 units to the viewer's left per
+column of its grid place (counted from half the tree's greatest column),
+15 outward and 9 up per row, and 5 up. A grid place is the `AVIF` node's
+cell plus its offset. The numbers are the game settings
+`fStatsStarXIncrement`, `Y`, `Z` (5, 15, -9) and `fStatsStarZInitialOffset`
+(Creation Kit wiki, [Category:Settings](https://ck.uesp.net/wiki/Category:Settings));
+which way they count was fitted to 41 stars of that picture, which a
+real-data test holds to within a pixel.
+
+The camera stands in the middle of the ring at height 0 and looks at the
+height 5 (`fStatsSkillsLookAtZ`) over the faced `Point`, 52.3 degrees high
+(fitted; `fStatsCameraFOV` says 50). Turning to another skill swings it
+round by the shorter way, easing out. In a tree it stands 8 units before
+the chosen star (`fStatsStarCameraOffsetY`) and looks 1 above it
+(`fStatsStarLookAtZ`). Stars are drawn at `fStatsStarScale` (0.15) and
+beams `fStatsLineScale` (0.1175) wide, each playing one of its model's own
+sequences: `Owned` for a taken perk, `Unlocked` for one that may be taken,
+`Locked` otherwise, `Selected` for the one marked in a tree; a beam is
+`Unlocked` between two taken perks. The menu is told where the stars show,
+so that the perk names sit on them and the mouse reads them. Without the
+models in the data the movie draws the open tree flat.
+`TODO(unverified)`: the view inside a tree (no picture of it was measured),
+the easing, and which sequence the game plays for which state.
 
 The image on slot `NN` is the quad `cImageNN`, and the menu gives the
 movie the skills in that order (`sky_ui::stats_menu::RING`: enchanting,
@@ -140,11 +156,7 @@ picture is was read off the picture (the anvil is Smithing, two hands on
 a sword Two-Handed, one arm with a sword One-Handed); a real-data test
 pins which part of `INTConstellationImages.dds` each slot shows.
 `TODO(unverified)`: that the original hands the movie this order and opens
-on Enchanting the first time, the camera's height, field of view, approach
-and easing, the stars' size and depth, and the colours of a taken or open
-star (the model has none to set). The tree's real coordinates in the sky
-are not in the public sources (the `AVIF` gives a grid cell and an offset,
-here fitted to the window like the names).
+on Enchanting the first time.
 
 ### Legendary skills
 
@@ -451,8 +463,8 @@ Tracked on #200:
 - What a cell reset leaves out (#224, #228): the open rules for
   resetting a zone, for a cleared location, for where the level modifier
   applies and for where a persistent reference belongs.
-- The tree's own coordinates in the sky and the sky's skill order for
-  the constellation's camera (see the 3D constellation above).
+- The sky's skill order, and the view inside a tree (see the 3D
+  constellation above).
 - Experience for Alteration, Illusion and Conjuration spells with no
   target is given like any other spell; UESP notes some exceptions
   (`TODO(unverified)` in `sky_runtime::magic`).

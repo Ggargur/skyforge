@@ -879,7 +879,10 @@ impl Scene {
                     let own = e.materials.get(i).and_then(|m| m.as_ref());
                     let node = graph.as_ref().and_then(|g| g.node_of(s.block));
                     if let (Some(g), Some(n)) = (&graph, node)
-                        && g.nodes[n].name.as_ref().is_some_and(|n| e.hidden.contains(n))
+                        && g.nodes[n]
+                            .name
+                            .as_ref()
+                            .is_some_and(|n| e.hidden.contains(n))
                     {
                         continue;
                     }

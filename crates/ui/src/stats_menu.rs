@@ -325,13 +325,16 @@ impl StatsMenu {
         let Some(perks) = &self.tree else {
             return;
         };
+        // The sky's places are of the window, the flat stars' of the stage
+        // already.
+        let visible = (!self.flat_sky).then(|| self.menu.visible());
         let mut names = Vec::with_capacity(perks.len() * 3);
         for (p, at) in perks.iter().zip(&self.places) {
-            let (x, y) = at.unwrap_or((-1.0, -1.0));
+            let (x, y) = at.map_or((-1.0, -1.0), |at| stage_share(visible, at));
             names.extend([
                 Value::String(p.name.clone()),
-                Value::Number(f64::from(x)),
-                Value::Number(f64::from(y)),
+                Value::Number(x),
+                Value::Number(y),
             ]);
         }
         self.menu
@@ -625,7 +628,8 @@ impl StatsMenu {
             .enumerate()
             .take(RING.len())
             .filter(|(_, places)| {
-                let around = |f: &dyn Fn((f32, f32)) -> bool| places.iter().flatten().any(|&p| f(p));
+                let around =
+                    |f: &dyn Fn((f32, f32)) -> bool| places.iter().flatten().any(|&p| f(p));
                 around(&|p| p.0 - rx <= at.0)
                     && around(&|p| p.0 + rx >= at.0)
                     && around(&|p| p.1 - ry <= at.1)
@@ -867,9 +871,23 @@ fn ring_offset(x: f32) -> i32 {
     side * n.min(RING_REACH)
 }
 
+/// `at`, a share of the window, as a share of the stage the movie places
+/// perk names on, when the window shows `visible` of the stage.
+fn stage_share(visible: Option<(f64, f64, f64, f64)>, at: (f32, f32)) -> (f64, f64) {
+    let (x, y) = (f64::from(at.0), f64::from(at.1));
+    match visible {
+        Some((vx, vy, vw, vh)) => ((vx + x * vw) / STAGE.0, (vy + y * vh) / STAGE.1),
+        None => (x, y),
+    }
+}
+
 /// The place of `places` nearest `at`, and how far in shares of the
 /// height of a window `aspect` wide.
-fn nearest_shown(places: &[Option<(f32, f32)>], at: (f32, f32), aspect: f32) -> Option<(usize, f32)> {
+fn nearest_shown(
+    places: &[Option<(f32, f32)>],
+    at: (f32, f32),
+    aspect: f32,
+) -> Option<(usize, f32)> {
     places
         .iter()
         .enumerate()
@@ -1230,6 +1248,19 @@ mod tests {
         assert_eq!(m.places, [None, None]);
         m.close();
         assert!(m.sky.is_empty());
+    }
+
+    #[test]
+    fn a_name_over_a_star_is_placed_on_the_stage_not_the_window() {
+        let view = crate::menu::visible_rect("showAll", STAGE, (2560, 1080));
+        // A window wider than the stage: its edges are beyond the stage's.
+        let (x, y) = stage_share(Some(view), (0.0, 0.25));
+        assert!(
+            (x + 1.0 / 6.0).abs() < 1e-6 && (y - 0.25).abs() < 1e-6,
+            "{x} {y}"
+        );
+        assert_eq!(stage_share(Some(view), (0.5, 0.5)), (0.5, 0.5));
+        assert_eq!(stage_share(None, (0.25, 0.75)), (0.25, 0.75));
     }
 
     #[test]
