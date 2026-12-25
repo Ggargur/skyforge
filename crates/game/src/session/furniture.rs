@@ -18,6 +18,10 @@ use sky_runtime::PackagePhase;
 /// furniture is read on the AI's worker).
 pub(super) const SIT_WAIT: u32 = 30;
 
+/// The bone of the human skeleton the furniture clips move the view with
+/// (no parent: it is in the space of the actor's root).
+const CAMERA_BONE: &str = "camera3rd [cam3]";
+
 /// Frames a scripted run's [`Session::sit`] waits for its marker.
 const SIT_WAIT_SCRIPTED: u32 = 3000;
 
@@ -256,6 +260,35 @@ impl<A: AudioOut> Session<A> {
                 Some((at, self.camera.yaw))
             }
         }
+    }
+
+    /// The view on furniture whose state moves the camera
+    /// ([`PlayerFurniture::hear`]): the camera bone as the graph's clips
+    /// pose it, in the space of the body drawn at `feet` and `yaw`. It
+    /// looks along the bone's +Y.
+    ///
+    /// [`PlayerFurniture::hear`]: crate::player_furniture::PlayerFurniture::hear
+    pub(super) fn aim_bone_view(&mut self, feet: Vec3, yaw: f32) {
+        let ai = self.ai.as_ref();
+        let Some((driver, graph)) = ai.and_then(|a| Some((&a.driver, a.driver.player_graph()?)))
+        else {
+            self.furniture.hear(std::iter::empty());
+            return;
+        };
+        self.furniture.hear(graph.raised_events());
+        if !self.furniture.animated_camera {
+            return;
+        }
+        let body = crate::ai::actor_matrix(feet, yaw, self.player_body.scale);
+        let view = driver
+            .camera_bone(graph.project(), graph.clips(), CAMERA_BONE)
+            .and_then(|(at, turn)| {
+                let at = body.transform_point3(at);
+                let ahead = body.transform_vector3(turn * Vec3::Y).try_normalize()?;
+                let view = (at, ahead.y.atan2(ahead.x), ahead.z.clamp(-1.0, 1.0).asin());
+                at.is_finite().then_some(view)
+            });
+        self.furniture.bone_view = view;
     }
 
     /// Where the player would stand off `marker`

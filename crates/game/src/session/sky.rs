@@ -336,12 +336,29 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// The camera bone's view, while the player walks on furniture that
+    /// has one ([`Session::aim_bone_view`]).
+    pub(super) fn bone_view(&self) -> Option<(Vec3, f32, f32)> {
+        (self.furniture.bone_view)
+            .filter(|_| self.furniture.busy() && self.rig.mode() == Mode::Walk)
+    }
+
     /// Third person: the view from behind the body, stopped by walls; the
     /// player's eye (what it aims, hears and activates from) stays where
-    /// it is. On furniture the view is third person whatever the key.
+    /// it is. On furniture the view is third person whatever the key, and
+    /// where the graph moves the camera (the crafting benches) it is the
+    /// actor's camera bone, which walls do not stop (UESP,
+    /// Skyrim:Frostmere Crypt: a bench's view from behind a wall).
     pub(super) fn view_camera(&self) -> FlyCamera {
         if let Some(camera) = self.race_menu_camera() {
             camera
+        } else if let Some((position, yaw, pitch)) = self.bone_view() {
+            FlyCamera {
+                position,
+                yaw,
+                pitch,
+                ..self.camera
+            }
         } else if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk
         {
             let rig = &self.rig;

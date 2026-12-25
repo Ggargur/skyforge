@@ -287,7 +287,11 @@ impl<A: AudioOut> Session<A> {
                     .and_then(|u| u.lockpicking())
                 {
                     menu.mouse_moved(dx);
-                } else if !self.menu_open() && self.player_controls().looking {
+                } else if !self.menu_open()
+                    && self.player_controls().looking
+                    // The bench's camera is not the mouse's to turn.
+                    && self.bone_view().is_none()
+                {
                     self.help.performed("Look");
                     let (dx, dy, rate) = self.controls.turn(dx, dy);
                     self.camera.rotate(dx, dy, rate);

@@ -431,6 +431,7 @@ impl<A: AudioOut> Session<A> {
             .get_on(dt, !paused || creating)
             .map_or((feet, yaw), |(at, yaw)| (at, yaw + self.race_menu_turn()));
         let (feet, yaw) = self.rise().unwrap_or((feet, yaw));
+        self.aim_bone_view(feet, yaw);
         let Some(ai) = self.ai.as_mut() else {
             return;
         };
