@@ -796,7 +796,8 @@ fn follow(scene: &mut Scene, models: &[sky_game::constellation::Placed]) {
         }
     }
     for p in models {
-        scene.set_effect(p.id, p.model, p.transform, None);
+        scene.set_effect(p.id, p.model, p.transform, p.sequence);
+        scene.set_effect_hidden(p.id, &p.hidden);
     }
 }
 

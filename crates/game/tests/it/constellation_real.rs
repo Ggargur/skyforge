@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use glam::Vec3;
 use sky_esp::Plugin;
 use sky_game::constellation::{
-    LINE_LENGTH, LINE_MODEL, MODELS, RING_RADIUS, SKY_MODEL, SLOTS, STAR_MODEL, slot_yaw,
+    Constellation, LINE_LENGTH, LINE_MODEL, MODELS, RING_RADIUS, SKY_MODEL, SLOTS, STAR_MODEL,
+    Star, Tree, slot_yaw,
 };
 use sky_nif::{Block, Nif};
 use sky_records::{Avif, RecordBody, RecordView};
@@ -270,8 +271,149 @@ fn every_skill_has_a_perk_tree_for_the_stars_to_stand_for() {
         // the cap on the sky's models.
         assert!((6..64).contains(&perks), "{av}: {perks} perks");
         assert!(
-            perks + edges < sky_game::constellation::MAX_STARS * 4,
+            perks <= sky_game::constellation::MAX_TREE_STARS,
             "{av}: {perks} + {edges}"
         );
     }
+}
+
+/// Where the stars of three trees stand in UESP's picture of the menu
+/// (File:SR-menu-Skills_Menu.jpg, 1364 by 768, Destruction faced),
+/// measured off it.
+const PICTURED: [(&str, &[(f32, f32)]); 3] = [
+    (
+        "AVConjuration",
+        &[
+            (412.5, 385.0),
+            (333.2, 309.3),
+            (326.5, 242.3),
+            (330.7, 213.7),
+            (372.0, 202.2),
+            (367.0, 216.8),
+            (366.5, 245.2),
+            (379.8, 328.0),
+            (423.8, 329.8),
+            (430.8, 260.8),
+            (429.0, 240.7),
+            (459.8, 315.7),
+            (467.8, 276.3),
+            (462.0, 244.3),
+            (436.5, 208.0),
+        ],
+    ),
+    (
+        "AVDestruction",
+        &[
+            (671.2, 387.0),
+            (732.5, 367.0),
+            (747.2, 334.5),
+            (711.7, 334.3),
+            (735.2, 304.8),
+            (707.5, 281.3),
+            (721.3, 250.8),
+            (720.3, 209.5),
+            (683.7, 304.8),
+            (683.7, 249.7),
+            (660.0, 304.8),
+            (655.8, 259.5),
+            (628.5, 318.8),
+            (623.5, 281.2),
+        ],
+    ),
+    (
+        "AVRestoration",
+        &[
+            (984.4, 384.4),
+            (1048.0, 341.6),
+            (1073.2, 307.6),
+            (1097.6, 264.0),
+            (994.0, 327.8),
+            (974.4, 270.2),
+            (977.8, 218.4),
+            (949.6, 205.2),
+            (860.2, 317.2),
+            (927.4, 328.2),
+            (932.6, 261.0),
+            (873.8, 265.0),
+        ],
+    ),
+];
+
+/// Every skill's tree of `Skyrim.esm`, in the ring's order.
+fn trees(dir: &std::path::Path) -> Vec<Tree> {
+    let plugin = Plugin::open(dir.join("Skyrim.esm")).expect("Skyrim.esm");
+    let localized = plugin.header().is_localized();
+    let mut all = vec![Tree::default(); SLOTS];
+    for rec in plugin.records() {
+        let rec = rec.expect("record");
+        if rec.signature().0 != *b"AVIF" {
+            continue;
+        }
+        let body = RecordBody::new(&rec).expect("body");
+        let a = Avif::decode(&body, localized).expect("avif");
+        let skill = sky_ui::stats_menu::RING.iter().position(|av| {
+            sky_runtime::progression::skill(av)
+                .is_some_and(|k| k.record.eq_ignore_ascii_case(&a.edid))
+        });
+        let Some(slot) = skill else { continue };
+        let perks = || a.nodes.iter().filter(|n| !n.perk.is_null());
+        all[slot] = Tree {
+            columns: perks().map(|n| n.grid.0).max().unwrap_or(0),
+            stars: perks()
+                .map(|n| Star {
+                    grid: (n.grid.0 as f32 + n.offset.0, n.grid.1 as f32 + n.offset.1),
+                    ..Star::default()
+                })
+                .collect(),
+        };
+    }
+    all
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_stars_stand_where_the_games_picture_of_the_menu_has_them() {
+    let Some(dir) = data() else { return };
+    let trees = trees(&dir);
+    let (w, h) = (1364.0, 768.0);
+    let mut camera = Constellation::new();
+    let faced = |av: &str| {
+        let ring = sky_ui::stats_menu::RING.iter();
+        ring.copied()
+            .position(|r| sky_runtime::progression::skill(r).unwrap().record == av)
+            .unwrap()
+    };
+    camera.open(faced("AVDestruction"));
+    let places = camera.places(w / h, &trees);
+    for (av, pictured) in PICTURED {
+        let ours: Vec<(f32, f32)> = places[faced(av)]
+            .iter()
+            .flatten()
+            .map(|p| (p.0 * w, p.1 * h))
+            .collect();
+        let mut taken = std::collections::HashSet::new();
+        for &(x, y) in pictured {
+            let (i, off) = ours
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (i, (p.0 - x).hypot(p.1 - y)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .expect("stars");
+            assert!(off < 1.0, "{av}: ({x}, {y}) is {off} pixels off");
+            assert!(taken.insert(i), "{av}: two stars at ({x}, {y})");
+        }
+        assert_eq!(ours.len(), pictured.len(), "{av}");
+    }
+    // Speech's long branch is on the viewer's left: its tree in record
+    // order is the root perk, the five of Allure's branch, the three of
+    // Bribery's (the UESP's File:SR-perktree-Speech.jpg shows it so).
+    camera.open(faced("AVSpeechcraft"));
+    let places = camera.places(w / h, &trees);
+    let x: Vec<f32> = places[faced("AVSpeechcraft")]
+        .iter()
+        .map(|p| p.expect("on screen").0)
+        .collect();
+    assert_eq!(x.len(), 9);
+    let mean = |r: &[f32]| r.iter().sum::<f32>() / r.len() as f32;
+    assert!(mean(&x[1..6]) < mean(&x[6..9]), "{x:?}");
 }

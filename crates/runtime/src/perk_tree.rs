@@ -58,6 +58,9 @@ pub struct PerkTree {
     /// The skill's actor value name.
     pub skill: &'static str,
     pub nodes: Vec<TreeNode>,
+    /// The greatest grid cell to the side of a node with a perk (the
+    /// root's cell is not a place on the grid).
+    pub columns: u32,
 }
 
 impl PerkTree {
@@ -143,7 +146,19 @@ impl State {
                             n.parents.push(from);
                         }
                     }
-                    Some(PerkTree { skill: k.av, nodes })
+                    let columns = a
+                        .nodes
+                        .iter()
+                        .zip(&nodes)
+                        .filter(|(_, n)| n.perk.is_some())
+                        .map(|(n, _)| n.grid.0)
+                        .max()
+                        .unwrap_or(0);
+                    Some(PerkTree {
+                        skill: k.av,
+                        nodes,
+                        columns,
+                    })
                 })
                 .and_then(Result::ok)
                 .flatten();
