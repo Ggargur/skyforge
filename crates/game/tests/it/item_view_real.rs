@@ -119,7 +119,10 @@ fn each_item_stands_at_one_place_beside_the_list_and_goes_with_it() {
         println!("{name}: {lo:?} {hi:?} {model:?}");
         for k in 0..2 {
             let middle = (lo[k] + hi[k]) / 2.0;
-            assert!((middle - place[k]).abs() < 0.08, "{name}: {middle} of {place}");
+            assert!(
+                (middle - place[k]).abs() < 0.08,
+                "{name}: {middle} of {place}"
+            );
         }
         // Inside its part of the screen: right of the list, above the card.
         assert!(lo[0] > 0.45 && hi[0] < 0.85, "{name}: {lo:?} {hi:?}");
@@ -182,8 +185,7 @@ fn each_item_stands_at_one_place_beside_the_list_and_goes_with_it() {
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn the_session_shows_the_highlighted_item_in_the_scene() {
     let data = PathBuf::from(std::env::var_os("SKYRIM_DATA").expect("SKYRIM_DATA"));
-    let cell =
-        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let cell = sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = SessionConfig::<FakeAudio>::default();
     config.saves.dir = dir.path().to_path_buf();

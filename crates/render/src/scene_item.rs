@@ -42,7 +42,8 @@ impl Scene {
     pub fn set_item_view(&mut self, item: Option<(&str, Option<&Arc<AlternateTextures>>)>) {
         let same = match (&self.item, item) {
             (Some(s), Some((model, alternate))) => {
-                s.asked == model && s.alternate.as_ref().map(Arc::as_ptr) == alternate.map(Arc::as_ptr)
+                s.asked == model
+                    && s.alternate.as_ref().map(Arc::as_ptr) == alternate.map(Arc::as_ptr)
             }
             (None, None) => true,
             _ => false,

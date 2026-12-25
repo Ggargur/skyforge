@@ -604,10 +604,7 @@ impl SceneSink for Scene {
     }
 
     fn set_item_view(&mut self, item: Option<&ItemModel>) {
-        Scene::set_item_view(
-            self,
-            item.map(|i| (i.model.as_str(), i.alternate.as_ref())),
-        );
+        Scene::set_item_view(self, item.map(|i| (i.model.as_str(), i.alternate.as_ref())));
     }
 
     fn remove_moving(&mut self, key: u64) {

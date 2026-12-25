@@ -363,15 +363,16 @@ pub struct InvMarker {
 fn inv_marker(nif: &Nif) -> Option<InvMarker> {
     let (i, _) = nif.roots().next()?;
     let av = &nif.get::<sky_nif::NiNode>(i)?.av;
-    av.net.extra_data.iter().find_map(|&r| {
-        match nif.get_ref::<sky_nif::ExtraData>(r)?.value {
+    av.net
+        .extra_data
+        .iter()
+        .find_map(|&r| match nif.get_ref::<sky_nif::ExtraData>(r)?.value {
             sky_nif::ExtraValue::InvMarker { rotation, zoom } => Some(InvMarker {
                 rotation: rotation.map(|a| f32::from(a) / 1000.0),
                 zoom,
             }),
             _ => None,
-        }
-    })
+        })
 }
 
 impl Model {

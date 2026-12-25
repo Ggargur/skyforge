@@ -145,8 +145,15 @@ mod tests {
 
     #[test]
     fn a_blade_without_a_marker_is_not_seen_end_on() {
-        let along = |b: Aabb| transform(b, None).expect("a size").transform_vector3(Vec3::Y);
-        let blade = along(boxed(Vec3::new(-8.0, -20.0, -2.0), Vec3::new(8.0, 90.0, 2.0)));
+        let along = |b: Aabb| {
+            transform(b, None)
+                .expect("a size")
+                .transform_vector3(Vec3::Y)
+        };
+        let blade = along(boxed(
+            Vec3::new(-8.0, -20.0, -2.0),
+            Vec3::new(8.0, 90.0, 2.0),
+        ));
         assert!(blade.normalize().dot(Vec3::Z) > 0.999, "{blade}");
         // Anything else stands as modelled.
         let helmet = along(boxed(Vec3::splat(-9.0), Vec3::new(9.0, 11.0, 9.0)));
