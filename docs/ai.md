@@ -43,17 +43,47 @@ at play: where its editor location is, is not known) and for one without a
 - it has an activate parent (`XAPR`), which wakes it;
 - it is linked without a keyword to a furniture: a Falmer's wall pod, a dragon
   priest's coffin, but also a chair. The master package's patrol branch would
-  take it there and does not run yet.
+  walk it out to that reference, and a patrol uses no furniture (CK wiki
+  "Patrol (Procedure)").
 
 The last two keep 503 more placed actors (of 7294 without a `PKID`) where they
 stand. TODO(unverified): what the original does with a summoned actor's lists
 and with an ambusher's.
 
-`HasLinkedRef` chooses between the branches of the default packages. Branches
-that ask about the package's own inputs do not run yet, so the default master
-package comes to its sandbox. TODO(unverified): whether an animal takes a
-chair or an idle marker where its sandbox package allows them; no rule by race
-is applied here.
+`HasLinkedRef` chooses between the branches of the default packages, and so
+do conditions on the package's own inputs (below): the default master package
+patrols an actor along its linked references, guards at a `GuardMarker`,
+follows a linked actor and sandboxes without a link. TODO(unverified): whether
+an animal takes a chair or an idle marker where its sandbox package allows
+them; no rule by race is applied here.
+
+### Conditions on a package's own inputs
+
+A branch can run on a data input ("Run on Package Data") or name one as a
+parameter. Where the package is loaded, these are replaced by what the input
+holds:
+
+- run-on: a reference, the linked reference, the actor itself or an alias, for
+  `GetActorValue`, `GetDisabled`, `GetDead`, `GetIsID`, `IsActor` and
+  `IsLinkedTo`;
+- `IsLinkedTo`'s input parameter, likewise;
+- `GetNumericPackageData`: the input's number, a bool as 0 or 1, else 0 (CK
+  wiki "GetNumericPackageData").
+
+Anything else stays unanswered, and a branch that needs it does not run: inputs
+that are object types or lists, the other functions run on an input, and input
+parameters of the other functions (`GetWithinDistance`, `GetDetected`,
+`GetIsReference`, `GetWithinPackageLocation`...).
+
+### Where an actor stands when its cell loads
+
+The place is that of the branch the tree runs, not of the main procedure: an
+actor never moved, farther from it than the location's radius and a margin, is
+put there as its cell loads. A patrol whose "Start At Nearest?" input is set
+has for its place the marker of its chain nearest where the actor was recorded
+(when the first marker is in the actor's own space), so one standing along its
+patrol is left there; the walk itself still starts at the first marker.
+TODO(unverified): how the original places its actors at a first load.
 
 An actor farther than the full radius from the player walks the navmesh without
 collision, so no shut gate or locked door holds it. One running a package from

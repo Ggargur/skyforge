@@ -138,6 +138,10 @@ fn the_webs_of_ustengrav_are_cut() {
     let Some(mut b) = before("Ustengrav02", 0x0003_8457, -1.0, 40.0) else {
         return;
     };
+    // The spider behind the webs walks its default packages and can stand
+    // in the player's way: it is not what is tested.
+    let rt = b.w.r.session.runtime_mut().expect("scripts");
+    rt.set_disabled(GlobalFormId(0x0003_9638), true);
     b.w.walk(2.0);
     assert!(b.past() < 0.0, "the webs let the player by: {}", b.past());
     let first = b.cut();
