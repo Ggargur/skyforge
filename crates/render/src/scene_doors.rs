@@ -419,7 +419,7 @@ mod tests {
             name: None,
             index: 0,
             nodes: Arc::from(Vec::new()),
-            root: None,
+            hangs_from: None,
             scabbard: false,
             block,
             effect: false,

@@ -1132,7 +1132,7 @@ mod tests {
             name: None,
             index: 0,
             nodes: std::sync::Arc::from(Vec::new()),
-            root: None,
+            hangs_from: None,
             scabbard: false,
             block: 0,
             effect,
