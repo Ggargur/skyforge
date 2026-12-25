@@ -310,6 +310,22 @@ in, is remembered and closes the menu when the fade is over.
 `--no-ui` turns the menus off; notifications and message boxes are then
 logged.
 
+### The item's model
+
+The inventory, container and barter menus show the highlighted item's world
+model beside the list, standing still, while the movie asks for it
+(`UpdateItem3D` with true or false, read in `interface/inventorymenu.swf`'s
+compiled ActionScript). The model is the record's `MODL`, armour's ground
+model (`MOD2`), with the record's alternate textures; an item made at play
+shows its base's. It is drawn over the finished frame, under the movie, in a
+view of its own with its own light (`sky_render::item_view`): the place and
+the light are the INI defaults the STEP guide lists, the pose the model's
+`BSInvMarker`. TODO(unverified): the view's direction and field of view, the
+size models are brought to, the ambient light, the order of the marker's
+turns, and what a model without a marker does (ours: as modelled, but one
+that would be seen end on is stood up). Not yet: turning and zooming it, the
+magic menu's models, a potion made at play (it has no record).
+
 ## Pausing
 
 `UiLayer::pauses_game` is the one place that says which menus stop the world;
