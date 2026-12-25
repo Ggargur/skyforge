@@ -187,6 +187,9 @@ impl<A: AudioOut> Session<A> {
                 if self.map.turning && self.creating_character() {
                     self.turn_figure(x - self.cursor.0);
                 }
+                if self.map.turning {
+                    self.turn_map(x, y);
+                }
                 self.cursor = (x, y);
                 if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
                     ui.mouse(UiMouse::Move { x, y });
@@ -196,6 +199,7 @@ impl<A: AudioOut> Session<A> {
                 let (x, y) = self.cursor;
                 if button == PointerButton::Right {
                     self.map.turning = pressed;
+                    self.map.turned_from = None;
                 }
                 if let Some(ui) = self.ui.as_mut().filter(|u| u.wants_input()) {
                     // The book's pages turn with the mouse buttons.
@@ -286,13 +290,6 @@ impl<A: AudioOut> Session<A> {
                     .and_then(|u| u.lockpicking())
                 {
                     menu.mouse_moved(dx);
-                } else if let Some(map) = self
-                    .ui
-                    .as_mut()
-                    .filter(|u| self.map.turning && !u.message_open() && !u.journal_open())
-                    .and_then(|u| u.map())
-                {
-                    map.turn(dx, dy);
                 } else if !self.menu_open() && self.player_controls().looking {
                     self.help.performed("Look");
                     let (dx, dy, rate) = self.controls.turn(dx, dy);
@@ -312,6 +309,18 @@ impl<A: AudioOut> Session<A> {
                 }
                 self.let_go();
             }
+        }
+    }
+
+    /// The right button drags the world map round and up and down, unless a
+    /// box or the journal is over it. In window pixels.
+    fn turn_map(&mut self, x: f64, y: f64) {
+        let Some((from_x, from_y)) = self.map.turned_from.replace((x, y)) else {
+            return;
+        };
+        let under = |u: &&mut UiLayer| !u.message_open() && !u.journal_open();
+        if let Some(map) = self.ui.as_mut().filter(under).and_then(|u| u.map()) {
+            map.turn((x - from_x) as f32, (y - from_y) as f32);
         }
     }
 

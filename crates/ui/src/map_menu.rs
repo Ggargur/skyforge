@@ -97,7 +97,7 @@ pub struct MapSpot {
 pub struct MapInput {
     /// The drag, in shares of the screen.
     pub drag: [f32; 2],
-    /// The turn (the right button held), in pixels of raw mouse motion.
+    /// The turn (the right button held), in pixels of the cursor's motion.
     pub turn: [f32; 2],
     /// Wheel notches, positive away from the player (zoom in).
     pub wheel: f32,
@@ -146,6 +146,8 @@ pub struct MapMenu {
     outside: bool,
     events: Vec<MapEvent>,
     drawn: Option<std::time::Instant>,
+    /// The clips or the name were moved since the last draw.
+    moved: bool,
 }
 
 impl MapMenu {
@@ -170,6 +172,7 @@ impl MapMenu {
             outside: false,
             events: Vec::new(),
             drawn: None,
+            moved: false,
         }
     }
 
@@ -184,6 +187,7 @@ impl MapMenu {
     /// Runs on another movie (the base game's, when a mod's misbehaves).
     pub fn replace_menu(&mut self, menu: Menu) {
         let icons = std::mem::take(&mut self.icons);
+        let spots = std::mem::take(&mut self.spots);
         let fresh = MapMenu::new(menu);
         self.menu = fresh.menu;
         self.selected = None;
@@ -192,7 +196,6 @@ impl MapMenu {
         let date = std::mem::take(&mut self.date);
         self.set_date(&date);
         self.set_markers(icons);
-        let spots = std::mem::take(&mut self.spots);
         self.place(&spots);
     }
 
@@ -295,6 +298,7 @@ impl MapMenu {
         self.menu
             .set(&format!("{list}.MarkerData"), Value::List(data));
         self.selected = None;
+        self.spots.clear();
         self.menu.invoke(
             &format!("{list}.SetNumMarkers"),
             &[(icons.len() as f64).into()],
@@ -309,7 +313,19 @@ impl MapMenu {
     /// Puts the clips where `spots` says, one per icon in order.
     pub fn place(&mut self, spots: &[MapSpot]) {
         self.spots = spots.to_vec();
-        let data = spots
+        self.refresh();
+    }
+
+    /// The movie's refresh: it puts the clips at the places last given, and
+    /// the name's box at the marker rolled over.
+    fn refresh(&mut self) {
+        // Not before the clips have places: the movie would read what made
+        // them.
+        if self.spots.len() != self.icons.len() {
+            return;
+        }
+        let data = self
+            .spots
             .iter()
             .flat_map(|s| {
                 [
@@ -324,6 +340,7 @@ impl MapMenu {
         self.menu
             .set(&format!("{list}.MarkerData"), Value::List(data));
         self.call_list("RefreshMarkers", &[]);
+        self.moved = true;
     }
 
     /// The marker under the cursor: rolled over, with its name shown.
@@ -350,6 +367,8 @@ impl MapMenu {
                 &[title, lines],
             );
         }
+        // The movie moves the name's box only there.
+        self.refresh();
     }
 
     pub fn selected(&self) -> Option<usize> {
@@ -435,14 +454,23 @@ impl MapMenu {
         }
     }
 
-    /// Draws the movie at most at its frame rate.
-    pub fn render(&mut self) {
+    /// Draws the movie at most at its frame rate, or at once when its
+    /// clips were moved: they are to stay on the land, which is drawn each
+    /// frame. True if it drew.
+    pub fn render(&mut self) -> bool {
         let interval = std::time::Duration::from_secs_f64(1.0 / self.menu.frame_rate().max(1.0));
-        if !self.open || self.drawn.is_some_and(|t| t.elapsed() < interval) {
-            return;
+        let due = self.drawn.is_none_or(|t| t.elapsed() >= interval);
+        if !self.open || !(due || self.moved) {
+            return false;
         }
         self.drawn = Some(std::time::Instant::now());
-        self.menu.render();
+        if std::mem::take(&mut self.moved) {
+            // What the game sets does not ask the player for a draw.
+            self.menu.render_now();
+        } else {
+            self.menu.render();
+        }
+        true
     }
 
     /// Tab, Escape and the map key (`m`) close; `j` asks for the journal,
@@ -571,6 +599,24 @@ mod tests {
         m.replace_menu(map());
         assert_eq!(m.menu.get(&data), placed);
         assert_eq!(m.date, "Sundas, 17th of Last Seed");
+    }
+
+    #[test]
+    fn moved_clips_are_drawn_in_the_same_frame() {
+        let mut m = MapMenu::new(map());
+        m.set_markers(vec![MapIcon {
+            name: "Riverwood".into(),
+            icon: 1,
+            undiscovered: false,
+            lines: Vec::new(),
+        }]);
+        assert!(m.render());
+        assert!(!m.render(), "not before the movie's next frame");
+        m.place(&[MapSpot::default()]);
+        assert!(m.render());
+        m.select(Some(0));
+        assert!(m.render(), "the name's box");
+        assert!(!m.render());
     }
 
     #[test]
