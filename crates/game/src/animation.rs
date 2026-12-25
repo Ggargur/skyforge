@@ -1680,6 +1680,11 @@ impl Animator {
         ClipMix::new(self.clips())
     }
 
+    /// The `iState` the graph is in ([`Instance::state`]).
+    pub fn state(&self) -> i32 {
+        self.instance.state()
+    }
+
     /// The graph's active states (for diagnostics).
     pub fn states(&self) -> Vec<String> {
         self.instance.active_states(&self.project)

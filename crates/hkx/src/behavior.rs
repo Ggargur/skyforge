@@ -62,6 +62,7 @@
 //! | `BSInterpValueModifier` | `source` 80, `target` 84, `result` 88, `gain` 92 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
 //! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
+//! | `BSiStateTaggingGenerator` | `iStateToSetAs` i32 88, `iPriority` i32 92 |
 //! | `BSBoneSwitchGenerator` | `pDefaultGenerator` 80, `ChildrenA` 88 |
 //! | `BSBoneSwitchGeneratorBoneData` | `pGenerator` 48, `spBoneWeight` 56 |
 //! | `hkbStateMachine` (sync) | `syncVariableIndex` 124, `startStateMode` 134 |
@@ -409,6 +410,9 @@ pub enum NodeKind {
     /// A generator that hands on another one (the Bethesda wrappers).
     Wrapper {
         generator: Option<NodeId>,
+        /// What a `BSiStateTaggingGenerator` says of the actor while it
+        /// plays; `None` for the other wrappers.
+        tag: Option<StateTag>,
     },
     /// `BSBoneSwitchGenerator`: `generator` on every bone but those of
     /// its children's bone weights, where each child plays instead.
@@ -426,6 +430,14 @@ pub enum NodeKind {
     Modifier(Modifier),
     /// A generator class not read here.
     Other,
+}
+
+/// The state a `BSiStateTaggingGenerator` puts the actor in (its
+/// `iStateToSetAs`), and its `iPriority` against the others playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StateTag {
+    pub state: i32,
+    pub priority: i32,
 }
 
 /// How an `hkbEvaluateExpressionModifier` expression sends its event
@@ -825,11 +837,18 @@ impl GraphReader<'_, '_> {
             | "BSIsActiveModifier"
             | "BSInterpValueModifier"
             | "BSEventOnDeactivateModifier" => NodeKind::Modifier(self.modifier(&class, at)?),
-            "BSiStateTaggingGenerator"
-            | "BSCyclicBlendTransitionGenerator"
+            "BSiStateTaggingGenerator" => NodeKind::Wrapper {
+                generator: self.child(field(at, 80)?)?,
+                tag: Some(StateTag {
+                    state: pf.i32(field(at, 88)?, "iStateToSetAs")?,
+                    priority: pf.i32(field(at, 92)?, "iPriority")?,
+                }),
+            },
+            "BSCyclicBlendTransitionGenerator"
             | "BSSynchronizedClipGenerator"
             | "BSOffsetAnimationGenerator" => NodeKind::Wrapper {
                 generator: self.child(field(at, 80)?)?,
+                tag: None,
             },
             "BSBoneSwitchGenerator" => NodeKind::BoneSwitch {
                 generator: self.child(field(at, 80)?)?,

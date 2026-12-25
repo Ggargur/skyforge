@@ -277,7 +277,29 @@ race (the game's own link for them is not known), so they keep
 actors whose race has such a type, from the runtime's sneak flag; nothing
 reads whether an NPC swims yet. The left, right and back speeds a type does
 not have keep the people's. Which weapon-specific or blocking types the
-game switches to (`NPC_1HM_MT`, `DraugrBlocking_MT`...) is not followed.
+game switches an NPC to (`NPC_1HM_MT`, `DraugrBlocking_MT`...) is not
+followed; the player's follow its graph (below).
+
+### The player's states
+
+A `BSiStateTaggingGenerator` of a behavior graph holds an `iStateToSetAs` and
+an `iPriority`, and sets the actor's `iState` while it plays
+(`Instance::state`). A movement type's `MNAM` is the end of a variable
+`iState_<MNAM>` of the graphs, whose value is that state: in `0_master.hkx`
+`NPCDefault` 0, `NPCSneaking` 2, `NPCBowDrawn` 3, `NPCBlocking` 4,
+`NPCAttacking` 12 and so on. The player moves at the type of its
+third-person graph's state (`RaceSpeeds::states`); the sprint keeps its own
+speeds. Of several tags playing, the greatest priority wins: a guard (15)
+over a swing (8), sneaking (12) over a swing, the guard over sneaking, the
+drawn bow (13) over the crouched walk (12). TODO(unverified): no public
+source gives the engine's rule; it is read off the numbers. The vanilla
+graphs tag the crouched walk but not the crouched idle, so a sneaker in no
+tagged state has the sneaking type.
+
+Not followed: the perk tree's quick shot and `iIsPlayer`, which picks the
+player's own power attack states (state 12) over the NPCs' (14): the graph
+is not told it, so a power attack moves at `NPC_PowerAttacking_MT`, the
+default type's speeds forward. NPCs do not move by their graphs' states.
 
 ### Locomotion pace
 
