@@ -449,7 +449,7 @@ impl Impacts {
 
     /// The material of the land of `worldspace` at `at`: that of the
     /// texture showing most there, else the default land material
-    /// (`DOBJ` `DLMT`). A cell is read once; [`MAX_LAND`] are kept.
+    /// (`DOBJ` `DLMT`). A cell is read once; 32 are kept.
     pub fn land_material(&mut self, worldspace: GlobalFormId, at: Vec3) -> Option<GlobalFormId> {
         let (gx, gy) = ((at.x / CELL_SIZE).floor(), (at.y / CELL_SIZE).floor());
         let key = (worldspace, gx as i32, gy as i32);
