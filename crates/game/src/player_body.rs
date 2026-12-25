@@ -243,11 +243,19 @@ fn look(
 /// ammunition of `gear` that is on without a bow.
 pub(crate) fn player_recipe(a: &Appearance, gear: Option<&Gear>) -> ActorRecipe {
     let mut recipe = crate::adapt::actor_recipe(a);
-    if a.ranged.is_none() {
-        let ammo = gear.and_then(|g| g.ammo.as_ref());
-        recipe.parts.extend(ammo.and_then(crate::adapt::ammo_part));
+    if let Some(g) = gear {
+        add_bowless_ammo(&mut recipe, g);
     }
     recipe
+}
+
+/// Adds the ammunition of `gear` when it has no bow: with one it is in
+/// the appearance's recipe already.
+pub(crate) fn add_bowless_ammo(recipe: &mut ActorRecipe, gear: &Gear) {
+    if gear.ranged.is_none() {
+        let ammo = gear.ammo.as_ref().and_then(crate::adapt::ammo_part);
+        recipe.parts.extend(ammo);
+    }
 }
 
 /// Ammunition for a bow carried without any (only its model is drawn).
@@ -273,6 +281,26 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    /// The appearance's recipe has a bow's ammunition; without a bow it
+    /// is added.
+    #[test]
+    fn ammunition_is_drawn_without_a_bow_too() {
+        let mut ammo = no_ammo();
+        ammo.info.model = Some("meshes/arrow.nif".into());
+        let mut gear = Gear {
+            ammo: Some(ammo),
+            ..Gear::default()
+        };
+        let added = |gear: &Gear| {
+            let mut recipe = ActorRecipe::default();
+            add_bowless_ammo(&mut recipe, gear);
+            recipe.parts.len()
+        };
+        assert_eq!(added(&gear), 1);
+        gear.ranged = Some(weapon(7));
+        assert_eq!(added(&gear), 0);
     }
 
     #[test]

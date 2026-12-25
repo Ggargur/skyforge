@@ -1148,7 +1148,10 @@ impl Scene {
             }
         }
         let was = self.arrow_nocked(&key);
-        self.motion.insert(key.clone(), (transform, pose));
+        match self.motion.get_mut(&key) {
+            Some(m) => *m = (transform, pose),
+            None => drop(self.motion.insert(key.clone(), (transform, pose))),
+        }
         self.motion_dirty = true;
         if self.arrow_nocked(&key) != was {
             self.rehang(&key);

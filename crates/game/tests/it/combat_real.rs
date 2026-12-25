@@ -1532,10 +1532,15 @@ fn a_guard_shoots_from_afar_with_its_bow() {
     let mut shots = Vec::new();
     let mut times = Vec::new();
     let mut most = 0;
+    // The arrow on its string: put on and let go, and on at times.
+    let (mut nocked, mut arrows_put_on) = (false, 0);
     for _ in 0..(40.0 / DT) as usize {
         times.push(f.tick());
         most = most.max(f.driver.combat.arrows().len());
         hands.extend(f.driver.take_weapon_changes().into_iter().map(|c| c.1));
+        let now = f.driver.animator(guard).expect("graph").mix().nocked();
+        arrows_put_on += usize::from(now && !nocked);
+        nocked = now;
         for c in clips(&f, guard) {
             if !seen.contains(&c) {
                 seen.push(c);
@@ -1560,6 +1565,7 @@ fn a_guard_shoots_from_afar_with_its_bow() {
         times.iter().max().unwrap().as_secs_f64() * 1e3,
     );
     assert!(shots.len() >= 3, "the guard shot the player");
+    assert!(arrows_put_on >= 3, "{arrows_put_on} arrows on the string");
     assert_eq!(hands.first(), Some(&Some(1)), "the bow in hand");
     // The graph's own draw and release play.
     for clip in ["bow_idleheld.hkx", "bow_drawlight.hkx", "bow_release.hkx"] {
