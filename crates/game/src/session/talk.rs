@@ -11,6 +11,21 @@
 //! ([`crate::speech_face::expression`]). Walking away, or leaving the space
 //! the conversation began in, ends it without a goodbye ([`TALK_RANGE`]).
 //!
+//! # Without the menu
+//!
+//! An activated actor with nothing to discuss
+//! ([`sky_runtime::Runtime::dialogue_opens_menu`]) says its greeting as a
+//! line of the other kind (below), turned to the player, and no goodbye
+//! line. While it lasts, activating that actor again does nothing, unless
+//! it is arresting the player: then the line is cut for the menu. Leaving
+//! the space cuts it too, and a save runs its end fragment first.
+//!
+//! TODO(unverified): that the player moves and looks about during it (it
+//! follows from no menu opening, and matches players' reports); that the
+//! actor stands and turns to the player; what activating it again does;
+//! that its subtitle follows General Subtitles, as other lines said outside
+//! the menu do.
+//!
 //! # Lines scripts make actors say
 //!
 //! `ObjectReference.Say` lines are voiced where the speaker stands, move its
@@ -108,6 +123,34 @@ pub(super) struct Scripted {
     stage: SayStage,
     /// The speaker's body was turned to the target ([`Ai::talk`]).
     facing: bool,
+    /// The speaker's face files were asked for.
+    warmed: bool,
+    /// Said for an activation without the menu, begun in this space.
+    free: Option<SpaceKey>,
+}
+
+impl Scripted {
+    fn new(
+        id: u32,
+        speaker: GlobalFormId,
+        name: String,
+        lines: Vec<dialogue::Spoken>,
+        stage: SayStage,
+    ) -> Scripted {
+        Scripted {
+            id,
+            speaker,
+            name,
+            conversation: Conversation::lines(speaker, lines),
+            voice: None,
+            speech: None,
+            subtitle: None,
+            stage,
+            facing: false,
+            warmed: false,
+            free: None,
+        }
+    }
 }
 
 /// The lip data of the voice file `path`, when it has some (creature
@@ -154,14 +197,26 @@ pub fn subtitle_text(name: &str, text: &str) -> String {
 
 impl<A: AudioOut> Session<A> {
     /// The player starts talking to `speaker`: its greeting, then the
-    /// topics. Without the dialogue menu there is no conversation.
+    /// topics, or the greeting alone with the player free (see the module
+    /// docs). Without the dialogue menu there is no conversation.
     pub(super) fn start_dialogue(&mut self, speaker: GlobalFormId) {
-        let (Some(sc), Some(ui)) = (self.scripts.as_mut(), self.ui.as_mut()) else {
-            return;
-        };
         if self.talk.is_some() {
             return;
         }
+        if self
+            .scripted
+            .iter()
+            .any(|s| s.speaker == speaker && s.free.is_some())
+        {
+            let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+            if rt.and_then(Runtime::arresting) != Some(speaker) {
+                return;
+            }
+            self.cut_scripted(|s| s.speaker == speaker && s.free.is_some());
+        }
+        let (Some(sc), Some(ui)) = (self.scripts.as_mut(), self.ui.as_mut()) else {
+            return;
+        };
         let name = match (&self.names, sc.host.base_of(speaker)) {
             (Some(n), Some(base)) => n.name_of(&self.world, base, speaker),
             _ => None,
@@ -172,12 +227,37 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let lines = rt.dialogue_start(speaker);
+        let opens = rt.dialogue_opens_menu(speaker, &lines);
         let lines = dialogue::spoken(rt, self.names.as_ref(), lines);
         eprintln!(
             "dialogue: talking to {name:?} ({:08x}), {} greeting responses",
             speaker.local_id(),
             lines.len()
         );
+        if !opens {
+            // No greeting either: nothing happens.
+            if lines.is_empty() {
+                rt.dialogue_close(speaker);
+                return;
+            }
+            let stage = SayStage {
+                target: Some(rt.player()),
+                face_target: true,
+                ..SayStage::default()
+            };
+            let id = rt.dialogue_say_free(speaker);
+            if self.scripted.len() >= MAX_SCRIPTED {
+                for l in &lines {
+                    rt.dialogue_line_ended(&l.line);
+                }
+                rt.say_finished(id);
+                return;
+            }
+            let mut said = Scripted::new(id, speaker, name, lines, stage);
+            said.free = Some(self.travel.current());
+            self.scripted.push(said);
+            return;
+        }
         menu.open(&name);
         self.talk = Some(Talk {
             conversation: Conversation::new(speaker, lines),
@@ -232,22 +312,41 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Ends every line scripts have actors say, for good: the voices cut,
-    /// the end fragment of the line being said run and the scripts that
-    /// waited for them woken (the player died; a load leaves them to its
+    /// the end fragments of what was not said to the end run and the scripts
+    /// that waited for them woken (the player died; a load leaves them to its
     /// snapshot instead, see `end_talk`).
     pub(super) fn finish_scripted(&mut self) {
+        self.cut_scripted(|_| true);
+    }
+
+    /// Runs the end fragments of the lines said without the menu, ahead of
+    /// their end: a save keeps no such line to run them after a load.
+    pub(super) fn settle_free_lines(&mut self) {
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };
-        for mut s in std::mem::take(&mut self.scripted) {
+        for s in self.scripted.iter_mut().filter(|s| s.free.is_some()) {
+            for line in s.conversation.settle() {
+                rt.dialogue_line_ended(&line);
+            }
+        }
+    }
+
+    /// [`Session::finish_scripted`] for the lines `which` picks.
+    fn cut_scripted(&mut self, which: impl Fn(&Scripted) -> bool) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let (cut, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.scripted)
+            .into_iter()
+            .partition(|s| which(s));
+        self.scripted = kept;
+        for mut s in cut {
             if let (Some(audio), Some(v)) = (self.audio.as_mut(), s.voice.take()) {
                 audio.stop_speech(v);
             }
-            s.conversation.abort();
-            for step in s.conversation.update(0.0) {
-                if let Step::Ended(line) = step {
-                    rt.dialogue_line_ended(&line);
-                }
+            for line in s.conversation.settle() {
+                rt.dialogue_line_ended(&line);
             }
             if s.facing
                 && let Some(ai) = self.ai.as_mut()
@@ -315,22 +414,16 @@ impl<A: AudioOut> Session<A> {
                 _ => None,
             }
             .unwrap_or_default();
-            scene.warm_actor_face(&actor_key(speaker));
-            self.scripted.push(Scripted {
-                id,
-                speaker,
-                name,
-                conversation: Conversation::lines(speaker, lines),
-                voice: None,
-                speech: None,
-                subtitle: None,
-                stage,
-                facing: false,
-            });
+            self.scripted
+                .push(Scripted::new(id, speaker, name, lines, stage));
         }
         let player = self.camera.position;
+        let space = self.travel.current();
         let mut finished = Vec::new();
         for s in &mut self.scripted {
+            if !std::mem::replace(&mut s.warmed, true) {
+                scene.warm_actor_face(&actor_key(s.speaker));
+            }
             let mouth = rt
                 .position(s.speaker)
                 .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT]);
@@ -350,7 +443,8 @@ impl<A: AudioOut> Session<A> {
             if speaker_gone(
                 rt.position(s.speaker),
                 rt.is_dead(s.speaker) && !s.stage.dying,
-            ) {
+            ) || s.free.is_some_and(|began| began != space)
+            {
                 s.conversation.abort();
             }
             for step in s.conversation.update(dt) {
@@ -432,7 +526,9 @@ impl<A: AudioOut> Session<A> {
                         .as_ref()
                         .is_some_and(|t| t.conversation.speaker() == s.speaker);
                     let holds = ai.driver.ai.scene_package(s.speaker).is_some();
-                    let turn = turns_to_target(&s.stage, with_player, holds);
+                    // One that fights does not stand to be polite.
+                    let fights = s.free.is_some() && rt.combat_target(s.speaker).is_some();
+                    let turn = turns_to_target(&s.stage, with_player, holds) && !fights;
                     if turn {
                         ai.driver
                             .ai

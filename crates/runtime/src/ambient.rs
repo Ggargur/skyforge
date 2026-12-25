@@ -260,6 +260,16 @@ pub(crate) struct Ambient {
 }
 
 impl Ambient {
+    /// `actor` has greeted the player (it answered an activation): no
+    /// approach hello until the player has been away, counted from now (it
+    /// may not have seen the player behind it for long).
+    pub(crate) fn greeted(&mut self, actor: GlobalFormId) {
+        if let Some(own) = self.actors.get_mut(&actor) {
+            own.greeted = true;
+            own.away = 0.0;
+        }
+    }
+
     /// What a load starts over from.
     pub fn clear(&mut self) {
         self.actors.clear();
@@ -428,7 +438,11 @@ impl State {
         self.barks_tick(dt);
         let listed: BTreeSet<_> = nearby.iter().take(MAX_ACTORS).map(|n| n.actor).collect();
         self.ambient.actors.retain(|a, _| listed.contains(a));
-        self.ambient.speaking.retain(|a| listed.contains(a));
+        // One saying its own line stays busy, listed or not.
+        let dialogue = &self.dialogue;
+        self.ambient
+            .speaking
+            .retain(|a| listed.contains(a) || dialogue.speaks_own_line(*a));
         self.ambient.overrides = nearby
             .iter()
             .take(MAX_ACTORS)
@@ -453,7 +467,9 @@ impl State {
                     // Seen first in a fight, it is going into it.
                     Own {
                         mood: Mood::Calm,
-                        greeted: false,
+                        // Seen first while it says a line of its
+                        // own: an activation's, or a cry at the player.
+                        greeted: self.ambient.speaking.contains(&n.actor),
                         away: 0.0,
                         idle: between(timers.idle, r),
                         attack: between(timers.attack, r.rotate_left(21)),
