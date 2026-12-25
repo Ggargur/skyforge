@@ -511,8 +511,9 @@ point is nearest. The enter clips of chairs and beds carry the body into
 the furniture from beside it (`Chair_FrontEnterVar1` by about 63 units, the
 side enters by 52), so the player starts there and follows the clip onto
 the marker, body, capsule and eye together
-(`sky_game::player_furniture::GettingOn`). While a weapon is being put away
-it stays where it stood. Once the enter is over, moving, jumping or
+(`sky_game::player_furniture::GettingOn`). While a weapon is being put away,
+or the exit of the furniture just left still fades out, it stays where it
+stood. Once the enter is over, moving, jumping or
 activating again gets it up; the player stays put until the exit clip
 ends. The graph's clip events reach the scripts, so a woodchopping
 block's `ResourceFurnitureScript` gives firewood on the chopping clip's

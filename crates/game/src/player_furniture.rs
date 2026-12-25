@@ -128,9 +128,10 @@ impl GettingOn {
     }
 
     /// A frame of it: `target` is where the enter clip has the body (the
-    /// marker with no clip), `entering` that the enter event is still
-    /// owed (a weapon being put away: the body stays), `busy` that the
-    /// clip still moves it. False once it is over.
+    /// marker with no clip), `entering` that the graph is not on it yet
+    /// ([`PlayerGraph::entering`]: a weapon being put away, or the exit of
+    /// the furniture left fading out; the body stays), `busy` that the clip
+    /// still moves it. False once it is over.
     pub fn advance(&mut self, target: (Vec3, f32), entering: bool, busy: bool, dt: f32) -> bool {
         self.age += dt;
         if entering && self.age < GETTING_ON_LIMIT {

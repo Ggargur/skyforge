@@ -623,10 +623,12 @@ impl PlayerGraph {
         self.animator.set_variable("leftWeaponSpeedMult", left);
     }
 
-    /// Whether no state has taken the furniture's enter event yet
-    /// ([`Animator::entering`]).
+    /// Whether the graph of a player on furniture is not on it yet: it
+    /// still fades out of the furniture left just before (a new pose waits
+    /// for that) or has not heard of the pose, or no state has taken the
+    /// enter event ([`Animator::entering`]).
     pub fn entering(&self) -> bool {
-        self.animator.entering()
+        !self.animator.posed() || self.animator.entering()
     }
 
     /// Where the body is drawn while the root motion of a furniture clip

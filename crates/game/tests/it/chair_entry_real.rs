@@ -287,6 +287,34 @@ fn a_move_key_still_held_gets_up_only_once_seated() {
     assert!(feet(&r).distance(m.at) > 20.0, "up, off the chair");
 }
 
+/// The key pressed again while the exit clip plays: the seat is taken as
+/// soon as the player is up, while the graph still fades out of the exit.
+/// The body waits for the enter clip and is not carried into the chair.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_seat_taken_again_while_getting_up_is_entered_from_beside_it() {
+    for (chair, side) in [(CHAIR, Side::Front), (SIDE_CHAIR, Side::Left)] {
+        let Some(mut r) = in_the_mare() else { return };
+        let m = stand_by(&mut r, chair, side, 120.0);
+        sit(&mut r, chair, 6.0);
+        r.step(&Input::press(KeyCode::KeyE));
+        r.step(&Input::release(KeyCode::KeyE));
+        run(&mut r, 10);
+        assert!(!seated(&r, chair), "getting up");
+        let (path, _) = sit(&mut r, chair, 6.0);
+        for (i, w) in path.windows(2).enumerate() {
+            let step = w[0].0.distance(w[1].0);
+            assert!(step < 8.0, "{side:?} frame {i}: a step of {step}");
+        }
+        for (i, (at, _)) in path[..30].iter().enumerate() {
+            let off = at.truncate().distance(m.at.truncate());
+            assert!(off > 38.0, "{side:?} frame {i}: {off} off the marker");
+        }
+        let end = path[path.len() - 1].0;
+        assert!(end.truncate().distance(m.at.truncate()) < 1.0);
+    }
+}
+
 /// Sits on the front chair and runs half a second of the enter.
 fn half_way(r: &mut Headless) -> Marker {
     let m = stand_by(r, CHAIR, Side::Front, 120.0);

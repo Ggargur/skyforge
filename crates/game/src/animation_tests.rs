@@ -1367,6 +1367,17 @@ fn the_player_is_held_until_its_exit_clip_ends() {
     let end = end.expect("the clip has root motion");
     assert!((end - Vec3::new(50.0, 0.0, 0.0)).length() < 1.0, "{end}");
     assert!(!on.busy());
+    // Taken again at once: the graph still fades out of the exit, and says
+    // that it is not on the furniture yet.
+    f.pose = Some(seat.pose);
+    g.update(&f, DT);
+    assert!(!g.animator().posed() && g.entering(), "{:?}", g.states());
+    let waited = (0..100).take_while(|_| {
+        g.update(&f, DT);
+        g.entering()
+    });
+    assert!(waited.count() < 70, "never on it: {:?}", g.states());
+    assert!(g.animator().posed());
 }
 
 /// A load or a door while getting up: the graph does not play the exit
