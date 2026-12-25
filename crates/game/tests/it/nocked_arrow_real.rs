@@ -1,11 +1,17 @@
 //! The arrow on the string: shown from the graph's `arrowAttach` to its
-//! `arrowRelease` or `arrowDetach`.
+//! `arrowRelease` or `arrowDetach`; and the quiver on the back.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use glam::Mat4;
 use sky_game::animation::vfs_projects;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
+use sky_render::{
+    ActorPart, ActorRecipe, BonePose, ClipMix, Gpu, Instance, Offscreen, Renderer, Scene,
+    ShadingSpace, WeaponAttach,
+};
 use sky_vfs::Vfs;
 
 const DT: f32 = 1.0 / 30.0;
@@ -23,7 +29,7 @@ fn projects() -> Option<[Arc<sky_hkx::graph::Project>; 2]> {
         .archives(archives.map(|n| data.join(n)).into_iter().filter(|p| p.exists()))
         .build()
         .expect("vfs");
-    let mut load = vfs_projects(Arc::new(v));
+    let load = vfs_projects(Arc::new(v));
     Some([
         load("meshes/actors/character/defaultmale.hkx").expect("third"),
         load(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("first"),
@@ -93,5 +99,85 @@ fn an_arrow_is_on_the_string_from_the_draw_to_the_shot() {
         assert!(!g.mix().nocked(), "{view}: the bolt is shot");
         stand(&mut g, &f, 4.0);
         assert!(g.mix().nocked(), "{view}: reloaded");
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let archives = [
+        "Skyrim - Meshes0.bsa",
+        "Skyrim - Meshes1.bsa",
+        "Skyrim - Textures0.bsa",
+    ];
+    let v = Vfs::builder()
+        .archives(archives.map(|n| data.join(n)).into_iter())
+        .build()
+        .expect("vfs");
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let mut scene = Scene::new(Arc::new(v), 4);
+    let part = |model: &str| ActorPart {
+        model: model.to_owned(),
+        ..ActorPart::default()
+    };
+    let bow = ActorPart {
+        attach: WeaponAttach::for_animation_type(7),
+        ..part("meshes/weapons/wooden/woodenbow.nif")
+    };
+    let arrow = ActorPart {
+        ammo: true,
+        ..part("meshes/weapons/iron/ironarrow.nif")
+    };
+    // A skinned part: only such an actor is posed.
+    let hands = part("meshes/actors/character/character assets/malehands_1.nif");
+    let skeleton = |view: &str| format!("meshes/actors/{view}/skeleton.nif");
+    let actor = |key: &str, view: &str, view_model: bool| Instance {
+        alternate: None,
+        water: None,
+        model: key.to_owned(),
+        transform: Mat4::IDENTITY,
+        emittance: None,
+        actor: Some(Arc::new(ActorRecipe {
+            skeleton: skeleton(view),
+            parts: vec![hands.clone(), bow.clone(), arrow.clone()],
+            view_model,
+            ..ActorRecipe::default()
+        })),
+    };
+    scene.add_instances([
+        actor("actors/a", "character/character assets", false),
+        actor("actors/v", "character/_1stperson", true),
+    ]);
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    scene.update(&mut renderer, 0);
+    // The bow, the quiver's six shapes and the arrow.
+    let shown = |scene: &Scene, key: &str| {
+        let hung = scene.actor_hung(key);
+        assert_eq!(hung.len(), 8, "{hung:?}");
+        let on = |node: &str| (hung.iter()).filter(|n| n.as_deref() == Some(node)).count();
+        (on("weaponbow"), on("shield"), on("quiver"), on("weapon"))
+    };
+    assert_eq!(shown(&scene, "actors/a"), (1, 0, 6, 0), "sheathed");
+    assert_eq!(shown(&scene, "actors/v"), (1, 0, 0, 0), "first person");
+    let mix = |nocked| Some(ClipMix::default().with_nocked(nocked));
+    for key in ["actors/a", "actors/v"] {
+        let quiver = if key == "actors/a" { 6 } else { 0 };
+        scene.set_actor_motion(key, Mat4::IDENTITY, mix(true));
+        assert_eq!(shown(&scene, key).3, 0, "no arrow with the bow away");
+        scene.set_actor_weapon_drawn(key, Some(1));
+        assert_eq!(shown(&scene, key), (0, 1, quiver, 1), "nocked");
+        scene.set_actor_motion(key, Mat4::IDENTITY, mix(false));
+        assert_eq!(shown(&scene, key), (0, 1, quiver, 0), "shot");
+        scene.set_actor_motion(key, Mat4::IDENTITY, mix(true));
+        scene.set_ragdoll(key, Some(BonePose::default()));
+        assert_eq!(shown(&scene, key).3, 0, "limp");
+        scene.set_ragdoll(key, None);
+        assert_eq!(shown(&scene, key).3, 1, "up again");
+        scene.set_actor_weapon_drawn(key, Some(0));
+        assert_eq!(shown(&scene, key).3, 0, "another weapon in hand");
     }
 }

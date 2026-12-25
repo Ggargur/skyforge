@@ -201,6 +201,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                     .collect(),
                 variant: None,
                 attach: None,
+                ammo: false,
             })
             .chain(weapon_parts(a))
             .collect(),
@@ -296,8 +297,9 @@ pub(crate) fn weapon_part(w: &sky_world::actors::EquippedWeapon) -> Option<Actor
 }
 
 /// The melee weapon and the bow, each as a part hung from its sheath
-/// node, and the left hand's weapon, shown only drawn (see
-/// [`sky_render::WeaponAttach`]); none for one without a model.
+/// node, the left hand's weapon, shown only drawn (see
+/// [`sky_render::WeaponAttach`]), and the bow's ammunition; none for one
+/// without a model.
 fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
     let melee = a.weapon.as_ref();
     let ranged = a.ranged.as_ref().map(|(bow, _)| bow);
@@ -312,7 +314,18 @@ fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
             ..ActorPart::default()
         })
     });
-    right.chain(left)
+    let ammo = a.ranged.as_ref().and_then(|(_, ammo)| ammo_part(ammo));
+    right.chain(left).chain(ammo)
+}
+
+/// The ammunition that is on: its quiver on the back, and the arrow the
+/// graph puts on the bow ([`ActorPart::ammo`]).
+pub(crate) fn ammo_part(a: &sky_world::actors::EquippedAmmo) -> Option<ActorPart> {
+    Some(ActorPart {
+        model: a.info.model.clone()?,
+        ammo: true,
+        ..ActorPart::default()
+    })
 }
 
 /// Placement of an actor: the reference's, scaled by the actor's height.

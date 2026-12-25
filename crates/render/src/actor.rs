@@ -61,6 +61,11 @@ pub struct ActorPart {
     /// A weapon: the skeleton nodes it hangs from sheathed and drawn
     /// (its scabbard stays sheathed; see [`crate::Scene::set_actor_weapon_drawn`]).
     pub attach: Option<WeaponAttach>,
+    /// Ammunition: its quiver hangs on the skeleton's `QUIVER`, and the
+    /// shapes not under the model's `ArrowQuiver` node are the arrow or
+    /// bolt on the bow, on `WEAPON` while the bow is in hand and the pose
+    /// says so ([`ClipMix::nocked`]).
+    pub ammo: bool,
 }
 
 /// Where a weapon hangs: lowercase skeleton node names.

@@ -68,6 +68,12 @@ fn recipe_of(
     if let (Some(bow), None) = (&gear.ranged, &gear.ammo) {
         recipe.parts.extend(crate::adapt::weapon_part(bow));
     }
+    // Arrows are on without a bow too.
+    if gear.ranged.is_none() {
+        recipe
+            .parts
+            .extend(gear.ammo.as_ref().and_then(crate::adapt::ammo_part));
+    }
     Some(Arc::new(recipe))
 }
 

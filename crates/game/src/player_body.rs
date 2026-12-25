@@ -16,6 +16,7 @@
 //! are, without the NPCs' best-per-slot pick.
 
 use glam::{Mat4, Vec3};
+use sky_render::ActorRecipe;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::character::Look;
 use sky_world::World;
@@ -236,6 +237,17 @@ fn look(
         };
     }
     Some(a)
+}
+
+/// The recipe of the player's body or view model: `a`, and the
+/// ammunition of `gear` that is on without a bow.
+pub(crate) fn player_recipe(a: &Appearance, gear: Option<&Gear>) -> ActorRecipe {
+    let mut recipe = crate::adapt::actor_recipe(a);
+    if a.ranged.is_none() {
+        let ammo = gear.and_then(|g| g.ammo.as_ref());
+        recipe.parts.extend(ammo.and_then(crate::adapt::ammo_part));
+    }
+    recipe
 }
 
 /// Ammunition for a bow carried without any (only its model is drawn).
