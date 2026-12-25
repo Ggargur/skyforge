@@ -756,10 +756,11 @@ units of the camera play (kept on 512 units past it; chosen again only after
 the camera moved 256), and they start only while fewer than 256 effects play,
 so spell art always has room. An effect goes with its reference at the next
 update: a cell unloading, a save loading or an actor removed ends it; an
-actor's follows the actor each frame. Each plays at its own point of its
-loop (an offset by the reference, up to 8 s), so a row of torches does not
-flicker in step. TODO(unverified): the original fades by the object's fade
-distance, not a fixed one.
+actor's follows the node its part hangs from ([Actors](actors.md#weapons))
+each frame, in first person in the view model's pass. Each plays at its own
+point of its loop (an offset by the reference, up to 8 s), so a row of
+torches does not flicker in step. TODO(unverified): the original fades by the
+object's fade distance, not a fixed one.
 
 **Effect shader.** The shape is unlit: its texture times the emissive colour
 and multiple, alpha from the texture, vertex alpha and the material alpha,

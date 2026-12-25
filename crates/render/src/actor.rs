@@ -80,7 +80,8 @@ impl WeaponAttach {
     /// 2 dagger, 3 axe, 4 mace, 5 and 6 two-handed, 7 bow, 8 staff, 9
     /// crossbow); None for anything else (hand to hand). A bow is held in
     /// the left hand. TODO: vanilla weapon models name their sheath node
-    /// in a `Prn` extra data, which would be the data-driven source.
+    /// in a `Prn` extra data, which would be the data-driven source (worn
+    /// models hang by theirs, [`crate::Model::hangs_from`]).
     /// The left hand's node is `SHIELD` (seen in the rendered draw pose).
     pub fn for_animation_type(animation_type: u8) -> Option<WeaponAttach> {
         let sheathed = match animation_type {

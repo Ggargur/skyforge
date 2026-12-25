@@ -110,18 +110,29 @@ fn glow_time(def: &spell_art::MembraneDef, t: f32) -> f32 {
     }
 }
 
-/// Where a weapon is: its node's world transform on the actor `key`
-/// (the player's first person view model when its body is not posed,
-/// and then `true`). The node is the hand's when the weapon is drawn
+/// Where a weapon is (see [`weapon_place`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place<'a> {
+    /// The node, node → world, as last posed.
+    pub at: Mat4,
+    /// On the first person view model.
+    pub view_model: bool,
+    /// The actor and node it is, for the scene to follow.
+    pub key: &'a str,
+    pub node: &'a str,
+}
+
+/// Where a weapon is: its node on the actor `key` (the player's first
+/// person view model when its body is not posed). The node is the hand's when the weapon is drawn
 /// (`drawn`: the actor's weapon in hand), else its sheath; a weapon
 /// shown only drawn (the left hand's) has no place sheathed.
-pub fn weapon_place(
+pub fn weapon_place<'a>(
     node: impl Fn(&str, &str) -> Option<Mat4>,
     drawn: impl Fn(&str) -> Option<u8>,
-    key: &str,
+    key: &'a str,
     player: bool,
-    attach: &WeaponAttach,
-) -> Option<(Mat4, bool)> {
+    attach: &'a WeaponAttach,
+) -> Option<Place<'a>> {
     let keys = [(key, false)]
         .into_iter()
         .chain(player.then_some((VIEW_MODEL_KEY, true)));
@@ -134,8 +145,13 @@ pub fn weapon_place(
         if name.is_empty() {
             continue;
         }
-        if let Some(m) = node(k, name) {
-            return Some((m, in_view));
+        if let Some(at) = node(k, name) {
+            return Some(Place {
+                at,
+                view_model: in_view,
+                key: k,
+                node: name,
+            });
         }
     }
     None
@@ -225,7 +241,7 @@ impl EnchantFx {
                 let Some(look) = self.look(f, rt, ench) else {
                     continue;
                 };
-                let Some((m, in_view)) = weapon_place(
+                let Some(place) = weapon_place(
                     |k, n| scene.actor_node_world(k, n),
                     |k| scene.actor_weapon_drawn(k),
                     &key,
@@ -236,11 +252,13 @@ impl EnchantFx {
                 };
                 if let Some(art_model) = &look.art {
                     let k = fx_key(TAG_ART, id.0, slot);
-                    if in_view {
-                        scene.set_view_model_effect(k, art_model, m, None);
+                    if place.view_model {
+                        scene.set_view_model_effect(k, art_model, place.at, None);
                     } else {
-                        scene.set_effect(k, art_model, m, None);
+                        scene.set_effect(k, art_model, place.at, None);
                     }
+                    // The actor is posed later in the frame.
+                    scene.hang_effect(k, place.key, place.node);
                     art.insert(k);
                 }
                 if let Some(def) = &look.shader {
@@ -248,7 +266,8 @@ impl EnchantFx {
                     let started = *self.started.entry(k).or_insert(f.clock);
                     let t = glow_time(def, (f.clock - started).max(0.0));
                     if let Some(mat) = spell_art::membrane_material(def, t, None) {
-                        scene.set_model_membrane(k, &model, m, in_view, mat);
+                        scene.set_model_membrane(k, &model, place.at, place.view_model, mat);
+                        scene.hang_model_membrane(k, place.key, place.node);
                         glows.insert(k);
                     }
                 }
@@ -386,6 +405,17 @@ mod tests {
         assert!(enchanted(&gear(bare)).is_empty());
     }
 
+    fn placed(
+        node: impl Fn(&str, &str) -> Option<Mat4>,
+        drawn: impl Fn(&str) -> Option<u8>,
+        key: &str,
+        player: bool,
+        attach: &WeaponAttach,
+    ) -> Option<(Mat4, bool, String)> {
+        weapon_place(node, drawn, key, player, attach)
+            .map(|p| (p.at, p.view_model, p.node.to_owned()))
+    }
+
     #[test]
     fn a_weapon_is_at_the_hand_drawn_and_on_its_sheath_away() {
         let at = |x: f32| Mat4::from_translation(glam::Vec3::X * x);
@@ -399,26 +429,26 @@ mod tests {
         let drawn = |_: &str| Some(0u8);
         let away = |_: &str| None;
         assert_eq!(
-            weapon_place(node, drawn, "actors/1", false, &sword),
-            Some((at(1.0), false))
+            placed(node, drawn, "actors/1", false, &sword),
+            Some((at(1.0), false, "weapon".into()))
         );
         assert_eq!(
-            weapon_place(node, away, "actors/1", false, &sword),
-            Some((at(2.0), false))
+            placed(node, away, "actors/1", false, &sword),
+            Some((at(2.0), false, "weaponsword".into()))
         );
         // The bow in hand is the other slot: the sword stays sheathed.
         let bow_drawn = |_: &str| Some(1u8);
         assert_eq!(
-            weapon_place(node, bow_drawn, "actors/1", false, &sword),
-            Some((at(2.0), false))
+            placed(node, bow_drawn, "actors/1", false, &sword),
+            Some((at(2.0), false, "weaponsword".into()))
         );
         // The left hand's weapon shows only drawn.
         let left = WeaponAttach::left_hand(1).unwrap();
         assert_eq!(
-            weapon_place(node, drawn, "actors/1", false, &left),
-            Some((at(3.0), false))
+            placed(node, drawn, "actors/1", false, &left),
+            Some((at(3.0), false, "shield".into()))
         );
-        assert_eq!(weapon_place(node, away, "actors/1", false, &left), None);
+        assert_eq!(placed(node, away, "actors/1", false, &left), None);
     }
 
     #[test]
@@ -428,11 +458,11 @@ mod tests {
         let first = |k: &str, n: &str| (k == VIEW_MODEL_KEY && n == "weapon").then(|| at(5.0));
         let drawn = |k: &str| (k == VIEW_MODEL_KEY).then_some(0u8);
         assert_eq!(
-            weapon_place(first, drawn, PLAYER_KEY, true, &sword),
-            Some((at(5.0), true))
+            placed(first, drawn, PLAYER_KEY, true, &sword),
+            Some((at(5.0), true, "weapon".into()))
         );
         // An NPC never takes the view model.
-        assert_eq!(weapon_place(first, drawn, "actors/9", false, &sword), None);
+        assert_eq!(placed(first, drawn, "actors/9", false, &sword), None);
     }
 
     fn world_and_runtime() -> (Arc<World<'static>>, Runtime) {
@@ -486,6 +516,13 @@ mod tests {
         let (model, m, view) = scene.model_membranes.values().next().unwrap().clone();
         assert_eq!(model, "meshes/weapons/sword.nif");
         assert_eq!((m.w_axis.x, view), (2.0, false), "on its sheath");
+        // And hung there, for the scene to follow as it poses.
+        let at = |node: &str| (PLAYER_KEY.to_owned(), node.to_owned());
+        assert_eq!(
+            scene.hung_membranes.values().next(),
+            Some(&at("weaponsword"))
+        );
+        assert_eq!(scene.hung_effects.values().next(), Some(&at("weaponsword")));
         let (fx_model, ..) = scene.effects.values().next().unwrap();
         assert_eq!(fx_model, "meshes/effects/enchantfire.nif");
         // Drawn: at the hand.
@@ -496,6 +533,7 @@ mod tests {
             scene.model_membranes.values().next().unwrap().1.w_axis.x,
             1.0
         );
+        assert_eq!(scene.hung_membranes.values().next(), Some(&at("weapon")));
         assert_eq!(scene.effects.len(), 1, "the same art effect moves");
         // Another weapon, not enchanted: both end.
         combat.set_gear(me, gear(sword(None, 1)));

@@ -216,8 +216,8 @@ pub struct BlenderChild {
     pub weight: f32,
     pub world_from_model_weight: f32,
     /// The weight of each bone of the rig, when it blends only some bones
-    /// (`boneWeights` set): bones past the end weigh 0. `None`: every bone
-    /// at full weight.
+    /// (`boneWeights` set), by [`crate::graph::bone_weight`]. `None`:
+    /// every bone at full weight.
     pub bone_weights: Option<Vec<f32>>,
     pub bindings: Vec<VariableBinding>,
 }

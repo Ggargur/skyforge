@@ -123,8 +123,8 @@ struct ResidentShape {
     index: u32,
     /// The names of the nodes above it ([`crate::model::ModelShape::nodes`]).
     nodes: Arc<[String]>,
-    /// Its model's root node name ([`crate::Model::root`]).
-    root: Option<Arc<str>>,
+    /// Its model's [`crate::Model::hangs_from`].
+    hangs_from: Option<Arc<str>>,
     /// A weapon's scabbard ([`crate::model::ModelShape::scabbard`]).
     scabbard: bool,
     /// Its NIF block and whether it is effect-shaded
@@ -148,10 +148,10 @@ fn skin_stream_bytes(skin: Option<&ShapeSkin>) -> u64 {
 }
 
 /// Where an unskinned shape of an actor hangs: the skeleton node its
-/// model's root is named after (a shield's `SHIELD`), else the actor's
-/// root.
-fn attached_node(root: Option<&str>, skeleton: &Skeleton) -> Option<usize> {
-    skeleton.index.get(root?).copied()
+/// model names ([`Model::hangs_from`]: a shield's `SHIELD`), else the
+/// actor's root.
+fn attached_node(name: Option<&str>, skeleton: &Skeleton) -> Option<usize> {
+    skeleton.index.get(name?).copied()
 }
 
 /// A skeleton node by lowercase name and its rest node-to-root
@@ -1310,7 +1310,7 @@ impl Scene {
                         let (node, node_xf) = match (&part.attach, weapon) {
                             (_, Some(w)) => w[usize::from(drawn)],
                             (Some(a), None) => sheath(a),
-                            (None, None) => rest_node(s.root.as_deref(), &skel),
+                            (None, None) => rest_node(s.hangs_from.as_deref(), &skel),
                         };
                         let l = StaticLocal {
                             local: s.local,
@@ -2326,7 +2326,7 @@ impl Scene {
                 name: s.name.as_deref().map(Arc::from),
                 index: s.index,
                 nodes: s.nodes.clone().into(),
-                root: model.root.as_deref().map(Arc::from),
+                hangs_from: model.hangs_from.as_deref().map(Arc::from),
                 scabbard: s.scabbard,
                 block: s.block,
                 effect: s.effect,
@@ -2592,8 +2592,8 @@ mod tests {
         AssetCache::new(1, |_: &str| Ok(7))
     }
 
-    /// An unskinned part hangs from the skeleton node its root is named
-    /// after (a shield's `SHIELD`) and follows it as it is posed.
+    /// An unskinned part hangs from the skeleton node its model names (a
+    /// shield's `SHIELD`) and follows it as it is posed.
     #[test]
     fn unskinned_parts_hang_from_their_node() {
         let mut skel = Skeleton::default();
