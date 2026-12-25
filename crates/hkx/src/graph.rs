@@ -1669,10 +1669,9 @@ fn global_path(
             .get(usize::from(graph))
             .and_then(|d| *d.references.get(id as usize)?)
             .and_then(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root), path)),
-        NodeKind::Clip(_)
-        | NodeKind::Modifier(_)
-        | NodeKind::Sequence { .. }
-        | NodeKind::Other => None,
+        NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Sequence { .. } | NodeKind::Other => {
+            None
+        }
     }
 }
 

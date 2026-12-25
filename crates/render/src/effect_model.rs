@@ -369,8 +369,7 @@ impl EffectGraph {
     /// has no sequence for plays nothing: TODO(unverified), the game's
     /// data has two such placed models.
     pub fn set_rest(&mut self, stages: &[Vec<String>]) {
-        let indices =
-            |names: &Vec<String>| names.iter().filter_map(|n| self.sequence(n)).collect();
+        let indices = |names: &Vec<String>| names.iter().filter_map(|n| self.sequence(n)).collect();
         self.rest = Some(stages.iter().map(indices).collect());
     }
 

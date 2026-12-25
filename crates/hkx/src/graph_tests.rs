@@ -3121,7 +3121,12 @@ fn a_graph_at_rest_names_the_sequences_of_its_start_states() {
             state(0, "Idle", 1, vec![on(1, 1)]),
             state(1, "Spinning", 2, Vec::new()),
         ]),
-        clip("Still", "Animations\\Idle.hkx", ClipMode::Looping, Vec::new()),
+        clip(
+            "Still",
+            "Animations\\Idle.hkx",
+            ClipMode::Looping,
+            Vec::new(),
+        ),
         seq("Sparks"),
     ]);
     assert_eq!(rest(wheel), [Vec::<String>::new()]);

@@ -185,7 +185,10 @@ fn placed_models_rest_as_their_graphs_start() {
     let wheel = "furniture/clutter/blacksmithsharpeningwheelanimating";
     assert_eq!(rest(wheel), [""; 0]);
     assert_eq!(rest("furniture/blacksmithforgemarker"), ["Wait"]);
-    assert_eq!(rest("architecture/winterhold/winterholdsymbol02"), ["AnimIdle"]);
+    assert_eq!(
+        rest("architecture/winterhold/winterholdsymbol02"),
+        ["AnimIdle"]
+    );
     assert_eq!(rest("dlc01/effects/powerwordgaan"), ["Waiting", "UVanim"]);
     assert_eq!(rest("clutter/beehive/beehive01"), ["AmIdle"]);
     // An intro that leads on by itself: the hand's loop follows it.
