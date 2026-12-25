@@ -3098,3 +3098,43 @@ fn a_walk_allows_for_the_time_a_turn_takes() {
         assert_eq!(a.stats.paths, 1, "{degrees}");
     }
 }
+
+/// A fighter that drops to a walk on its way goes on along the path it
+/// has: no new search.
+#[test]
+fn a_change_of_gait_keeps_the_path() {
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig::default());
+    let mut s = spec(Vec3::new(500.0, 500.0, 0.0));
+    s.packages = Vec::new();
+    ai.add(s);
+    let goal = Vec3::new(1600.0, 500.0, 0.0);
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    for (gait, tolerance) in [(Gait::Run, 40.0), (Gait::Walk, 60.0), (Gait::Run, 40.0)] {
+        ai.set_combat(
+            gid(0x50),
+            Some(sky_ai::Order::Go {
+                goal,
+                gait,
+                tolerance,
+                face: None,
+            }),
+        );
+        for _ in 0..30 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: None,
+                    player: goal,
+                    ground_ready: &|_: Vec3| true,
+                },
+                &mut host,
+            );
+        }
+    }
+    assert_eq!(ai.actors()[0].stats.paths, 1);
+}

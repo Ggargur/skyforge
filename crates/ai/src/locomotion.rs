@@ -160,6 +160,21 @@ impl Mover {
         corner.map_or(f32::INFINITY, |c| c.truncate().distance(at.truncate()))
     }
 
+    /// Goes on along the same path at `gait`, arriving within
+    /// `tolerance`; false for one that cannot (a static path).
+    pub(crate) fn change(&mut self, gait: Gait, tolerance: f32) -> bool {
+        if self.gait == gait {
+            return true;
+        }
+        if self.straight {
+            return false;
+        }
+        self.gait = gait;
+        self.tolerance = tolerance;
+        self.arrived = false;
+        true
+    }
+
     /// The body spent `dt` seconds turning on the spot: not time it could
     /// have made way in, so the stuck rule does not count it (a mammoth
     /// takes four seconds to turn about).

@@ -1523,9 +1523,10 @@ impl CombatConfig {
 
 /// The gait of a fighter with `to_go` units left of its way to its foe:
 /// it walks the last `slowdown` of them, unless the foe moves faster than
-/// it `walk`s and would leave it behind.
+/// it `walk`s and would leave it behind (by a tenth more, so that a foe at
+/// its own pace does not set it to and fro).
 fn approach_gait(to_go: f32, slowdown: f32, foe_speed: f32, walk: f32) -> Gait {
-    if to_go <= slowdown && foe_speed <= walk {
+    if to_go <= slowdown && foe_speed <= walk * 1.1 {
         Gait::Walk
     } else {
         Gait::Run

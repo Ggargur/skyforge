@@ -2090,13 +2090,14 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
             face,
         } => {
             keep = face.filter(|f| f.is_finite());
-            match &mut a.mover {
-                // A change of gait goes on along the same path.
-                Some(m) if m.goal.distance(goal) < 64.0 => m.gait = gait,
-                _ => {
-                    a.mover = Some(Mover::new(goal, gait, tolerance));
-                    a.search = None;
-                }
+            // A change of gait goes on along the same path.
+            let same = a
+                .mover
+                .as_mut()
+                .is_some_and(|m| m.goal.distance(goal) < 64.0 && m.change(gait, tolerance));
+            if !same {
+                a.mover = Some(Mover::new(goal, gait, tolerance));
+                a.search = None;
             }
             if let Some(m) = a.mover.as_mut() {
                 let mut steer = m.steer(feet, dt);
