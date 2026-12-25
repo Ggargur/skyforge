@@ -4379,6 +4379,7 @@ dependencies = [
  "sky-loadorder",
  "sky-records",
  "sky-vfs",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

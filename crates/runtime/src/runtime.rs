@@ -278,17 +278,9 @@ impl Runtime {
             }
             self.apply_commands();
         }
-        for sig in [*b"REFR", *b"ACHR"] {
-            for id in world.ids_with_signature(sig) {
-                let persistent = world
-                    .with_record(id, |info, _| {
-                        info.flags & FLAG_PERSISTENT != 0 && info.flags & FLAG_DELETED == 0
-                    })
-                    .and_then(|r| r.ok())
-                    .unwrap_or(false);
-                if persistent && self.attach_form(id) > 0 {
-                    report.refs_with_scripts += 1;
-                }
+        for &id in world.persistent_references() {
+            if self.attach_form(id) > 0 {
+                report.refs_with_scripts += 1;
             }
         }
         let d = self.deferred.take().unwrap_or_default();
