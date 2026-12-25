@@ -93,9 +93,10 @@ A living actor that gets a piece back is rid of the note; a body keeps it, as
 a thrall wears its own armor again only once raised (UESP "Skyrim:Dead
 Thrall"). One a trade or a script's outfit dressed wears what it carries, so
 nothing is noted of it while it lives, and being dressed forgets the notes. So
-does a reset or a respawn. The port draws no quiver, and a bow stays without
-its arrows. TODO(unverified): that nothing put back shows on a body, and what
-the original does with the quiver.
+does a reset or a respawn. The quiver goes with the last of the arrows taken
+([Weapons](actors.md#weapons)), and the bow stays without them.
+TODO(unverified): that nothing put back shows on a body, and that the
+original takes the quiver off one.
 
 A locked container opens with its key or a lockpick
 ([Lockpicking](#lockpicking)); the activate prompt says what lock it has.

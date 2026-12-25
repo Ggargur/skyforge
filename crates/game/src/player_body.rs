@@ -17,6 +17,7 @@
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
+use sky_render::ActorRecipe;
 use sky_runtime::character::Look;
 use sky_world::World;
 use sky_world::actors::{Appearance, AppearanceOptions, EquippedAmmo, Features};
@@ -238,6 +239,25 @@ fn look(
     Some(a)
 }
 
+/// The recipe of the player's body or view model: `a`, and the
+/// ammunition of `gear` that is on without a bow.
+pub(crate) fn player_recipe(a: &Appearance, gear: Option<&Gear>) -> ActorRecipe {
+    let mut recipe = crate::adapt::actor_recipe(a);
+    if let Some(g) = gear {
+        add_bowless_ammo(&mut recipe, g);
+    }
+    recipe
+}
+
+/// Adds the ammunition of `gear` when it has no bow: with one it is in
+/// the appearance's recipe already.
+pub(crate) fn add_bowless_ammo(recipe: &mut ActorRecipe, gear: &Gear) {
+    if gear.ranged.is_none() {
+        let ammo = gear.ammo.as_ref();
+        (recipe.parts).extend(ammo.and_then(|a| crate::adapt::ammo_part(a, None)));
+    }
+}
+
 /// Ammunition for a bow carried without any (only its model is drawn).
 fn no_ammo() -> EquippedAmmo {
     EquippedAmmo {
@@ -260,6 +280,43 @@ mod tests {
                 animation_type,
                 ..Default::default()
             },
+        }
+    }
+
+    /// The appearance's recipe has a bow's ammunition; without a bow it
+    /// is added.
+    #[test]
+    fn ammunition_is_drawn_without_a_bow_too() {
+        let mut ammo = no_ammo();
+        ammo.info.model = Some("meshes/arrow.nif".into());
+        let mut gear = Gear {
+            ammo: Some(ammo),
+            ..Gear::default()
+        };
+        let added = |gear: &Gear| {
+            let mut recipe = ActorRecipe::default();
+            add_bowless_ammo(&mut recipe, gear);
+            recipe.parts.len()
+        };
+        assert_eq!(added(&gear), 1);
+        gear.ranged = Some(weapon(7));
+        assert_eq!(added(&gear), 0);
+    }
+
+    /// A crossbow leaves the arrows that are on where they are when no
+    /// bolt is carried, and its graph has something on it when equipped.
+    #[test]
+    fn an_arrow_is_nocked_on_a_bow_only() {
+        use sky_render::Ammunition::{Arrows, QuiverOnly};
+        let drawn = |kind: u8, bolt: bool| {
+            let mut ammo = no_ammo();
+            ammo.info.model = Some("meshes/arrow.nif".into());
+            ammo.info.bolt = bolt;
+            crate::adapt::ammo_part(&ammo, Some(&weapon(kind))).and_then(|p| p.ammo)
+        };
+        assert_eq!(drawn(7, false), Some(Arrows));
+        for (kind, bolt) in [(9, false), (9, true), (7, true)] {
+            assert_eq!(drawn(kind, bolt), Some(QuiverOnly), "{kind} {bolt}");
         }
     }
 

@@ -459,7 +459,10 @@ impl<A: AudioOut> Session<A> {
                     .map_or_else(
                         || {
                             let a = player_appearance(world, gear.as_ref(), chosen, &features);
-                            a.map(|a| (a.height, Arc::new(crate::adapt::actor_recipe(&a))))
+                            a.map(|a| {
+                                let r = crate::player_body::player_recipe(&a, gear.as_ref());
+                                (a.height, Arc::new(r))
+                            })
                         },
                         |w| w.1,
                     );
@@ -543,7 +546,7 @@ impl<A: AudioOut> Session<A> {
                         transform: place,
                         actor: Some(Arc::new(sky_render::ActorRecipe {
                             view_model: true,
-                            ..crate::adapt::actor_recipe(&a)
+                            ..crate::player_body::player_recipe(&a, gear.as_ref())
                         })),
                         emittance: None,
                         alternate: None,
