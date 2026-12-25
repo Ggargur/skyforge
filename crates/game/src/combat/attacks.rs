@@ -367,7 +367,10 @@ mod tests {
         assert_eq!(ahead(30.0), 30.0);
         assert!((ahead(300.0) - 60.0).abs() < 1e-3);
         // At it: no closer, but away again.
-        assert_eq!(stop_at(Vec2::new(3.0, 5.0), Vec2::new(0.0, 30.0), 40.0), Vec2::ZERO);
+        assert_eq!(
+            stop_at(Vec2::new(3.0, 5.0), Vec2::new(0.0, 30.0), 40.0),
+            Vec2::ZERO
+        );
         assert_eq!(ahead(-50.0), -50.0);
         let back = Vec2::new(0.0, -5.0);
         assert_eq!(stop_at(back, Vec2::new(0.0, 30.0), 40.0), back);

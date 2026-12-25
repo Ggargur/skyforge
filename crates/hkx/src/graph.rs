@@ -89,8 +89,8 @@ use std::sync::Arc;
 use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
-    ProjectData, StateMachine, Transition, VariableType, blender_flags, clip_flags, effect_self_transition,
-    machine_self_transition, transition_flags,
+    ProjectData, StateMachine, Transition, VariableType, blender_flags, clip_flags,
+    effect_self_transition, machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};

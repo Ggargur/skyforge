@@ -164,8 +164,8 @@ pub mod summon;
 pub mod swing;
 mod traps;
 
-use attacks::angle_between;
 pub use attacks::Swing;
+use attacks::angle_between;
 pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
     CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,

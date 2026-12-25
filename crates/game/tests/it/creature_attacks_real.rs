@@ -108,7 +108,10 @@ fn a_giant_swings_at_the_foe_ahead_and_its_lunge_stops_there() {
     for s in all.iter().filter(|s| s.event.contains("ForwardPower")) {
         lunges += 1;
         let across = s.before.angle_to(s.after).to_degrees();
-        eprintln!("lunge: {across:.0} degrees about the foe, {}", s.after.length());
+        eprintln!(
+            "lunge: {across:.0} degrees about the foe, {}",
+            s.after.length()
+        );
         assert!(across.abs() < 60.0, "{s:?}");
     }
     assert!(lunges > 0, "no power attack in {} swings", all.len());
@@ -131,7 +134,10 @@ fn a_giant_swings_back_at_the_foe_behind_and_turns_about() {
         "{all:?}"
     );
     for s in back {
-        eprintln!("back attack: foe at {:.0}, turned {:.0}", s.bearing, s.turned);
+        eprintln!(
+            "back attack: foe at {:.0}, turned {:.0}",
+            s.bearing, s.turned
+        );
         // The clip's root ends turned 221.5 degrees right of its start.
         assert!(wrap((s.turned - 138.5).to_radians()).abs() < 0.6, "{s:?}");
     }

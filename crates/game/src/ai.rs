@@ -2546,10 +2546,7 @@ impl AiDriver {
                 let to_world = glam::Quat::from_rotation_z(a.yaw() - std::f32::consts::FRAC_PI_2);
                 shoves.push((a.reference, to_world * step.at));
             }
-            if step.turn.is_finite()
-                && step.turn != 0.0
-                && self.combat.swing_turns(a.reference)
-            {
+            if step.turn.is_finite() && step.turn != 0.0 && self.combat.swing_turns(a.reference) {
                 turns.push((a.reference, a.yaw() + step.turn));
             }
             if due && runtime.is_some_and(|rt| rt.wants_animation_events(a.reference)) {
