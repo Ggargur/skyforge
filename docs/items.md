@@ -185,10 +185,16 @@ its key or a pick opens it, or a script unlocks it (`sky_runtime::lockpicking`,
   (`HighPolyShiv`, a whole lock: plate, core and wrench) and the pick
   (`HighPolyLockpick`) drawn before the eye, placed and moved as their
   models say: the models' `Intro` as the view opens, the core and the wrench
-  by `Rotate` as far as the lock is round, the pick's `PickDamage` while it
-  strains and `PickBreak` when it breaks (it takes no input till that has
-  played). The `UILockpicking...` sounds play with them. When each sound
-  plays, and the world's camera and light, are unverified.
+  by `Rotate` as far as the lock is round, the pick's `PickDamage` once as
+  it starts to strain (its last pose holds) and `PickBreak` when it breaks
+  (it takes no input till that has played). They have a projection of their
+  own, that of an eye 1300 units from the lock (`fLockPositionYWide` in
+  `[Interface]`, [STEP's INI
+  guide](https://stepmodifications.org/wiki/Guide:Skyrim_INI/Interface), made
+  for the 2011 game), so the pick's handle, which reaches toward the eye,
+  is hardly larger than the rest. The lock's size on screen is ours,
+  unverified. The `UILockpicking...` sounds play with them. When each sound
+  plays, and the lights (the world's), are unverified.
 
 The lock levels are Novice (up to 1), Apprentice (25), Adept (50), Expert
 (75) and Master (100). A leveled lock (flag 0x04) rises with the player's

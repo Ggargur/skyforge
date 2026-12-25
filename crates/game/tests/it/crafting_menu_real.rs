@@ -219,6 +219,7 @@ fn answered(text: &str, button: usize) -> MessageAnswer {
             text: text.into(),
             buttons: vec!["Yes".into(), "No".into()],
             ticket: None,
+            tab_declines: false,
         },
         button,
     }
