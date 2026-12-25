@@ -418,10 +418,18 @@ mod tests {
             (id(12), ammo(30.0, true)),
             (id(13), ammo(8.0, false)),
             (id(14), ammo(f32::NAN, false)),
+            (
+                id(15),
+                Form::Ammo(AmmoInfo {
+                    damage: 1.0,
+                    non_playable: true,
+                    ..AmmoInfo::default()
+                }),
+            ),
         ]));
         let mut inv = Inventory::default();
         assert_eq!(weakest_ammo(&db, &inv, id(3)), None);
-        for a in [10, 11, 12, 13, 14] {
+        for a in [10, 11, 12, 13, 14, 15] {
             inv.items.insert(id(a), 5);
         }
         assert_eq!(weakest_ammo(&db, &inv, id(3)), Some(id(10)));

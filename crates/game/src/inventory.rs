@@ -159,7 +159,8 @@ pub fn equip(
 }
 
 /// The weakest ammunition carried that `weapon` shoots: the least damage,
-/// then the lowest form. None for a melee weapon or with none that fits.
+/// then the lowest form. Non-playable ammunition (an NPC's, got off an
+/// arrow) is no menu's and is passed over. None for a melee weapon or with none that fits.
 pub fn weakest_ammo(
     db: &impl ActorRecords,
     inv: &Inventory,
@@ -171,7 +172,7 @@ pub fn weakest_ammo(
     inv.items
         .keys()
         .filter_map(|&f| match db.form(f) {
-            Some(Form::Ammo(a)) if w.shoots(&a) => Some((f, a.damage)),
+            Some(Form::Ammo(a)) if w.shoots(&a) && !a.non_playable => Some((f, a.damage)),
             _ => None,
         })
         .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
