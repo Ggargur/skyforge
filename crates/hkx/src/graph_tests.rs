@@ -1880,7 +1880,7 @@ fn a_deactivate_modifier_raises_its_event_once_its_state_is_left() {
     );
     let left = p.event("left").unwrap();
     let mut a = Instance::new(&p);
-    let mut step = |a: &mut Instance, send: Option<&str>| {
+    let step = |a: &mut Instance, send: Option<&str>| {
         if let Some(e) = send {
             assert!(a.send_named(&p, e));
         }
