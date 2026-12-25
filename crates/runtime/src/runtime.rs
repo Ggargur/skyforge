@@ -2586,7 +2586,9 @@ impl Runtime {
 
     /// The armor, weapons and ammunition `actor` had the last of taken
     /// from it, sorted: what it no longer has on. A living actor that
-    /// gets one back is rid of the note; a body keeps it.
+    /// gets one back is rid of the note; a body keeps it. A trade or a
+    /// script's outfit forgets them all, and nothing is noted of the living
+    /// one it dressed, which wears what it carries.
     pub fn taken_gear(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         let st = lock(&self.shared);
         let forms = st.inventories.taken.get(&actor);

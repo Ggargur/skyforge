@@ -30,6 +30,8 @@ const HELMET: u32 = 1 | 1 << 1 | 1 << 12;
 const CUIRASS: u32 = 1 << 2;
 /// Slot 37.
 const BOOTS: u32 = 1 << 7;
+/// `ArmorEbonyCuirass`.
+const BETTER: GlobalFormId = GlobalFormId(0x13961);
 /// Gold (`Gold001`).
 const GOLD: GlobalFormId = GlobalFormId(0xF);
 
@@ -135,6 +137,9 @@ fn strip_one(name: &str, traded: bool, pick: impl Fn(&World<'_>, GlobalFormId) -
     if traded {
         rt.fill_inventory(who);
         rt.set_dressed(who);
+        // A better one given and taken back is no loss: it dies in its own.
+        rt.add_item(who, BETTER, 1);
+        assert_eq!(rt.remove_item(who, BETTER, 1), 1);
     }
     if !rt.is_dead(who) {
         assert!(rt.kill_outright(who, None));

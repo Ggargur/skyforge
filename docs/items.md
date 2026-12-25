@@ -91,9 +91,11 @@ or a script; the dead one is drawn with what it wore less those, its race's
 skin beneath, where it lies ([`dress`](../crates/game/src/live/dress.rs)).
 A living actor that gets a piece back is rid of the note; a body keeps it, as
 a thrall wears its own armor again only once raised (UESP "Skyrim:Dead
-Thrall"). A reset or a respawn forgets the notes. The port draws no quiver,
-and a bow stays without its arrows. TODO(unverified): that nothing put back
-shows on a body, and what the original does with the quiver.
+Thrall"). One a trade or a script's outfit dressed wears what it carries, so
+nothing is noted of it while it lives, and being dressed forgets the notes. So
+does a reset or a respawn. The port draws no quiver, and a bow stays without
+its arrows. TODO(unverified): that nothing put back shows on a body, and what
+the original does with the quiver.
 
 A locked container opens with its key or a lockpick
 ([Lockpicking](#lockpicking)); the activate prompt says what lock it has.

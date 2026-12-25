@@ -91,3 +91,56 @@ fn a_reset_and_a_save_keep_or_forget_what_was_taken() {
     other.restore(&runtime().snapshot());
     assert!(other.taken_gear(npc).is_empty());
 }
+
+/// One that wears the best of what it carries is not without what it gave
+/// back: what it wore since is all there is to take.
+#[test]
+fn a_dressed_actors_trades_are_no_loss() {
+    let mut rt = runtime();
+    let (me, npc) = (rt.player(), npc());
+    rt.fill_inventory(npc);
+    // From before the trade: what it carries says the same.
+    assert_eq!(rt.remove_item(npc, iid(CUIRASS), 1), 1);
+    rt.set_dressed(npc);
+    assert!(rt.taken_gear(npc).is_empty());
+    rt.add_item(npc, iid(RAGS), 1);
+    rt.transfer(npc, me, iid(RAGS), 1);
+    assert!(rt.taken_gear(npc).is_empty());
+    rt.add_item(npc, iid(RAGS), 1);
+    assert!(rt.kill(npc, None));
+    assert!(rt.actors_with_taken_gear().is_empty());
+    rt.transfer(npc, me, iid(RAGS), 1);
+    assert_eq!(rt.taken_gear(npc), [iid(RAGS)], "from the body");
+}
+
+/// A script's outfit is worn whole, whatever went before it, by a body too.
+#[test]
+fn a_new_outfit_forgets_what_was_taken() {
+    let mut rt = runtime();
+    let npc = npc();
+    let set = |rt: &mut Runtime, outfit| {
+        let outfit = Value::Object(ObjRef::new(form_handle(iid(outfit)), "Outfit"));
+        let who = ObjRef::new(form_handle(npc), "Actor");
+        call(rt, who, "SetOutfit", vec![outfit, Value::Bool(false)]);
+    };
+    set(&mut rt, RAGS_OUTFIT);
+    assert!(rt.taken_gear(npc).is_empty(), "the record's, alive");
+    assert!(rt.kill(npc, None));
+    set(&mut rt, OUTFIT);
+    assert_eq!(rt.item_count(npc, iid(CUIRASS)), 1);
+    assert!(rt.taken_gear(npc).is_empty(), "the script's, dead");
+}
+
+/// A summoned one is not saved, nor what was taken from it: saves would
+/// grow with every one of them.
+#[test]
+fn what_a_temporary_one_lost_is_not_saved() {
+    let mut rt = runtime();
+    let base = rt.base_of(npc()).expect("a base");
+    let summon = rt.place_temporary(base, npc()).expect("temporary");
+    rt.fill_inventory(summon);
+    rt.add_item(summon, iid(CUIRASS), 1);
+    rt.remove_item(summon, iid(CUIRASS), u32::MAX);
+    assert_eq!(rt.taken_gear(summon), [iid(CUIRASS)]);
+    assert!(rt.snapshot().items.taken.is_empty());
+}

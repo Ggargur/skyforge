@@ -450,13 +450,19 @@ impl State {
     }
 
     /// `actor` had the last of `form` taken from it: noted when it is
-    /// something worn or held.
+    /// something worn or held. Not of a living one a trade or a script's
+    /// outfit dressed: what it carries says what it wears.
     fn note_taken(&mut self, actor: GlobalFormId, form: GlobalFormId) {
         use sky_world::items::ItemType;
         let gear = self
             .item_info(form)
             .is_some_and(|i| matches!(i.kind, ItemType::Weapon | ItemType::Armor | ItemType::Ammo));
         if !gear || actor == self.player || !self.is_actor(actor) {
+            return;
+        }
+        let dressed =
+            self.followers.dressed.contains(&actor) || self.outfit_pieces(actor).is_some();
+        if dressed && self.is_dead(actor) != Some(true) {
             return;
         }
         let taken = &mut self.inventories.taken;
