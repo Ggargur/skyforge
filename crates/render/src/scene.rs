@@ -513,6 +513,44 @@ fn load_morphed(
     Model::from_nif_bytes_morphed(&bytes, opts, &refs).map_err(|e| e.to_string())
 }
 
+/// The rest sequences of behavior projects by their path (None: one that
+/// does not load), for the loader threads: many models share a project.
+#[derive(Default)]
+struct Rests(std::sync::Mutex<RestsByPath>);
+
+type RestsByPath = HashMap<String, Option<Arc<Vec<Vec<String>>>>>;
+
+impl Rests {
+    /// Gives a model with a behavior graph and sequences what the graph
+    /// plays at rest ([`crate::effect_model::EffectGraph::set_rest`]).
+    fn apply(&self, vfs: &Vfs, model: &mut Model) {
+        let Some(effects) = model.effects.as_mut().and_then(Arc::get_mut) else {
+            return;
+        };
+        let Some(file) = effects.behavior.as_deref() else {
+            return;
+        };
+        if effects.sequences.is_empty() {
+            return;
+        }
+        let path = sky_vfs::normalize_path(&format!("meshes/{file}"));
+        let known = self.0.lock().ok().and_then(|m| m.get(&path).cloned());
+        let stages = known.unwrap_or_else(|| {
+            let read = |p: &str| vfs.read(p).ok().map(|d| d.to_vec());
+            let stages = sky_hkx::graph::Project::load_shared(&path, &read)
+                .map(|p| Arc::new(p.rest_sequences()))
+                .ok();
+            if let Ok(mut m) = self.0.lock() {
+                m.insert(path, stages.clone());
+            }
+            stages
+        });
+        if let Some(stages) = stages {
+            effects.set_rest(&stages);
+        }
+    }
+}
+
 /// What the scene's loader threads do with a model key, without a GPU:
 /// reads the file through the VFS and builds the [`Model`]. A key is a
 /// normalised model path, or one of the derived keys the scene draws
@@ -527,6 +565,7 @@ pub struct ModelLoader {
     opts: ModelOptions,
     pairs: WeightPairs,
     tris: TriCache,
+    rests: Rests,
 }
 
 impl ModelLoader {
@@ -536,12 +575,19 @@ impl ModelLoader {
             opts,
             pairs: WeightPairs::default(),
             tris: TriCache::default(),
+            rests: Rests::default(),
         }
     }
 
     /// The model under `key`, or why it does not load (the message the
     /// scene logs and counts as a failure).
     pub fn load(&self, key: &str) -> std::result::Result<Model, String> {
+        let mut model = self.read_model(key)?;
+        self.rests.apply(&self.vfs, &mut model);
+        Ok(model)
+    }
+
+    fn read_model(&self, key: &str) -> std::result::Result<Model, String> {
         let (v, opts) = (&self.vfs, self.opts);
         let parse = |p: &str| {
             let bytes = v.read(p).map_err(|e| e.to_string())?;

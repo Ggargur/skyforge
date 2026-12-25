@@ -799,6 +799,22 @@ emissive, UV offset and scale, falloff) and the emitters' birth rate and
 active flag. Shader controllers outside the sequences play on their own.
 `NiBillboardNode`s turn to the camera: always face, about their long (+Y) axis (mode 1, the ribbons), or about their up (+Z) axis (mode 5, the Z-up cards lying with their face along +Y); `tests/it/billboards_real.rs` checks the modes against the vanilla meshes.
 
+**Placed references at rest.** A model that names a behavior graph
+(`BSBehaviorGraphExtraData`) plays, on a placed reference, what that graph
+plays when nothing was sent to it: the sequences of the
+`BGSGamebryoSequenceGenerator`s under its start states, none, one or several
+at once. The sharpening wheel starts in a state that plays only a Havok clip,
+so its `Sparks` stay still; a forge plays `Wait`, not the 14 s of `Bellows`.
+Where the state the graph is in takes the event `end`, what it leads to
+follows once the sequences have run (`mIntro`, then `mIdle`; `mBegin`, then
+`mLoop`). The loader thread reads the graph with the model
+(`Project::rest_sequences`). Models without a graph, or with one that does
+not load, and art attached to a reference or worn by an actor keep the
+sequence above. A name the model has no sequence for plays nothing (two
+vanilla models). TODO(unverified): that a sequence's `end` text key is the
+event the graph takes, and what the original plays for a missing name.
+Activating a reference does not move its effects on to another state yet.
+
 **Particles.** `NiParticleSystem`s are simulated on the CPU, at most 512 a
 system and 8192 a frame, and 512 effects playing at most (addon children and
 lingering ones included; a new one is refused when full), a particle living
