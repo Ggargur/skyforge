@@ -1,7 +1,8 @@
 //! The running game ([`sky_game::session::Session`]) driven the way the
 //! viewer drives it, without a window: a synthetic cell
 //! ([`sky_world::testutil::doors_world`]), a [`RecordingScene`], no
-//! renderer and the audio fake. No game data, no GPU.
+//! renderer and the audio fake. No game data, no GPU, but for the one
+//! ignored test of the harness's quickload.
 
 use crate::common;
 
@@ -192,6 +193,31 @@ fn a_second_quicksave_is_the_one_waited_for() {
             .and_then(|rt| rt.actor_value(me, "Health"))
             .is_some_and(|h| (h - 222.0).abs() < 1e-3)
     });
+}
+
+/// Saved in the Bannered Mare and loaded from another place: the runtime
+/// is in while the way back is still a fade, and `quickload` outlasts it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_quickload_from_another_place_returns_there() {
+    let inn = common::real::Place::Cell("WhiterunBanneredMare");
+    let Some(mut r) = common::real::start(inn, |_| {}) else {
+        return;
+    };
+    let (inn, at) = (r.session.space(), r.feet());
+    r.quicksave();
+    // Beside Adrianne, who is elsewhere, as a script's `MoveTo`.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let object = |id| sky_papyrus::ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+    let mut args = vec![sky_papyrus::Value::Object(object(GlobalFormId(0x1A67C)))];
+    args.extend([60.0, 0.0, 0.0].map(sky_papyrus::Value::Float));
+    args.push(sky_papyrus::Value::Bool(true));
+    let me = object(rt.player());
+    rt.vm_mut().call_method(me, "MoveTo", args);
+    r.until("away", 120, |s, _| s.space() != inn && s.stands());
+    r.quickload();
+    assert_eq!(r.session.space(), inn);
+    assert!(r.feet().distance(at) < 16.0, "{} for {at}", r.feet());
 }
 
 /// A script sends the player off and asks for a save in one go.

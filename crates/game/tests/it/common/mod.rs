@@ -19,6 +19,7 @@ use sky_game::saves;
 use sky_game::session::{FrameView, Input, Pointer, Session, SessionConfig};
 use sky_game::setup::{CellSetup, assemble_interior};
 use sky_game::sink::{NoRender, RecordingScene, SceneSink};
+use sky_game::travel::SpaceKey;
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
 use sky_vfs::Vfs;
@@ -221,17 +222,27 @@ impl Headless {
         });
     }
 
-    /// Quickloads with F9 and returns once the saved game is in and the
-    /// player stands (so not for one who flies). Over the game's files
-    /// only: the mark it waits by is a global of Skyrim.esm.
+    /// Quickloads with F9 and returns once the saved game is in, the player
+    /// standing in the space it was saved in (so not for one who flies).
+    /// Over the game's files only: the mark it waits by is a global of
+    /// Skyrim.esm.
     pub fn quickload(&mut self) {
-        assert!(self.save_path().exists(), "no quicksave");
+        let bytes = std::fs::read(self.save_path()).expect("no quicksave");
+        let order = self.session.world().load_order();
+        let (save, _) = sky_save::read(&bytes, order).expect("the save");
+        // The runtime is swapped before a trip to another space ends.
+        let space = match save.player.expect("the player saved").space {
+            sky_save::Space::Interior(cell) => SpaceKey::Interior(cell),
+            sky_save::Space::Exterior(world) => SpaceKey::Exterior(world),
+        };
         let rt = self.session.runtime_mut().expect("runtime");
         let saved = rt.global(MARK);
         assert!(rt.set_global(MARK, 12_345.0), "no mark");
         self.tap(KeyCode::F9);
         self.until("the load", 180, |s, _| {
-            s.runtime().is_some_and(|rt| rt.global(MARK) == saved) && s.stands()
+            s.runtime().is_some_and(|rt| rt.global(MARK) == saved)
+                && s.space() == space
+                && s.stands()
         });
     }
 }
