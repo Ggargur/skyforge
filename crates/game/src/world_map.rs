@@ -30,6 +30,9 @@ const PAN: [f32; 2] = [60_000.0, 75_000.0];
 const NEAR: f32 = 128.0;
 const ZOOM_STEP: f32 = 0.1;
 const FIRST_ZOOM: f32 = 0.5;
+/// Degrees a pixel of the cursor's drag, in the window's pixels.
+/// TODO(unverified): the original's speed, and whether it goes with the
+/// window's size.
 const TURN_PER_PIXEL: f32 = 0.25;
 /// Camera heights without `MNAM` (Tamriel's).
 const HEIGHTS: [f32; 2] = [50_000.0, 80_000.0];

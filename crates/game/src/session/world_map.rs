@@ -79,6 +79,9 @@ pub(super) struct MapState {
     pub(super) request: bool,
     /// The right button is held: the mouse turns the map.
     pub(super) turning: bool,
+    /// Where the cursor was at its last move with the button held; none
+    /// after a press, whose own place the window may not have told.
+    pub(super) turned_from: Option<(f64, f64)>,
     pub(super) view: Option<MapView>,
     /// The marker the player said yes to: travelled to at the frame's end.
     go: Option<GlobalFormId>,

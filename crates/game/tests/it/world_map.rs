@@ -439,16 +439,37 @@ fn the_wheel_zooms_and_the_right_button_turns_until_the_focus_is_lost() {
     pointer(&mut r, Pointer::Wheel { notches: -2.0 });
     let zoomed = placed(&mut r, riverwood);
     assert_ne!(zoomed, first);
-    let motion = Pointer::Motion { dx: 40.0, dy: 0.0 };
-    pointer(&mut r, motion);
-    assert_eq!(placed(&mut r, riverwood), zoomed, "no button held");
+    // Under a menu the window gives the cursor, never a raw motion.
+    let mut at = (600.0, 300.0);
+    let mut drag = |r: &mut Headless, dx: f64, dy: f64| {
+        at = (at.0 + dx, at.1 + dy);
+        pointer(r, Pointer::Cursor { x: at.0, y: at.1 });
+        placed(r, riverwood)
+    };
+    drag(&mut r, 0.0, 0.0);
+    assert_eq!(drag(&mut r, 40.0, 40.0), zoomed, "no button held");
     button(&mut r, PointerButton::Right, true);
-    pointer(&mut r, motion);
-    let turned = placed(&mut r, riverwood);
-    assert_ne!(turned, zoomed);
+    // The first move after the press is where the drag starts from.
+    assert_eq!(drag(&mut r, 40.0, 0.0), zoomed);
+    let turned = drag(&mut r, 40.0, 0.0);
+    assert_ne!(turned, zoomed, "sideways turns");
+    let tilted = drag(&mut r, 0.0, 40.0);
+    assert_ne!(tilted, turned, "up and down tilts");
+    // Past the limits more of the same drag does nothing.
+    let limit = drag(&mut r, 4000.0, 4000.0);
+    assert_eq!(drag(&mut r, 400.0, 400.0), limit);
+    assert_ne!(drag(&mut r, -40.0, -40.0), limit);
+    // A right press that turned the map did nothing else.
+    button(&mut r, PointerButton::Right, false);
+    assert!(r.session.ui_mut().is_some_and(|u| u.map_open()));
+    assert_eq!(players_marker(&r), None);
+    let released = placed(&mut r, riverwood);
+    assert_eq!(drag(&mut r, 40.0, 0.0), released, "let go");
+    button(&mut r, PointerButton::Right, true);
+    drag(&mut r, 1.0, 0.0);
     pointer(&mut r, Pointer::FocusLost);
-    pointer(&mut r, motion);
-    assert_eq!(placed(&mut r, riverwood), turned);
+    let lost = placed(&mut r, riverwood);
+    assert_eq!(drag(&mut r, 40.0, 0.0), lost);
 }
 
 /// Indoors the map shows the world outside, and a trip is refused.
