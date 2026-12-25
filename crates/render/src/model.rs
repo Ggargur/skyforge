@@ -553,8 +553,8 @@ impl Model {
                 tangent: glam::Vec3::from_slice(&v.tangent[..3]),
             };
             let this: Vec<MorphVertex> = s.mesh.vertices.iter().map(morph).collect();
-            let reordered = s.mesh.indices != o.mesh.indices
-                && s.mesh.vertices.len() == o.mesh.vertices.len();
+            let reordered =
+                s.mesh.indices != o.mesh.indices && s.mesh.vertices.len() == o.mesh.vertices.len();
             let sibling: Vec<MorphVertex> = if reordered {
                 sibling_order(&s.mesh.vertices, &o.mesh.vertices)
                     .into_iter()
@@ -621,9 +621,8 @@ fn sibling_order(this: &[Vertex], other: &[Vertex]) -> Vec<usize> {
             budget = rest;
             let apart = |j: usize| {
                 let w = &other[j];
-                let squared = |a: [f32; 3], b: [f32; 3]| {
-                    glam::Vec3::from(a).distance_squared(b.into())
-                };
+                let squared =
+                    |a: [f32; 3], b: [f32; 3]| glam::Vec3::from(a).distance_squared(b.into());
                 squared(v.position, w.position) + squared(v.normal, w.normal)
             };
             same.iter()
@@ -897,7 +896,8 @@ mod tests {
         let order = [3, 2, 0, 1];
         let permuted = order.map(|i| other[i]);
         let indices = [0, 1, 2, 0, 3, 1];
-        let remapped = indices.map(|i| order.iter().position(|&o| o == usize::from(i)).unwrap() as u16);
+        let remapped =
+            indices.map(|i| order.iter().position(|&o| o == usize::from(i)).unwrap() as u16);
         let moves = |sibling: &Model| {
             let mut m = skinned(&this, &indices);
             assert_eq!(m.set_weight_sibling(sibling, false), 1);
@@ -907,12 +907,13 @@ mod tests {
             }
             skin.vertices.iter().map(|v| v.morph[0]).collect::<Vec<_>>()
         };
-        assert_eq!(moves(&skinned(&permuted, &remapped)), [0.25, 0.5, 0.75, 1.0]);
+        assert_eq!(
+            moves(&skinned(&permuted, &remapped)),
+            [0.25, 0.5, 0.75, 1.0]
+        );
         // Equal index buffers: by number, wherever the UVs are.
         let shuffled = skinned(&permuted, &indices);
-        let by_number: Vec<f32> = (0..4)
-            .map(|i| permuted[i].0[0] - this[i].0[0])
-            .collect();
+        let by_number: Vec<f32> = (0..4).map(|i| permuted[i].0[0] - this[i].0[0]).collect();
         let mut m = skinned(&this, &indices);
         assert_eq!(m.set_weight_sibling(&shuffled, false), 1);
         let got: Vec<f32> = m.shapes[0]
