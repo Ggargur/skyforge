@@ -27,7 +27,19 @@
 //!   text.
 //! - A blocking branch with a valid response is said in place of the
 //!   greeting, whether or not it is also top-level (CK wiki "Dialogue
-//!   Branch", <https://ck.uesp.net/wiki/Dialogue_Branch>).
+//!   Branch", <https://ck.uesp.net/wiki/Dialogue_Branch>). When that
+//!   response has a prompt, no links and no goodbye, its topic is the
+//!   whole list (same page).
+//!
+//! # Lines without the menu
+//!
+//! An activated actor with nothing to discuss says its line and leaves the
+//! player free ([`crate::Runtime::dialogue_opens_menu`]). A blocking
+//! response flagged goodbye does so by the CK wiki page above. That a
+//! plain hello does is what players report of the original, matched to
+//! the records (UESP "Skyrim_talk:Delivery", "Skyrim_talk:Enmon",
+//! "Skyrim:With Friends Like These"), and of a hello flagged goodbye
+//! ("Skyrim_talk:Trainers").
 //!
 //! # Unverified choices
 //!
@@ -47,6 +59,10 @@
 //!   text is that of the first valid one that has any (quest rumours
 //!   have none, an innkeeper's own has "Heard any rumors lately?").
 //! - A top-level topic without text is left out of the list.
+//! - A blocking greeting with no prompt, no links and no goodbye opens no
+//!   menu unless there are topics.
+//! - A spent Say Once blocking greeting is no longer listed: the ordinary
+//!   list shows.
 //!
 //! # Voice files
 //!
@@ -996,6 +1012,17 @@ impl State {
         }
     }
 
+    /// The winning blocking branch of `speaker` as the whole list: its
+    /// response has a prompt, and neither links nor a goodbye.
+    fn blocking_single(&mut self, speaker: GlobalFormId, vm: Option<&Vm>) -> Option<TopicChoice> {
+        let (_, topic, info) = *self.top_level(speaker, true, vm).first()?;
+        let def = self.info_def(info)?;
+        if !def.links.is_empty() || def.has(INFO_GOODBYE) {
+            return None;
+        }
+        Some(self.choice(topic, info)).filter(|c| c.text.is_some())
+    }
+
     /// The player's topic list with `speaker`.
     pub fn dialogue_topics(&mut self, speaker: GlobalFormId, vm: Option<&Vm>) -> Vec<TopicChoice> {
         let links = self.dialogue.links.clone();
@@ -1005,6 +1032,9 @@ impl State {
             .collect();
         if !linked.is_empty() {
             return linked.into_iter().map(|(t, i)| self.choice(t, i)).collect();
+        }
+        if let Some(only) = self.blocking_single(speaker, vm) {
+            return vec![only];
         }
         let mut top = self.top_level(speaker, false, vm);
         top.retain(|(f, ..)| f & BRANCH_BLOCKING == 0);
@@ -1304,6 +1334,58 @@ impl crate::Runtime {
         };
         self.begin_fragments(&lines);
         lines
+    }
+
+    /// Whether the conversation `speaker` opens with `lines` (of
+    /// [`crate::Runtime::dialogue_start`]) shows the dialogue menu; when
+    /// not, the lines are said with the player free
+    /// ([`crate::Runtime::dialogue_say_free`]). Ask while it is still the
+    /// [`crate::Runtime::dialogue_with`]: topics have conditions on that.
+    pub fn dialogue_opens_menu(&mut self, speaker: GlobalFormId, lines: &[DialogueLine]) -> bool {
+        let mut st = lock(&self.shared);
+        if st.arresting() == Some(speaker) {
+            return true;
+        }
+        if let Some(first) = lines.first() {
+            if first.goodbye {
+                return false;
+            }
+            if let Some(def) = st.info_def(first.info) {
+                if !def.links.is_empty() {
+                    return true;
+                }
+                let index = st.dialogue_index();
+                let blocking = index
+                    .top_level
+                    .iter()
+                    .any(|b| b.start == first.topic && b.flags & BRANCH_BLOCKING != 0);
+                if blocking && st.choice(first.topic, first.info).text.is_some() {
+                    return true;
+                }
+            }
+        }
+        !st.dialogue_topics(speaker, Some(&self.vm)).is_empty()
+    }
+
+    /// `speaker` says its greeting without the menu: the conversation is
+    /// over, and the line is one of the actor's own, so it gets no other
+    /// while it lasts. Returns the request the host reports done with
+    /// [`crate::Runtime::say_finished`].
+    pub fn dialogue_say_free(&mut self, speaker: GlobalFormId) -> u32 {
+        let mut st = lock(&self.shared);
+        if st.dialogue.with == Some(speaker) {
+            st.clear_links();
+            st.dialogue.with = None;
+        }
+        st.dialogue.next_say = st.dialogue.next_say.wrapping_add(1);
+        let id = st.dialogue.next_say;
+        let player = st.player;
+        st.dialogue.say_for.insert(id, SayFor::Ambient(speaker));
+        st.dialogue.say_speakers.insert(id, speaker);
+        st.dialogue.say_targets.insert(id, player);
+        st.ambient.speaking.insert(speaker);
+        st.ambient.greeted(speaker);
+        id
     }
 
     /// The player's topic list with `speaker` now.
@@ -1705,8 +1787,9 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
 /// `Actor.GetDialogueTarget()`: "the actor this actor is currently in
 /// dialogue with", always None on the player (CK wiki "GetDialogueTarget -
 /// Actor", <https://ck.uesp.net/wiki/GetDialogueTarget_-_Actor>). Had for
-/// the player's conversation and for a scene's line with a target, on the
-/// speaker, while the line and its fragments run. TODO(unverified):
+/// the player's conversation, for a line said to the player without the
+/// menu and for a scene's line with a target, on the speaker, while the
+/// line and its fragments run. TODO(unverified):
 /// whether a scene line's target answers with the speaker, and whom an
 /// actor's own lines (hellos, idle chatter) are said to; both None here.
 pub(crate) fn get_dialogue_target(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
