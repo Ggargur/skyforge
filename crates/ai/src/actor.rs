@@ -447,6 +447,12 @@ impl AiActor {
         self.yaw
     }
 
+    /// The way left of the walk under way, along its path; None without
+    /// one.
+    pub fn way_left(&self) -> Option<f32> {
+        self.mover.as_ref()?.left(self.feet())
+    }
+
     /// The package running, if any.
     pub fn package(&self) -> Option<&Package> {
         self.packages.get(self.current?)
@@ -2188,6 +2194,9 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
         let speeds = speeds_of(&a.movement());
         strafe_speed(speeds, heading(yaw), wish.normalize_or_zero())
     });
+    // The speed past which its turn would not bring it to what it heads
+    // for.
+    let mut bend = f32::INFINITY;
     if strafe.is_some() {
         let rate = a.turn_rate(want_gait, true);
         a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), rate, dt);
@@ -2202,6 +2211,15 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
         {
             m.turning(dt);
         }
+        // At speed `v` it goes round a circle of radius `v / rate`, and
+        // the circle along its facing that meets a point `ahead` off has
+        // radius `ahead / 2 sin`. Any faster and a slow turner circles
+        // what is close beside it.
+        // TODO(unverified): how the original takes a bend it cannot make.
+        let sin = heading(a.yaw).perp_dot(wish.normalize_or_zero()).abs();
+        if sin >= 1e-3 {
+            bend = rate * ahead / (2.0 * sin);
+        }
     }
     let facing = heading(a.yaw);
     let along = match strafe {
@@ -2214,7 +2232,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
     let shove = std::mem::take(&mut a.shove);
     // The gait's speed, or the animation's pace when it moves the actor.
     let gait_of = |m: &Movement| speeds_of(m).forward;
-    let gait_speed = strafe.unwrap_or_else(|| gait_of(&a.movement()));
+    let gait_speed = strafe.unwrap_or_else(|| gait_of(&a.movement()).min(bend));
     // The capsule's own gait: what its speed scale is relative to.
     let base_speed = gait_of(&a.capsule.movement);
     if let Some((_, age)) = &mut a.pace {

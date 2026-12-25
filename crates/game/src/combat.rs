@@ -3304,7 +3304,10 @@ impl Combat {
                     ai.actor(target).map_or(0.0, |a| a.speed())
                 };
                 let walk = ai.actor(id).map_or(0.0, |a| a.movement().walk.forward);
-                let gait = approach_gait(dist - stops, self.config.slowdown, foe_speed, walk);
+                // Round a wall the way is longer than the line to the foe.
+                let way = ai.actor(id).and_then(|a| a.way_left());
+                let to_go = dist.max(way.unwrap_or(0.0)) - stops;
+                let gait = approach_gait(to_go, self.config.slowdown, foe_speed, walk);
                 ai.set_combat(
                     id,
                     Some(Order::Go {

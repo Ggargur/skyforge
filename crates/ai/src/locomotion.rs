@@ -4,8 +4,9 @@
 //! corner, passes it when within [`CORNER_RADIUS`] in plan and
 //! [`CORNER_HEIGHT`] in height, and reports arrival
 //! within the goal tolerance; the facing turns toward the heading at
-//! the turn rate of the actor's movement type. At the end of a path that stops short of the goal it
-//! stands (a zero direction) until the stuck rule gives up. An actor that makes less than [`STUCK_PROGRESS`] units of
+//! the turn rate of the actor's movement type. At the end of a path that
+//! stops short of the goal it stands (a zero direction) until the stuck
+//! rule gives up. An actor that makes less than [`STUCK_PROGRESS`] units of
 //! progress over [`STUCK_TIME`] seconds is stuck: the mover asks for a new
 //! path, and fails after [`MAX_REPATHS`] tries.
 //!
@@ -160,8 +161,22 @@ impl Mover {
         corner.map_or(f32::INFINITY, |c| c.truncate().distance(at.truncate()))
     }
 
+    /// The way left from `at`, in plan view, over the corners of the path
+    /// still ahead; None without a path.
+    pub(crate) fn left(&self, at: Vec3) -> Option<f32> {
+        let corners = self.path.as_ref()?.points.get(self.next..)?;
+        let mut from = at.truncate();
+        let legs = corners.iter().map(|c| {
+            let leg = c.truncate().distance(from);
+            from = c.truncate();
+            leg
+        });
+        (!corners.is_empty()).then(|| legs.sum())
+    }
+
     /// Goes on along the same path at `gait`, arriving within
-    /// `tolerance`; false for one that cannot (a static path).
+    /// `tolerance`; false for one that cannot (a static path). Asked for
+    /// the gait it has, nothing changes: a new `tolerance` is not taken.
     pub(crate) fn change(&mut self, gait: Gait, tolerance: f32) -> bool {
         if self.gait == gait {
             return true;

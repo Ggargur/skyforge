@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use glam::Vec3;
-use sky_ai::{ActorSpec, AiConfig, GameTime};
+use sky_ai::{ActorSpec, AiConfig, Edge, GameTime, NavMeshData, NavTri};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
@@ -986,6 +986,90 @@ fn a_fighter_walks_the_last_stretch_of_its_way_to_the_player() {
     // Within 90 units of where it stops, at a walk.
     let last = top(end, end + 90.0);
     assert!(last > 0.0 && last < 100.0, "{last} ending {end}");
+}
+
+/// A 2000 by 2000 floor of 100-unit cells around the arena's player, cut
+/// from the near end to the far one by a wall 50 to 150 units in front of
+/// it: the way round is about 2000 units.
+fn walled_floor() -> NavMeshData {
+    const N: u32 = 20;
+    let origin = Vec3::new(-350.0, -1000.0, 0.0);
+    let open = |x: u32, y: u32| x != 4 || y == N - 1;
+    let vertices = (0..=N)
+        .flat_map(|y| (0..=N).map(move |x| (x, y)))
+        .map(|(x, y)| origin + Vec3::new(x as f32, y as f32, 0.0) * 100.0)
+        .collect();
+    let v = |x: u32, y: u32| y * (N + 1) + x;
+    let edge = |x: u32, y: u32, k: u32, there: bool| {
+        if there && open(x, y) {
+            Edge::Local((y * N + x) * 2 + k)
+        } else {
+            Edge::None
+        }
+    };
+    let mut triangles = Vec::new();
+    for y in 0..N {
+        for x in 0..N {
+            // South, east and the diagonal; then the diagonal, north and
+            // west.
+            let halves = [
+                (
+                    [v(x, y), v(x + 1, y), v(x + 1, y + 1)],
+                    [
+                        edge(x, y.wrapping_sub(1), 1, y > 0),
+                        edge(x + 1, y, 1, x + 1 < N),
+                        edge(x, y, 1, true),
+                    ],
+                ),
+                (
+                    [v(x, y), v(x + 1, y + 1), v(x, y + 1)],
+                    [
+                        edge(x, y, 0, true),
+                        edge(x, y + 1, 0, y + 1 < N),
+                        edge(x.wrapping_sub(1), y, 0, x > 0),
+                    ],
+                ),
+            ];
+            for (vertices, edges) in halves {
+                // A wall's cells are degenerate and nothing links to them.
+                triangles.push(NavTri {
+                    vertices: if open(x, y) { vertices } else { [0; 3] },
+                    edges: if open(x, y) { edges } else { [Edge::None; 3] },
+                    flags: 0,
+                });
+            }
+        }
+    }
+    NavMeshData {
+        id: fx::gid(0x930),
+        vertices,
+        triangles,
+        doors: Vec::new(),
+    }
+}
+
+/// The last stretch is of the way left, not of the straight line: a foe
+/// close by behind a wall is run to.
+#[test]
+fn a_fighter_runs_the_long_way_round_to_a_foe_close_behind_a_wall() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut a = arena(gear, Vec3::new(170.0, 0.0, 0.0));
+    a.driver.nav.add(Arc::new(walled_floor()));
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    let feet = |a: &Arena| a.driver.ai.actor(a.npc).expect("actor").feet();
+    let start = feet(&a);
+    a.run(5.0, |a, _| feet(a).distance(start) > 0.1);
+    // Half a second after it sets off.
+    a.run(0.5, |_, _| false);
+    let was = feet(&a);
+    a.tick();
+    let speed = feet(&a).distance(was) / DT;
+    assert!(speed > 200.0, "{speed}");
 }
 
 #[test]

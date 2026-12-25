@@ -3138,3 +3138,55 @@ fn a_change_of_gait_keeps_the_path() {
     }
     assert_eq!(ai.actors()[0].stats.paths, 1);
 }
+
+/// A slow turner at a run slows into the bend to a goal close beside it,
+/// where at full speed its turning circle (500 units for the mammoth's 45
+/// degrees a second at 400) is wider than the way left.
+#[test]
+fn a_slow_turner_slows_into_the_bend_to_a_goal_beside_it() {
+    let nav = floor_nav();
+    for off in [40.0f32, 90.0, 150.0] {
+        let mut ai = Ai::new(AiConfig::default());
+        let start = Vec3::new(1500.0, 1500.0, 0.0);
+        let mut s = spec(start);
+        s.packages = Vec::new();
+        s.yaw = 0.0;
+        s.capsule.movement.run.forward = 400.0;
+        let rate = 45.0f32.to_radians();
+        s.capsule.movement.turn = sky_physics::TurnRates {
+            standing_walk: rate,
+            standing_run: rate,
+            moving_run: rate,
+        };
+        ai.add(s);
+        let goal = start + Vec3::new(0.0, off, 0.0);
+        ai.set_combat(
+            gid(0x50),
+            Some(sky_ai::Order::Go {
+                goal,
+                gait: Gait::Run,
+                tolerance: 24.0,
+                face: None,
+            }),
+        );
+        let mut host = Host {
+            refs: HashMap::new(),
+        };
+        for _ in 0..60 * 4 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: None,
+                    player: goal,
+                    ground_ready: &|_: Vec3| true,
+                },
+                &mut host,
+            );
+        }
+        let a = &ai.actors()[0];
+        assert!(a.feet().distance(goal) <= 30.0, "{off}: {:?}", a.feet());
+        assert_eq!(a.stats.paths, 1, "{off}");
+    }
+}

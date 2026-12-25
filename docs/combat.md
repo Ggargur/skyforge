@@ -392,8 +392,8 @@ TODO(unverified): the 512 units and the half second.
 
 A fighter runs at its foe and walks the last
 `fCombatApproachTargetSlowdownDistance` units (96; CK wiki
-["Category:Settings"](https://ck.uesp.net/wiki/Category:Settings)) before
-where it stops going on, at 0.9 of its reach. It keeps running while the foe
+["Category:Settings"](https://ck.uesp.net/wiki/Category:Settings)) of its
+way before where it stops going on, at 0.9 of its reach. It keeps running while the foe
 moves faster than it walks. TODO(unverified): where the distance is measured
 from, and the rule for a foe on the move.
 
