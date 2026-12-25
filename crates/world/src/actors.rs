@@ -121,8 +121,8 @@ use sky_records::actors::{HeadPartType, TriKind, head_part_flags, template_flags
 use sky_records::armature::WEIGHT_SLIDER_ENABLED;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
-    Arma, Armo, Clas, Clfm, Dobj, Flst, FormRef, Hdpt, Lvli, Lvln, Lvsp, Npc, Otft, Race, RecordBody,
-    RecordView, Txst, Weap,
+    Arma, Armo, Clas, Clfm, Dobj, Flst, FormRef, Hdpt, Lvli, Lvln, Lvsp, Npc, Otft, Race,
+    RecordBody, RecordView, Txst, Weap,
 };
 
 use crate::face::{self, FaceChoice};

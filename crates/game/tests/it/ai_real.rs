@@ -1586,7 +1586,10 @@ fn actors_without_packages_run_their_default_lists() {
         sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
     let world = Arc::clone(&setup.world);
     let master = list_of(&world, 0x0002_1E81);
-    assert_eq!(world.default_object(*b"PLST"), Some(GlobalFormId(0x0002_1E81)));
+    assert_eq!(
+        world.default_object(*b"PLST"),
+        Some(GlobalFormId(0x0002_1E81))
+    );
     for (actor, list) in [
         (WOLF, 0x0009_5F47),
         (DEER, 0x0010_D483),
@@ -1620,7 +1623,10 @@ fn actors_without_packages_run_their_default_lists() {
             eprintln!("{id:?}: {package:?}, walked {walked:.0}");
             assert!(package.is_some(), "{id:?}");
             assert!(walked > 100.0, "{id:?} walked {walked}");
-            assert!(!r.users.values().any(|u| u.contains(&id)), "{id:?} took one");
+            assert!(
+                !r.users.values().any(|u| u.contains(&id)),
+                "{id:?} took one"
+            );
         }
     }
 }
@@ -1659,7 +1665,10 @@ fn ambushers_stay_where_they_were_put() {
     let mut sleepers = 0;
     for a in driver.ai.actors() {
         let package = a.package().map(|p| p.edid.clone());
-        eprintln!("{:?}: {package:?}, walked {:.0}", a.reference, a.stats.walked);
+        eprintln!(
+            "{:?}: {package:?}, walked {:.0}",
+            a.reference, a.stats.walked
+        );
         sleepers += usize::from(package.as_deref() == Some("ambushSleepPackage"));
         assert!(a.reference != BARE || a.stats.walked < 1.0);
     }
