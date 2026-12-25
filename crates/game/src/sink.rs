@@ -11,8 +11,9 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
 use sky_render::{
-    Aabb, BonePose, ClipMix, FaceExpression, GrassMesh, HeadLook, Instance, Model, NodePoses,
-    PickMesh, PrecipitationFrame, Renderer, Scene, SkyFrame, TextureUpload, WaterPlane, WaterStyle,
+    Aabb, BonePose, ClipMix, CloseUp, FaceExpression, GrassMesh, HeadLook, Instance, Model,
+    NodePoses, PickMesh, PrecipitationFrame, Renderer, Scene, SkyFrame, TextureUpload, WaterPlane,
+    WaterStyle,
 };
 
 use sky_render::lod::{Grid, LodMesh};
@@ -122,6 +123,10 @@ pub trait SceneSink {
     /// Holds that model `seconds` into its sequence `name`
     /// (`Scene::set_moving_sequence`). Nothing by default.
     fn set_moving_sequence(&mut self, _key: u64, _name: &'static str, _seconds: f32) {}
+
+    /// Draws that model close up (`Scene::set_moving_close_up`). Nothing by
+    /// default.
+    fn set_moving_close_up(&mut self, _key: u64, _view: CloseUp) {}
 
     /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
     fn remove_moving(&mut self, _key: u64) {}
@@ -585,6 +590,10 @@ impl SceneSink for Scene {
         Scene::set_moving_sequence(self, key, name, seconds);
     }
 
+    fn set_moving_close_up(&mut self, key: u64, view: CloseUp) {
+        Scene::set_moving_close_up(self, key, view);
+    }
+
     fn remove_moving(&mut self, key: u64) {
         Scene::remove_moving(self, key);
     }
@@ -794,6 +803,7 @@ pub struct RecordingScene {
     /// Instances drawn by the id of the reference that moves them.
     pub moving: HashMap<u64, (String, Mat4)>,
     pub moving_sequences: HashMap<u64, (&'static str, f32)>,
+    pub moving_close_up: HashMap<u64, CloseUp>,
     /// Collision switches, last value per reference.
     pub collision: HashMap<u64, bool>,
     /// The keys of references added through [`SceneSink::add_references`]
@@ -1005,9 +1015,14 @@ impl SceneSink for RecordingScene {
         self.moving_sequences.insert(key, (name, seconds));
     }
 
+    fn set_moving_close_up(&mut self, key: u64, view: CloseUp) {
+        self.moving_close_up.insert(key, view);
+    }
+
     fn remove_moving(&mut self, key: u64) {
         self.moving.remove(&key);
         self.moving_sequences.remove(&key);
+        self.moving_close_up.remove(&key);
     }
 
     fn set_effect(&mut self, key: u64, model: &str, transform: Mat4, sequence: Option<&str>) {

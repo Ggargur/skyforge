@@ -313,6 +313,9 @@ impl<A: AudioOut> Session<A> {
                     let (lock, pick) = l.transforms(eye, self.camera.forward());
                     scene.set_moving(LOCK_DRAW_KEY, lock_model, lock);
                     scene.set_moving(PICK_DRAW_KEY, pick_model, pick);
+                    for key in [LOCK_DRAW_KEY, PICK_DRAW_KEY] {
+                        scene.set_moving_close_up(key, crate::lockpicking::VIEW_CLOSE_UP);
+                    }
                     let [(a, at), (b, bt)] = l.poses();
                     scene.set_moving_sequence(LOCK_DRAW_KEY, a, at);
                     scene.set_moving_sequence(PICK_DRAW_KEY, b, bt);

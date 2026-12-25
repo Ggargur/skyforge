@@ -303,6 +303,32 @@ mod tests {
     }
 
     #[test]
+    fn a_close_up_is_drawn_apart_till_it_is_removed() {
+        let mut scene = scene();
+        let view = crate::CloseUp {
+            focus: 12.0,
+            from: 91.0,
+        };
+        scene.set_moving_close_up(1, view);
+        assert!(scene.moving_close_up.is_empty(), "only a moving instance");
+        scene.resident.insert("a.nif".into(), vec![leaf(1)]);
+        scene.set_moving(1, "a.nif", Mat4::IDENTITY);
+        scene.set_moving(2, "a.nif", Mat4::IDENTITY);
+        scene.set_moving_close_up(1, view);
+        let plan = scene.frame_plan(Vec3::ZERO);
+        let (got, list) = plan.close_up.as_ref().expect("close up");
+        assert_eq!(*got, view);
+        assert_eq!(list.opaque.len(), 1);
+        assert_eq!(scene.draw_items().len(), 1, "the other alone");
+        assert_eq!(plan.instances.len(), 2);
+        // The map's picture has none of it.
+        assert_eq!(scene.map_plan(Vec3::ZERO).instances.len(), 1);
+        scene.remove_moving(1);
+        assert!(scene.frame_plan(Vec3::ZERO).close_up.is_none());
+        assert!(scene.moving_close_up.is_empty());
+    }
+
+    #[test]
     fn an_open_door_swings_out_and_stays_there() {
         let g = graph();
         let open = Door::new(true, Some(10.0));
