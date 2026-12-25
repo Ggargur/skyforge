@@ -610,6 +610,7 @@ impl Reading {
             raw_weight: 1.0,
             mask: None,
             paced: false,
+            mirrored: false,
         })
     }
 

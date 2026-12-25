@@ -877,7 +877,8 @@ impl Animator {
 
     /// How far the clips of an attack under way moved the actor's root
     /// since the last take, in the frame it faced (`y` forward): the
-    /// lunge of a power attack. Taken once. Zero outside attacks: the
+    /// lunge of a power attack, and how far they turned it (the game
+    /// gives an actor the turn of a side or back attack only). Taken once. Zero outside attacks: the
     /// walk follows the AI's speed (see the module docs).
     pub fn take_root_motion(&mut self) -> Offset {
         std::mem::take(&mut self.root_step)
@@ -1512,7 +1513,7 @@ impl Animator {
         let (elapsed, bash) = (lunge.elapsed, lunge.bash);
         let step = self.follower.step(&clips, |a| p.motion(a));
         if self.rooted.is_none() && self.pose.is_none() {
-            self.root_step.at += step.at;
+            self.root_step = self.root_step.then(step);
         }
         let stop = if bash { "bashStop" } else { "attackStop" };
         if elapsed > LUNGE_TIMEOUT || self.raised(stop) {

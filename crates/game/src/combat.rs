@@ -163,6 +163,8 @@ pub mod style;
 pub mod summon;
 pub mod swing;
 mod traps;
+
+use attacks::angle_between;
 pub use attacks::Swing;
 pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
@@ -615,6 +617,11 @@ pub fn flee_below(confidence: f32) -> f32 {
 /// Whether a swing from `from` facing `yaw` reaches a target at `to`
 /// (`reach` already holds the target's radius).
 pub fn in_reach(from: Vec3, yaw: f32, to: Vec3, reach: f32) -> bool {
+    in_arc(from, yaw, HIT_CONE, to, reach)
+}
+
+/// [`in_reach`] for a swing that hits within `half` of `yaw`.
+fn in_arc(from: Vec3, yaw: f32, half: f32, to: Vec3, reach: f32) -> bool {
     let d = (to - from).truncate();
     if d.length() > reach || (to.z - from.z).abs() > 160.0 {
         return false;
@@ -622,17 +629,7 @@ pub fn in_reach(from: Vec3, yaw: f32, to: Vec3, reach: f32) -> bool {
     if d.length() < 1.0 {
         return true;
     }
-    angle_between(yaw, d.y.atan2(d.x)).abs() <= HIT_CONE
-}
-
-/// `b - a` wrapped into `-π..=π`.
-fn angle_between(a: f32, b: f32) -> f32 {
-    let d = (b - a).rem_euclid(std::f32::consts::TAU);
-    if d > std::f32::consts::PI {
-        d - std::f32::consts::TAU
-    } else {
-        d
-    }
+    angle_between(yaw, d.y.atan2(d.x)).abs() <= half
 }
 
 /// What an actor fights with and wears.
@@ -655,6 +652,9 @@ pub struct Gear {
 const HIDDEN_XP: f32 = 2.5;
 const SNEAK_XP_RADIUS: f32 = 45.0 * sky_runtime::magic::FEET;
 const SNEAK_XP_EVERY: f32 = 1.0;
+/// How far apart the capsules of an attacker and its foe are left where
+/// the attack's push ends (the controller keeps its own skin of less).
+const CONTACT_GAP: f32 = 2.0;
 /// Block experience for a shield bash (UESP "Skyrim:Leveling").
 const BASH_XP: f32 = 5.0;
 /// Sneak experience for a melee sneak attack (UESP).
@@ -907,6 +907,9 @@ pub struct Fighter {
     /// The race's attack a creature swings ([`attacks::creature_attack`]);
     /// None for a human graph's swing.
     attack_event: Option<String>,
+    /// Where that attack hits, and the heading it was begun at. Not saved:
+    /// a load drops it, and a swing still under way is judged ahead.
+    attack_arc: Option<(attacks::AttackArc, f32)>,
     /// Its graph has the swing or bash under way (not a creature without
     /// the event, nor an actor without a graph: those are timed out), has
     /// not yet said whether it takes it, and the stamina paid for it.
@@ -973,6 +976,11 @@ impl Fighter {
     }
 
     /// Seconds before it next picks an attack (or tries to).
+    /// The race's attack a creature last started.
+    pub fn attack_event(&self) -> Option<&str> {
+        self.attack_event.as_deref()
+    }
+
     pub fn pause(&self) -> f32 {
         self.pause
     }
@@ -1013,6 +1021,7 @@ impl Fighter {
             stalked: false,
             threat_seen: false,
             attack_event: None,
+            attack_arc: None,
             played: false,
             asked: false,
             cost: 0.0,
@@ -1098,6 +1107,7 @@ impl Fighter {
     /// A swing or bash starts, `cost` stamina paid for it; `played`: its
     /// graph was sent the event.
     fn attack(&mut self, phase: Phase, cost: f32, played: bool) {
+        self.attack_arc = None;
         self.enter(phase);
         self.cost = cost;
         self.played = played;
@@ -1817,6 +1827,47 @@ impl Combat {
         self.held_owed.clear();
     }
 
+    /// Whether `actor` swings an attack that keeps its heading and takes
+    /// its clips' turn ([`attacks::AttackArc::turns`]).
+    pub fn swing_turns(&self, actor: GlobalFormId) -> bool {
+        self.fighters.get(&actor).is_some_and(|f| {
+            matches!(f.phase, Phase::Attacking { .. }) && f.attack_arc.is_some_and(|(a, _)| a.turns)
+        })
+    }
+
+    /// `push`, the root motion of `actor`'s attack or bash, cut where
+    /// its capsule would meet its foe's ([`attacks::stop_at`]).
+    pub(crate) fn stop_push(
+        &self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        player: (GlobalFormId, Vec3),
+        actor: GlobalFormId,
+        push: Vec3,
+    ) -> Vec3 {
+        let Some(foe) = self
+            .fighters
+            .get(&actor)
+            .filter(|f| matches!(f.phase, Phase::Attacking { .. } | Phase::Bashing { .. }))
+            .and_then(|f| f.target)
+        else {
+            return push;
+        };
+        let (Some(me), Some(foe)) = (
+            Self::spot(ai, scales, actor),
+            Self::spot_of(ai, scales, player, foe),
+        ) else {
+            return push;
+        };
+        // One well above or below is not in the way.
+        if (foe.feet.z - me.feet.z).abs() > me.height {
+            return push;
+        }
+        let contact = me.radius + foe.radius + CONTACT_GAP;
+        let cut = attacks::stop_at(push.truncate(), (foe.feet - me.feet).truncate(), contact);
+        cut.extend(push.z)
+    }
+
     pub fn fighter(&self, actor: GlobalFormId) -> Option<&Fighter> {
         self.fighters.get(&actor)
     }
@@ -2075,6 +2126,7 @@ impl Combat {
         // frame reads the save's.
         for f in self.fighters.values_mut() {
             f.resume = None;
+            f.attack_arc = None;
             f.target = None;
             f.synced = None;
             if matches!(f.phase, Phase::Casting | Phase::Paired) {
@@ -2772,6 +2824,12 @@ impl Combat {
                     ai.set_combat(id, Some(Order::Stand));
                     continue;
                 }
+                // A side or back attack is not turned to its foe: its own
+                // clips turn the body.
+                Phase::Attacking { .. } if fighter.attack_arc.is_some_and(|(a, _)| a.turns) => {
+                    ai.set_combat(id, Some(Order::Stand));
+                    continue;
+                }
                 Phase::Attacking { .. } | Phase::Bashing { .. } | Phase::Casting => {
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
@@ -3057,11 +3115,45 @@ impl Combat {
                 continue;
             }
             ai.set_combat(id, Some(Order::Face(facing)));
-            if fighter.pause > 0.0 || angle_between(me.yaw, facing).abs() > HIT_CONE * 0.8 {
+            if fighter.pause > 0.0 {
+                continue;
+            }
+            // A creature swings as soon as one of its attacks covers the
+            // foe, to the side or behind too; a human graph's swing, and
+            // a block or bash, once the foe is ahead.
+            let bearing = angle_between(me.yaw, facing);
+            let ahead = bearing.abs() <= HIT_CONE * 0.8;
+            let creature = anim
+                .as_deref()
+                .filter(|a| a.project().event(Swing::Right.event(false)).is_none());
+            let list = creature.map(|_| self.race_attack_list(rt, id));
+            let covered = match (creature, &list) {
+                (Some(a), Some(list)) => {
+                    let p = a.project();
+                    let any = |bearing: Option<f32>| {
+                        list.iter().any(|x| {
+                            x.flags & sky_records::actors::attack_flags::BASH == 0
+                                && !x.event.is_empty()
+                                && p.event(&x.event).is_some()
+                                && bearing.is_none_or(|b| attacks::AttackArc::of(x).covers(b))
+                        })
+                    };
+                    // One with no attack at all is timed out as before.
+                    if any(None) { any(Some(bearing)) } else { ahead }
+                }
+                _ => ahead,
+            };
+            let Some(fighter) = self.fighters.get_mut(&id) else {
+                continue;
+            };
+            if !ahead && !covered {
                 continue;
             }
             // The foe swinging at it: block now and then, or bash.
-            if swinging.contains(&target) && self.rng.range(0.0, 1.0) < tactics.block_chance {
+            if ahead
+                && swinging.contains(&target)
+                && self.rng.range(0.0, 1.0) < tactics.block_chance
+            {
                 let cost = self.config.bash.stamina;
                 let bash_chance = if powering.contains(&target) {
                     tactics.bash_power_attack
@@ -3088,6 +3180,9 @@ impl Combat {
                     .range(tactics.attack_pause.0, tactics.attack_pause.1);
                 continue;
             }
+            if !covered {
+                continue;
+            }
             let ally = fights.iter().any(|&(o, t)| o != id && t == target);
             let dual = self.gear.get(&id).is_some_and(|g| g.dual());
             let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
@@ -3109,15 +3204,19 @@ impl Combat {
             } else {
                 foe.yaw
             };
-            let started = self.start_killmove(
-                ai,
-                rt,
-                (id, me.feet, me.yaw),
-                (target, foe.feet, foe_yaw),
-                (swing, power),
-                project.as_ref(),
-                anim.as_deref(),
-            );
+            let started = if ahead {
+                self.start_killmove(
+                    ai,
+                    rt,
+                    (id, me.feet, me.yaw),
+                    (target, foe.feet, foe_yaw),
+                    (swing, power),
+                    project.as_ref(),
+                    anim.as_deref(),
+                )
+            } else {
+                None
+            };
             let Some(fighter) = self.fighters.get_mut(&id) else {
                 continue;
             };
@@ -3148,6 +3247,7 @@ impl Combat {
                     .map(|m| Maneuver::new(m, fighter.pause + SWING_MAX));
             }
             let speeds = self.swing_speeds(rt, id);
+            let mut arc = None;
             if let Some(a) = anim {
                 let mut played = false;
                 let event = if a.project().event(swing.event(power)).is_some() {
@@ -3162,11 +3262,12 @@ impl Combat {
                     // lists the attacks of every weapon); any it has when
                     // none is taken.
                     let p = a.project();
-                    let pick = attacks::creature_attack(&list, |e| a.would_take(e), power, roll)
-                        .or_else(|| {
-                            attacks::creature_attack(&list, |e| p.event(e).is_some(), power, roll)
-                        })
-                        .map(|x| x.event.clone());
+                    let of = |has: &dyn Fn(&str) -> bool| {
+                        attacks::creature_attack(&list, has, power, roll, bearing)
+                    };
+                    let pick = of(&|e| a.would_take(e)).or_else(|| of(&|e| p.event(e).is_some()));
+                    arc = pick.map(|x| (attacks::AttackArc::of(x), me.yaw));
+                    let pick = pick.map(|x| x.event.clone());
                     if let Some(e) = &pick {
                         played = a.send_event(e);
                     }
@@ -3174,6 +3275,7 @@ impl Combat {
                 };
                 if let Some(f) = self.fighters.get_mut(&id) {
                     f.attack_event = event;
+                    f.attack_arc = arc;
                     f.cost = cost;
                     f.played = played;
                     f.asked = played;
@@ -3794,7 +3896,14 @@ impl Combat {
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
         let reach = self.swing_reach(rt, attacker, swing) * me.scale + foe.radius;
-        if !in_reach(me.feet, me.yaw, foe.feet, reach) {
+        // A creature's attack hits where its race says; one that turns
+        // the body, from the heading it was begun at.
+        let arc = self.fighters.get(&attacker).and_then(|f| f.attack_arc);
+        let (yaw, half) = match arc {
+            Some((a, begun)) => (if a.turns { begun } else { me.yaw } + a.toward, a.half),
+            None => (me.yaw, HIT_CONE),
+        };
+        if !in_arc(me.feet, yaw, half, foe.feet, reach) {
             return None;
         }
         let blocking = self.blocks(ai, scales, player, target, me.feet);
@@ -5460,6 +5569,31 @@ mod tests {
         assert!(helps(2.0, REACTION_ALLY));
         assert!(!helps(2.0, REACTION_NEUTRAL));
         assert!(!helps(2.0, REACTION_ENEMY));
+    }
+
+    #[test]
+    fn a_swing_s_arc_ends_with_the_next_swing_and_with_a_load() {
+        let arc = attacks::AttackArc::of(&sky_world::actors::RaceAttack {
+            attack_angle: 180.0,
+            strike_angle: 65.0,
+            ..Default::default()
+        });
+        let mut f = Fighter::new(0.0);
+        f.attack_arc = Some((arc, 1.0));
+        f.attack(Phase::Bashing { hit: false }, 0.0, false);
+        assert!(f.attack_arc.is_none());
+        let mut combat = Combat::default();
+        let id = GlobalFormId::new(0, 0x14d);
+        f.attack_arc = Some((arc, 1.0));
+        f.phase = Phase::Attacking {
+            power: false,
+            hit: false,
+            swing: Swing::Right,
+        };
+        combat.fighters.insert(id, f);
+        assert!(combat.swing_turns(id));
+        combat.loaded();
+        assert!(!combat.swing_turns(id));
     }
 
     #[test]

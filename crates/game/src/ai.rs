@@ -2465,6 +2465,7 @@ impl AiDriver {
         let mut held = Vec::new();
         let mut landed = Vec::new();
         let mut shoves = Vec::new();
+        let mut turns = Vec::new();
         let mut paces = Vec::new();
         let mut holds = Vec::new();
         let mut seats = Vec::new();
@@ -2538,11 +2539,18 @@ impl AiDriver {
             if due {
                 paces.push((a.reference, anim.pace()));
             }
-            // An attack's lunge moves the actor (in the frame it faces).
+            // An attack's lunge moves the actor (in the frame it faces),
+            // and a side or back attack turns it.
             let step = anim.take_root_motion();
             if step.at.truncate().length_squared() > 1e-6 {
                 let to_world = glam::Quat::from_rotation_z(a.yaw() - std::f32::consts::FRAC_PI_2);
                 shoves.push((a.reference, to_world * step.at));
+            }
+            if step.turn.is_finite()
+                && step.turn != 0.0
+                && self.combat.swing_turns(a.reference)
+            {
+                turns.push((a.reference, a.yaw() + step.turn));
             }
             if due && runtime.is_some_and(|rt| rt.wants_animation_events(a.reference)) {
                 let told = self.anim_events.len();
@@ -2587,7 +2595,18 @@ impl AiDriver {
             self.ai.hold_height(seat, height);
         }
         for (r, delta) in shoves {
+            let delta = match runtime {
+                Some(rt) => {
+                    let player = (rt.player(), player);
+                    self.combat
+                        .stop_push(&self.ai, &self.scales, player, r, delta)
+                }
+                None => delta,
+            };
             self.ai.shove(r, delta);
+        }
+        for (r, yaw) in turns {
+            self.ai.set_yaw(r, yaw);
         }
         for (r, pace) in paces {
             self.ai.set_pace(r, pace);
