@@ -818,7 +818,7 @@ Kit's [AddOnNode](https://ck.uesp.net/wiki/AddOnNode) page only says the
 model is put where the node is); the game's models show it. 13 of the 92
 turn an emitter inside: the flame, frost, firebolt, spit and dart smoke ones
 by a quarter turn that the naming node already holds (on spell projectiles
-its +Z is the flight axis), so that applying both drops a flame straight
+its +Z lies along the flight axis), so that applying both drops a flame straight
 down, and the take-off dust so that both together send four nodes of a ring
 straight up. The drain and whisper auras' emitters point down inside and now
 go along the naming node too. The street mist's emitter is tilted 2.3 degrees, which is dropped
