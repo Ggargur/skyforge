@@ -1206,3 +1206,31 @@ fn an_activation_counts_as_the_approach_hello() {
         assert!(rt.take_say_requests().is_empty(), "listed {listed}");
     }
 }
+
+#[test]
+fn an_actor_activated_from_behind_does_not_greet_after_its_line() {
+    use sky_runtime::ambient::{Mood, Nearby};
+    let mut rt = alone();
+    let near = |sees_player| {
+        [Nearby {
+            actor: own(LONE),
+            distance: 50.0,
+            sees_player,
+            mood: Mood::Calm,
+            at: [0.0; 3],
+            overrides: Default::default(),
+        }]
+    };
+    // It has not seen the player for longer than `fAIGreetingTimer`, and
+    // does so only once it has turned to answer.
+    for _ in 0..3 {
+        rt.ambient_update(3.0, &near(false));
+    }
+    rt.dialogue_start(own(LONE));
+    let id = rt.dialogue_say_free(own(LONE));
+    rt.ambient_update(0.1, &near(false));
+    rt.ambient_update(0.1, &near(true));
+    rt.say_finished(id);
+    rt.ambient_update(0.1, &near(true));
+    assert!(rt.take_say_requests().is_empty());
+}

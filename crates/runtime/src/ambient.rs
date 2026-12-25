@@ -261,10 +261,12 @@ pub(crate) struct Ambient {
 
 impl Ambient {
     /// `actor` has greeted the player (it answered an activation): no
-    /// approach hello until the player has been away.
+    /// approach hello until the player has been away, counted from now (it
+    /// may not have seen the player behind it for long).
     pub(crate) fn greeted(&mut self, actor: GlobalFormId) {
         if let Some(own) = self.actors.get_mut(&actor) {
             own.greeted = true;
+            own.away = 0.0;
         }
     }
 

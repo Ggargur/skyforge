@@ -312,8 +312,8 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Ends every line scripts have actors say, for good: the voices cut,
-    /// the end fragment of the line being said run and the scripts that
-    /// waited for them woken (the player died; a load leaves them to its
+    /// the end fragments of what was not said to the end run and the scripts
+    /// that waited for them woken (the player died; a load leaves them to its
     /// snapshot instead, see `end_talk`).
     pub(super) fn finish_scripted(&mut self) {
         self.cut_scripted(|_| true);

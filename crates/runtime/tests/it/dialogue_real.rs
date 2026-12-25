@@ -285,8 +285,6 @@ fn hulda_greets_and_offers_her_topics_on_a_new_game() {
     }
 }
 
-/// Every voice file of a voice type in the archive is the name this
-/// crate builds for its response.
 /// Who has something to discuss opens the menu; Sigrid's hello and Vex's
 /// goodbye one do not (UESP "Skyrim_talk:Trainers" reports Vex's).
 #[test]
@@ -309,6 +307,8 @@ fn a_hello_with_nothing_to_discuss_opens_no_menu() {
     }
 }
 
+/// Every voice file of a voice type in the archive is the name this
+/// crate builds for its response.
 #[test]
 #[ignore]
 fn voice_file_names_match_the_archive() {
