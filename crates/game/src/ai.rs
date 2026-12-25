@@ -23,12 +23,13 @@ use sky_ai::furniture::MarkerUse;
 use sky_ai::package::{Choice, ProcTree, TreeBranch};
 use sky_ai::{
     ActorSpec, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, NavMeshData, NavWorld,
-    Package, ProcedureKind, TickStats,
+    Package, PackageLocation, ProcedureKind, Target, TickStats,
 };
-use sky_conditions::Cond;
+use sky_conditions::{Cond, Param};
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, PLAYER, PlayerConfig};
+use sky_records::condition::RunOn;
 use sky_records::package::{InterruptOverride, PackageSchedule};
 use sky_records::{FormRef, Navm, Pack, RecordView};
 use sky_render::{ActorRecipe, ClipMix};
@@ -135,6 +136,7 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         },
                         number: match v.value {
                             sky_records::package::InputValue::Float(f) => Some(f),
+                            sky_records::package::InputValue::Int(n) => Some(n as f32),
                             _ => None,
                         },
                     }
@@ -178,6 +180,61 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
         })?
         .ok()
         .flatten()
+}
+
+/// The condition functions asked about an input that can be answered
+/// once it is bound: `GetActorValue`, `GetDisabled`, `GetDead`,
+/// `GetIsID`, `IsActor`, `IsLinkedTo`. The others run on a package input
+/// in the masters' branches stay unanswered.
+const ON_INPUT: [u16; 6] = [14, 35, 46, 72, 353, 650];
+
+/// Puts what `c` asks about the package's own inputs (`chain`, instance
+/// first) in its place, where the condition can be answered: the run-on
+/// of an input naming a reference, the linked reference, the actor or an
+/// alias; `IsLinkedTo`'s input likewise; `GetNumericPackageData`'s value
+/// (0 for an input without a number: CK wiki "GetNumericPackageData").
+/// Inputs of other kinds (an object type, a list) are left as they are.
+fn bind_inputs(c: &mut Cond, chain: &[&[RawValue]]) {
+    let input = |i: i32| {
+        let index = Some(u8::try_from(i).ok()?);
+        chain
+            .iter()
+            .find_map(|values| values.iter().rev().find(|v| v.index == index))
+    };
+    if c.function == 612
+        && let Param::Number(i) = c.params[0]
+    {
+        let value = input(i).and_then(|v| v.number.or(v.flag.map(f32::from)));
+        c.params[0] = Param::Value(value.unwrap_or(0.0));
+    }
+    if c.function == 650
+        && let Param::Packdata(i) = c.params[0]
+    {
+        c.params[0] = match input(i).and_then(|v| v.target) {
+            Some(Target::Reference(r)) => Param::Form(Some(r)),
+            Some(Target::LinkedReference(kw)) => Param::Linked(kw),
+            Some(Target::Alias(a)) => Param::Alias(a),
+            _ => Param::Packdata(i),
+        };
+    }
+    if c.run_on == RunOn::PackageData && ON_INPUT.contains(&c.function) {
+        match input(c.param3).and_then(|v| v.target) {
+            Some(Target::Reference(r)) => {
+                c.run_on = RunOn::Reference;
+                c.reference = Some(r);
+            }
+            Some(Target::LinkedReference(kw)) => {
+                c.run_on = RunOn::LinkedReference;
+                c.link_keyword = kw;
+            }
+            Some(Target::SelfRef) => c.run_on = RunOn::Subject,
+            Some(Target::Alias(a)) => {
+                c.run_on = RunOn::QuestAlias;
+                c.param3 = a;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The location and target the main procedure reads (see
@@ -280,6 +337,19 @@ fn allow_of(
     allow
 }
 
+/// A `Patrol`'s "Start At Nearest?", the fourth input it reads (CK wiki
+/// "Patrol (Procedure)", `StartAtNearestPoint`).
+fn starts_at_nearest(reads: &[u8], chain: &[&[RawValue]]) -> bool {
+    let Some(&index) = reads.get(3) else {
+        return false;
+    };
+    chain
+        .iter()
+        .find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))
+        .and_then(|v| v.flag)
+        .unwrap_or(false)
+}
+
 /// The package `id` ready to run: its schedule, conditions and inputs,
 /// the procedure from its template chain (see [`sky_ai::package`]), and
 /// the tree when a branch has conditions. None when `id` is not a
@@ -306,6 +376,14 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         }
         next = raw.template;
     }
+    let chain_refs: Vec<&[RawValue]> = chain.iter().map(Vec::as_slice).collect();
+    for c in branches.iter_mut().flat_map(|b| &mut b.conditions) {
+        bind_inputs(c, &chain_refs);
+    }
+    let mut own_conditions = own.conditions;
+    for c in &mut own_conditions {
+        bind_inputs(c, &chain_refs);
+    }
     let tree: Vec<TreeBranch<'_>> = branches
         .iter()
         .map(|b| match b.procedure.as_deref() {
@@ -318,7 +396,6 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         .collect();
     let timers = sky_ai::package::timers(&tree);
     let procedures: Vec<&RawBranch> = branches.iter().filter(|b| b.procedure.is_some()).collect();
-    let chain_refs: Vec<&[RawValue]> = chain.iter().map(Vec::as_slice).collect();
     let choices: Vec<Choice> = procedures
         .iter()
         .map(|b| {
@@ -330,6 +407,8 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
                 target,
                 allow: sky_ai::procedure::Allow {
                     interrupts: b.interrupts,
+                    nearest_start: name.eq_ignore_ascii_case("Patrol")
+                        && starts_at_nearest(&b.inputs, &chain_refs),
                     ..allow_of(&b.inputs, &names, &chain_refs)
                 },
             }
@@ -366,7 +445,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
             .as_ref()
             .map_or(ProcedureKind::Other(String::new()), |c| c.procedure.clone()),
         schedule: own.schedule.unwrap_or(ANY_TIME),
-        conditions: own.conditions,
+        conditions: own_conditions,
         location,
         target,
         gait: Package::gait_of(own.flags, own.preferred_speed),
@@ -634,7 +713,7 @@ pub struct CellActor {
     /// Its behavior project (filled by the caller, which reads files).
     pub project: Option<Arc<Project>>,
     /// Where each of its packages sends it (None: where it stands).
-    pub places: Vec<Option<Place>>,
+    pub places: Vec<Places>,
     /// The space its record is in.
     pub home: Option<SpaceKey>,
     /// Placed dead ("starts dead"): it runs only once the runtime has it
@@ -648,7 +727,7 @@ impl CellActor {
     /// An actor with no recipe or places, in no space (tests).
     pub fn bare(spec: ActorSpec, scale: f32) -> CellActor {
         CellActor {
-            places: vec![None; spec.packages.len()],
+            places: vec![Places::default(); spec.packages.len()],
             spec,
             scale,
             project: None,
@@ -816,7 +895,7 @@ impl<'a, 'w> ActorReader<'a, 'w> {
         let places = spec
             .packages
             .iter()
-            .map(|p| place_of(world, &mut self.refs, &spec, p))
+            .map(|p| Places::of(world, &mut self.refs, &spec, p))
             .collect();
         CellActor {
             scale,
@@ -840,19 +919,102 @@ pub fn scaled_capsule(capsule: PlayerConfig, scale: f32) -> PlayerConfig {
     }
 }
 
-/// Where package `p` sends the actor `spec`, from the records (see
+/// Where a package sends its actor: where its main procedure reads its
+/// location, and where each branch of its tree with another one does.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Places {
+    pub own: Option<Place>,
+    pub branches: Vec<(PackageLocation, Option<Place>)>,
+}
+
+impl Places {
+    pub fn of(world: &World<'_>, refs: &mut RefCache, spec: &ActorSpec, p: &Package) -> Places {
+        let own = place_of(world, refs, spec, p.location, p.allow.nearest_start);
+        let mut branches: Vec<(PackageLocation, Option<Place>)> = Vec::new();
+        for c in p.tree.iter().flat_map(|t| &t.choices) {
+            let Some(l) = c.location else {
+                continue;
+            };
+            if p.location != Some(l) && !branches.iter().any(|b| b.0 == l) {
+                let place = place_of(world, refs, spec, c.location, c.allow.nearest_start);
+                branches.push((l, place));
+            }
+        }
+        Places { own, branches }
+    }
+
+    /// The place of the branch of `package` that reads `location`.
+    pub fn at(&self, package: &Package, location: Option<PackageLocation>) -> Option<Place> {
+        if location == package.location {
+            return self.own;
+        }
+        let l = location?;
+        self.branches.iter().find(|b| b.0 == l)?.1
+    }
+
+    /// Every place the package may send its actor.
+    pub fn all(&self) -> impl Iterator<Item = Place> + '_ {
+        let branches = self.branches.iter().filter_map(|b| b.1);
+        self.own.into_iter().chain(branches)
+    }
+}
+
+/// Markers of a patrol's chain looked at for the nearest one.
+const MAX_CHAIN: usize = 64;
+
+/// The marker of the patrol chain from `start` nearest `spec`'s recorded
+/// feet, among those in its own space; `start` when none is there.
+fn nearest_marker(
+    world: &World<'_>,
+    refs: &mut RefCache,
+    spec: &ActorSpec,
+    start: GlobalFormId,
+) -> GlobalFormId {
+    let home = spec.editor_cell.and_then(|c| space_of_cell(world, c));
+    let mut best = (f32::INFINITY, start);
+    let mut seen = HashSet::new();
+    let mut next = Some(start);
+    while let Some(r) = next.filter(|&r| seen.len() < MAX_CHAIN && seen.insert(r)) {
+        let Some(placed) = refs.get(world, r) else {
+            break;
+        };
+        let d = placed.position.distance(spec.feet);
+        next = placed.linked.iter().find(|l| l.0.is_none()).map(|l| l.1);
+        if d < best.0 && home.is_some() && space_of_reference(world, r) == home {
+            best = (d, r);
+        }
+    }
+    best.1
+}
+
+/// Where a package location sends the actor `spec`, from the records (see
 /// [`Place`]); None for "near self" and packages without a location.
 /// TODO(unverified): an "in cell" location in a cell that is not the
 /// editor cell is the arrival point of a load door into it (else its
 /// first placed reference).
+///
+/// A patrol that starts at the nearest point (`nearest`) has the marker
+/// of its chain nearest the actor for its place, so that one recorded
+/// along the chain is left where it is.
+///
+/// TODO(unverified): how the original places its actors at a first load.
+/// Here one never moved, and farther from its branch's place than the
+/// location's radius and a margin, is put there as its cell loads.
 pub fn place_of(
     world: &World<'_>,
     refs: &mut RefCache,
     spec: &ActorSpec,
-    p: &Package,
+    location: Option<PackageLocation>,
+    nearest: bool,
 ) -> Option<Place> {
-    let radius = p.location?.radius;
+    let location = location?;
+    let radius = location.radius;
     let at_reference = |refs: &mut RefCache, r: GlobalFormId| {
+        let r = if nearest {
+            nearest_marker(world, refs, spec, r)
+        } else {
+            r
+        };
         let cell = world.reference_cell(r);
         Some(Place {
             space: space_of_cell(world, cell?)?,
@@ -874,7 +1036,7 @@ pub fn place_of(
             radius,
         })
     };
-    match p.location?.place {
+    match location.place {
         Location::NearReference(r) => at_reference(refs, r),
         Location::NearLinkedReference(kw) => {
             let r = refs

@@ -99,6 +99,10 @@ pub trait Queries {
     fn map_marker_visible(&mut self, reference: GlobalFormId) -> f32 {
         0.0
     }
+    /// `IsActor`: whether the reference is an actor.
+    fn is_actor(&mut self, reference: GlobalFormId) -> bool {
+        false
+    }
     fn is_dead(&mut self, actor: GlobalFormId) -> bool {
         false
     }
@@ -650,6 +654,20 @@ impl Evaluator {
             RunOn::EventData => q.event_form(event_member(c.param3)),
             RunOn::PackageData | RunOn::Unknown(_) => None,
         };
+        // A linked reference a package input names is the subject's,
+        // whoever the condition runs on.
+        let bound;
+        let c = match c.params[0] {
+            Param::Linked(keyword) => {
+                let linked = who.subject.and_then(|s| q.linked_ref(s, keyword));
+                bound = Cond {
+                    params: [Param::Form(linked), c.params[1].clone()],
+                    ..c.clone()
+                };
+                &bound
+            }
+            _ => c,
+        };
         // The other one of the two: what a reference parameter left
         // empty stands for (`ShouldAttackKill`, `GetRelativeAngle`,
         // `GetTargetHeight` in the killmove idles).
@@ -768,6 +786,21 @@ fn function(
             None => 0.0,
         },
         35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
+        // IsActor.
+        353 => on_ref(q, &|q, s| b(q.is_actor(s))),
+        // IsLinkedTo: whether the linked reference with the keyword is
+        // the one named (CK wiki "IsLinkedTo").
+        650 => {
+            let (argument, keyword) = (reference(p1, q), form(p2));
+            let linked = on.and_then(|s| q.linked_ref(s, keyword));
+            b(argument.is_some() && linked == argument)
+        }
+        // GetNumericPackageData: the value, put in the parameter where
+        // the package was loaded; one that was not is not known.
+        612 => match p1 {
+            Param::Value(v) => *v,
+            _ => return None,
+        },
         // HasLinkedRef: with the keyword, without one when it is empty.
         362 => {
             let keyword = form(p1);
