@@ -59,7 +59,9 @@ use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
-use sky_physics::{CollisionWorld, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP};
+use sky_physics::{
+    CollisionWorld, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP, Speeds,
+};
 
 use crate::flight::{FlightSpeeds, Wish};
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
@@ -1957,6 +1959,7 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
             goal,
             gait: sky_physics::Gait::Walk,
             tolerance: 48.0,
+            face: None,
         },
         (None, None) => order,
     };
@@ -1988,6 +1991,8 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     let mut ahead = f32::INFINITY;
     let mut wish = Vec2::ZERO;
     let mut want_gait = sky_physics::Gait::Walk;
+    // The heading its order keeps on the way.
+    let mut keep = None;
     match order {
         Order::Stand => {
             a.mover = None;
@@ -2012,7 +2017,9 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
             goal,
             gait,
             tolerance,
+            face,
         } => {
+            keep = face.filter(|f| f.is_finite());
             let same = a
                 .mover
                 .as_ref()
@@ -2101,22 +2108,33 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     }
 
     // 3. Body.
-    if wish != Vec2::ZERO {
+    let speeds_of = |m: &Movement| match want_gait {
+        sky_physics::Gait::Walk => m.walk,
+        _ => m.run,
+    };
+    // A kept heading: its way at the side and back speeds, if it has them.
+    let strafe = keep.and_then(|yaw| {
+        let speeds = speeds_of(&a.movement());
+        strafe_velocity(speeds, heading(yaw), wish.normalize_or_zero())
+    });
+    if strafe.is_some() {
+        a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), dt);
+    } else if wish != Vec2::ZERO {
         let want = wish.y.atan2(wish.x);
         a.yaw = turn_toward(a.yaw, want, dt);
     }
     let facing = heading(a.yaw);
-    // Move along the facing, slowing while turning.
-    let along = facing * wish.dot(facing).max(0.0);
+    let along = match strafe {
+        Some(v) => v.normalize_or_zero() * wish.length().min(1.0),
+        // Move along the facing, slowing while turning.
+        None => facing * wish.dot(facing).max(0.0),
+    };
     let use_physics = near && f.collision.is_some() && (f.ground_ready)(feet);
     let before = a.feet();
     let shove = std::mem::take(&mut a.shove);
     // The gait's speed, or the animation's pace when it moves the actor.
-    let gait_of = |m: &Movement| match want_gait {
-        sky_physics::Gait::Walk => m.walk.forward,
-        _ => m.run.forward,
-    };
-    let gait_speed = gait_of(&a.movement());
+    let gait_of = |m: &Movement| speeds_of(m).forward;
+    let gait_speed = strafe.map_or_else(|| gait_of(&a.movement()), Vec2::length);
     // The capsule's own gait: what its speed scale is relative to.
     let base_speed = gait_of(&a.capsule.movement);
     if let Some((_, age)) = &mut a.pace {
@@ -2145,7 +2163,9 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
                 p.shove(w, shove, dt);
                 let input = MoveInput {
                     wish: along,
-                    facing,
+                    // The capsule's forward speed, scaled, is the speed
+                    // worked out above whatever way it walks.
+                    facing: strafe.and_then(|_| along.try_normalize()).unwrap_or(facing),
                     gait: want_gait,
                     jump: false,
                     ..MoveInput::default()
@@ -2250,6 +2270,31 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     };
     a.blend
         .update_driven(measured, along.length() * gait_speed * share, dt);
+}
+
+/// The velocity, at `speeds`, of a body facing `facing` that goes the way
+/// of the unit vector `wish`. None: it would go mostly sideways and has no
+/// sideways speed (the wolf's, the mammoth's movement types), so it turns to
+/// its way.
+fn strafe_velocity(speeds: Speeds, facing: Vec2, wish: Vec2) -> Option<Vec2> {
+    let right = Vec2::new(facing.y, -facing.x);
+    let (ahead, across) = (wish.dot(facing), wish.dot(right));
+    // A movement type's speed may be negative, no number or endless.
+    let sane = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    let side = sane(if across >= 0.0 {
+        speeds.right
+    } else {
+        speeds.left
+    });
+    if side == 0.0 && across.abs() > ahead.abs() {
+        return None;
+    }
+    let along = sane(if ahead >= 0.0 {
+        speeds.forward
+    } else {
+        speeds.back
+    });
+    Some(facing * ahead * along + right * across * side)
 }
 
 /// The order that follows a walk that ended, from the procedure of `a`.

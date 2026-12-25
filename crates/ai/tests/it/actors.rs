@@ -716,6 +716,7 @@ fn combat_orders_override_the_procedure() {
             goal: foe,
             gait: Gait::Run,
             tolerance: 100.0,
+            face: None,
         }),
     );
     assert!(ai.combat(gid(0x50)).is_some());
@@ -1958,6 +1959,7 @@ fn run_for(ai: &mut Ai, nav: &NavWorld, seconds: usize, goal: Vec3) -> f32 {
             goal,
             gait: Gait::Run,
             tolerance: 10.0,
+            face: None,
         }),
     );
     let at = ai.actors()[0].feet();
@@ -2535,6 +2537,7 @@ fn a_fight_on_the_way_does_not_end_a_travel() {
             goal: enemy,
             gait: Gait::Run,
             tolerance: 48.0,
+            face: None,
         }),
     );
     events.extend(noon_events(&mut ai, &nav, &mut host, 600));
@@ -2787,4 +2790,68 @@ fn a_runner_stepped_a_second_at_a_time_stops_at_its_goal() {
             "{physics}: {at}"
         );
     }
+}
+
+/// Issue #525: an order that keeps a heading is walked sideways and
+/// backwards at the movement type's side and back speeds; a type with no
+/// side speed (the wolf's) turns to its way instead of crabbing.
+#[test]
+fn a_kept_heading_is_walked_sideways_and_backwards() {
+    use sky_ai::Order;
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    // One second toward `way` from `start`, keeping the heading 0 (+x).
+    let walk = |way: Vec3, side: f32| {
+        let mut ai = Ai::new(AiConfig::default());
+        let mut s = spec(start);
+        let m = &mut s.capsule.movement;
+        (m.run.forward, m.run.back, m.run.left, m.run.right) = (300.0, 100.0, side, side);
+        ai.add(s);
+        let mut host = Host {
+            refs: HashMap::new(),
+        };
+        ai.set_combat(
+            gid(0x50),
+            Some(Order::Go {
+                goal: start + way * 900.0,
+                gait: Gait::Run,
+                tolerance: 16.0,
+                face: Some(0.0),
+            }),
+        );
+        for _ in 0..60 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: None,
+                    player: start,
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+        }
+        let a = &ai.actors()[0];
+        (a.feet() - start, a.yaw(), a.drive_speed())
+    };
+    let (moved, yaw, drive) = walk(Vec3::Y, 200.0);
+    assert!(yaw.abs() < 1e-3, "{yaw}");
+    assert!((moved.y - 200.0).abs() < 8.0, "{moved:?}");
+    assert!((drive - 200.0).abs() < 8.0, "{drive}");
+    let (moved, yaw, _) = walk(Vec3::NEG_X, 200.0);
+    assert!(yaw.abs() < 1e-3, "{yaw}");
+    assert!((moved.x + 100.0).abs() < 8.0, "{moved:?}");
+    // No side speed: sideways it turns to its way, backwards it does not.
+    let (moved, yaw, _) = walk(Vec3::Y, 0.0);
+    assert!(
+        (yaw - std::f32::consts::FRAC_PI_2).abs() < 0.1 && moved.y > 200.0,
+        "{yaw} {moved:?}"
+    );
+    let (moved, yaw, _) = walk(Vec3::NEG_X, 0.0);
+    assert!(yaw.abs() < 1e-3 && moved.x < -90.0, "{yaw} {moved:?}");
+    // A movement type's nonsense stands, it does not fly off.
+    let (moved, yaw, _) = walk(Vec3::Y, f32::NAN);
+    assert!(moved.is_finite() && yaw.is_finite(), "{moved:?} {yaw}");
 }

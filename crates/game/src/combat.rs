@@ -2523,6 +2523,7 @@ impl Combat {
                             goal: player,
                             gait: Gait::Run,
                             tolerance: ARREST_REACH * 0.6,
+                            face: None,
                         }
                     }),
                 );
@@ -2598,6 +2599,7 @@ impl Combat {
                         goal: me.feet + away.extend(0.0),
                         gait: Gait::Run,
                         tolerance: 128.0,
+                        face: None,
                     }),
                 );
                 continue;
@@ -2839,6 +2841,7 @@ impl Combat {
                             goal: foe.feet,
                             gait: Gait::Run,
                             tolerance: (range * 0.8).max(64.0),
+                            face: None,
                         }),
                     );
                     continue;
@@ -2864,6 +2867,7 @@ impl Combat {
                             goal: foe.feet,
                             gait: Gait::Run,
                             tolerance: 96.0,
+                            face: None,
                         }),
                     );
                     continue;
@@ -2929,6 +2933,7 @@ impl Combat {
                             goal,
                             gait: Gait::Run,
                             tolerance: MOVE_TOLERANCE,
+                            face: None,
                         }),
                     );
                     continue;
@@ -2942,6 +2947,7 @@ impl Combat {
                         goal: foe.feet,
                         gait: Gait::Run,
                         tolerance: (reach * 0.6).max(32.0),
+                        face: None,
                     }),
                 );
                 continue;
