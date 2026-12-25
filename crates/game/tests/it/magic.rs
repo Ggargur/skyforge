@@ -2445,6 +2445,7 @@ fn voice_graph(exhales: bool, raises: &[&str]) -> PlayerGraph {
         }),
     };
     let graph = BehaviorGraph {
+        character_properties: Vec::new(),
         name: "Root".into(),
         root: Some(0),
         variables: Vec::new(),
