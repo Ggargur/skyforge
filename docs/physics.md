@@ -65,6 +65,36 @@ The diagnostic of how far a grounded player has been below the ground
 thing lying about is not the ground, and the capsule walks a few units into
 some of it (a patch of leeks in Whiterun).
 
+## Actors
+
+A living actor is met by the others' walks as a shape in the world that the
+simulation ignores. Its own walk is an upright capsule from the skeleton's
+bound (`BSBound`, nif.xml: half the width across, the height of its top).
+
+A creature's **hull** is what others meet, walk round, strike and shoot in
+place of that capsule (`sky_physics::Hull`), at the actor's scale and turned
+with it:
+
+- a `bhkSimpleShapePhantom` on layer 30 (CHARCONTROLLER) at a node on the
+  ground, where the skeleton has one (deer, mammoth, giant, troll, dragon,
+  atronachs, ice wraith, riekling, werewolf, steam centurion, lurker). The
+  phantom's transform already holds its node's place, taken off once. Those
+  hung higher are left out: people's `CharacterBumper`, the draugr's
+  `Capsule01` and the dragon's `Capsule09` ahead, and likewise the second
+  capsule ahead of the giant and the troll;
+- else, where the bound is longer (y) than wide (x), the upright capsule and
+  one lying along the facing at the bound's height, as wide as the bound and
+  ending where it ends (wolf 74 units each way, cow 90, horse 103);
+- else nothing: the capsule (people).
+
+Blows, bashes, lunges, arrows and streams meet the hull. A creature's own
+reach counts from where its hull ends toward the foe, so a wolf bites from
+its head. An actor's own walk, its navmesh paths, falls, triggers and the
+crosshair pick are unchanged.
+
+TODO(unverified): the original's shape for an actor with and without such a
+phantom, and where it measures a reach from.
+
 ## Swimming
 
 The player swims where the water over its feet is deeper than 100/128 of

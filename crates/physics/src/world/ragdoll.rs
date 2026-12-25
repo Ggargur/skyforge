@@ -64,7 +64,7 @@ pub(super) struct SkeletonRig {
     /// The skeleton's `BBX` bound (`BSBound` extra data): centre and half
     /// extents, game units.
     bound: Option<(Vec3, Vec3)>,
-    /// What others meet of a living actor at scale 1 ([`crate::hull`]).
+    /// What others meet of a living actor at scale 1 ([`crate::Hull`]).
     hull: Option<Hull>,
     /// What the crosshair meets on a living actor: each ragdoll body's
     /// node and shape at scale 1, and how far from the model's origin
@@ -478,7 +478,7 @@ impl CollisionWorld {
         capsule_of_bound(center, half, scale)
     }
 
-    /// The hull ([`crate::hull`]) of an actor with the skeleton `path`
+    /// The hull ([`crate::Hull`]) of an actor with the skeleton `path`
     /// drawn at `scale`; `None` when its capsule says it all (people).
     pub fn skeleton_hull(&mut self, path: &str, scale: f32) -> Option<Hull> {
         self.skeleton_rig(path).hull.as_ref()?.scaled(scale)
