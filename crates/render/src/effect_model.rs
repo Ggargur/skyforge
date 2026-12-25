@@ -96,6 +96,13 @@ pub struct EffectGraph {
     /// Addon nodes (`BSValueNode` `AddOnNode##`) and their value: the node
     /// index of the `ADDN` record whose model plays there.
     pub addons: Vec<(usize, i32)>,
+    /// The behavior project the model names (`BSBehaviorGraphExtraData`),
+    /// relative to `meshes/`.
+    pub behavior: Option<String>,
+    /// The sequences its graph plays when nothing was sent to it, stage by
+    /// stage ([`EffectGraph::set_rest`]); None without a graph, or one
+    /// that does not load.
+    pub(crate) rest: Option<Vec<Vec<usize>>>,
 }
 
 /// One frame of an effect model.
@@ -228,6 +235,13 @@ impl EffectGraph {
             }
         }
         g.attach = attach_node(nif);
+        g.behavior = nif.blocks().iter().find_map(|b| match b {
+            Block::ExtraData(e) => match &e.value {
+                sky_nif::ExtraValue::BehaviorGraph { file, .. } => file.clone(),
+                _ => None,
+            },
+            _ => None,
+        });
         let moving = !g.sequences.is_empty()
             || !g.systems.is_empty()
             || !g.addons.is_empty()
@@ -350,16 +364,49 @@ impl EffectGraph {
             .or((!self.sequences.is_empty()).then_some(0))
     }
 
+    /// Takes what the model's behavior graph plays when nothing was sent
+    /// to it (`sky_hkx::graph::Project::rest_sequences`). A name the model
+    /// has no sequence for plays nothing: TODO(unverified), the game's
+    /// data has two such placed models.
+    pub fn set_rest(&mut self, stages: &[Vec<String>]) {
+        let indices = |names: &Vec<String>| names.iter().filter_map(|n| self.sequence(n)).collect();
+        self.rest = Some(stages.iter().map(indices).collect());
+    }
+
+    /// What a placed reference of a model with a graph plays `seconds`
+    /// after it began: the sequences and the seconds into them. A stage
+    /// gives way to the next when the first of its sequences has run once
+    /// (the ocean waves' short `mBegin` plays beside a long shader loop).
+    /// None without a graph.
+    pub fn at_rest(&self, mut seconds: f64) -> Option<(&[usize], f64)> {
+        let (last, first) = self.rest.as_ref()?.split_last()?;
+        for stage in first {
+            let ran = stage.iter().map(|&s| self.duration(s));
+            let ran = f64::from(ran.reduce(f32::min).unwrap_or(0.0));
+            if seconds < ran {
+                return Some((stage, seconds));
+            }
+            seconds -= ran;
+        }
+        Some((last, seconds))
+    }
+
     /// The pose at `seconds` into sequence `seq`, for the model placed at
     /// `model` and a camera at `eye`.
     pub fn pose(&self, seq: Option<usize>, seconds: f64, model: Mat4, eye: Vec3) -> EffectPose {
+        self.pose_all(seq.as_slice(), seconds, model, eye)
+    }
+
+    /// [`pose`](Self::pose) of several sequences playing at once; where two
+    /// move one thing, the later one has it.
+    pub fn pose_all(&self, seqs: &[usize], seconds: f64, model: Mat4, eye: Vec3) -> EffectPose {
         let mut local: Vec<(Vec3, Quat, f32)> = self
             .nodes
             .iter()
             .map(|n| (n.translation, n.rotation, n.scale))
             .collect();
         let mut pose = EffectPose::default();
-        if let Some(s) = seq.and_then(|i| self.sequences.get(i)) {
+        for s in seqs.iter().filter_map(|&i| self.sequences.get(i)) {
             let t = s.timing.local(seconds);
             for tr in &s.tracks {
                 match (&tr.target, &tr.value) {
@@ -585,6 +632,42 @@ mod tests {
         assert!((m.opacity - 0.5).abs() < 1e-5);
         assert_eq!(g.duration(0), 2.0);
         assert_eq!(g.sequence("A"), Some(0));
+    }
+
+    #[test]
+    fn a_model_at_rest_plays_its_stages_one_after_another() {
+        let seq = |name: &str, stop: f32| Sequence {
+            name: name.into(),
+            timing: Timing {
+                cycle: 0,
+                frequency: 1.0,
+                phase: 0.0,
+                start: 0.0,
+                stop,
+            },
+            tracks: Vec::new(),
+        };
+        let mut g = EffectGraph {
+            sequences: vec![seq("Sparks", 9.0), seq("mIntro", 2.0), seq("UVanim", 3.0)],
+            ..EffectGraph::default()
+        };
+        assert_eq!(g.at_rest(1.0), None, "no graph");
+        let names = |s: &[&str]| s.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        g.set_rest(&[Vec::new()]);
+        assert_eq!(g.at_rest(1.0), Some((&[][..], 1.0)), "plays nothing");
+        // A name the model lacks plays nothing either.
+        g.set_rest(&[names(&["Idle01"])]);
+        assert_eq!(g.at_rest(1.0), Some((&[][..], 1.0)));
+        g.set_rest(&[names(&["mintro"]), names(&["Sparks", "UVanim"])]);
+        assert_eq!(g.at_rest(1.5), Some((&[1][..], 1.5)));
+        assert_eq!(g.at_rest(5.0), Some((&[0, 2][..], 3.0)));
+        // The first to end leads on, whatever longer one plays beside it.
+        g.set_rest(&[names(&["Sparks", "mIntro"]), names(&["Sparks", "UVanim"])]);
+        assert_eq!(g.at_rest(1.5), Some((&[0, 1][..], 1.5)));
+        assert_eq!(g.at_rest(5.0), Some((&[0, 2][..], 3.0)));
+        for hostile in [f64::NAN, f64::INFINITY, -1.0] {
+            assert!(g.at_rest(hostile).is_some());
+        }
     }
 
     #[test]

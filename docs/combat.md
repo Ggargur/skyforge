@@ -390,6 +390,13 @@ fleeing, it faces the way it goes. An archer makes none of these moves: it
 stands to shoot.
 TODO(unverified): the 512 units and the half second.
 
+A fighter runs at its foe and walks the last
+`fCombatApproachTargetSlowdownDistance` units (96; CK wiki
+["Category:Settings"](https://ck.uesp.net/wiki/Category:Settings)) of its
+way before where it stops going on, at 0.9 of its reach. It keeps running while the foe
+moves faster than it walks. TODO(unverified): where the distance is measured
+from, and the rule for a foe on the move.
+
 ## Who comes near
 
 Short of a fight, an actor whose AI data has "Aggro Radius Behavior" minds
@@ -440,7 +447,7 @@ NPC without one.
 
 | Field | What it changes |
 |---|---|
-| Offensive | The pause between attacks, by 0.5 / offensive. Group offensive divides it again while an ally fights the same foe |
+| Offensive | The pause between attacks, by 0.5 / offensive. While an ally fights the same foe, group offensive takes its place (CK wiki "Combat Style": it overrides it) |
 | Defensive | The chance to block a swing, by defensive / 0.5 |
 | Power attack (staggered, blocking) | The power attack chance against such a foe |
 | Attack staggered | A staggered foe cuts the pause short |

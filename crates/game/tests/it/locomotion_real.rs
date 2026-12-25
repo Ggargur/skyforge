@@ -263,6 +263,39 @@ fn race_named(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::Global
         .unwrap_or_else(|| panic!("no race {edid}"))
 }
 
+/// Creatures turn at their movement types' rates (`MOVT` `SPED`), not at
+/// one rate for all: half a turn on the spot takes a giant on its default
+/// type 2 seconds at its running rate, a wolf less than one.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn races_turn_at_the_rates_of_the_records() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let sources = sky_game::load::Sources::from_data(&dir, None, None).expect("sources");
+    let world = sources.open_world().expect("world");
+    let player = sky_game::physics::movement(&world);
+    let speeds = sky_game::physics::RaceSpeeds::read(&world);
+    let of = |edid: &str| speeds.movement(&world, race_named(&world, edid), player);
+    // Degrees a second: on the spot walking, running, and while running.
+    let degrees = |m: sky_physics::Movement| {
+        let t = m.turn;
+        [t.standing_walk, t.standing_run, t.moving_run].map(|r| r.to_degrees().round())
+    };
+    let rates = |edid: &str| degrees(of(edid).default);
+    let combat = |edid: &str| degrees(of(edid).modes.combat.expect("combat type"));
+    assert_eq!(degrees(player), [180.0; 3]);
+    assert_eq!(rates("NordRace"), [180.0; 3]);
+    assert_eq!(rates("GiantRace"), [45.0, 90.0, 90.0]);
+    assert_eq!(combat("GiantRace"), [45.0, 120.0, 120.0]);
+    assert_eq!(rates("MammothRace"), [45.0; 3]);
+    assert_eq!(rates("BearBrownRace"), [120.0, 180.0, 360.0]);
+    assert_eq!(rates("WolfRace"), [180.0, 270.0, 360.0]);
+    let half_turn = |edid: &str| std::f32::consts::PI / of(edid).default.turn.standing_run;
+    assert!((half_turn("GiantRace") - 2.0).abs() < 0.01);
+    assert!(half_turn("WolfRace") < 1.0);
+}
+
 /// Creatures move at their own movement types' speeds, and what the
 /// animation tells the AI is a correction of them: a wolf's run, with
 /// the clips' pace as the AI takes it, is no slower than the player's

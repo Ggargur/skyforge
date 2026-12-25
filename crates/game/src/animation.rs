@@ -480,6 +480,9 @@ pub struct Animator {
     follower: Follower,
     /// Getting up from a ragdoll ([`Animator::get_up`]).
     getting_up: Option<GettingUp>,
+    /// An arrow or bolt is on the bow ([`nocked_after`]). Not saved: the
+    /// graph raises its events again as it plays.
+    nocked: bool,
     /// Its side of a killmove's pair ([`Animator::play_pair`]), while a
     /// paired clip plays.
     pair: Option<PairPlay>,
@@ -596,6 +599,7 @@ impl Animator {
             attack_taken: None,
             follower: Follower::default(),
             getting_up: None,
+            nocked: false,
             pair: None,
             root_step: Offset::ZERO,
             pace: None,
@@ -1216,6 +1220,11 @@ impl Animator {
         }
         self.sneaking.1 = sneaking;
         self.instance.update(p, dt);
+        for &e in self.instance.raised() {
+            if let Some(name) = p.events.get(usize::from(e)) {
+                self.nocked = nocked_after(self.nocked, name);
+            }
+        }
         crate::combat::shout::after_update(self);
         if let Some(e) = self.attack_sent.take() {
             let taken = self.instance.taken().contains(&e);
@@ -1677,7 +1686,7 @@ impl Animator {
 
     /// The clips for the renderer.
     pub fn mix(&self) -> ClipMix {
-        ClipMix::new(self.clips())
+        ClipMix::new(self.clips()).with_nocked(self.nocked)
     }
 
     /// The `iState` the graph is in ([`Instance::state`]).
@@ -1688,6 +1697,22 @@ impl Animator {
     /// The graph's active states (for diagnostics).
     pub fn states(&self) -> Vec<String> {
         self.instance.active_states(&self.project)
+    }
+}
+
+/// Whether an arrow is on the bow after the graph raised `event`: the
+/// draw clips attach it, the release clip and the states that put weapons
+/// away or take them out let it go (the annotations and notify events of
+/// the game's behavior files).
+fn nocked_after(nocked: bool, event: &str) -> bool {
+    if event.eq_ignore_ascii_case("arrowAttach") {
+        true
+    } else if event.eq_ignore_ascii_case("arrowRelease")
+        || event.eq_ignore_ascii_case("arrowDetach")
+    {
+        false
+    } else {
+        nocked
     }
 }
 

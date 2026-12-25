@@ -852,11 +852,17 @@ impl Scene {
                 e.built = true;
             }
             let t = now - e.started;
-            let seq = graph.as_ref().and_then(|g| match &e.sequence {
-                Some(n) => g.sequence(n).or_else(|| g.default_sequence()),
-                None => g.default_sequence(),
+            // A placed reference rests as its behavior graph starts; what
+            // hangs from one, or from an actor, is art with no graph of
+            // the reference's.
+            let rests = e.placed && id & (ACTOR_BIT | ATTACH_BIT) == 0;
+            let pose = graph.as_ref().map(|g| {
+                if rests && let Some((seqs, at)) = g.at_rest(t) {
+                    return g.pose_all(seqs, at, e.transform, eye);
+                }
+                let asked = e.sequence.as_ref().and_then(|n| g.sequence(n));
+                g.pose(asked.or_else(|| g.default_sequence()), t, e.transform, eye)
             });
-            let pose = graph.as_ref().map(|g| g.pose(seq, t, e.transform, eye));
             if let (Some(g), Some(p)) = (&graph, &pose)
                 && !e.stopping
             {
@@ -1222,6 +1228,7 @@ mod tests {
             nodes: std::sync::Arc::from(Vec::new()),
             hangs_from: None,
             scabbard: false,
+            arrow: false,
             block: 0,
             effect,
             local_center: Vec3::ZERO,
