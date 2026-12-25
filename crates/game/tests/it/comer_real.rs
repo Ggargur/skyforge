@@ -106,7 +106,10 @@ fn warns_then_attacks(reference: u32, far: f32, warn: Option<f32>, threat: f32) 
         let after = stand(&mut f, id, far, 8.0, never);
         assert_eq!(minding(&f, id), Minding::Nothing, "left alone again");
         let now = f.driver.animator(id).expect("graph").states();
-        assert!(!now.iter().any(|s| s.starts_with("Combat")), "{now:?} {after:?}");
+        assert!(
+            !now.iter().any(|s| s.starts_with("Combat")),
+            "{now:?} {after:?}"
+        );
     }
     let start = f.hour;
     let states = stand(&mut f, id, threat, 12.0, |f| {
@@ -125,7 +128,12 @@ fn strikes(f: &mut Fight, id: GlobalFormId) {
     f.player = feet(f, id) + Vec3::X * 150.0;
     for _ in 0..(30.0 / DT) as usize {
         f.tick();
-        if f.driver.combat.take_blows().iter().any(|b| b.attacker == id) {
+        if f.driver
+            .combat
+            .take_blows()
+            .iter()
+            .any(|b| b.attacker == id)
+        {
             return;
         }
     }
