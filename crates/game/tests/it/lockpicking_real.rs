@@ -87,6 +87,30 @@ fn the_lock_and_the_pick_lie_and_move_as_their_models_say() {
     let mid = body.transform_point3(Vec3::new(0.0, -42.94, 0.56)) - pivot;
     assert!(mid.x.abs() < 1.0 && mid.z > 30.0 && mid.y < 0.0, "{mid}");
 
+    // `PickDamage` is played once: it clamps, and `PickBreak` goes on from
+    // its last pose.
+    assert_eq!(sequence(&pick, "PickDamage").cycle_type, 2);
+    let body_at = |seq, t| at(&pick_graph, "LockPickBody", seq, t);
+    let last = body_at("PickDamage", PICK_DAMAGE_SECONDS);
+    assert!(last.abs_diff_eq(body_at("PickBreak", 0.0), 1e-2), "{last}");
+    // Seen with the view's projection, the handle's end grows and shrinks
+    // against the core by little all through it.
+    let cam = sky_render::FlyCamera::default();
+    let (f, seen) = (cam.forward(), VIEW_CLOSE_UP.camera(&cam));
+    let eye_to = |depth: f32| (cam.position + f * depth - seen.position).dot(f);
+    let lock_space = |p: Vec3| (p - CORE) * VIEW_SCALE;
+    let ratios: Vec<f32> = (0..=29)
+        .map(|i| {
+            let body = body_at("PickDamage", i as f32 / 30.0);
+            let end = body.transform_point3(Vec3::new(0.0, -130.0, 0.0));
+            eye_to(VIEW_DISTANCE) / eye_to(VIEW_DISTANCE + lock_space(end).y)
+        })
+        .collect();
+    let (low, high) = ratios
+        .iter()
+        .fold((f32::MAX, 0.0f32), |(a, b), r| (a.min(*r), b.max(*r)));
+    assert!(low > 1.0 && high < 1.2 && high - low < 0.1, "{low} {high}");
+
     // `Rotate` turns the core about the axis into the lock, clockwise to
     // the eye, by the table's degrees; played at the table's time for an
     // angle, it is that far round.
@@ -158,7 +182,7 @@ fn the_statics_and_the_sounds_are_the_masters() {
 }
 
 /// The cell whose editor id is `edid`.
-fn by_edid(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::GlobalFormId {
+pub(crate) fn by_edid(world: &sky_world::World<'_>, edid: &str) -> sky_loadorder::GlobalFormId {
     let named = |id| {
         let found = world.with_record(id, |_, body| {
             let d = body.data();
@@ -233,6 +257,9 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     assert_eq!(norm(&r.scene.moving[&LOCK_DRAW_KEY].0), norm(WRENCH_MODEL));
     assert_eq!(r.scene.moving_sequences[&LOCK_DRAW_KEY].0, "Intro");
     assert_eq!(r.scene.moving_sequences[&PICK_DRAW_KEY].0, "Intro");
+    for key in [LOCK_DRAW_KEY, PICK_DRAW_KEY] {
+        assert_eq!(r.scene.moving_close_up[&key], VIEW_CLOSE_UP);
+    }
     let voice = strain(&mut r);
     assert_eq!(r.scene.moving_sequences[&PICK_DRAW_KEY].0, "PickDamage");
     assert_eq!(r.scene.moving_sequences[&LOCK_DRAW_KEY].0, "Rotate");
@@ -240,6 +267,7 @@ fn the_view_plays_and_sounds_in_a_session_and_leaves_nothing() {
     r.step(&Input::default());
     assert!(!r.scene.moving.contains_key(&LOCK_DRAW_KEY));
     assert!(r.scene.moving_sequences.is_empty());
+    assert!(r.scene.moving_close_up.is_empty());
     assert!(
         r.session
             .audio()

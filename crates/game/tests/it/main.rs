@@ -112,6 +112,7 @@ mod session;
 mod settings;
 mod shake_real;
 mod sight_real;
+mod skills_menu_real;
 mod skin_blood_real;
 mod sleep_real;
 mod speeds_real;
