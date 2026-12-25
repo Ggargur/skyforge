@@ -132,7 +132,7 @@ mod tests {
     fn the_marker_turns_and_zooms() {
         // The iron long sword's: it lies along Y in its file.
         let sword = InvMarker {
-            rotation: [4.712, 6.283, 0.0],
+            rotation: [4.712, std::f32::consts::TAU, 0.0],
             zoom: 1.2,
         };
         let b = boxed(Vec3::splat(-10.0), Vec3::splat(10.0));

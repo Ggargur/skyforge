@@ -307,7 +307,12 @@ fn the_menus_ask_for_the_highlighted_items_model() {
         f.tap(UiKey::Right);
         f.frames(10);
         assert_eq!(f.ui.item_model(), Some(item.0), "{:08x}", item.0);
-        // The magic menu has no models.
+        if item == helmet {
+            // A book read over the menu takes the model's place.
+            assert!(f.ui.open_book("text", false, None).is_some(), "a book");
+            assert_eq!(f.ui.item_model(), None);
+            f.ui.close_book();
+        }
         close(&mut f);
         f.rt.remove_item(me, item, 1);
     }
