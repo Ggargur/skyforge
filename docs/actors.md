@@ -16,7 +16,17 @@ For each placed NPC, `sky-world` resolves:
      rating, then by value. Ties go to the outfit, then to list order (the
      tie-breaks are unverified).
 4. The `ARMA` addons matching the race, sex and weight. `_0`/`_1` meshes are
-   morphed on the worker: positions, normals and tangents.
+   morphed on the worker: positions, normals and tangents. Vertices pair by
+   number when the two shapes have the same index buffer. 121 shapes of the
+   five masters' addons do not (110 pairs of files, mostly first person):
+   there each vertex takes the sibling's vertex of the same UV that is
+   nearest by squared position plus squared unit normal (the normal tells
+   apart the two sides of doubled cloth). Paired by number, clothes such as
+   the ragged robes tear the arms apart in first person. This mends a defect
+   of the shipped files that the original very likely shows: a
+   [report of gaps in the arms](https://afktrack.afkmods.com/index.php?a=issues&i=22097)
+   under unpatched Skyrim SE blames the conversion of the meshes. That the
+   original pairs by number is inferred from it, not stated anywhere.
 5. Biped slot masking.
 6. The head: the FaceGen file if there is one, else a head built from head
    parts.
