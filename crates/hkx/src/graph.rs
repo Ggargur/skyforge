@@ -97,7 +97,7 @@ use std::sync::Arc;
 use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
-    ProjectData, StateMachine, Transition, VariableBinding, VariableType, blender_flags,
+    ProjectData, StateMachine, StateTag, Transition, VariableBinding, VariableType, blender_flags,
     clip_flags, effect_self_transition, machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
@@ -961,7 +961,9 @@ impl Project {
                 NodeKind::Selector { generators, .. } => {
                     stack.extend(generators.iter().flatten().map(|&c| (g, c, outer)));
                 }
-                NodeKind::Wrapper { generator: Some(c) }
+                NodeKind::Wrapper {
+                    generator: Some(c), ..
+                }
                 | NodeKind::ModifierGenerator {
                     generator: Some(c), ..
                 } => stack.push((g, *c, outer)),
@@ -1210,7 +1212,7 @@ impl Project {
                     NodeKind::Selector { generators, .. } => {
                         queue.extend(generators.iter().flatten())
                     }
-                    NodeKind::Wrapper { generator }
+                    NodeKind::Wrapper { generator, .. }
                     | NodeKind::ModifierGenerator { generator, .. } => queue.extend(*generator),
                     NodeKind::BoneSwitch { .. } => queue.extend(switched(&n.kind)),
                     _ => {}
@@ -1414,9 +1416,8 @@ impl Project {
             };
             match &n.kind {
                 NodeKind::Clip(_) => out.push((graph, id)),
-                NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
-                    stack.extend(*generator)
-                }
+                NodeKind::Wrapper { generator, .. }
+                | NodeKind::ModifierGenerator { generator, .. } => stack.extend(*generator),
                 NodeKind::Selector { generators, .. } => stack.extend(generators.iter().flatten()),
                 NodeKind::BoneSwitch { .. } => stack.extend(switched(&n.kind)),
                 NodeKind::Blender(b) => stack.extend(b.children.iter().filter_map(|c| c.generator)),
@@ -1616,7 +1617,7 @@ fn global_path(
                 found
             })
         }
-        NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
+        NodeKind::Wrapper { generator, .. } | NodeKind::ModifierGenerator { generator, .. } => {
             under(graph, *generator, path)
         }
         NodeKind::Selector { generators, .. } => {
@@ -1689,6 +1690,8 @@ pub struct Instance {
     led: Vec<(u64, u16)>,
     /// `(clip, event)` this update's sync followers would raise (scratch).
     followed: Vec<(u64, u16)>,
+    /// The state tag that won the last update ([`Instance::state`]).
+    tag: Option<StateTag>,
 }
 
 /// What a walk hands down to a generator.
@@ -1885,7 +1888,7 @@ impl Instance {
                             .and_then(|i| sm.states[i].generator),
                     )
             }
-            NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
+            NodeKind::Wrapper { generator, .. } | NodeKind::ModifierGenerator { generator, .. } => {
                 under(graph, *generator)
             }
             NodeKind::Selector {
@@ -1917,6 +1920,13 @@ impl Instance {
     /// its project's. A machine or state the project lacks is ignored.
     pub fn restore(&mut self, machines: &[(u64, i32)]) {
         self.nested.extend(machines.iter().copied());
+    }
+
+    /// The `iState` the generators playing in the last update set
+    /// (`BSiStateTaggingGenerator`, one still fading out included); 0
+    /// when none does.
+    pub fn state(&self) -> i32 {
+        self.tag.map_or(0, |t| t.state)
     }
 
     /// The state each running state machine is in, by node.
@@ -1968,6 +1978,7 @@ impl Instance {
         self.mods.clear();
         self.led.clear();
         self.followed.clear();
+        self.tag = None;
         for v in p.time_vars.into_iter().flatten() {
             self.set(v, dt.max(0.0));
         }
@@ -2457,8 +2468,17 @@ impl Instance {
                     );
                 }
             }
-            NodeKind::Wrapper { generator } => {
+            NodeKind::Wrapper { generator, tag } => {
                 self.slot(key(graph, id), Rt::Plain);
+                // Of the tags playing, the greatest priority.
+                // TODO(unverified): no source says the engine's rule; it
+                // is read off the numbers of the vanilla graphs (guard 15
+                // over a swing's 8, sneaking 12 over it).
+                if let Some(t) = *tag
+                    && self.tag.is_none_or(|w| t.priority > w.priority)
+                {
+                    self.tag = Some(t);
+                }
                 let param = self.bound(p, graph, node, "fBlendParameter").or(ctx.param);
                 let paced = inner.paced || Self::by_own_speed(p, graph, node, "fBlendParameter");
                 if let Some(c) = generator {
@@ -2798,7 +2818,7 @@ impl Instance {
             let node = p.node(graph, id)?;
             match &node.kind {
                 NodeKind::StateMachine(_) => return Some(key(graph, id)),
-                NodeKind::Wrapper { generator }
+                NodeKind::Wrapper { generator, .. }
                 | NodeKind::BoneSwitch { generator, .. }
                 | NodeKind::ModifierGenerator { generator, .. } => id = (*generator)?,
                 NodeKind::Selector {
@@ -3198,7 +3218,9 @@ impl Instance {
                     UNKNOWN_LENGTH
                 }
             }
-            NodeKind::Wrapper { generator: Some(g) } => {
+            NodeKind::Wrapper {
+                generator: Some(g), ..
+            } => {
                 let param = self.bound(p, graph, node, "fBlendParameter").or(param);
                 self.cycle(p, graph, *g, depth + 1, param, budget)
             }
@@ -3240,7 +3262,9 @@ impl Instance {
                 any
             }
             Some(
-                NodeKind::Wrapper { generator: Some(g) }
+                NodeKind::Wrapper {
+                    generator: Some(g), ..
+                }
                 | NodeKind::BoneSwitch {
                     generator: Some(g), ..
                 }

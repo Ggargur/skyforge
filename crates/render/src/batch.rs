@@ -282,6 +282,10 @@ pub struct FramePlan {
     /// Its instances follow the others' in [`FramePlan::instances`] and
     /// [`FramePlan::skinned_instances`].
     pub view_model: ViewModelPlan,
+    /// What is held close before the eye with its own projection
+    /// ([`crate::Scene::set_moving_close_up`]): drawn over the world, under
+    /// the view model, after a depth clear of its own.
+    pub close_up: Option<(crate::CloseUp, ViewModelPlan)>,
     /// Particle quads (world space), drawn after the blended batches.
     pub particles: ParticleFrame,
 }
@@ -363,6 +367,10 @@ impl FramePlan {
             + v.opaque.len()
             + v.skinned.len()
             + v.blended.len()
+            + self
+                .close_up
+                .as_ref()
+                .map_or(0, |(_, c)| c.opaque.len() + c.blended.len())
     }
 
     /// Adds skinned draws (see [`FramePlan::skinned`]) for a camera at
@@ -379,6 +387,23 @@ impl FramePlan {
     /// Adds the view model's draws: its unskinned shapes (`items`, a
     /// held weapon) and its skinned ones, for a camera at `eye`.
     pub fn add_view_model(&mut self, items: &[DrawItem], skinned: &[SkinnedItem], eye: Vec3) {
+        self.view_model = self.own_pass(items, skinned, eye);
+    }
+
+    /// Adds the close up's draws (see [`FramePlan::close_up`]); nothing to
+    /// draw leaves none.
+    pub fn add_close_up(&mut self, view: crate::CloseUp, items: &[DrawItem], eye: Vec3) {
+        let list = self.own_pass(items, &[], eye);
+        self.close_up = (!list.is_empty()).then_some((view, list));
+    }
+
+    /// The draws of a pass of its own, far to near from `eye`.
+    fn own_pass(
+        &mut self,
+        items: &[DrawItem],
+        skinned: &[SkinnedItem],
+        eye: Vec3,
+    ) -> ViewModelPlan {
         let mut opaque: Vec<&DrawItem> = items.iter().filter(|d| !d.blended).collect();
         opaque.sort_by_key(|d| (d.material, d.mesh));
         let mut blended: Vec<(f32, &DrawItem)> = items
@@ -387,10 +412,11 @@ impl FramePlan {
             .map(|d| (d.center.distance_squared(eye), d))
             .collect();
         blended.sort_by(|a, b| b.0.total_cmp(&a.0));
-        self.view_model.opaque = push_runs(&mut self.instances, opaque.into_iter());
-        self.view_model.blended =
-            push_runs(&mut self.instances, blended.into_iter().map(|(_, d)| d));
-        self.view_model.skinned = self.skinned_batches(skinned, eye);
+        ViewModelPlan {
+            opaque: push_runs(&mut self.instances, opaque.into_iter()),
+            blended: push_runs(&mut self.instances, blended.into_iter().map(|(_, d)| d)),
+            skinned: self.skinned_batches(skinned, eye),
+        }
     }
 
     fn skinned_batches<'a, I>(&mut self, items: I, eye: Vec3) -> Vec<SkinnedBatch>

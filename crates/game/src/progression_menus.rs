@@ -52,7 +52,7 @@ pub struct ProgressionTexts {
     /// The skills' names and descriptions, in [`sky_ui::stats_menu::RING`]
     /// order.
     pub skills: Vec<(String, String)>,
-    /// The messages of training and of making a skill legendary.
+    /// The messages of the skills and training menus.
     pub messages: Messages,
 }
 
@@ -68,6 +68,8 @@ pub struct Messages {
     /// `sLegendaryResetConfirm` and `sLegendaryResetSecondConfirm`.
     pub legendary: String,
     pub legendary_again: String,
+    /// `sStatsPerkConfirm`: before a perk is taken.
+    pub take_perk: String,
     /// `sYes` and `sNo`: the buttons of a confirmation.
     pub yes: String,
     pub no: String,
@@ -83,6 +85,7 @@ impl Messages {
             "sInsufficientGoldToTrain",
             "sLegendaryResetConfirm",
             "sLegendaryResetSecondConfirm",
+            "sStatsPerkConfirm",
             "sYes",
             "sNo",
             "sOk",
@@ -100,6 +103,7 @@ impl Messages {
                 "Make this skill legendary? Its level goes back to 15 and its perks are refunded.",
             ),
             legendary_again: next("Are you sure? This cannot be undone."),
+            take_perk: next("Are you sure you want this perk?"),
             yes: next("Yes"),
             no: next("No"),
             ok: next("Ok"),
@@ -170,8 +174,16 @@ const TWEEN_WAIT_FRAMES: u8 = 4;
 struct Prompt {
     text: String,
     skill: &'static str,
-    /// The first question or the second.
-    second: bool,
+    ask: Ask,
+}
+
+/// What was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// The first question of making a skill legendary, or the second.
+    Legendary { second: bool },
+    /// Taking the next rank of the tree's node.
+    Perk { node: u32 },
 }
 
 /// What a tween entry asks the game to open besides the skills menu.
@@ -262,6 +274,9 @@ impl ProgressionMenus {
             }
         }
         for e in ui.take_stats_events() {
+            // One question at a time: a second click before the box was
+            // up asks nothing more.
+            let asked = self.prompt.is_some() && ui.message_open();
             match e {
                 StatsEvent::ShowTree(skill) => {
                     self.tree = cx.rt.perk_tree(skill);
@@ -270,13 +285,21 @@ impl ProgressionMenus {
                         m.set_perks(perks);
                     }
                 }
-                StatsEvent::TakePerk { skill, node } => match cx.rt.take_perk(skill, node) {
-                    Ok(perk) => {
-                        eprintln!("progression: took perk {:08x}", perk.0);
-                        changed = true;
+                StatsEvent::TakePerk { skill, node } => match cx.rt.perk_ready(skill, node) {
+                    Ok(_) if !asked => {
+                        let m = &self.texts(cx).messages;
+                        let (text, yes, no) = (m.take_perk.clone(), m.yes.clone(), m.no.clone());
+                        ui.confirm(&text, &yes, &no);
+                        self.prompt = Some(Prompt {
+                            text,
+                            skill,
+                            ask: Ask::Perk { node },
+                        });
                     }
+                    Ok(_) => {}
                     Err(why) => eprintln!("progression: perk at node {node} of {skill}: {why:?}"),
                 },
+                StatsEvent::MakeLegendary(_) if asked => {}
                 StatsEvent::MakeLegendary(skill) => {
                     let m = &self.texts(cx).messages;
                     let (text, yes, no) = (m.legendary.clone(), m.yes.clone(), m.no.clone());
@@ -284,7 +307,7 @@ impl ProgressionMenus {
                     self.prompt = Some(Prompt {
                         text,
                         skill,
-                        second: false,
+                        ask: Ask::Legendary { second: false },
                     });
                 }
                 StatsEvent::Closed => {
@@ -295,15 +318,20 @@ impl ProgressionMenus {
         }
         changed |= self.update_training(cx, ui);
         if changed && ui.stats_open() {
-            let player = player_info(cx);
-            let skills = self.skills(cx);
-            let perks = self.tree.is_some().then(|| self.perks(cx));
-            if let Some(m) = ui.stats() {
-                m.set_player(player);
-                m.set_skills(skills);
-                if let Some(p) = perks {
-                    m.set_perks(p);
-                }
+            self.refresh(cx, ui);
+        }
+    }
+
+    /// Sends the skills menu what the runtime holds now.
+    fn refresh(&mut self, cx: &mut ProgressionContext<'_, '_>, ui: &mut UiLayer) {
+        let player = player_info(cx);
+        let skills = self.skills(cx);
+        let perks = self.tree.is_some().then(|| self.perks(cx));
+        if let Some(m) = ui.stats() {
+            m.set_player(player);
+            m.set_skills(skills);
+            if let Some(p) = perks {
+                m.set_perks(p);
             }
         }
     }
@@ -407,8 +435,8 @@ impl ProgressionMenus {
             .is_some_and(|p| p.text == a.request.text)
     }
 
-    /// A message box answer: the confirmations of making a skill
-    /// legendary. Answers to other messages are not this menu's.
+    /// A message box answer: the confirmations of taking a perk and of
+    /// making a skill legendary. Answers to other messages are not this menu's.
     pub fn answer(
         &mut self,
         cx: &mut ProgressionContext<'_, '_>,
@@ -421,14 +449,32 @@ impl ProgressionMenus {
         if a.button != 0 || !ui.stats_open() {
             return;
         }
-        if !prompt.second {
+        let second = match prompt.ask {
+            Ask::Perk { node } => {
+                match cx.rt.take_perk(prompt.skill, node) {
+                    Ok(perk) => {
+                        eprintln!("progression: took perk {:08x}", perk.0);
+                        self.refresh(cx, ui);
+                    }
+                    Err(why) => {
+                        eprintln!(
+                            "progression: perk at node {node} of {}: {why:?}",
+                            prompt.skill
+                        );
+                    }
+                }
+                return;
+            }
+            Ask::Legendary { second } => second,
+        };
+        if !second {
             let m = &self.texts(cx).messages;
             let (text, yes, no) = (m.legendary_again.clone(), m.yes.clone(), m.no.clone());
             ui.message(&text, &[&yes, &no]);
             self.prompt = Some(Prompt {
                 text,
                 skill: prompt.skill,
-                second: true,
+                ask: Ask::Legendary { second: true },
             });
             return;
         }
@@ -438,16 +484,7 @@ impl ProgressionMenus {
                     "progression: {} made legendary ({} times), {} perk points refunded",
                     prompt.skill, l.count, l.refunded
                 );
-                let player = player_info(cx);
-                let skills = self.skills(cx);
-                let perks = self.tree.is_some().then(|| self.perks(cx));
-                if let Some(m) = ui.stats() {
-                    m.set_player(player);
-                    m.set_skills(skills);
-                    if let Some(p) = perks {
-                        m.set_perks(p);
-                    }
-                }
+                self.refresh(cx, ui);
             }
             Err(why) => {
                 let why = match why {

@@ -33,13 +33,22 @@ group and does collide (buckets, food and doors carry it).
 | Property | Value | Source |
 |---|---|---|
 | Capsule height | 128 units | 6 ft, the playable races at scale 1.0 |
-| Walk / run | 80.1 / 370 | `MOVT` `NPC_Default_MT` |
+| Walk / run | 80.1 / 370 | `MOVT` `NPC_Default_MT`, or the type of the body's state (below) |
 | Sprint | 500 | `MOVT` `NPC_Sprinting_MT` |
 | Jump height | 76 | `fJumpHeightMin` |
 | Step rate | 60 Hz | the original's `fMaxTime` 0.0166 |
 
 Speeds by direction (forward, back, left, right) come from `MOVT`. The sprint
 set falls back to run's sideways speeds because its own are 0.
+
+The walk and run follow what the body does (`PlayerGraph::gait_speeds`): the
+player's graph says its state and [the movement type of that
+state](actors.md#the-players-states) is used. Forward, walk and run:
+sneaking 47 / 222, a drawn bow 120 / 135, a raised guard 81 / 81, a swing
+80 / 288, a two-handed one 76 / 180 (`NPC_Sneaking_MT` 0003580B,
+`NPC_BowDrawn_MT` 0003580C, `NPC_Blocking_MT` 00035B4C, `NPC_Attacking_MT`
+000A0BC2, `NPC_Attacking2H_MT` 000CEDFC). Without a graph a sneaking player
+walks. A sneaking player does not sprint: the sprint key leaves it at its run.
 
 Movement is interpolated between steps for drawing.
 

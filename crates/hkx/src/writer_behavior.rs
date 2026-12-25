@@ -370,7 +370,11 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                 w.set(at + 88, &[*selected as u8]);
             }
             NodeKind::Reference { behavior } => w.string(at + 72, behavior),
-            NodeKind::Wrapper { generator } => {
+            NodeKind::Wrapper { generator, tag } => {
+                if let Some(t) = tag {
+                    w.set(at + 88, &t.state.to_le_bytes());
+                    w.set(at + 92, &t.priority.to_le_bytes());
+                }
                 // Modifier generators and the Bethesda wrappers alike.
                 if let Some(target) = node(*generator) {
                     w.pointer(at + 80, target);

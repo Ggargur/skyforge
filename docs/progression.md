@@ -72,23 +72,30 @@ directly with **K** ("Quick Stats").
 
 - Left and right turn the ring. Up or Enter opens the faced skill's tree.
 - In a tree, the arrows move to the nearest star that way and Enter
-  takes the selected perk. Escape (or down from the bottom) goes back to
+  asks to take the selected perk. Escape (or down from the bottom) goes back to
   the ring, and Escape on the ring closes the menu.
 - A perk can be taken when the player has a point, a perk leading to it
   (or the tree's root) is taken, and the next rank's conditions hold
   (`GetBaseActorValue Smithing >= 30`, the rank before it). The card
   shows the skill level needed.
+- Before a perk is taken the game asks (`sStatsPerkConfirm`): Yes (Enter)
+  takes it, No (Tab, or Escape) does not (UESP,
+  [Skyrim:Leveling](https://en.uesp.net/wiki/Skyrim:Leveling)). A perk that
+  cannot be taken asks nothing.
 
 - The mouse: on the ring a click on another skill's name turns to it and
-  a click on the faced one's opens its tree. In a tree the pointer over a
-  star selects it, a click on a star takes its perk and a click on the
-  skill's name leaves the tree. A click is a press and a release in the
+  a click on the faced one's opens its tree; so does a click on the sky
+  where a neighbour's or the faced constellation stands (the same page:
+  one goes through the skills by clicking with the mouse; the areas are
+  ours, unverified). In a tree the pointer over a star selects it, a click
+  on a star asks to take its perk and a click on the skill's name leaves
+  the tree. A click is a press and a release in the
   same place. The movie itself answers the mouse with nothing to the game
   (tried over the whole ring), so these rules are the menu's own
   (`sky_ui::stats_menu`; the names' places are the movie's layout, 67%
   down the window and 230, then 140, of 1280 stage pixels apart).
-  `TODO(unverified)`: whether the original selects by hover or by click
-  and asks before a perk is taken; the wheel is not read.
+  `TODO(unverified)`: whether the original selects by hover or by click;
+  the wheel is not read.
 
 Smoke runs use `--skills-at FRAME`, `--player-xp XP` (a level-up then
 waits) and `--player-level N`, with `--ui-key-at` for the keys.

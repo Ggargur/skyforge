@@ -325,6 +325,9 @@ impl<A: AudioOut> Session<A> {
                         project.character.animations.len()
                     );
                     let mut graph = PlayerGraph::new(project);
+                    let types = crate::physics::RaceSpeeds::read(world);
+                    let base = rig.player().config().movement;
+                    graph.set_state_speeds(types.states(graph.project(), base));
                     if let Some(w) = body.weight {
                         graph.set_body_weight(w);
                     }

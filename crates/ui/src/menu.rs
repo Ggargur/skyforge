@@ -447,8 +447,9 @@ impl Navigator {
         let translated = swf
             .translate_texts(&self.assets.translations())
             .unwrap_or(0);
+        let marked = swf.unselectable_texts().unwrap_or(0);
         match swf.imports_last() {
-            Ok(moved) if moved || changed || translated > 0 => swf.to_bytes(),
+            Ok(moved) if moved || changed || translated + marked > 0 => swf.to_bytes(),
             _ => bytes,
         }
     }
@@ -666,6 +667,7 @@ impl Menu {
             .collect();
         let translations = assets.translations();
         swf.translate_texts(&translations)?;
+        swf.unselectable_texts()?;
         let safe = (SAFE_INSET.0 as i32, SAFE_INSET.1 as i32);
         swf.insert_at_start(&bridge::init_action_tag(swf.stage_size()?, safe))?;
         let file = path.rsplit('/').next().unwrap_or(path);

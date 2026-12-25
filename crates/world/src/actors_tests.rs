@@ -1807,3 +1807,52 @@ fn a_hostile_spell_list_of_lists_is_cut_short() {
     let s = base_stats(&db, id(0x100), 0, 1).unwrap().spells;
     assert!(s.len() <= MAX_SPELLS);
 }
+
+/// Own packages first, then the default list, then the default object's;
+/// the list follows the template only with its own flag.
+#[test]
+fn default_lists_lie_under_the_own_packages() {
+    use sky_records::actors::template_flags;
+    let mut db = world();
+    let race = NORD;
+    let pack = |n: u64| id(0x9000 + n);
+    let (mine, theirs, last) = (id(0x8001), id(0x8002), id(0x8003));
+    db.0.insert(mine, Form::List(vec![pack(2), pack(1)]));
+    db.0.insert(theirs, Form::List(vec![pack(3)]));
+    db.0.insert(last, Form::List(vec![pack(4), pack(2), pack(4)]));
+    let mut template = npc(race);
+    template.packages = vec![pack(9)];
+    template.default_packages = Some(theirs);
+    db.0.insert(id(0x7002), Form::Npc(template));
+    let mut base = npc(race);
+    base.packages = vec![pack(1)];
+    base.default_packages = Some(mine);
+    base.template = Some(id(0x7002));
+    let actor = id(0x7001);
+    let stack = |db: &Db| package_stack(db, actor, 1, Some(last)).unwrap();
+    db.0.insert(actor, Form::Npc(base.clone()));
+    assert_eq!(stack(&db), [pack(1), pack(2), pack(4)]);
+    base.template_flags = template_flags::DEF_PACK_LIST;
+    db.0.insert(actor, Form::Npc(base.clone()));
+    assert_eq!(stack(&db), [pack(1), pack(3), pack(4), pack(2)]);
+    // No list, and one that is not there or no form list.
+    base.template_flags = 0;
+    for list in [None, Some(id(0xDEAD)), Some(actor)] {
+        base.default_packages = list;
+        db.0.insert(actor, Form::Npc(base.clone()));
+        assert_eq!(stack(&db), [pack(1), pack(4), pack(2)], "{list:?}");
+    }
+    assert_eq!(package_stack(&db, actor, 1, None).unwrap(), [pack(1)]);
+}
+
+/// A modded list of any length costs a bounded number of packages.
+#[test]
+fn a_default_list_is_cut_off() {
+    let mut db = world();
+    let list = id(0x8001);
+    let forms = (0..2000).map(|n| id(0x10_0000 + n)).collect();
+    db.0.insert(list, Form::List(forms));
+    db.0.insert(id(0x7001), Form::Npc(npc(NORD)));
+    let stack = package_stack(&db, id(0x7001), 1, Some(list)).unwrap();
+    assert_eq!(stack.len(), 512);
+}

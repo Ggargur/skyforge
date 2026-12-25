@@ -57,7 +57,7 @@ const EYE_HEIGHT: f32 = 15.0;
 /// How far the camera goes toward the constellation in a tree.
 const APPROACH: f32 = 30.0;
 /// The field of view, degrees.
-const FOV_DEGREES: f32 = 50.0;
+const FOV_DEGREES: f32 = sky_ui::stats_menu::SKY_FOV_DEGREES;
 /// How far in front of the camera the tree's stars hang.
 const STAR_DEPTH: f32 = 40.0;
 /// A star's size in the model's units at scale 1 (the flare is 11.5

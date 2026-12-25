@@ -24,15 +24,17 @@
 //! The vanilla tension wrench (`HighPolyShiv`) and pick
 //! (`HighPolyLockpick`, `Skyrim.esm` statics whose models are in
 //! `Interface\Lockpicking`) are drawn a little before the eye, scaled
-//! down. The wrench's model is a whole lock: the plate, the core
+//! down, with a perspective of their own ([`VIEW_CLOSE_UP`]) and over the
+//! world. The wrench's model is a whole lock: the plate, the core
 //! (`LockPickLockTumble`) and the wrench. How they lie and move comes
 //! from the models (the constants below, checked against the files by a
 //! test):
 //!
 //! - the models' sequences are played: `Intro` of both as the view
 //!   opens; the wrench's `Rotate` held where its core is as far round as
-//!   the lock; the pick's `PickDamage` while it strains and its
-//!   `PickBreak` when it breaks;
+//!   the lock; the pick's `PickDamage` once as it starts to strain (its
+//!   cycle is clamp: the last pose holds) and its `PickBreak` when it
+//!   breaks;
 //! - the pick's `Intro` ends with its handle upright over the keyhole,
 //!   toward the player, in the space of the wrench's lock, whose core is
 //!   put straight ahead;
@@ -49,12 +51,15 @@
 //! TODO(unverified): the original draws the view in a scene of its own.
 //! Nothing found in the four models, or in `Skyrim.esm`'s records and game
 //! settings by their editor IDs, says where its camera and lights are, so
-//! the world's are used. Also unverified: that the pick turns about its
-//! node's origin with the mouse; that `PickDamage` starts again while the
-//! strain lasts; that the pick takes no input until `PickBreak` has played.
+//! the world's lights are used, and the INI's distance for the eye
+//! ([`LOCK_EYE_UNITS`]). The lock's size on the screen is kept as it was,
+//! TODO(unverified). Also unverified: that the pick turns about its node's
+//! origin with the mouse; that the pick takes no input until `PickBreak`
+//! has played.
 
 use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
+use sky_render::CloseUp;
 use sky_runtime::Runtime;
 use sky_runtime::lockpicking::{LOCKPICKING, LockAttempt, LockLevel, LockpickGame, PickStep};
 use sky_ui::LockInfo;
@@ -74,6 +79,20 @@ pub const PICK_DRAW_KEY: u64 = 0xFFFF_FFF0_0000_0002;
 /// How far before the eye the keyhole is, and the models' scale there.
 pub const VIEW_DISTANCE: f32 = 12.0;
 pub const VIEW_SCALE: f32 = 0.07;
+/// How far from the eye the game stands the lock, in the models' units:
+/// `fLockPositionYWide` -1300 in `[Interface]` (STEP, "Guide:Skyrim
+/// INI/Interface", a list made for the 2011 game). TODO(unverified): that
+/// it is in the models' units, that it holds for the Special Edition, and
+/// that this is the one a wide screen takes.
+pub const LOCK_EYE_UNITS: f32 = 1300.0;
+/// The view's own projection: the lock is put [`VIEW_DISTANCE`] before
+/// the eye and drawn as large as there, with the perspective of an eye
+/// [`LOCK_EYE_UNITS`] away, so what of it reaches toward the eye (the
+/// pick's handle, 130 units) is hardly larger than what does not.
+pub const VIEW_CLOSE_UP: CloseUp = CloseUp {
+    focus: VIEW_DISTANCE,
+    from: LOCK_EYE_UNITS * VIEW_SCALE,
+};
 /// The lock's core in the wrench model's space, where its `Intro` leaves
 /// it: `LockPickLockTumble` under `LockPickLock01`.
 pub const CORE: Vec3 = Vec3::new(14.520_947, -16.009_783, 1.482_047);
@@ -332,15 +351,17 @@ impl Lockpicking {
     /// The sequences the wrench's and the pick's models are held in, and
     /// the seconds into them.
     pub fn poses(&self) -> [(&'static str, f32); 2] {
-        let wrench = if self.shown_for < WRENCH_INTRO_SECONDS && self.game.lock <= 0.0 {
+        // A breaking pick is shown with the lock as it broke.
+        let lock = self.broken.map_or(self.game.lock, |b| b.lock);
+        let wrench = if self.shown_for < WRENCH_INTRO_SECONDS && lock <= 0.0 {
             ("Intro", self.shown_for)
         } else {
-            ("Rotate", rotate_seconds(self.game.lock))
+            ("Rotate", rotate_seconds(lock))
         };
         let pick = if let Some(b) = self.broken {
             ("PickBreak", b.seconds)
         } else if let Some(t) = self.strain {
-            ("PickDamage", t % PICK_DAMAGE_SECONDS)
+            ("PickDamage", t)
         } else {
             ("Intro", self.shown_for.min(PICK_INTRO_SECONDS))
         };
@@ -451,7 +472,11 @@ impl Lockpicking {
             if self.strain.is_none() {
                 self.cues.push(Cue::CylinderStop);
             }
-            self.strain = Some(self.strain.map_or(0.0, |t| (t + dt) % PICK_DAMAGE_SECONDS));
+            // Played once, then its last pose held.
+            self.strain = Some(
+                self.strain
+                    .map_or(0.0, |t| (t + dt).min(PICK_DAMAGE_SECONDS)),
+            );
         } else {
             self.strain = None;
         }
@@ -602,6 +627,55 @@ mod tests {
         assert_eq!(l.poses()[1], ("Intro", 1.0));
         assert_eq!(l.game.pick, -30.0);
         assert_eq!(l.take_cues(), [Cue::PickMovement]);
+    }
+
+    #[test]
+    fn a_long_strain_holds_the_last_pose_of_pick_damage() {
+        let mut l = session(90.0, 0.0);
+        l.game.health = 1.0e6;
+        for _ in 0..40 {
+            l.advance(0.1, 0.0, true);
+        }
+        assert_eq!(l.poses()[1], ("PickDamage", PICK_DAMAGE_SECONDS));
+        // Let go and strain again: from the start.
+        l.advance(0.1, 0.0, false);
+        l.advance(0.1, 0.0, true);
+        assert_eq!(l.poses()[1], ("PickDamage", 0.0));
+    }
+
+    #[test]
+    fn the_wrench_stays_where_the_pick_broke() {
+        let mut l = session(90.0, 0.0);
+        l.shown_for = 2.0;
+        while l.advance(0.1, 0.0, true) != PickStep::Broke {}
+        let at = l.broken.expect("breaking").lock;
+        l.game.lock = at + 30.0;
+        assert_eq!(l.poses()[0], ("Rotate", rotate_seconds(at)));
+    }
+
+    #[test]
+    fn the_lock_is_seen_from_where_the_game_stands_it() {
+        let cam = sky_render::FlyCamera::default();
+        let f = cam.forward();
+        let seen = VIEW_CLOSE_UP.camera(&cam);
+        let clip = |c: &sky_render::FlyCamera, p| c.view_projection(1.6).project_point3(p);
+        // The size at the keyhole stays as before.
+        let right = cam.right();
+        let p = cam.position + f * VIEW_DISTANCE + (right + Vec3::Z) * 2.0;
+        assert!(
+            clip(&cam, p)
+                .truncate()
+                .abs_diff_eq(clip(&seen, p).truncate(), 1e-4)
+        );
+        // The pick's handle reaches 130 units of the model toward the eye:
+        // its scale against the core's, little more than 1.
+        let toward = 130.0 * VIEW_SCALE;
+        let scale = |d: f32| {
+            let at = cam.position + f * d + right;
+            clip(&seen, at).x.abs()
+        };
+        let against = scale(VIEW_DISTANCE - toward) / scale(VIEW_DISTANCE);
+        assert!((1.0..1.15).contains(&against), "{against}");
     }
 
     #[test]
