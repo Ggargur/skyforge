@@ -399,6 +399,11 @@ impl Hud {
         self.shown = (crosshair, opacity);
     }
 
+    /// The subtitle [`Hud::subtitle`] last asked the movie for.
+    pub fn shown_subtitle(&self) -> Option<&str> {
+        self.subtitle.as_deref()
+    }
+
     /// The subtitle of a line said in the world (`ShowSubtitle` of the
     /// movie, at the bottom of the screen); `None` hides it. Only a change
     /// is sent.
