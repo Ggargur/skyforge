@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use sky_ai::furniture::{MarkerUse, Side};
 use sky_game::animation::vfs_projects;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
@@ -118,6 +119,17 @@ fn the_bow_the_guard_a_swing_and_sneaking_set_the_player_s_pace() {
         run(&mut g, &mut f, 2.0);
         assert_eq!(pace(&g), 370.0, "stood up {hands:?}: {:?}", g.states());
     }
+
+    // The graph started over off its furniture keeps the types.
+    let (mut g, mut f) = graph(bow);
+    f.pose = Some((MarkerUse::Sit, Side::Front, false));
+    for _ in 0..90 {
+        g.update(&f, DT);
+    }
+    g.leave_furniture();
+    f.pose = None;
+    run(&mut g, &mut f, 1.0);
+    assert_eq!(pace(&g), 370.0);
 
     // Sneaking with the bow drawn, and with the guard up.
     for (hands, act, want) in [
