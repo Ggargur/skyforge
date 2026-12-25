@@ -1120,6 +1120,48 @@ fn the_doors_of_a_read_dropped_on_arrival_are_kept() {
     g.until(|g| g.ai.doors_known() > 0);
 }
 
+/// So do those of a read of a cell's people that waits for the cell's own
+/// when the cell goes, or a save loads.
+#[test]
+fn the_doors_of_a_peoples_read_never_applied_are_kept() {
+    for load in [false, true] {
+        let hold = Arc::new(AtomicBool::new(true));
+        let held = Arc::clone(&hold);
+        let cells: CellReader = Arc::new(move |cell| {
+            while cell == gid(fx::TOWN_CELL) && held.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            records()(cell)
+        });
+        // The first read brings the doors: the real readers share one
+        // graph, and read no space twice.
+        let (inn, asked) = (records_with_doors(Duration::ZERO), AtomicBool::new(false));
+        let people: PeopleReader = Arc::new(move |_: GlobalFormId, _: &Whereabouts| {
+            let first = !asked.swap(true, Ordering::SeqCst);
+            Some(People {
+                read: inn(gid(fx::INN)).filter(|_| first)?,
+                persisting: Vec::new(),
+            })
+        });
+        let mut g = Game::new(10.0);
+        let cfg = LiveConfig::default();
+        g.ai = LiveAi::with_readers(cfg, cells, Arc::new(|_, _| None), people).expect("worker");
+        g.ai.attach(&mut g.host);
+        g.go_to_town();
+        g.frames();
+        assert_eq!(g.ai.doors_known(), 0, "it waits");
+        if load {
+            g.ai.loaded(Vec::new());
+        } else {
+            g.go_to_inn();
+            g.frame();
+        }
+        hold.store(false, Ordering::SeqCst);
+        settle(&mut g);
+        assert!(g.ai.doors_known() > 0, "a load: {load}");
+    }
+}
+
 /// Issue #77 review: a visitor in the shown town, far from the player,
 /// leaves for work in the inn and walks there offstage without coming
 /// back to run in town on the way.
@@ -2920,6 +2962,8 @@ fn crossing_the_edge_of_his_location_leaves_one_of_him() {
     for i in 0..400 {
         g.player = if i % 2 == 0 { IN_TOWN } else { AWAY_FROM_TOWN };
         g.frame();
+        // Nor is one taken in whose read came once the player had left.
+        assert!(i % 2 == 0 || g.ai.known() == 0, "outside, frame {i}");
     }
     g.player = IN_TOWN;
     g.until(|g| g.ai.is_unseen(gid(ACTOR)));

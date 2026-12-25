@@ -19,11 +19,13 @@
 //! persistent while the player is in it (CK wiki "Reference", Persist
 //! Location, <https://ck.uesp.net/wiki/Reference>): the census lists him
 //! too, and he is read only while the player's location is that one or
-//! one inside it (a location's `PNAM` names the one it is part of). When
+//! one inside it (a location's `PNAM` names the one it is part of). He
+//! then stands at his place at once, however near the player is. When
 //! the player leaves it, one the runtime was never told of is forgotten;
 //! one it was told of stays where the runtime has him, as any visitor.
-//! TODO(unverified): that the original counts the locations inside, and
-//! runs the packages of one so kept whose cell was never loaded.
+//! TODO(unverified): that the original counts the locations inside, runs
+//! the packages of one so kept whose cell was never loaded, and shows him
+//! at once.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -338,7 +340,6 @@ impl LiveAi {
     /// the runtime, are forgotten.
     pub(super) fn drop_people(&mut self, cell: GlobalFormId) {
         self.asked_people.remove(&cell);
-        self.held_people.retain(|p| p.0 != cell);
         let Some(gone) = self.people.remove(&cell) else {
             return;
         };

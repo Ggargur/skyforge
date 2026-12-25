@@ -92,7 +92,8 @@
 //!   Coming into a shown cell through a door (or unseen), a trip ends
 //!   and the actor runs there; one at home walks on to its place.
 //! - **Arriving near the player**: an actor never appears or vanishes
-//!   within [`LiveConfig::pop_radius`] of the player. A move into the
+//!   within [`LiveConfig::pop_radius`] of the player, save one read as
+//!   the player comes into its persist location. A move into the
 //!   shown space near the player puts the actor at a shown load door
 //!   from the space it is in (or one that is reached through),
 //!   and it walks to its place. With no such door the move waits; after
@@ -1246,7 +1247,7 @@ impl LiveAi {
     /// what it was doing in the save (`memories`) as it is added.
     pub fn loaded(&mut self, memories: Vec<sky_ai::ActorMemory>) {
         self.driver.reset(memories);
-        self.held.clear();
+        self.drop_reads(|_| true);
         self.asked.clear();
         self.unreadable.clear();
         self.arrived.clear();
@@ -1260,7 +1261,6 @@ impl LiveAi {
         self.written.clear();
         self.people.clear();
         self.asked_people.clear();
-        self.held_people.clear();
         self.unseen.clear();
         self.persisting.clear();
         self.player_at = None;
@@ -1850,15 +1850,7 @@ impl LiveAi {
     fn drop_cell(&mut self, cell: GlobalFormId) {
         self.active.remove(&cell);
         self.pending.remove(&cell);
-        let (gone, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
-            .into_iter()
-            .partition(|c| c.0 == cell);
-        self.held = held;
-        for (_, read) in gone {
-            if let Some(c) = read {
-                self.keep_doors(c.doors);
-            }
-        }
+        self.drop_reads(|c| c == cell);
         // Visitors keep where they got to (the runtime has it); actors at
         // home stay offstage, their package chosen offscreen.
         for a in self.driver.ai.actors() {
@@ -1908,6 +1900,24 @@ impl LiveAi {
             if !self.away.contains_key(&id) {
                 self.forget_known(id);
             }
+        }
+    }
+
+    /// Drops the reads not applied yet of the cells that are `gone`, and
+    /// of their people. The doors they brought stay known: the workers
+    /// will not read those spaces again.
+    fn drop_reads(&mut self, gone: impl Fn(GlobalFormId) -> bool) {
+        let (cells, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|c| gone(c.0));
+        self.held = held;
+        let (people, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_people)
+            .into_iter()
+            .partition(|p| gone(p.0));
+        self.held_people = held;
+        let cells = cells.into_iter().filter_map(|c| c.1);
+        for read in cells.chain(people.into_iter().map(|p| p.1.read)) {
+            self.keep_doors(read.doors);
         }
     }
 

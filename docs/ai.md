@@ -495,7 +495,8 @@ The load doors between spaces form a graph, read from door references
 
 **No actor appears or vanishes within 8192 units of the player.** One
 arriving nearby comes out of a load door and walks. Otherwise it waits, and
-after 60 s it walks out of view first, then goes.
+after 60 s it walks out of view first, then goes. The exception is a temporary
+actor read as the player comes into its persist location (next section).
 
 An actor away from its own cell is hidden there and shows in the cell it is
 in when that cell is shown.
@@ -524,7 +525,7 @@ temporary ones.
 | The last cell listing one it never told of goes | It is forgotten |
 | Seen before a load, at home in the save, its package now elsewhere | Put at its package's place, as when its own cell loads |
 | Seen before a load, elsewhere in the save | Where the save has it, until its package changes or it runs |
-| Temporary, and the player outside its persist location | Not read; when he comes in, the shown cells are asked about again |
+| Temporary, and the player outside its persist location | Not read; when he comes in, the shown cells are asked about again, and it stands at its place at once, however near (2900 units off at the edge of Riften's); TODO(unverified): that the original shows it so |
 | He leaves it, and the runtime was never told of the actor | It is forgotten |
 | He leaves it, and the runtime was told | It stays where the runtime has it |
 | Temporary, and dead where it was placed | Left there |
