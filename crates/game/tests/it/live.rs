@@ -77,6 +77,7 @@ fn packages() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         },
         Package {
             id: gid(0x1002),
@@ -93,6 +94,7 @@ fn packages() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         },
     ]
 }
@@ -2377,6 +2379,7 @@ fn follow_player() -> Package {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        default_list: false,
     }
 }
 

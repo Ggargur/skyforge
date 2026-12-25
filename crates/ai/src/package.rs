@@ -319,6 +319,10 @@ pub struct Package {
     /// neither fights nor flees, though it still counts as in combat.
     /// A procedure's override of the flags (`PFOR`) is not read.
     pub ignore_combat: bool,
+    /// It comes from a default package list, under the actor's own: far
+    /// from the player, where there is no collision to stop it, the actor
+    /// does not walk for it.
+    pub default_list: bool,
 }
 
 /// The procedure a package runs with what it reads.
@@ -730,6 +734,7 @@ mod tests {
             allow: Allow::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         }
     }
 

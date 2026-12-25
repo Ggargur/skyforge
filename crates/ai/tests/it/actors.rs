@@ -151,6 +151,7 @@ fn innkeeper() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         },
         Package {
             id: gid(0x201),
@@ -167,6 +168,7 @@ fn innkeeper() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         },
     ]
 }
@@ -400,6 +402,7 @@ fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        default_list: false,
     }];
     ai.add(s);
     // The bar is behind the wall; a game hour is plenty at time scale 20.
@@ -471,6 +474,7 @@ fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        default_list: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -564,6 +568,7 @@ fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         },
     );
     // The bed package first: at 23:00 the actor heads for the door.
@@ -635,6 +640,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        default_list: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -823,6 +829,7 @@ fn a_held_actor_stands_still_until_let_go() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        default_list: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -901,6 +908,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        default_list: false,
     }];
     ai.add(s);
     let mut host = Host {
@@ -973,6 +981,7 @@ fn travel_to(place: u32) -> Vec<Package> {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        default_list: false,
     }]
 }
 
@@ -1225,6 +1234,7 @@ fn chair_ai() -> (Ai, ActorSpec, Vec3) {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         },
         innkeeper().remove(1),
     ];
@@ -2130,6 +2140,7 @@ fn dragon_packages() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         };
     vec![
         pack(
@@ -2921,5 +2932,38 @@ fn a_kept_heading_does_not_pin_an_actor_to_what_its_path_goes_round() {
                 ai.actors()[0].feet()
             );
         }
+    }
+}
+
+/// A walk from a default list waits while the player is beyond the full
+/// radius: nothing would stop it at a shut gate. The actor's own does not.
+#[test]
+fn a_far_actor_does_not_walk_for_a_default_package() {
+    let nav = floor_nav();
+    for (default_list, far, walks) in [
+        (false, true, true),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let mut packages = travel_to(BAR);
+        packages[0].default_list = default_list;
+        let mut ai = walker(packages);
+        let start = ai.actors()[0].feet();
+        let off = if far { 20_000.0 } else { 100.0 };
+        for _ in 0..600 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: None,
+                    player: start + Vec3::X * off,
+                    ground_ready: &|_| true,
+                },
+                &mut bar_host(),
+            );
+        }
+        let moved = ai.actors()[0].feet().distance(start);
+        assert_eq!(moved > 100.0, walks, "{default_list} {far}: {moved}");
     }
 }

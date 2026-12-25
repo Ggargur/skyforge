@@ -439,6 +439,10 @@ impl<'a> RecordView<'a> for Npc<'a> {
     }
 }
 
+/// RACE `DATA` flag "Can't Open Doors": "Actors of this race can't go
+/// through doors" (CK wiki "Race"; xEdit).
+pub const RACE_CANT_OPEN_DOORS: u32 = 0x0010_0000;
+
 /// RACE `DATA`: the leading documented fields. The remaining bytes
 /// (biped slots, regen rates, mount data, ...) are in the raw subrecord.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

@@ -1678,3 +1678,129 @@ fn ambushers_stay_where_they_were_put() {
     }
     assert!(sleepers > 0, "no sleeper in the cell");
 }
+
+/// The AI of the interior cell that holds `reference`, with its inner
+/// doors; only the actors `keep` passes, the dead left out.
+fn read_interior(
+    world: &World<'_>,
+    runtime: &mut Runtime,
+    reference: GlobalFormId,
+    keep: impl Fn(GlobalFormId) -> bool,
+) -> AiDriver {
+    let capsule = PhysicsData::read(world).player();
+    let cell = world.reference_cell(reference).expect("cell");
+    let scene = world.interior_cell(cell).expect("the cell");
+    let mut c = CellAi::read(world, cell, &scene.actors, capsule);
+    c.inner_doors = sky_game::door_use::inner_doors(world, &scene);
+    c.actors.retain(|a| !a.starts_dead);
+    c.retain(|r| !runtime.is_disabled(r) && keep(r));
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_cell(c);
+    driver
+}
+
+/// A minute of play around `reference` with the player `off` units from
+/// it: how far it walked.
+fn walked_in_a_minute(cell: &str, reference: u32, off: f32) -> Option<f32> {
+    let id = GlobalFormId(reference.into());
+    let data = data_dir()?;
+    let setup = sky_game::setup::load_cell(&data, None, None, cell).expect("load");
+    let world = Arc::clone(&setup.world);
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mut driver = read_interior(&world, &mut runtime, id, |r| r == id);
+    let at = driver.ai.actor(id).expect("read").feet();
+    simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        None,
+        at + Vec3::new(off, 0.0, 0.0),
+        12.0,
+        20.0 / 60.0,
+        20.0,
+    );
+    let walked = driver.ai.actor(id).expect("read").stats.walked;
+    eprintln!("{cell} {reference:08X}, player {off} off: walked {walked:.0}");
+    Some(walked)
+}
+
+/// Far from the player an actor walks without collision: one that only its
+/// default list sets walking waits there instead, so no shut cage lets it
+/// out.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn caged_actors_stay_in_their_cages_with_the_player_far() {
+    for (cell, reference) in [
+        ("CragslaneCavern01", 0x000D_824F),
+        ("CragslaneCavern01", 0x000D_8250),
+        ("Harmugstahl01", 0x0007_0001),
+    ] {
+        let Some(walked) = walked_in_a_minute(cell, reference, 9000.0) else {
+            return;
+        };
+        assert!(walked < 1.0, "{reference:08X} walked {walked}");
+    }
+}
+
+/// Ambushers whose scripts do not say so: no package of their own, linked
+/// to the furniture they hide in, some woken by an activate parent.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn hidden_actors_wait_until_they_are_woken() {
+    for (cell, reference) in [
+        ("SightlessPit02", 0x0002_8595),
+        ("SightlessPit02", 0x0002_BCE2),
+        ("SightlessPit02", 0x0002_C124),
+        ("Alftand02", 0x000A_A006),
+        ("Forelhost03", 0x0007_E4B9),
+    ] {
+        for off in [3500.0, 9000.0] {
+            let Some(walked) = walked_in_a_minute(cell, reference, off) else {
+                return;
+            };
+            // Standing, it may still be set onto the navmesh under it.
+            assert!(walked < 16.0, "{reference:08X} walked {walked}");
+        }
+    }
+}
+
+/// Races with "Can't Open Doors" (skeevers, spiders, chaurus) leave the
+/// inner doors shut.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn creatures_that_cannot_open_doors_open_none() {
+    const GATES: [u32; 2] = [0x0010_35D7, 0x0010_64B3];
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::setup::load_cell(&data, None, None, "Irkngthand02").expect("load");
+    let world = Arc::clone(&setup.world);
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let gate = GlobalFormId(GATES[0].into());
+    let cannot = |r: GlobalFormId| {
+        let actor = world.placed_actor(r);
+        actor.is_some_and(|a| !sky_game::door_use::race_opens_doors(&world, a.appearance.race))
+    };
+    let mut driver = read_interior(&world, &mut runtime, gate, cannot);
+    let creatures: Vec<_> = driver.ai.actors().iter().map(|a| a.reference).collect();
+    assert!(!creatures.is_empty(), "no creature");
+    let at = driver.ai.actor(creatures[0]).expect("read").feet();
+    // Four minutes of play, a second at a time.
+    for second in 0..240 {
+        simulate(
+            &world,
+            &mut driver,
+            Some(&mut runtime),
+            None,
+            at + Vec3::new(1500.0, 0.0, 0.0),
+            12.0 + f64::from(second) * 20.0 / 3600.0,
+            20.0 / 3600.0,
+            20.0,
+        );
+        for door in GATES {
+            let id = GlobalFormId(door.into());
+            assert!(
+                !driver.door_opened(id),
+                "{door:08X} opened after {second} s"
+            );
+        }
+    }
+}

@@ -37,9 +37,17 @@ packages lie above it):
 
 Lists 2 and 3 are left out for an actor without a record (summoned or placed
 at play: where its editor location is, is not known) and for one without a
-`PKID` of its own whose scripts have "ambush" in their name, which waits where
-it was put (23 of 1528 placed actors with such a script).
-TODO(unverified): what the original does with both.
+`PKID` of its own that waits where it was put:
+
+- its scripts have "ambush" in their name (23 placed actors);
+- it has an activate parent (`XAPR`), which wakes it;
+- it is linked without a keyword to a furniture: a Falmer's wall pod, a dragon
+  priest's coffin, but also a chair. The master package's patrol branch would
+  take it there and does not run yet.
+
+The last two keep 503 more placed actors (of 7294 without a `PKID`) where they
+stand. TODO(unverified): what the original does with a summoned actor's lists
+and with an ambusher's.
 
 `HasLinkedRef` chooses between the branches of the default packages. Branches
 that ask about the package's own inputs do not run yet, so the default master
@@ -48,8 +56,14 @@ chair or an idle marker where its sandbox package allows them; no rule by race
 is applied here.
 
 An actor farther than the full radius from the player walks the navmesh without
-collision, so a shut gate with a mesh under it does not hold one that a default
-list sets walking (the caged spiders of `Harmugstahl01`).
+collision, so no shut gate or locked door holds it. One running a package from
+a default list therefore does not walk for it until there is collision under it
+(the caged wolves of `CragslaneCavern01`, the spiders of `Harmugstahl01`). Its
+own, alias and scene packages walk at any distance.
+
+An actor whose race has "Can't Open Doors" (CK wiki
+[Race](https://ck.uesp.net/wiki/Race): skeevers, spiders, chaurus, dogs) opens
+no inner door.
 
 Packages are re-evaluated every real second, staggered, and on
 `EvaluatePackage`.

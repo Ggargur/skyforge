@@ -40,7 +40,7 @@ use crate::animation::Animator;
 use crate::combat::RELEASE_EVENT;
 use crate::combat::killmove;
 use crate::combat::{PLAYER_HEIGHT, SIGHT_ASKS};
-use crate::door_use::{DoorUse, InnerDoor};
+use crate::door_use::{DoorUse, InnerDoor, race_opens_doors};
 use crate::flight::{AIR_MARKER, GROUND_REACH, MAX_PATROL_LEGS, Patrols, Route};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
@@ -371,24 +371,20 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         target,
         gait: Package::gait_of(own.flags, own.preferred_speed),
         ignore_combat: own.flags & sky_ai::package::FLAG_IGNORE_COMBAT != 0,
+        default_list: false,
         allow: main_choice.map(|c| c.allow).unwrap_or_default(),
         tree,
     })
 }
 
 /// The packages of an actor placed as `reference` of base `base`, in
-/// `PKID` order (unreadable ones left out).
+/// priority order ([`World::actor_packages`]; unreadable ones left out).
 pub fn actor_packages(
     world: &World<'_>,
     base: GlobalFormId,
     reference: GlobalFormId,
 ) -> Vec<Package> {
-    world
-        .actor_packages(base, reference)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|p| load_package(world, p))
-        .collect()
+    RefCache::default().actor_packages(world, base, reference)
 }
 
 /// The geometry of the `NAVM` `id`.
@@ -803,7 +799,7 @@ impl<'a, 'w> ActorReader<'a, 'w> {
             .movement(world, a.appearance.race, self.capsule.movement);
         let spec = ActorSpec {
             reference: a.reference,
-            packages: actor_packages(world, a.base, a.reference),
+            packages: self.refs.actor_packages(world, a.base, a.reference),
             feet: Vec3::from(a.transform.position),
             yaw: yaw_of(a.transform.rotation),
             editor_cell: cell,
@@ -953,12 +949,17 @@ impl RefCache {
         base: GlobalFormId,
         reference: GlobalFormId,
     ) -> Vec<Package> {
-        let ids = world.actor_packages(base, reference).unwrap_or_default();
+        let (ids, own) = world
+            .actor_package_stack(base, reference)
+            .unwrap_or_default();
         let read = &mut self.packages;
         ids.into_iter()
-            .filter_map(|p| {
+            .enumerate()
+            .filter_map(|(i, p)| {
                 let one = read.entry(p).or_insert_with(|| load_package(world, p));
-                one.clone()
+                let mut one = one.clone()?;
+                one.default_list = i >= own;
+                Some(one)
             })
             .collect()
     }
@@ -1261,6 +1262,9 @@ pub struct AiDriver {
     idles: Option<Arc<IdleTree>>,
     /// The loaded cells' inner doors and the ones actors opened.
     door_use: DoorUse,
+    /// Which actors' races open doors, asked of the records when no
+    /// runtime runs.
+    opens_doors: HashMap<GlobalFormId, bool>,
     /// The actors the runtime was told sleep ([`AiDriver::tell_furniture`]).
     sleepers: HashSet<GlobalFormId>,
     /// The player's own graph, when it has one ([`crate::player_graph`]).
@@ -1356,6 +1360,7 @@ impl AiDriver {
             combat: crate::combat::Combat::default(),
             idles: None,
             door_use: DoorUse::default(),
+            opens_doors: HashMap::new(),
             sleepers: HashSet::new(),
             player: None,
             view_graph: None,
@@ -2120,6 +2125,7 @@ impl AiDriver {
         );
         self.opened = opened;
         self.use_doors(
+            f.world,
             f.dt,
             f.player,
             runtime.as_deref_mut(),
@@ -2414,6 +2420,7 @@ impl AiDriver {
     /// door's collision.
     fn use_doors(
         &mut self,
+        world: &World<'_>,
         dt: f32,
         player: Vec3,
         mut runtime: Option<&mut Runtime>,
@@ -2429,6 +2436,16 @@ impl AiDriver {
             {
                 walkers.push((a.reference, a.feet(), next));
             }
+        }
+        // One whose race cannot open doors opens none.
+        match runtime.as_deref() {
+            Some(rt) => walkers.retain(|w| rt.actor_opens_doors(w.0)),
+            None => walkers.retain(|w| {
+                *self.opens_doors.entry(w.0).or_insert_with(|| {
+                    let actor = world.placed_actor(w.0);
+                    actor.is_none_or(|a| race_opens_doors(world, a.appearance.race))
+                })
+            }),
         }
         let work = {
             let rt = runtime.as_deref();
@@ -3043,6 +3060,7 @@ mod tests {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            default_list: false,
         };
         let with_package = |r| ActorSpec {
             packages: vec![wait.clone()],

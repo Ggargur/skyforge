@@ -28,7 +28,9 @@
 //! [`AiConfig::far_every`]th frame with the time accumulated. A capsule
 //! whose feet end up more than [`RESCUE_DEPTH`] below the navmesh under it
 //! is put back on the navmesh (and counted), so an actor never falls out
-//! of the world.
+//! of the world. A far actor passes shut gates and locked doors, so one
+//! whose package comes from a default list ([`Package::default_list`])
+//! does not walk for it until it has collision under it again.
 //!
 //! The tick stops starting new actors once [`AiConfig::budget`] is spent;
 //! the rest keep their time for the next frame, so the frame never waits
@@ -1988,6 +1990,20 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     } = t;
     let (dt, near) = (*dt, *near);
     let feet = a.feet();
+    // Without collision under it a shut cage or gate would not hold it: a
+    // walk only a default list asks for waits until there is.
+    let loose = !near || (f.collision.is_some() && !(f.ground_ready)(feet));
+    let order = match order {
+        Order::Go { .. }
+            if loose
+                && a.combat.is_none()
+                && a.detour.is_none()
+                && a.package().is_some_and(|p| p.default_list) =>
+        {
+            Order::Stand
+        }
+        order => order,
+    };
     let mut ahead = f32::INFINITY;
     let mut wish = Vec2::ZERO;
     let mut want_gait = sky_physics::Gait::Walk;
