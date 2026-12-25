@@ -75,6 +75,7 @@ impl<A: AudioOut> Session<A> {
         if let saves::SaveCheck::Refuse(why) = check {
             return self.refuse_save(what, why);
         }
+        self.settle_free_lines();
         let player = self.player_state();
         let t = Instant::now();
         let state = saves::world_state(self.ai.as_ref(), Some(&self.rig.world));
