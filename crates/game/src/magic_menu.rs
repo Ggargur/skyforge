@@ -130,7 +130,11 @@ fn school_bit(skill: &str) -> Option<u32> {
 
 /// What one effect says: its `DNAM` filled in, None for one hidden in
 /// the UI or without a text.
-pub(crate) fn effect_text(world: &World<'_>, names: Option<&Names>, e: &CreatedEffect) -> Option<String> {
+pub(crate) fn effect_text(
+    world: &World<'_>,
+    names: Option<&Names>,
+    e: &CreatedEffect,
+) -> Option<String> {
     let text = world
         .with_record(e.effect, |info, body| {
             let m = Mgef::decode(body, info.localized).ok()?;

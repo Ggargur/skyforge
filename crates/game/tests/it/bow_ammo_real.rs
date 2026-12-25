@@ -49,7 +49,10 @@ fn a_bow_takes_the_weakest_arrows_and_the_players_choice_stays() {
     assert!(on(&mut rt, iron) && !on(&mut rt, steel), "the weakest");
     // The crossbow takes no arrows.
     equip(db, &mut rt, me, crossbow).expect("crossbow");
-    assert!(!on(&mut rt, bolt) && on(&mut rt, iron), "no bolt: left as it is");
+    assert!(
+        !on(&mut rt, bolt) && on(&mut rt, iron),
+        "no bolt: left as it is"
+    );
     rt.add_item(me, bolt, 1);
     equip(db, &mut rt, me, crossbow).expect("crossbow");
     assert!(on(&mut rt, bolt) && !on(&mut rt, iron), "bolts only");
@@ -103,5 +106,7 @@ fn a_bow_takes_the_weakest_arrows_and_the_players_choice_stays() {
         rt.add_item(her, f, 1);
     }
     equip(db, &mut rt, her, bow).expect("bow");
-    assert!(!rt.inventory(her).equipped.contains(&iron) && !rt.inventory(her).equipped.contains(&steel));
+    assert!(
+        !rt.inventory(her).equipped.contains(&iron) && !rt.inventory(her).equipped.contains(&steel)
+    );
 }

@@ -652,12 +652,10 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
                     }
                     eprintln!("weapon: bare hands");
                 }
-                Some(Some(w)) => {
-                    match crate::inventory::equip(&db, f.rt, me, w) {
-                        Ok(_) => eprintln!("weapon: {:08x}", w.local_id()),
-                        Err(e) => eprintln!("weapon: {e}"),
-                    }
-                }
+                Some(Some(w)) => match crate::inventory::equip(&db, f.rt, me, w) {
+                    Ok(_) => eprintln!("weapon: {:08x}", w.local_id()),
+                    Err(e) => eprintln!("weapon: {e}"),
+                },
             }
             f.driver.combat.sync_player(f.world, f.rt);
         }

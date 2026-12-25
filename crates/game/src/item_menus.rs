@@ -78,8 +78,8 @@ use sky_world::items::ItemType;
 use crate::crafting::MadeRecords;
 use crate::favorites;
 use crate::items::{
-    Encumbrance, ItemCatalog, carried_weight, describe_items, gold_of, max_carry_weight, menu_items, note_text,
-    player_info, take_from, value_of,
+    Encumbrance, ItemCatalog, carried_weight, describe_items, gold_of, max_carry_weight,
+    menu_items, note_text, player_info, take_from, value_of,
 };
 use crate::magic_menu::{self, MagicTexts};
 use crate::names::Names;
