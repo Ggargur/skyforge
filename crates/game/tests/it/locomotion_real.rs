@@ -50,7 +50,7 @@ fn root_speed(p: &Project, a: &Animator, prev: &mut HashMap<u32, f32>, dt: f32) 
         };
         let root = c
             .mask
-            .map_or(1.0, |m| p.bone_weights(m).first().copied().unwrap_or(0.0));
+            .map_or(1.0, |m| sky_hkx::graph::bone_weight(p.bone_weights(m), 0));
         sum += c.weight * root * step.at.y / dt;
         weight += c.weight * root;
     }

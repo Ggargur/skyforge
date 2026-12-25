@@ -1824,10 +1824,18 @@ fn an_interpolating_modifier_moves_toward_its_target() {
     let p = with_modifiers(vec![interp]);
     let mut a = Instance::new(&p);
     a.set(SPEED, 8.0);
-    a.update(&p, 0.1);
+    a.update(&p, 1.0 / 60.0);
     assert!(approx(a.get(DAMPED), 2.0));
-    a.update(&p, 0.1);
+    a.update(&p, 1.0 / 60.0);
     assert!(approx(a.get(DAMPED), 3.5));
+    // Half as many updates twice as long end up in the same place; none
+    // that takes no time moves it.
+    let mut b = Instance::new(&p);
+    b.set(SPEED, 8.0);
+    b.update(&p, 1.0 / 30.0);
+    assert!(approx(b.get(DAMPED), 3.5), "{}", b.get(DAMPED));
+    b.update(&p, 0.0);
+    assert!(approx(b.get(DAMPED), 3.5));
 }
 
 /// A machine whose states `A` and `B` raise `left` as their modifiers

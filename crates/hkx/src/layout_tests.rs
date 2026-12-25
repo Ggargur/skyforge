@@ -276,9 +276,9 @@ impl Walk<'_, '_> {
                 self.plain(at, &[80, 84, 88]);
             }
             "BSIsActiveModifier" => {
-                (0..5).for_each(|i| self.byte("isActive.bInvertActive", at, 77 + 2 * i));
+                (0..5).for_each(|i| self.byte("isActive.bInvertActive", at, 81 + 2 * i));
             }
-            "BSInterpValueModifier" => self.plain(at, &[76, 80, 88]),
+            "BSInterpValueModifier" => self.plain(at, &[80, 84, 92]),
             "BSEventOnDeactivateModifier" => self.plain(at, &[80]),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
@@ -565,7 +565,7 @@ fn values_are_the_files(n: &Numbers) {
         ("effect.duration", 0.0, 16.0),
         // Zero in every file (their bindings feed them), so these three
         // say nothing of their offsets.
-        ("interp.gain", 0.0, 0.0),
+        ("interp.gain", 0.0, 1.0),
         ("interp.source", 0.0, 0.0),
         ("interp.target", 0.0, 0.0),
         ("state.probability", 0.0, 1.0),

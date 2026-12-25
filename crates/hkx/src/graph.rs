@@ -116,6 +116,9 @@ const MAX_CYCLE_VISITS: usize = 256;
 const MAX_EXPRESSIONS: usize = 256;
 /// Modifiers one update runs at most.
 const MAX_MODIFIERS: usize = 1024;
+/// Updates a second a `BSInterpValueModifier`'s gain is taken to be for.
+const INTERP_RATE: f32 = 60.0;
+
 /// The members `BSIsActiveModifier` sets.
 const IS_ACTIVE_MEMBERS: [&str; 5] = [
     "bIsActive0",
@@ -1876,7 +1879,7 @@ impl Instance {
             self.forced.clear();
         }
         self.raise_followed();
-        self.run_modifiers(p);
+        self.run_modifiers(p, dt.max(0.0));
         let tick = self.tick;
         self.slots.retain(|_, s| s.seen == tick);
         self.nested.clear();
@@ -2161,7 +2164,7 @@ impl Instance {
     /// expressions (`event if (condition)`; the host sends the events it
     /// owns), look-at, foot IK, ragdoll, `BSSpeedSamplerModifier` (the
     /// host sets the sampled speed) and the other modifier classes.
-    fn run_modifiers(&mut self, p: &Project) {
+    fn run_modifiers(&mut self, p: &Project, dt: f32) {
         let mods = std::mem::take(&mut self.mods);
         let mut flags: Vec<(u16, f32)> = Vec::new();
         let mut closing: Vec<(u64, u16)> = Vec::new();
@@ -2222,6 +2225,14 @@ impl Instance {
                         read(self, "gain", *gain),
                     );
                     if let Some(out) = Self::binding_var(p, graph, node, "result") {
+                        // `gain` of the way per update at 60 a second,
+                        // whatever the frame rate. TODO(unverified): that
+                        // the original's is per update and not per time.
+                        let gain = if gain.is_nan() {
+                            0.0
+                        } else {
+                            1.0 - (1.0 - gain.clamp(0.0, 1.0)).powf(dt.min(1.0) * INTERP_RATE)
+                        };
                         self.assign(p, out, source + (target - source) * gain);
                     }
                 }

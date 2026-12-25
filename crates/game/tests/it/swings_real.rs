@@ -97,3 +97,31 @@ fn a_wolf_s_power_attack_still_lunges() {
     println!("wolf: {lunged}");
     assert!((lunged - 477.0).abs() < 25.0, "{lunged}");
 }
+
+/// The speed the swings are placed by follows the actor's: a running
+/// swing plays its running clip, whose motion moves nobody.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_swing_on_the_run_plays_the_running_clip() {
+    let Some(p) = project("meshes/actors/character/defaultmale.hkx") else {
+        return;
+    };
+    let mut g = PlayerGraph::new(Arc::clone(&p));
+    let mut f = PlayerFrame {
+        grounded: true,
+        yaw: std::f32::consts::FRAC_PI_2,
+        drawn: Some(Hands { right: 1, left: 0 }),
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 2.0);
+    go(&mut g, &mut f, RUN, 2.0);
+    g.act(PlayerAct::Attack {
+        swing: Swing::Right,
+        power: false,
+    });
+    let lunged = go(&mut g, &mut f, RUN, 0.4);
+    let heaviest = g.clips().first().and_then(|c| p.animation_path(c.animation));
+    let heaviest = heaviest.unwrap_or_default().to_ascii_lowercase();
+    assert!(heaviest.ends_with("1hm_runfwdattackright.hkx"), "{heaviest}");
+    assert!(lunged < 0.5, "moved {lunged} by its clips");
+}
