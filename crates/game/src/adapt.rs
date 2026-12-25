@@ -201,7 +201,7 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                     .collect(),
                 variant: None,
                 attach: None,
-                ammo: false,
+                ammo: None,
             })
             .chain(weapon_parts(a))
             .collect(),
@@ -319,11 +319,15 @@ fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
 }
 
 /// The ammunition that is on: its quiver on the back, and the arrow the
-/// graph puts on the bow ([`ActorPart::ammo`]).
+/// graph puts on the bow ([`sky_render::Ammunition`]).
 pub(crate) fn ammo_part(a: &sky_world::actors::EquippedAmmo) -> Option<ActorPart> {
     Some(ActorPart {
         model: a.info.model.clone()?,
-        ammo: true,
+        ammo: Some(if a.info.bolt {
+            sky_render::Ammunition::Bolts
+        } else {
+            sky_render::Ammunition::Arrows
+        }),
         ..ActorPart::default()
     })
 }

@@ -61,11 +61,23 @@ pub struct ActorPart {
     /// A weapon: the skeleton nodes it hangs from sheathed and drawn
     /// (its scabbard stays sheathed; see [`crate::Scene::set_actor_weapon_drawn`]).
     pub attach: Option<WeaponAttach>,
-    /// Ammunition: its quiver hangs on the skeleton's `QUIVER`, and the
-    /// shapes not under the model's `ArrowQuiver` node are the arrow or
-    /// bolt on the bow, on `WEAPON` while the bow is in hand and the pose
-    /// says so ([`ClipMix::nocked`]).
-    pub ammo: bool,
+    /// Ammunition: see [`Ammunition`].
+    pub ammo: Option<Ammunition>,
+}
+
+/// What an ammunition model holds: its quiver, which hangs on the
+/// skeleton's `QUIVER`, and outside the model's `ArrowQuiver` node one
+/// arrow or bolt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ammunition {
+    /// The single arrow is on `WEAPON` while the bow is in hand and the
+    /// pose has it on the string ([`ClipMix::nocked`]): the bow clips
+    /// move that node to where the arrow's point is.
+    Arrows,
+    /// The single bolt is not drawn. TODO(unverified): where the original
+    /// puts it on a crossbow. `WEAPON` carries the crossbow there, and
+    /// neither the crossbow's model nor the skeleton has a node for it.
+    Bolts,
 }
 
 /// Where a weapon hangs: lowercase skeleton node names.
@@ -349,7 +361,7 @@ impl ClipMix {
     }
 
     /// The same clips, with an arrow or bolt on the bow or not
-    /// ([`ActorPart::ammo`]).
+    /// ([`Ammunition`]).
     pub fn with_nocked(self, nocked: bool) -> ClipMix {
         ClipMix { nocked, ..self }
     }

@@ -9,7 +9,7 @@ use glam::Mat4;
 use sky_game::animation::vfs_projects;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_render::{
-    ActorPart, ActorRecipe, BonePose, ClipMix, Gpu, Instance, Offscreen, Renderer, Scene,
+    ActorPart, ActorRecipe, Ammunition, BonePose, ClipMix, Gpu, Instance, Offscreen, Renderer, Scene,
     ShadingSpace, WeaponAttach,
 };
 use sky_vfs::Vfs;
@@ -129,7 +129,7 @@ fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
         ..part("meshes/weapons/wooden/woodenbow.nif")
     };
     let arrow = ActorPart {
-        ammo: true,
+        ammo: Some(Ammunition::Arrows),
         ..part("meshes/weapons/iron/ironarrow.nif")
     };
     // A skinned part: only such an actor is posed.
@@ -148,9 +148,23 @@ fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
             ..ActorRecipe::default()
         })),
     };
+    // Bolts: the quiver alone, nothing on the crossbow.
+    let mut bolts = actor("actors/b", "character/character assets", false);
+    bolts.actor = Some(Arc::new(ActorRecipe {
+        skeleton: skeleton("character/character assets"),
+        parts: vec![
+            hands.clone(),
+            ActorPart {
+                ammo: Some(Ammunition::Bolts),
+                ..part("meshes/dlc01/weapons/crossbow/steelbolt.nif")
+            },
+        ],
+        ..ActorRecipe::default()
+    }));
     scene.add_instances([
         actor("actors/a", "character/character assets", false),
         actor("actors/v", "character/_1stperson", true),
+        bolts,
     ]);
     assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
     scene.update(&mut renderer, 0);
@@ -164,6 +178,11 @@ fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
     assert_eq!(shown(&scene, "actors/a"), (1, 0, 6, 0), "sheathed");
     assert_eq!(shown(&scene, "actors/v"), (1, 0, 0, 0), "first person");
     let mix = |nocked| Some(ClipMix::default().with_nocked(nocked));
+    scene.set_actor_motion("actors/b", Mat4::IDENTITY, mix(true));
+    scene.set_actor_weapon_drawn("actors/b", Some(1));
+    let hung = scene.actor_hung("actors/b");
+    let quivered = hung.iter().filter(|n| n.as_deref() == Some("quiver"));
+    assert_eq!((hung.len(), quivered.count()), (6, 5), "{hung:?}");
     for key in ["actors/a", "actors/v"] {
         let quiver = if key == "actors/a" { 6 } else { 0 };
         scene.set_actor_motion(key, Mat4::IDENTITY, mix(true));

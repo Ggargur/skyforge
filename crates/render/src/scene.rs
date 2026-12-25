@@ -1368,7 +1368,7 @@ impl Scene {
                     // A weapon is hung whole from its node: a bow's own
                     // bones (its string and limbs) are not the actor's, so
                     // it is drawn at rest, unskinned.
-                    let skin = (s.skin.as_ref()).filter(|_| part.attach.is_none() && !part.ammo);
+                    let skin = (s.skin.as_ref()).filter(|_| part.attach.is_none() && part.ammo.is_none());
                     let Some(skin) = skin else {
                         // Hung from its skeleton node, at rest until posed;
                         // a weapon from its sheath or hand node.
@@ -1387,9 +1387,15 @@ impl Scene {
                             (None, _) => (None, Mat4::ZERO),
                             on => on,
                         };
-                        let arrow = part.ammo && s.arrow;
+                        let arrow = part.ammo.is_some() && s.arrow;
                         let weapon = if arrow {
-                            Some([(None, Mat4::ZERO), ammo_on("weapon")])
+                            let bolt = part.ammo == Some(crate::Ammunition::Bolts);
+                            let string = if bolt {
+                                (None, Mat4::ZERO)
+                            } else {
+                                ammo_on("weapon")
+                            };
+                            Some([(None, Mat4::ZERO), string])
                         } else {
                             part.attach
                                 .as_ref()
@@ -1411,8 +1417,10 @@ impl Scene {
                             (_, Some(w)) => w[l.hand(held, self.arrow_nocked(key))],
                             (Some(a), None) => sheath(a),
                             // The first person's back is behind its eye.
-                            (None, None) if part.ammo && recipe.view_model => (None, Mat4::ZERO),
-                            (None, None) if part.ammo => ammo_on("quiver"),
+                            (None, None) if part.ammo.is_some() && recipe.view_model => {
+                                (None, Mat4::ZERO)
+                            }
+                            (None, None) if part.ammo.is_some() => ammo_on("quiver"),
                             (None, None) => rest_node(s.hangs_from.as_deref(), &skel),
                         };
                         let mut item = DrawItem {
