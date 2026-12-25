@@ -273,6 +273,7 @@ fn renting_a_room_from_hulda_takes_the_rent() {
             speaker: hulda,
             responses: Vec::new(),
             goodbye: false,
+            force_subtitle: false,
         };
         rt.dialogue_line_ended(&line);
         for _ in 0..10 {

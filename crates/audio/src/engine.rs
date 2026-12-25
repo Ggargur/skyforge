@@ -10,7 +10,7 @@
 //! output that mixes in real time into nothing (headless runs, CI), or
 //! manual rendering for tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -138,8 +138,24 @@ enum Done {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Loading,
-    /// Handed to the mixer at this moment.
-    Playing(std::time::Instant),
+    /// Handed to the mixer.
+    Playing(Clock),
+}
+
+/// How long a voice has played, without the time its category was paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Clock {
+    category: u32,
+    /// Played up to the last pause.
+    before: Duration,
+    /// Playing on since then (`None`: paused).
+    since: Option<Instant>,
+}
+
+impl Clock {
+    fn played(&self) -> Duration {
+        self.before + self.since.map_or(Duration::ZERO, |t| t.elapsed())
+    }
 }
 
 struct Pending {
@@ -167,6 +183,8 @@ pub struct Engine {
     loaders: Vec<JoinHandle<()>>,
     waiting: HashMap<String, Vec<Pending>>,
     voices: HashMap<VoiceId, State>,
+    /// The categories paused: their voices' clocks stand.
+    paused: HashSet<u32>,
     cache: HashMap<String, (Arc<Clip>, u64)>,
     cache_size: usize,
     tick: u64,
@@ -272,6 +290,7 @@ impl Engine {
             loaders,
             waiting: HashMap::new(),
             voices: HashMap::new(),
+            paused: HashSet::new(),
             cache: HashMap::new(),
             cache_size: 0,
             tick: 0,
@@ -305,8 +324,8 @@ impl Engine {
             *used = self.tick;
             let source = Source::Clip(clip.clone());
             self.stats.cache_hits += 1;
-            self.voices
-                .insert(id, State::Playing(std::time::Instant::now()));
+            let clock = self.clock(params.category);
+            self.voices.insert(id, State::Playing(clock));
             let _ = self.tx.send(Command::Play { id, source, params });
             return id;
         }
@@ -378,7 +397,23 @@ impl Engine {
         let _ = self.tx.send(Command::SetReverb(params));
     }
 
+    /// A category's volume, and whether its voices wait where they are.
     pub fn set_category(&mut self, category: u32, volume: f32, paused: bool) {
+        let changed = if paused {
+            self.paused.insert(category)
+        } else {
+            self.paused.remove(&category)
+        };
+        if changed {
+            let playing = self.voices.values_mut().filter_map(|v| match v {
+                State::Playing(c) if c.category == category => Some(c),
+                _ => None,
+            });
+            for c in playing {
+                c.before = c.played();
+                c.since = (!paused).then(Instant::now);
+            }
+        }
         let _ = self.tx.send(Command::SetCategory {
             category,
             volume,
@@ -391,12 +426,12 @@ impl Engine {
         self.voices.contains_key(&id)
     }
 
-    /// Seconds since the voice was handed to the mixer: where its file is
-    /// playing, give or take an output buffer (what a face keeps time
-    /// with). `None` while it loads, or when it is gone.
+    /// Seconds the voice has played since it was handed to the mixer,
+    /// without those its category was paused: where its file is, give or
+    /// take an output buffer (what a face keeps time with). `None` while it loads, or when it is gone.
     pub fn played_seconds(&self, id: VoiceId) -> Option<f32> {
         match self.voices.get(&id)? {
-            State::Playing(at) => Some(at.elapsed().as_secs_f32()),
+            State::Playing(clock) => Some(clock.played().as_secs_f32()),
             State::Loading => None,
         }
     }
@@ -486,13 +521,22 @@ impl Engine {
         if self.voices.get(&p.id) != Some(&State::Loading) {
             return;
         }
-        self.voices
-            .insert(p.id, State::Playing(std::time::Instant::now()));
+        let clock = self.clock(p.params.category);
+        self.voices.insert(p.id, State::Playing(clock));
         let _ = self.tx.send(Command::Play {
             id: p.id,
             source,
             params: p.params,
         });
+    }
+
+    /// The clock of a voice handed to the mixer now.
+    fn clock(&self, category: u32) -> Clock {
+        Clock {
+            category,
+            before: Duration::ZERO,
+            since: (!self.paused.contains(&category)).then(Instant::now),
+        }
     }
 
     fn evict(&mut self) {
@@ -993,6 +1037,38 @@ mod tests {
         let ev = e.wait_loaded(Duration::from_secs(5));
         assert_eq!(ev, vec![Event::Finished(id)]);
         assert!(e.render(10).iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn a_paused_category_holds_the_clock_of_its_voices() {
+        let mut e = manual(10.0);
+        let spoken = PlayParams {
+            category: 7,
+            ..Default::default()
+        };
+        let pass = || std::thread::sleep(Duration::from_millis(30));
+        let id = e.play("sound/a.wav", spoken.clone());
+        e.wait_loaded(Duration::from_secs(5));
+        pass();
+        e.set_category(7, 1.0, true);
+        let held = e.played_seconds(id).expect("playing");
+        assert!(held >= 0.03, "{held}");
+        // One that starts under the pause waits at its start.
+        let late = e.play("sound/a.wav", spoken);
+        pass();
+        assert_eq!(e.played_seconds(id), Some(held));
+        assert_eq!(e.played_seconds(late), Some(0.0));
+        // Told again (a volume changed), the clock stays held.
+        e.set_category(7, 0.5, true);
+        pass();
+        assert_eq!(e.played_seconds(id), Some(held));
+        e.set_category(7, 1.0, false);
+        pass();
+        let (on, begun) = (e.played_seconds(id), e.played_seconds(late));
+        assert!(
+            on >= Some(held + 0.03) && begun >= Some(0.03),
+            "{on:?} {begun:?}"
+        );
     }
 
     #[test]
