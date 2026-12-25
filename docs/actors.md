@@ -268,8 +268,9 @@ plays its walk and run clips at the rate that puts the feet at that speed. A
 wolf's graph does not: its clips move the root at 52 and 211 units a second,
 so a wolf moved at its gait's speed slid its feet. While an actor walks, the
 AI now corrects the gait's speed by the pace of the clips it plays
-(`Animator::pace`: how far the root of each clip went over the update, at the
-rate the graph played it, weighted by the clip's weight on the root bone),
+(`Animator::pace`: how far the root of each clip went over the update the way
+the actor goes, ahead, back or sideways, at the rate the graph played it,
+weighted by the clip's weight on the root bone),
 within a quarter of the gait's speed either way (`PACE_SLACK`): the speeds
 that combat and following rely on stay near the movement type's, and a wolf
 still runs faster than the player. The speed asked of the graph does not

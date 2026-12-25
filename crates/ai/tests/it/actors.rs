@@ -2852,6 +2852,8 @@ fn a_kept_heading_is_walked_sideways_and_backwards() {
     let (moved, yaw, _) = walk(Vec3::NEG_X, 0.0);
     assert!(yaw.abs() < 1e-3 && moved.x < -90.0, "{yaw} {moved:?}");
     // A movement type's nonsense stands, it does not fly off.
-    let (moved, yaw, _) = walk(Vec3::Y, f32::NAN);
-    assert!(moved.is_finite() && yaw.is_finite(), "{moved:?} {yaw}");
+    for side in [f32::NAN, f32::INFINITY, -50.0, 1e30] {
+        let (moved, yaw, _) = walk(Vec3::Y, side);
+        assert!(moved.is_finite() && yaw.is_finite(), "{moved:?} {yaw}");
+    }
 }

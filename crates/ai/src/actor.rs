@@ -2280,7 +2280,13 @@ fn strafe_velocity(speeds: Speeds, facing: Vec2, wish: Vec2) -> Option<Vec2> {
     let right = Vec2::new(facing.y, -facing.x);
     let (ahead, across) = (wish.dot(facing), wish.dot(right));
     // A movement type's speed may be negative, no number or endless.
-    let sane = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    let sane = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, MAX_PACE)
+        } else {
+            0.0
+        }
+    };
     let side = sane(if across >= 0.0 {
         speeds.right
     } else {
