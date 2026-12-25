@@ -161,7 +161,6 @@ impl State {
         r.base
     }
 
-    /// The base `NPC_` of an actor, the player included.
     /// The `AIDT` that counts for `actor`: its base's, or its template's
     /// ("use AI data").
     pub(crate) fn ai_data(&mut self, actor: GlobalFormId) -> Option<sky_records::actors::AiData> {
@@ -174,6 +173,7 @@ impl State {
             .ai
     }
 
+    /// The base `NPC_` of an actor, the player included.
     pub(crate) fn npc_base(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
         if id == self.player {
             Some(self.player_base)
