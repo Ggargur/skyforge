@@ -81,7 +81,10 @@ fn heads_in_the_bannered_mare_turn_to_the_player_near_them() {
     let most = watch(&mut r, 600);
     // `fHeadTrackSpeedMax`, degrees a second.
     let limit = 200.0f32.to_radians() * DT + 1e-4;
-    assert!(most <= limit, "a head turned {most} in a frame, over {limit}");
+    assert!(
+        most <= limit,
+        "a head turned {most} in a frame, over {limit}"
+    );
 
     let feet = r.session.camera().position - Vec3::Z * sky_game::adapt::EYE_HEIGHT;
     let ai = r.session.ai().expect("ai");

@@ -550,11 +550,7 @@ impl<A: AudioOut> Session<A> {
                 }
             });
             if let (Some(eye), Some(ai)) = (target_at, self.ai.as_mut()) {
-                let body = ai
-                    .driver
-                    .ai
-                    .actor(s.speaker)
-                    .map(sky_ai::AiActor::feet);
+                let body = ai.driver.ai.actor(s.speaker).map(sky_ai::AiActor::feet);
                 if let Some(at) = body {
                     let with_player = self
                         .talk

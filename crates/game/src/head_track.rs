@@ -253,13 +253,11 @@ impl HeadTracking {
         }
         for w in watchers {
             let directed = self.directed.get(&w.id).copied();
-            let in_front = |at: Vec3| {
-                angle_between(w.yaw, heading(w.feet, at)).abs() <= GIVE_UP_ANGLE
-            };
+            let in_front =
+                |at: Vec3| angle_between(w.yaw, heading(w.feet, at)).abs() <= GIVE_UP_ANGLE;
             let around = player.is_none_or(|p| w.feet.distance(p.feet) <= s.from_player);
-            let player_near = player.filter(|p| {
-                around && w.feet.distance(p.feet) <= near_player && in_front(p.feet)
-            });
+            let player_near = player
+                .filter(|p| around && w.feet.distance(p.feet) <= near_player && in_front(p.feet));
             let speaker_near = (speakers.iter())
                 .filter(|o| {
                     around
@@ -306,8 +304,8 @@ impl HeadTracking {
             } else {
                 h.held -= dt;
                 let still = (h.at.and_then(eye_of)).is_some_and(in_front);
-                let may = can.looks_about
-                    && (can.sees_player || !matches!(h.at, Some(Target::Player)));
+                let may =
+                    can.looks_about && (can.sees_player || !matches!(h.at, Some(Target::Player)));
                 if h.held <= 0.0 || !still || !may {
                     h.at = None;
                 }
@@ -447,7 +445,10 @@ mod tests {
         assert!(scene.looks.is_empty());
         // Behind: no hold, only the turn back.
         run(&mut heads, &mut scene, player(100.0, 100.0), person(), 30);
-        assert_eq!(run(&mut heads, &mut scene, player(-100.0, 100.0), person(), 30), None);
+        assert_eq!(
+            run(&mut heads, &mut scene, player(-100.0, 100.0), person(), 30),
+            None
+        );
         // A load drops them all at once.
         run(&mut heads, &mut scene, p, person(), 30);
         heads.clear(&mut scene);
@@ -479,7 +480,10 @@ mod tests {
         let mut heads = HeadTracking::default();
         let ahead = player(200.0, 0.0);
         let l = step(&mut heads, ahead, person(), Some(right)).expect("line");
-        assert!((l - (0.1 - std::f32::consts::FRAC_PI_4)).abs() < 1e-3, "{l}");
+        assert!(
+            (l - (0.1 - std::f32::consts::FRAC_PI_4)).abs() < 1e-3,
+            "{l}"
+        );
         let l = step(&mut heads, ahead, person(), None).expect("player");
         assert!(l.abs() < 1e-3, "{l}");
         let l = step(&mut heads, None, person(), None).expect("speaker");
@@ -502,19 +506,28 @@ mod tests {
     fn hostile_settings_and_places_break_nothing() {
         for bad in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e30] {
             let s = Settings::from(|_| Some(bad));
-            assert!(s.speed_min > 0.0 && s.speed_max > 0.0 && s.hold >= 0.0, "{s:?}");
+            assert!(
+                s.speed_min > 0.0 && s.speed_max > 0.0 && s.hold >= 0.0,
+                "{s:?}"
+            );
             let mut heads = HeadTracking::new(s);
             let mut scene = RecordingScene::default();
-            let w = [watcher(ME, Vec3::ZERO), Watcher {
-                head: Vec3::splat(bad),
-                ..watcher(GlobalFormId::new(0, 2), Vec3::splat(bad))
-            }];
+            let w = [
+                watcher(ME, Vec3::ZERO),
+                Watcher {
+                    head: Vec3::splat(bad),
+                    ..watcher(GlobalFormId::new(0, 2), Vec3::splat(bad))
+                },
+            ];
             for dt in [DT, f32::NAN, -1.0, 1e30] {
                 heads.update(dt, true, player(1.0, 1.0), &w, |_| person(), &mut scene);
                 heads.update(dt, false, player(bad, bad), &w, |_| person(), &mut scene);
             }
             assert!(
-                scene.looks.values().all(|l| l.yaw.is_finite() && l.pitch.is_finite()),
+                scene
+                    .looks
+                    .values()
+                    .all(|l| l.yaw.is_finite() && l.pitch.is_finite()),
                 "{bad}"
             );
         }
