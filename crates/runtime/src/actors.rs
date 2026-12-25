@@ -10,6 +10,13 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::ActorBase;
 use sky_records::actors::RACE_CANT_OPEN_DOORS;
+
+/// `RACE` `DATA` flag "No Rotating to Head-Track" (xEdit's TES5
+/// definitions, bit 12; no race of the five masters carries it).
+const RACE_NO_HEAD_TRACK_TURN: u32 = 0x1000;
+/// `ManakinRace` (`Skyrim.esm`): the mannequins carry `ActorTypeNPC`, and
+/// their script turns their AI off, which is not run here.
+const RACE_MANNEQUIN: u32 = 0x0010_760A;
 use sky_records::quest::{ALIAS_ESSENTIAL, ALIAS_PROTECTED, AliasKind};
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_records::{Fact, Npc, Race, RecordView, Rela};
@@ -811,6 +818,23 @@ impl State {
             .flatten();
         self.actors.race_flags.insert(race, flags);
         flags
+    }
+
+    /// Whether `actor` is one whose head turns to who is near: a person
+    /// (its race has `ActorTypeNPC`), not a mannequin, and not of a race
+    /// flagged "No Rotating to Head-track" (CK wiki "Race"; xEdit's TES5
+    /// definitions name `DATA` bit 12 so). One whose race cannot be read
+    /// is not.
+    pub(crate) fn actor_turns_head(&mut self, actor: GlobalFormId) -> bool {
+        let Some(race) = self.actor_race(actor) else {
+            return false;
+        };
+        let person = GlobalFormId::new(0, crate::crafting::KW_ACTOR_TYPE_NPC);
+        race != GlobalFormId::new(0, RACE_MANNEQUIN)
+            && self.keywords(race).contains(&person)
+            && self
+                .race_data_flags(actor)
+                .is_some_and(|f| f & RACE_NO_HEAD_TRACK_TURN == 0)
     }
 
     /// Whether `actor` opens doors: its race lacks "Can't Open Doors". One
