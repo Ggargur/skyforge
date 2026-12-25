@@ -314,6 +314,7 @@ pub struct ClipMix {
     len: u8,
     clips: [ClipSample; MAX_CLIPS],
     support: bool,
+    nocked: bool,
 }
 
 impl ClipMix {
@@ -340,6 +341,17 @@ impl ClipMix {
     /// Whether the actor plays the second character's side of a pair.
     pub fn support(&self) -> bool {
         self.support
+    }
+
+    /// The same clips, with an arrow or bolt on the bow or not
+    /// ([`ActorPart::ammo`]).
+    pub fn with_nocked(self, nocked: bool) -> ClipMix {
+        ClipMix { nocked, ..self }
+    }
+
+    /// Whether an arrow or bolt is on the bow.
+    pub fn nocked(&self) -> bool {
+        self.nocked
     }
 }
 
