@@ -2126,7 +2126,8 @@ impl Scene {
             .iter()
             .flat_map(|(_, _, recipe)| recipe.parts.iter().filter_map(|p| p.variant.as_deref()));
         let placed = self.instances.iter().filter_map(|p| p.variant.as_deref());
-        for key in parts.chain(placed) {
+        let item = self.item.iter().filter_map(|s| s.variant.as_deref());
+        for key in parts.chain(placed).chain(item) {
             if !seen_variants.insert(key) {
                 continue;
             }

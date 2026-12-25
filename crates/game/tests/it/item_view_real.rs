@@ -6,9 +6,16 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
 use sky_game::item_menus::{ItemModel, ItemsView};
+use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::sink::{RecordingScene, UiTarget};
 use sky_loadorder::GlobalFormId;
 use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
+use winit::keyboard::KeyCode;
+
+use crate::common::Headless;
 
 const SIZE: (u32, u32) = (1280, 720);
 
@@ -118,6 +125,28 @@ fn each_item_stands_at_one_place_beside_the_list_and_goes_with_it() {
         assert!(lo[0] > 0.45 && hi[0] < 0.85, "{name}: {lo:?} {hi:?}");
         assert!(lo[1] > 0.02 && hi[1] < 0.72, "{name}: {lo:?} {hi:?}");
     }
+    // A base with alternate textures shows them.
+    let mut alternates = 0;
+    for id in world.ids_with_signature(*b"ARMO") {
+        if world.instance_alternates(id).is_none() {
+            continue;
+        }
+        let Some(model) = items.model(&world, id).cloned() else {
+            continue;
+        };
+        let plain = ItemModel {
+            alternate: None,
+            ..model.clone()
+        };
+        let (own, other) = (v.show(Some(&plain)), v.show(Some(&model)));
+        if drawn(&other, &blank).is_some() && own != other {
+            alternates += 1;
+            save_png("alternate_off", &own);
+            save_png("alternate_on", &other);
+            break;
+        }
+    }
+    assert_eq!(alternates, 1, "no armour drawn with its alternate textures");
     assert!(drawn(&v.show(None), &blank).is_none(), "gone when closed");
     let missing = ItemModel {
         model: "meshes\\no\\such.nif".into(),
@@ -145,4 +174,51 @@ fn each_item_stands_at_one_place_beside_the_list_and_goes_with_it() {
     }
     println!("worst frame's share over 400 items: {worst:?}");
     assert!(worst < Duration::from_millis(100), "{worst:?}");
+}
+
+/// The session hands the scene the highlighted item's model and takes it
+/// back when the menu closes.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn the_session_shows_the_highlighted_item_in_the_scene() {
+    let data = PathBuf::from(std::env::var_os("SKYRIM_DATA").expect("SKYRIM_DATA"));
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("cell");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.ui.data_dir = data;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::interior(cell, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    r.session.start_ui(UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: SIZE,
+    });
+    r.until("the start", 180, |s, _| s.runtime().is_some() && s.stands());
+    let rt = r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.add_item(me, GlobalFormId(ITEMS[0].1.into()), 1);
+    let tap = |r: &mut Headless, key: KeyCode| {
+        r.step(&Input::press(key));
+        for _ in 0..30 {
+            r.step(&Input::default());
+        }
+        r.step(&Input::release(key));
+    };
+    tap(&mut r, KeyCode::KeyI);
+    assert_eq!(r.scene.item_view, None, "on the categories");
+    tap(&mut r, KeyCode::ArrowRight);
+    let shown = r.scene.item_view.clone().expect("the sword's model");
+    assert!(shown.ends_with("longsword.nif"), "{shown}");
+    tap(&mut r, KeyCode::Tab);
+    r.until("the inventory gone", 10, |s, _| !s.world_paused());
+    assert_eq!(r.scene.item_view, None);
 }
