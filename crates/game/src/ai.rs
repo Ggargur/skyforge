@@ -963,7 +963,8 @@ impl Places {
 const MAX_CHAIN: usize = 64;
 
 /// The marker of the patrol chain from `start` nearest `spec`'s recorded
-/// feet, among those in its own space; `start` when none is there.
+/// feet, among those in its own space; `start` when it is not there
+/// itself.
 fn nearest_marker(
     world: &World<'_>,
     refs: &mut RefCache,
@@ -971,6 +972,9 @@ fn nearest_marker(
     start: GlobalFormId,
 ) -> GlobalFormId {
     let home = spec.editor_cell.and_then(|c| space_of_cell(world, c));
+    if home.is_none() || space_of_reference(world, start) != home {
+        return start;
+    }
     let mut best = (f32::INFINITY, start);
     let mut seen = HashSet::new();
     let mut next = Some(start);
@@ -980,7 +984,7 @@ fn nearest_marker(
         };
         let d = placed.position.distance(spec.feet);
         next = placed.linked.iter().find(|l| l.0.is_none()).map(|l| l.1);
-        if d < best.0 && home.is_some() && space_of_reference(world, r) == home {
+        if d < best.0 && space_of_reference(world, r) == home {
             best = (d, r);
         }
     }

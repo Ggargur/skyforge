@@ -1182,3 +1182,43 @@ fn a_giant_walks_its_patrol() {
     let choice = a.map(|a| (a.feet(), a.choice().cloned()));
     panic!("reached {reached} of {markers:?}: {choice:?}");
 }
+
+/// The master package's patrol starts at the nearest point: a warlock
+/// recorded at a later point of its chain has that point for its place,
+/// not the first one, 560 units away.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_patrol_that_starts_at_the_nearest_point_leaves_its_actor_there() {
+    use sky_game::ai::{Places, RefCache, load_package};
+    use sky_game::setup;
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let setup = setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = &setup.world;
+    let reference = GlobalFormId::new(0, 0x0001_F2F4);
+    let feet = recorded(world, reference);
+    let spec = sky_ai::ActorSpec {
+        reference,
+        packages: Vec::new(),
+        feet,
+        yaw: 0.0,
+        editor_cell: world.reference_home_cell(reference),
+        cell: world.reference_home_cell(reference),
+        capsule: sky_physics::PlayerConfig::default(),
+        modes: Default::default(),
+    };
+    let master = load_package(world, GlobalFormId::new(0, 0x0003_EAB9)).expect("master");
+    let places = Places::of(world, &mut RefCache::default(), &spec, &master);
+    let patrol = places
+        .at(
+            &master,
+            Some(sky_ai::PackageLocation {
+                place: sky_ai::Location::NearLinkedReference(None),
+                radius: 0.0,
+            }),
+        )
+        .expect("patrol place");
+    let off = patrol.at.distance(feet);
+    assert!(off < 64.0, "its place is {off} away");
+}
