@@ -619,8 +619,16 @@ impl PlayerGraph {
         // The machines in sync with it start by it, also after the graph
         // was started over.
         self.apply(Cmd::Var("iIsInSneak", f32::from(u8::from(now.sneaking))));
-        for owed in [&mut self.hands_owed, &mut self.stop_owed] {
-            if let Some(o) = owed {
+        // What no state took is told again, but not beside a new change
+        // of the hands, whose own event is to be the one taken.
+        let changed = self.stance.drawn != now.drawn;
+        for (owed, wait) in [
+            (&mut self.hands_owed, changed),
+            (&mut self.stop_owed, false),
+        ] {
+            if let Some(o) = owed
+                && !wait
+            {
                 o.elapsed += dt;
                 if o.elapsed < HANDS_OWED {
                     self.animator.send_event(o.event);
