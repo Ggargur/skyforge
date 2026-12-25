@@ -692,6 +692,11 @@ impl PlayerGraph {
         }
     }
 
+    /// [`Animator::stop_lunge`].
+    pub fn stop_lunge(&mut self) {
+        self.animator.stop_lunge();
+    }
+
     /// [`Animator::stop_pair`].
     pub fn stop_pair(&mut self) {
         self.animator.stop_pair();

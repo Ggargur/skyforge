@@ -996,6 +996,21 @@ fn a_refused_attack_moves_nobody_and_leaves_one_under_way_be() {
 }
 
 #[test]
+fn a_load_ends_a_lunge() {
+    let mut a = Animator::new(project_with_root_motion(), 0.0);
+    a.send_event("attackStart");
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    // What a load calls on every graph.
+    a.stop_lunge();
+    assert_eq!(a.take_root_motion(), Offset::ZERO);
+    for _ in 0..30 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        assert_eq!(a.take_root_motion(), Offset::ZERO);
+    }
+}
+
+#[test]
 fn getting_up_from_a_ragdoll_plays_the_clip_and_holds_the_actor_until_it_ends() {
     let p = project();
     let mut a = Animator::new(Arc::clone(&p), 0.0);

@@ -773,6 +773,14 @@ impl Animator {
         self.play(event);
     }
 
+    /// Ends the lunge of an attack under way: a load left it behind, and
+    /// it moves nobody in the game loaded.
+    pub fn stop_lunge(&mut self) {
+        self.lunge = None;
+        self.attack_sent = None;
+        self.root_step = Offset::ZERO;
+    }
+
     /// Takes a graph playing its side of a pair out of it: the pair broke,
     /// or a save was loaded. A paired event that no update has taken yet
     /// is not played at all.
