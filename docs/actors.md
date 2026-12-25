@@ -143,7 +143,7 @@ earlier pose plays the rest clip.
 - Combat sends the equip and attack events. Creatures go into their combat
   stance (`combatStanceStart`) instead of drawing a weapon, and attack with
   one of their race's attacks (`ATKE`) that their graph takes where it
-  stands, picked by the attack chances. Stagger is `staggerStart` for everyone. See
+  stands and whose arc covers the foe, picked by the attack chances. Stagger is `staggerStart` for everyone. See
   [Combat](combat.md).
 - A state entered again while it still plays (fading out) starts over as
   the graph says: a transition naming a nested state goes there; else the
@@ -213,7 +213,9 @@ follows it. In the human graphs those are the walking and running swings,
 no power attack and no bash; the werewolf's and the vampire lord's running
 swings are under one too. A power attack lunges this way,
 the NPC's through the AI's capsule and the player's through the collision.
-The lunge is the clip's whole root motion: the one-handed forward power
+An NPC's lunge stops at its foe, and a creature's side or back attack also
+turns it by the clips' root turn ([Combat](combat.md#where-an-attack-goes)).
+The lunge is otherwise the clip's whole root motion: the one-handed forward power
 attack (`1hm_attackpowerfwd.hkx`) carries the player 485 units over its
 1.5 seconds, as its animation data says (unverified against the game,
 which may scale or cut it). The lunge is added to the walk: a forward power

@@ -191,7 +191,8 @@ How much is open: the data has 0.02 a point (`fBlockSkillMult`) and a cap of
 
 A swing lasts as long as its clip does, for the player as for the NPCs. It
 lands on the behavior graph's `HitFrame`, on the target within the weapon's
-reach × `fCombatDistance` and inside a cone in front **at that moment** (a
+reach × `fCombatDistance` and inside a cone in front **at that moment**
+(a creature's: inside its attack's arc, below; a
 left-hand swing by the left weapon's reach; both hands together by the right's,
 TODO(unverified)), and
 ends on `attackStop`; a graph that raises neither is timed out. A block only
@@ -227,6 +228,36 @@ An NPC's swing follows the player's rules (#305):
 A creature picks its attack among those of its race that its graph takes
 from the state it is in: a race lists the attacks of every weapon (a draugr's
 greatsword swings among them), and the graph hears only its own.
+
+#### Where an attack goes
+
+An attack's `ATKD` has an attack angle and a strike angle. The CK wiki
+["Race"](https://ck.uesp.net/wiki/Race) gives both: the first is the
+direction of the attack (180 behind), the second how far to either side of
+it the attack hits. Positive is to the right (the vanilla `AttackRight1`s
+have +90). A creature:
+
+- picks only among the attacks whose arc covers its foe, and swings as soon
+  as one does (the giant's back attack at a foe behind it, a bear's side
+  swipe at one beside it), instead of waiting until the foe is ahead;
+- hits the foe within that arc, in place of the cone in front;
+- swings an attack aside or behind (the Rotating Attack flag, or an angle of
+  at least the strike angle) without turning to the foe, judged from where
+  it faced as the swing began, and takes the turn of the clips' root motion.
+  A mirrored clip (bit 4 of the clip generator's flags) turns and steps the
+  other way.
+
+TODO(unverified): that the original holds the heading during such a swing;
+that the giant's back attack, which lacks the flag, turns the giant (chosen
+because its clip turns the pose back as the root turns). Block, bash and
+killmove still wait for the foe to be ahead. A mirrored clip's pose is not
+mirrored yet (#525).
+
+The push of an NPC's attack or bash (its clips' root motion) ends where the
+attacker's capsule would meet its foe's: the character controller would
+otherwise slide round the foe and leave the attacker behind it (a giant's
+power attack moves 327 units). TODO(unverified): what stops a lunge in the
+original.
 
 #### After a stagger
 
