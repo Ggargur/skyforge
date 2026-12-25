@@ -2918,7 +2918,7 @@ fn nobody_is_shoved_from_the_middle_of_an_explosion() {
 
 /// A square mesh of `bhkNiTriStripsShape` through the origin, one side of
 /// it wound each way: `across` picks a wall across x, else a ceiling.
-fn sheet(across: bool, at: f32, turned: bool) -> CollisionWorld {
+pub(crate) fn sheet(across: bool, at: f32, turned: bool) -> CollisionWorld {
     use sky_physics::testutil::{NifWriter, rigid_body};
     // `bhkNiTriStripsShape` geometry is in game units.
     let h = 1000.0;

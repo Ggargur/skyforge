@@ -3599,7 +3599,7 @@ impl Combat {
                 };
                 rt.hit_object(thing, hit);
                 if !guarded {
-                    self.burst(&a, from + seg * t);
+                    self.burst(&a, from + seg * t - a.direction() * BACK_OFF);
                     self.arrows.drop_id(a.id);
                     continue;
                 }

@@ -6,23 +6,22 @@
 //!
 //! A thing is met by its solid collision: one without any (a gas cloud,
 //! an oil pool, a marker) is met by no weapon and no arrow, as UESP
-//! "Skyrim:Traps" has the gas lit by flame. Its object bounds are the
-//! first test, and only the loaded things that can still be damaged are
-//! looked at, so clutter costs a swing nothing. With an actor in reach, a
-//! swing meets a thing only where its collision stands between the two.
+//! "Skyrim:Traps" has the gas lit by flame. Its object bounds are not
+//! asked: nearly half the placed ore veins have none, and a web sticks out
+//! of its own. Only the loaded things that can still be damaged are looked
+//! at, so clutter costs a swing nothing. With an actor in reach, a swing
+//! meets a thing only where its collision stands between the two.
 //! An arrow that meets a thing whose next stage ignores outside damage
 //! hits it (`OnHit`) and stops there.
 //! Not done: spells and explosions on things, blows of anyone else.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_runtime::Runtime;
-use sky_runtime::destruction::ObjectHit;
-use sky_world::Transform;
+use sky_runtime::destruction::{Breakable, ObjectHit};
 
 use super::{Combat, Swing, in_reach};
-use crate::adapt::model_matrix;
 
 /// Where a swing comes from over the feet.
 const CHEST: f32 = 90.0;
@@ -30,47 +29,12 @@ const CHEST: f32 = 90.0;
 struct Thing {
     id: GlobalFormId,
     guarded: bool,
-    to_world: Mat4,
-    min: Vec3,
-    max: Vec3,
 }
 
 impl Thing {
-    /// The share of the way from `from` to `to` at which the box is
-    /// entered.
-    fn crossed(&self, from: Vec3, to: Vec3) -> Option<f32> {
-        let to_local = self.to_world.inverse();
-        let (a, b) = (
-            to_local.transform_point3(from),
-            to_local.transform_point3(to),
-        );
-        let (mut enter, mut leave) = (0.0f32, 1.0f32);
-        for i in 0..3 {
-            let d = b[i] - a[i];
-            if d.abs() < 1e-6 {
-                if a[i] < self.min[i] || a[i] > self.max[i] {
-                    return None;
-                }
-                continue;
-            }
-            let (t0, t1) = ((self.min[i] - a[i]) / d, (self.max[i] - a[i]) / d);
-            enter = enter.max(t0.min(t1));
-            leave = leave.min(t0.max(t1));
-        }
-        // A NaN anywhere crosses nothing.
-        (enter <= leave && a.is_finite() && b.is_finite()).then_some(enter)
-    }
-
-    fn nearest_in_box(&self, to: Vec3) -> Vec3 {
-        let local = self.to_world.inverse().transform_point3(to);
-        self.to_world
-            .transform_point3(local.max(self.min).min(self.max))
-    }
-
     /// The share of the way from `from` to `to` at which its collision is
     /// met.
     fn met(&self, world: &CollisionWorld, from: Vec3, to: Vec3) -> Option<f32> {
-        self.crossed(from, to)?;
         let len = from.distance(to);
         let at = world.ray_hit(self.id.0, from, to - from, len)??;
         Some(at / len.max(1e-6))
@@ -78,7 +42,6 @@ impl Thing {
 
     /// The point of its collision nearest `to`, if within `reach`.
     fn nearest(&self, world: &CollisionWorld, to: Vec3, reach: f32) -> Option<Vec3> {
-        (self.nearest_in_box(to).distance(to) <= reach).then_some(())?;
         let near = world.nearest_point(self.id.0, to)?;
         (near.distance(to) <= reach).then_some(near)
     }
@@ -94,29 +57,10 @@ pub(super) struct Things<'a> {
 
 impl<'a> Things<'a> {
     pub(super) fn of(rt: &Runtime, world: Option<&'a CollisionWorld>) -> Things<'a> {
-        if world.is_none() {
-            return Things::default();
-        }
-        let list = rt.breakables().into_iter().filter_map(|b| {
-            let corner = |c: [i16; 3]| Vec3::from(c.map(f32::from));
-            let to_world = model_matrix(&Transform {
-                position: b.position,
-                rotation: b.angle,
-                scale: b.scale,
-            });
-            let (x, y) = (corner(b.bounds.min), corner(b.bounds.max));
-            to_world.is_finite().then_some(Thing {
-                id: b.id,
-                guarded: b.guarded,
-                to_world,
-                min: x.min(y),
-                max: x.max(y),
-            })
-        });
-        Things {
-            list: list.collect(),
-            world,
-        }
+        let list = world.map_or_else(Vec::new, |_| rt.breakables());
+        let thing = |Breakable { id, guarded, .. }| Thing { id, guarded };
+        let list = list.into_iter().map(thing).collect();
+        Things { list, world }
     }
 
     /// The first thing on the way from `from` to `to`, how far along, and
@@ -200,18 +144,15 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use glam::Mat4;
     use sky_physics::testutil::{Body, NifWriter};
     use sky_physics::{LayerMask, ModelSource};
 
     use super::*;
 
-    /// A thing with the object bounds `min`..`max` at the origin, whose
-    /// collision is a box of half sides `half` at `solid`; none without.
-    fn thing(
-        (min, max): ([f32; 3], [f32; 3]),
-        solid: Option<(Vec3, [f32; 3])>,
-        guarded: bool,
-    ) -> (CollisionWorld, Thing) {
+    /// A thing whose collision is a box of half sides `half` at `solid`;
+    /// none without.
+    fn thing(solid: Option<(Vec3, [f32; 3])>, guarded: bool) -> (CollisionWorld, Thing) {
         let half = solid.map(|s| s.1);
         let source: ModelSource = Arc::new(move |_: &str| {
             let half = half.ok_or("no model")?;
@@ -228,14 +169,8 @@ mod tests {
         world.add_reference(1, "meshes/thing.nif", Mat4::from_translation(at));
         assert!(world.settle(Duration::from_secs(5)));
         world.step();
-        let thing = Thing {
-            id: GlobalFormId(1),
-            guarded,
-            to_world: Mat4::IDENTITY,
-            min: min.into(),
-            max: max.into(),
-        };
-        (world, thing)
+        let id = GlobalFormId(1);
+        (world, Thing { id, guarded })
     }
 
     fn only((world, thing): &(CollisionWorld, Thing)) -> Things<'_> {
@@ -252,12 +187,8 @@ mod tests {
     #[test]
     fn a_thing_takes_an_actors_swing_only_between_the_two() {
         // A web across the way, and behind one's back.
-        let bounds = ([55.0, -150.0, 0.0], [65.0, 150.0, 300.0]);
-        let web = thing(
-            bounds,
-            Some((Vec3::new(60.0, 0.0, 150.0), [5.0, 150.0, 150.0])),
-            false,
-        );
+        let solid = (Vec3::new(60.0, 0.0, 150.0), [5.0, 150.0, 150.0]);
+        let web = thing(Some(solid), false);
         let web = only(&web);
         assert_eq!(web.between(ME, FOE), ID);
         assert_eq!(web.in_reach(ME, 0.0, 140.0), ID);
@@ -266,25 +197,18 @@ mod tests {
     }
 
     #[test]
-    fn a_box_around_both_takes_nothing_where_its_collision_is_elsewhere() {
-        // A sawmill: its bounds hold both, its collision stands far off
-        // to the side of them.
-        let bounds = ([-600.0, -600.0, 0.0], [600.0, 600.0, 500.0]);
-        let mill = thing(
-            bounds,
-            Some((Vec3::new(0.0, 400.0, 100.0), [50.0, 50.0, 100.0])),
-            false,
-        );
+    fn a_thing_beside_the_two_takes_nothing() {
+        let solid = (Vec3::new(0.0, 400.0, 100.0), [50.0, 50.0, 100.0]);
+        let mill = thing(Some(solid), false);
         let mill = only(&mill);
         assert_eq!(mill.between(ME, FOE), None);
-        // Inside the box, no hit with one's back to the collision.
         assert_eq!(mill.in_reach(ME, -PI / 2.0, 400.0), None);
         assert_eq!(mill.in_reach(ME, PI / 2.0, 400.0), ID);
     }
 
     #[test]
     fn what_has_no_solid_collision_is_met_by_nothing() {
-        let gas = thing(([-90.0; 3], [90.0, 90.0, 200.0]), None, false);
+        let gas = thing(None, false);
         let gas = only(&gas);
         assert_eq!(gas.in_reach(ME, 0.0, 140.0), None);
         assert_eq!(gas.between(ME, FOE), None);
@@ -294,7 +218,7 @@ mod tests {
     #[test]
     fn what_is_guarded_is_not_met_from_inside() {
         let solid = Some((Vec3::ZERO, [10.0; 3]));
-        let ore = thing(([-10.0; 3], [10.0; 3]), solid, true);
+        let ore = thing(solid, true);
         let ore = only(&ore);
         let (out, inside, on) = (Vec3::X * -20.0, Vec3::ZERO, Vec3::X * 20.0);
         let at = ore.crossed(out, inside).expect("met").0;
