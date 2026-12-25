@@ -66,6 +66,14 @@ fn a_bow_takes_the_weakest_arrows_and_the_players_choice_stays() {
     rt.remove_item(me, iron, 2);
     combat.sync_player(db, &mut rt);
     assert!(on(&mut rt, steel), "the steel ones now");
+    // Stored or sold: the menu takes them off before they go.
+    rt.add_item(me, iron, 1);
+    equip(db, &mut rt, me, iron).expect("iron");
+    combat.sync_player(db, &mut rt);
+    unequip(&mut rt, me, iron);
+    rt.remove_item(me, iron, 1);
+    combat.sync_player(db, &mut rt);
+    assert!(on(&mut rt, steel), "after a sale");
     // Taken off by hand, they stay off until the draw.
     unequip(&mut rt, me, steel);
     combat.sync_player(db, &mut rt);

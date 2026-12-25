@@ -139,6 +139,21 @@ fn take_all_closes_the_containers_menu() {
     }
 }
 
+/// The next container is activated on the frame after Take All.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_container_opened_right_after_take_all_stays_the_menus() {
+    let mut f = fixture();
+    let wardrobe = GlobalFormId(WARDROBE);
+    f.open_container(wardrobe);
+    f.ui.key(UiKey::Letter('r'), true);
+    f.frames(1);
+    assert_eq!(f.ui.open_item_menu(), None);
+    f.open_container(wardrobe);
+    assert!(f.ui.open_item_menu().is_some());
+    assert_eq!(f.view.container(), Some(wardrobe));
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_cards_say_what_each_thing_does() {

@@ -1097,6 +1097,12 @@ impl ItemsView {
                     // behind (what the menu does not list stays) too.
                     if let Some(m) = ui.and_then(|ui| ui.item_menu(ItemMenuKind::Container)) {
                         m.close();
+                        // Its `Closed` is taken now: left for the next
+                        // frame, it would take away a container opened
+                        // before then.
+                        for e in m.take_events() {
+                            self.menu_event(cx, None, kind, e, step);
+                        }
                     }
                 }
             }
