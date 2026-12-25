@@ -168,6 +168,9 @@ pub struct Renderer {
     /// The view model's frame uniform (its own projection).
     view_model_buffer: wgpu::Buffer,
     view_model_group: wgpu::BindGroup,
+    /// The close up's ([`FramePlan::close_up`]).
+    close_up_buffer: wgpu::Buffer,
+    close_up_group: wgpu::BindGroup,
     /// The view model's vertical field of view (radians); `None`: the
     /// camera's.
     view_model_fov: Option<f32>,
@@ -718,6 +721,20 @@ impl Renderer {
                 resource: view_model_buffer.as_entire_binding(),
             }],
         });
+        let close_up_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("close up frame"),
+            size: size_of::<FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let close_up_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("close up frame"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: close_up_buffer.as_entire_binding(),
+            }],
+        });
         let fallbacks = Fallbacks {
             white: solid_texture(&device, &queue, [255; 4]),
             grey: solid_texture(&device, &queue, [128, 128, 128, 255]),
@@ -754,6 +771,8 @@ impl Renderer {
             frame_group,
             view_model_buffer,
             view_model_group,
+            close_up_buffer,
+            close_up_group,
             view_model_fov: None,
             world_hidden: false,
             place_grade_off: false,
@@ -1688,12 +1707,18 @@ impl Renderer {
             .collect();
         // Make sure every pipeline exists before the pass borrows `self`.
         let vm = &plan.view_model;
+        let close_up = plan.close_up.as_ref().map(|(_, c)| c);
         for b in plan
             .opaque
             .iter()
             .chain(&plan.blended)
             .chain(&vm.opaque)
             .chain(&vm.blended)
+            .chain(
+                close_up
+                    .iter()
+                    .flat_map(|c| c.opaque.iter().chain(&c.blended)),
+            )
         {
             if let Some(m) = self.material(b.material)
                 && m.material.shading != crate::material::Shading::Water
@@ -1941,25 +1966,37 @@ impl Renderer {
             pass.set_bind_group(0, &self.frame_group, &[]);
             self.draw_soft_particles(&mut pass, &plan.particles);
         }
-        if !vm.is_empty() || !plan.particles.view_model_draws.is_empty() {
-            // The view model: its own projection, over a cleared depth
-            // buffer, so the world never covers it.
+        // What is drawn over the world with a projection of its own: the
+        // close up, then the view model over it.
+        let close_up = plan.close_up.as_ref().map(|(view, list)| {
+            let particles: &[_] = &[];
+            (view.camera(camera), list, particles, true)
+        });
+        let held = (!vm.is_empty() || !plan.particles.view_model_draws.is_empty()).then(|| {
             let vm_camera = FlyCamera {
                 fov_y: self.view_model_fov.unwrap_or(camera.fov_y),
                 ..*camera
             };
-            let mut frame = lighting.uniform(
-                vm_camera.view_projection(aspect),
-                camera.position,
-                self.space,
-            );
+            let particles = plan.particles.view_model_draws.as_slice();
+            (vm_camera, vm, particles, false)
+        });
+        for (own, list, particles, is_close_up) in close_up.into_iter().chain(held) {
+            // The lights and the fog stay the world's: only the projection
+            // differs.
+            let mut frame =
+                lighting.uniform(own.view_projection(aspect), camera.position, self.space);
             if let Some(z) = surface {
                 frame = frame.under_water(z).uncovered();
             }
+            let (buffer, group) = if is_close_up {
+                (&self.close_up_buffer, &self.close_up_group)
+            } else {
+                (&self.view_model_buffer, &self.view_model_group)
+            };
             self.queue
-                .write_buffer(&self.view_model_buffer, 0, bytemuck::bytes_of(&frame));
+                .write_buffer(buffer, 0, bytemuck::bytes_of(&frame));
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("view model"),
+                label: Some("own projection"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target,
                     depth_slice: None,
@@ -1981,13 +2018,13 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(0, &self.view_model_group, &[]);
+            pass.set_bind_group(0, group, &[]);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            self.draw_batches(&mut pass, &vm.opaque);
-            self.draw_skinned(&mut pass, &vm.skinned);
+            self.draw_batches(&mut pass, &list.opaque);
+            self.draw_skinned(&mut pass, &list.skinned);
             pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-            self.draw_batches(&mut pass, &vm.blended);
-            self.draw_particle_list(&mut pass, &plan.particles, &plan.particles.view_model_draws);
+            self.draw_batches(&mut pass, &list.blended);
+            self.draw_particle_list(&mut pass, &plan.particles, particles);
         }
         // The blood is on the player's lens: the map has none of it.
         // TODO(unverified): no source says what the game does with it.

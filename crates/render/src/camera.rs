@@ -44,6 +44,31 @@ impl Default for FlyCamera {
     }
 }
 
+/// A projection for what is held close before the eye
+/// ([`crate::Scene::set_moving_close_up`]): as large as it is `focus` units
+/// ahead, with the perspective of an eye `from` units from there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloseUp {
+    pub focus: f32,
+    pub from: f32,
+}
+
+impl CloseUp {
+    /// The camera that sees it: `camera` drawn back along its view and
+    /// narrowed to match. `camera` itself for distances that make no sense.
+    pub fn camera(self, camera: &FlyCamera) -> FlyCamera {
+        let CloseUp { focus, from } = self;
+        if !(focus > 0.0 && from >= focus && from.is_finite()) {
+            return *camera;
+        }
+        FlyCamera {
+            position: camera.position - camera.forward() * (from - focus),
+            fov_y: 2.0 * ((camera.fov_y * 0.5).tan() * (focus / from)).atan(),
+            ..*camera
+        }
+    }
+}
+
 const PITCH_LIMIT: f32 = 1.55;
 
 impl FlyCamera {
@@ -109,6 +134,22 @@ impl FlyCamera {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_close_up_of_no_sense_is_the_camera_itself() {
+        let c = super::FlyCamera::default();
+        for (focus, from) in [
+            (0.0, 5.0),
+            (-1.0, 5.0),
+            (f32::NAN, 5.0),
+            (12.0, 1.0),
+            (12.0, f32::NAN),
+            (12.0, f32::INFINITY),
+        ] {
+            let seen = super::CloseUp { focus, from }.camera(&c);
+            assert_eq!((seen.position, seen.fov_y), (c.position, c.fov_y));
+        }
+    }
+
     use super::*;
     use glam::Vec4Swizzles;
 

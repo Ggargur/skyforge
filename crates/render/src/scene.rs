@@ -32,6 +32,7 @@ use glam::{Mat4, Vec3};
 use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
+use crate::CloseUp;
 use crate::actor::ActorRecipe;
 use crate::actor::{BonePose, ClipMix};
 use crate::alternate::{AlternateTextures, ShapeKey};
@@ -606,6 +607,8 @@ pub struct Scene {
     moving: HashMap<u64, (String, Mat4)>,
     /// The sequence and the seconds into it some of them are held at.
     moving_sequences: HashMap<u64, (&'static str, f32)>,
+    /// Those drawn close up ([`Scene::set_moving_close_up`]).
+    moving_close_up: HashMap<u64, CloseUp>,
     resident: HashMap<String, Vec<ResidentShape>>,
     /// Textured variants of resident actor parts, by
     /// [`crate::actor::ActorPart::variant_key`].
@@ -782,6 +785,7 @@ impl Scene {
             emittance: HashMap::new(),
             moving: HashMap::new(),
             moving_sequences: HashMap::new(),
+            moving_close_up: HashMap::new(),
             resident: HashMap::new(),
             variants: HashMap::new(),
             model_bounds: HashMap::new(),
@@ -1181,6 +1185,9 @@ impl Scene {
                 }
             }
             None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
+        }
+        if let Some(view) = self.moving_close_up.values().next() {
+            plan.add_close_up(*view, &self.placed_items(self.draw_effects, true), eye);
         }
         plan.blood = self.blood_draws();
         plan.particles = self.fx.particles.clone();
@@ -1829,6 +1836,16 @@ impl Scene {
     pub fn remove_moving(&mut self, id: u64) {
         self.moving.remove(&id);
         self.moving_sequences.remove(&id);
+        self.moving_close_up.remove(&id);
+    }
+
+    /// Draws the instance `id` of [`Scene::set_moving`] with a projection
+    /// of its own, over the world ([`CloseUp`]), till it is removed. All
+    /// drawn so share the first one's.
+    pub fn set_moving_close_up(&mut self, id: u64, view: CloseUp) {
+        if self.moving.contains_key(&id) {
+            self.moving_close_up.insert(id, view);
+        }
     }
 
     /// Instances placed through [`Scene::set_moving`].
@@ -2355,10 +2372,10 @@ impl Scene {
         self.variants_dirty |= !self.instance_variants.is_empty();
     }
 
-    /// One draw per resident shape of every instance; instances whose
-    /// model is still loading are skipped.
+    /// One draw per resident shape of every instance but those drawn close
+    /// up; instances whose model is still loading are skipped.
     pub fn draw_items(&self) -> Vec<DrawItem> {
-        let mut out = self.placed_items(self.draw_effects);
+        let mut out = self.placed_items(self.draw_effects, false);
         match &self.view_model {
             // The view model's are drawn apart ([`Scene::frame_plan`]).
             Some((_, statics)) => {
@@ -2378,14 +2395,17 @@ impl Scene {
     /// What the local map shows: the placed objects, with no actors and no
     /// effect shapes (mist and light shafts would hide the floor).
     pub fn map_plan(&self, eye: Vec3) -> FramePlan {
-        plan_frame(&self.placed_items(false), eye)
+        plan_frame(&self.placed_items(false, false), eye)
     }
 
-    fn placed_items(&self, effects: bool) -> Vec<DrawItem> {
+    /// The draws of the placed and moving instances; with `close_up`, of
+    /// those drawn close up alone.
+    fn placed_items(&self, effects: bool, close_up: bool) -> Vec<DrawItem> {
         let mut out = Vec::new();
         let placed = self
             .instances
             .iter()
+            .filter(|_| !close_up)
             .map(|p| {
                 (
                     &p.key,
@@ -2398,10 +2418,15 @@ impl Scene {
                     None,
                 )
             })
-            .chain(self.moving.iter().map(|(id, (k, xf))| {
-                let held = self.moving_sequences.get(id);
-                (k, xf, None, None, None, None, None, held)
-            }));
+            .chain(
+                self.moving
+                    .iter()
+                    .filter(|(id, _)| self.moving_close_up.contains_key(id) == close_up)
+                    .map(|(id, (k, xf))| {
+                        let held = self.moving_sequences.get(id);
+                        (k, xf, None, None, None, None, None, held)
+                    }),
+            );
         for (key, xf, source, variant, water, door, posed, held) in placed {
             // An instance with alternate textures waits for its variant:
             // its model's own textures are not what it shows.
