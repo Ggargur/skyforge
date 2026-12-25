@@ -1615,3 +1615,18 @@ fn weather_health_player_faction_and_lock_functions() {
         e.unknown_functions()
     );
 }
+
+/// `HasLinkedRef` (362): with the keyword it names, or without one.
+#[test]
+fn has_linked_ref_asks_for_the_keyword_it_names() {
+    let mut m = Mock::default();
+    let has = |k: u32| [c(362, EQ, 1.0).p1(k)];
+    let kw = 0xAA90E;
+    m.linked.insert((g(ACTOR), Some(g(kw))), g(0xB00));
+    assert!(eval(&mut m, Some(ACTOR), &has(kw)));
+    assert!(!eval(&mut m, Some(ACTOR), &has(0)));
+    assert!(!eval(&mut m, Some(ACTOR), &has(0x123)));
+    m.linked.insert((g(ACTOR), None), g(0xB00));
+    assert!(eval(&mut m, Some(ACTOR), &has(0)));
+    assert!(!eval(&mut m, None, &has(0)));
+}

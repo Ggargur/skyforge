@@ -89,6 +89,8 @@ pub struct Npc<'a> {
     pub head_parts: Vec<FormRef>,
     /// `PKID`: AI packages (`PACK`), in priority order.
     pub packages: Vec<FormRef>,
+    /// `DPLT`: default package list (`FLST`), under the `PKID` packages.
+    pub default_packages: Option<FormRef>,
     /// `HCLF`: hair colour (`CLFM`).
     pub hair_color: Option<FormRef>,
     /// `NAM6`: height multiplier.
@@ -287,6 +289,7 @@ impl<'a> RecordView<'a> for Npc<'a> {
                 b"SOFT" => v.sleep_outfit = Some(parse(d, |c| c.form())?),
                 b"PNAM" => v.head_parts.push(parse(d, |c| c.form())?),
                 b"PKID" => v.packages.push(parse(d, |c| c.form())?),
+                b"DPLT" => v.default_packages = Some(parse(d, |c| c.form())?),
                 b"HCLF" => v.hair_color = Some(parse(d, |c| c.form())?),
                 b"NAM6" => v.height = Some(parse(d, |c| c.f32())?),
                 b"NAM7" => v.weight = Some(parse(d, |c| c.f32())?),
@@ -435,6 +438,10 @@ impl<'a> RecordView<'a> for Npc<'a> {
         })
     }
 }
+
+/// RACE `DATA` flag "Can't Open Doors": "Actors of this race can't go
+/// through doors" (CK wiki "Race"; xEdit).
+pub const RACE_CANT_OPEN_DOORS: u32 = 0x0010_0000;
 
 /// RACE `DATA`: the leading documented fields. The remaining bytes
 /// (biped slots, regen rates, mount data, ...) are in the raw subrecord.

@@ -38,7 +38,7 @@ use sky_world::PersistentActor;
 use sky_world::World;
 
 use super::{Away, LiveAi, cell_at, space_now, spread_point, still};
-use crate::ai::{CellAi, Place, RefCache, actor_packages, place_of, space_of_cell};
+use crate::ai::{CellAi, Place, RefCache, place_of, space_of_cell};
 use crate::scripts::{CellKey, ScriptHost};
 
 /// For each cell, the persistent actors a package sends there from
@@ -126,7 +126,7 @@ fn sent_to(world: &World<'_>, refs: &mut RefCache, a: &PersistentActor) -> Vec<G
     let home = world.reference_home_cell(a.reference);
     let spec = ActorSpec {
         reference: a.reference,
-        packages: actor_packages(world, a.base, a.reference),
+        packages: refs.actor_packages(world, a.base, a.reference),
         feet: Vec3::from(a.position),
         yaw: 0.0,
         editor_cell: home,

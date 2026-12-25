@@ -481,6 +481,7 @@ fn a_package_that_ignores_combat_keeps_the_foe_and_does_not_fight_it() {
             allow: Default::default(),
             tree: None,
             ignore_combat,
+            default_list: false,
         };
         let sword = weapon(&world(), SWORD);
         let gear = Gear {

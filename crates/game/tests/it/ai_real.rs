@@ -1520,3 +1520,287 @@ fn the_lead_riders_and_the_cart_horses_take_the_ride_from_stage_15_to_41() {
         assert!(done.contains(&stage), "stage {stage} missing: {done:?}");
     }
 }
+
+/// The packages a form list names.
+fn list_of(world: &World<'_>, id: u32) -> Vec<GlobalFormId> {
+    let id = GlobalFormId(id.into());
+    let forms = world.with_record(id, |info, body| {
+        let list = <sky_records::Flst as sky_records::RecordView>::decode(body, false).ok()?;
+        let order = world.load_order();
+        let resolve = |f: &sky_records::FormRef| order.resolve(info.plugin, f.raw()).ok();
+        Some(list.forms.iter().filter_map(resolve).collect())
+    });
+    forms.and_then(Result::ok).flatten().expect("a form list")
+}
+
+/// The stack of the placed actor `reference`.
+fn stack_of(world: &World<'_>, reference: GlobalFormId) -> Vec<GlobalFormId> {
+    let base = world.placed_actor(reference).expect("placed").base;
+    world.actor_packages(base, reference).expect("packages")
+}
+
+/// The AI of the exterior cells around each of `refs`, the disabled left
+/// out.
+fn read_around(world: &World<'_>, runtime: &mut Runtime, refs: &[GlobalFormId]) -> AiDriver {
+    let capsule = PhysicsData::read(world).player();
+    let mut driver = AiDriver::new(AiConfig::default());
+    let tamriel = world.worldspace_id("Tamriel").expect("Tamriel");
+    let mut cells = std::collections::BTreeSet::new();
+    for &r in refs {
+        let [x, y, _] = world.placed_actor(r).expect("placed").transform.position;
+        let (gx, gy) = sky_world::grid_of(x, y);
+        for y in gy - 1..=gy + 1 {
+            cells.extend((gx - 1..=gx + 1).map(|x| (x, y)));
+        }
+    }
+    for (x, y) in cells {
+        let (Some(id), Ok(Some(ext))) = (
+            world.exterior_id(tamriel, x, y),
+            world.exterior(tamriel, x, y),
+        ) else {
+            continue;
+        };
+        let mut c = CellAi::read(world, id, &ext.scene.actors, capsule);
+        c.actors.retain(|a| !a.starts_dead);
+        c.retain(|r| !runtime.is_disabled(r));
+        driver.add_cell(c);
+    }
+    driver
+}
+
+/// Actors without a package of their own run their default lists: a wolf,
+/// a deer, a giant and a bandit get theirs over the default object's, and
+/// a living deer and the giant leave their spot within a minute, taking no
+/// furniture or marker.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn actors_without_packages_run_their_default_lists() {
+    const WOLF: GlobalFormId = GlobalFormId(0x0002_3C67);
+    const DEER: GlobalFormId = GlobalFormId(0x0001_6429);
+    const GIANT: GlobalFormId = GlobalFormId(0x0003_3F9F);
+    /// A living deer; `DEER` is placed dead.
+    const GRAZER: GlobalFormId = GlobalFormId(0x0009_E18C);
+    const BANDIT: GlobalFormId = GlobalFormId(0x000E_5F7B);
+    let Some(data) = data_dir() else { return };
+    let setup =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = Arc::clone(&setup.world);
+    let master = list_of(&world, 0x0002_1E81);
+    assert_eq!(
+        world.default_object(*b"PLST"),
+        Some(GlobalFormId(0x0002_1E81))
+    );
+    for (actor, list) in [
+        (WOLF, 0x0009_5F47),
+        (DEER, 0x0010_D483),
+        (GIANT, 0x0002_1E81),
+        (BANDIT, 0x0002_1E81),
+    ] {
+        let mut expected = list_of(&world, list);
+        let under: Vec<_> = master.iter().filter(|p| !expected.contains(p)).collect();
+        expected.extend(under.into_iter().copied().collect::<Vec<_>>());
+        assert_eq!(stack_of(&world, actor), expected, "{actor:?}");
+    }
+    // One made at play (a summoned creature) gets no list.
+    let wolf = world.placed_actor(WOLF).expect("placed").base;
+    let made = world.actor_packages(wolf, GlobalFormId(0xFF00_0001));
+    assert_eq!(made.expect("packages"), []);
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    for actors in [[GRAZER], [GIANT]] {
+        let mut driver = read_around(&world, &mut runtime, &actors);
+        let at = driver.ai.actor(actors[0]).expect("read").feet();
+        // A minute of play, the player well away.
+        let r = simulate(
+            &world,
+            &mut driver,
+            Some(&mut runtime),
+            None,
+            at + Vec3::new(3000.0, 0.0, 0.0),
+            12.0,
+            20.0 / 60.0,
+            20.0,
+        );
+        for id in actors {
+            let a = driver.ai.actor(id).expect("read");
+            let package = a.package().map(|p| p.edid.clone());
+            let walked = a.stats.walked;
+            eprintln!("{id:?}: {package:?}, walked {walked:.0}");
+            assert!(package.is_some(), "{id:?}");
+            assert!(walked > 100.0, "{id:?} walked {walked}");
+            assert!(
+                !r.users.values().any(|u| u.contains(&id)),
+                "{id:?} took one"
+            );
+        }
+    }
+}
+
+/// Ambushers wait: one with its own packages runs its sleep package, one
+/// without any is given no default list.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn ambushers_stay_where_they_were_put() {
+    /// A draugr of Dead Men's Respite without a package of its own.
+    const BARE: GlobalFormId = GlobalFormId(0x0006_283F);
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::setup::load_cell(&data, None, None, "DeadMensRespite01").expect("load");
+    let world = Arc::clone(&setup.world);
+    assert!(stack_of(&world, BARE).is_empty());
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let capsule = PhysicsData::read(&world).player();
+    let cell = world.reference_cell(BARE).expect("cell");
+    let scene = world.interior_cell(cell).expect("the cell");
+    let mut c = CellAi::read(&world, cell, &scene.actors, capsule);
+    c.actors.retain(|a| !a.starts_dead);
+    c.retain(|r| !runtime.is_disabled(r));
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_cell(c);
+    let at = driver.ai.actor(BARE).expect("read").feet();
+    simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        None,
+        at + Vec3::new(3000.0, 0.0, 0.0),
+        12.0,
+        20.0 / 60.0,
+        20.0,
+    );
+    let mut sleepers = 0;
+    for a in driver.ai.actors() {
+        let package = a.package().map(|p| p.edid.clone());
+        eprintln!(
+            "{:?}: {package:?}, walked {:.0}",
+            a.reference, a.stats.walked
+        );
+        sleepers += usize::from(package.as_deref() == Some("ambushSleepPackage"));
+        assert!(a.reference != BARE || a.stats.walked < 1.0);
+    }
+    assert!(sleepers > 0, "no sleeper in the cell");
+}
+
+/// The AI of the interior cell that holds `reference`, with its inner
+/// doors; only the actors `keep` passes, the dead left out.
+fn read_interior(
+    world: &World<'_>,
+    runtime: &mut Runtime,
+    reference: GlobalFormId,
+    keep: impl Fn(GlobalFormId) -> bool,
+) -> AiDriver {
+    let capsule = PhysicsData::read(world).player();
+    let cell = world.reference_cell(reference).expect("cell");
+    let scene = world.interior_cell(cell).expect("the cell");
+    let mut c = CellAi::read(world, cell, &scene.actors, capsule);
+    c.inner_doors = sky_game::door_use::inner_doors(world, &scene);
+    c.actors.retain(|a| !a.starts_dead);
+    c.retain(|r| !runtime.is_disabled(r) && keep(r));
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.add_cell(c);
+    driver
+}
+
+/// A minute of play around `reference` with the player `off` units from
+/// it: how far it walked.
+fn walked_in_a_minute(cell: &str, reference: u32, off: f32) -> Option<f32> {
+    let id = GlobalFormId(reference.into());
+    let data = data_dir()?;
+    let setup = sky_game::setup::load_cell(&data, None, None, cell).expect("load");
+    let world = Arc::clone(&setup.world);
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let mut driver = read_interior(&world, &mut runtime, id, |r| r == id);
+    let at = driver.ai.actor(id).expect("read").feet();
+    simulate(
+        &world,
+        &mut driver,
+        Some(&mut runtime),
+        None,
+        at + Vec3::new(off, 0.0, 0.0),
+        12.0,
+        20.0 / 60.0,
+        20.0,
+    );
+    let walked = driver.ai.actor(id).expect("read").stats.walked;
+    eprintln!("{cell} {reference:08X}, player {off} off: walked {walked:.0}");
+    Some(walked)
+}
+
+/// Far from the player an actor walks without collision: one that only its
+/// default list sets walking waits there instead, so no shut cage lets it
+/// out.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn caged_actors_stay_in_their_cages_with_the_player_far() {
+    for (cell, reference) in [
+        ("CragslaneCavern01", 0x000D_824F),
+        ("CragslaneCavern01", 0x000D_8250),
+        ("Harmugstahl01", 0x0007_0001),
+    ] {
+        let Some(walked) = walked_in_a_minute(cell, reference, 9000.0) else {
+            return;
+        };
+        assert!(walked < 1.0, "{reference:08X} walked {walked}");
+    }
+}
+
+/// Ambushers whose scripts do not say so: no package of their own, linked
+/// to the furniture they hide in, some woken by an activate parent.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn hidden_actors_wait_until_they_are_woken() {
+    for (cell, reference) in [
+        ("SightlessPit02", 0x0002_8595),
+        ("SightlessPit02", 0x0002_BCE2),
+        ("SightlessPit02", 0x0002_C124),
+        ("Alftand02", 0x000A_A006),
+        ("Forelhost03", 0x0007_E4B9),
+    ] {
+        for off in [3500.0, 9000.0] {
+            let Some(walked) = walked_in_a_minute(cell, reference, off) else {
+                return;
+            };
+            // Standing, it may still be set onto the navmesh under it.
+            assert!(walked < 16.0, "{reference:08X} walked {walked}");
+        }
+    }
+}
+
+/// Races with "Can't Open Doors" (skeevers, spiders, chaurus) leave the
+/// inner doors shut.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn creatures_that_cannot_open_doors_open_none() {
+    const GATES: [u32; 2] = [0x0010_35D7, 0x0010_64B3];
+    let Some(data) = data_dir() else { return };
+    let setup = sky_game::setup::load_cell(&data, None, None, "Irkngthand02").expect("load");
+    let world = Arc::clone(&setup.world);
+    let mut runtime = start_runtime(&world, &setup.vfs);
+    let gate = GlobalFormId(GATES[0].into());
+    let cannot = |r: GlobalFormId| {
+        let actor = world.placed_actor(r);
+        actor.is_some_and(|a| !sky_game::door_use::race_opens_doors(&world, a.appearance.race))
+    };
+    let mut driver = read_interior(&world, &mut runtime, gate, cannot);
+    let creatures: Vec<_> = driver.ai.actors().iter().map(|a| a.reference).collect();
+    assert!(!creatures.is_empty(), "no creature");
+    let at = driver.ai.actor(creatures[0]).expect("read").feet();
+    // Four minutes of play, a second at a time.
+    for second in 0..240 {
+        simulate(
+            &world,
+            &mut driver,
+            Some(&mut runtime),
+            None,
+            at + Vec3::new(1500.0, 0.0, 0.0),
+            12.0 + f64::from(second) * 20.0 / 3600.0,
+            20.0 / 3600.0,
+            20.0,
+        );
+        for door in GATES {
+            let id = GlobalFormId(door.into());
+            assert!(
+                !driver.door_opened(id),
+                "{door:08X} opened after {second} s"
+            );
+        }
+    }
+}

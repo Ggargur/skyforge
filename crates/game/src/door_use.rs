@@ -5,7 +5,8 @@
 //! not cut by it, so paths run through it, and it is not in the navmesh's
 //! door list (that lists load doors). Its closed collision blocks the
 //! way, so an actor whose path goes through a closed door opens it, as
-//! the original's actors do.
+//! the original's actors do. One whose race has "Can't Open Doors"
+//! (skeevers, spiders, dogs; [`race_opens_doors`]) opens none.
 //!
 //! [`DoorUse::step`] picks, each tick, the closed, unlocked inner doors a
 //! walking actor is about to go through: the door's middle within
@@ -39,7 +40,8 @@ use std::collections::HashMap;
 use glam::{Vec2, Vec3};
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_records::{RecordView, Refr, field::decode_bounds};
+use sky_records::actors::RACE_CANT_OPEN_DOORS;
+use sky_records::{Race, RecordView, Refr, field::decode_bounds};
 use sky_world::{CellScene, World};
 
 use crate::adapt::{is_visible, model_matrix};
@@ -104,6 +106,19 @@ pub fn inner_doors(world: &World<'_>, scene: &CellScene) -> Vec<InnerDoor> {
             }
         })
         .collect()
+}
+
+/// Whether actors of `race` open doors: its `DATA` flags lack "Can't Open
+/// Doors". One whose race cannot be read does.
+pub fn race_opens_doors(world: &World<'_>, race: GlobalFormId) -> bool {
+    let flags = world.with_record(race, |info, body| {
+        (info.signature.0 == *b"RACE")
+            .then(|| Race::decode(body, info.localized).ok())
+            .flatten()
+            .and_then(|r| r.data.map(|d| d.flags))
+    });
+    let flags = flags.and_then(Result::ok).flatten();
+    flags.is_none_or(|f| f & RACE_CANT_OPEN_DOORS == 0)
 }
 
 /// Whether an actor with its feet at `feet`, heading for `next`, is about
