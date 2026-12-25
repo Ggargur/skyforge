@@ -257,6 +257,16 @@ few types answer to another race's stem (`MCrab`, `Spider`, `Sphere`,
 `Steam`). A race with none keeps the people's. For the races that name no
 types this is not verified against the game.
 
+After the speeds, `SPED` holds how fast the type turns, in radians a second:
+on the spot walking, on the spot running, and while running (UESP "MOVT"; the
+last is missing from the 40-byte form, where the running one on the spot then
+stands in). In degrees: the people 180 each; a giant 45, 90, 90 and in combat
+45, 120, 120; a mammoth 45; a brown bear 120, 180, 360; a wolf 180, 270, 360.
+An actor that runs along turns at the third; one that walks along at the
+first, the CK wiki ("Movement Type") having no rate of its own for that; one
+on the spot at the first, or at the second while it fights or is to run.
+TODO(unverified): which the original takes when.
+
 The giant's default type has no running gait (its run is its walk, 62), and
 a default type with no run faster than its walk and slower than the people's
 run, with no combat type, keeps the people's run.

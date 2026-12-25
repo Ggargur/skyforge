@@ -574,6 +574,22 @@ impl AiActor {
         .unwrap_or(self.capsule.movement)
     }
 
+    /// How fast it turns now (radians a second): its movement type's
+    /// rate for running while it runs along, else its rate on the spot,
+    /// the running one for a fighter. A type has no rate for walking
+    /// along: the one on the spot walking is taken.
+    /// TODO(unverified): which of the three the original takes when, and
+    /// which movement type it holds between swings.
+    fn turn_rate(&self, gait: sky_physics::Gait, moving: bool) -> f32 {
+        let turn = self.movement().turn;
+        match (moving, gait) {
+            (true, sky_physics::Gait::Walk) => turn.standing_walk,
+            (true, _) => turn.moving_run,
+            (false, sky_physics::Gait::Walk) if self.combat.is_none() => turn.standing_walk,
+            (false, _) => turn.standing_run,
+        }
+    }
+
     /// The horse it is on.
     pub fn mount(&self) -> Option<GlobalFormId> {
         self.horse.filter(|_| self.mounted)
@@ -1457,7 +1473,8 @@ impl Ai {
                 a.pending = 0.0;
                 a.blend.update(0.0, f.dt);
                 if a.using.is_none() {
-                    a.yaw = turn_toward(a.yaw, heading, f.dt);
+                    let rate = a.movement().turn.standing_walk;
+                    a.yaw = turn_toward(a.yaw, heading, rate, f.dt);
                 }
                 continue;
             }
@@ -2051,7 +2068,12 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
-            a.yaw = turn_toward(a.yaw, yaw, dt);
+            let gait = if a.combat.is_some() {
+                sky_physics::Gait::Run
+            } else {
+                sky_physics::Gait::Walk
+            };
+            a.yaw = turn_toward(a.yaw, yaw, a.turn_rate(gait, false), dt);
         }
         Order::Use(seat) => {
             a.mover = None;
@@ -2166,10 +2188,19 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
         strafe_speed(speeds, heading(yaw), wish.normalize_or_zero())
     });
     if strafe.is_some() {
-        a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), dt);
+        let rate = a.turn_rate(want_gait, true);
+        a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), rate, dt);
     } else if wish != Vec2::ZERO {
         let want = wish.y.atan2(wish.x);
-        a.yaw = turn_toward(a.yaw, want, dt);
+        // With its way behind it, it turns about where it stands.
+        let along = heading(a.yaw).dot(wish.normalize_or_zero());
+        let rate = a.turn_rate(want_gait, along > 0.0);
+        a.yaw = turn_toward(a.yaw, want, rate, dt);
+        if let Some(m) = &mut a.mover
+            && along < 0.5
+        {
+            m.turning(dt);
+        }
     }
     let facing = heading(a.yaw);
     let along = match strafe {

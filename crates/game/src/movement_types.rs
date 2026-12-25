@@ -19,7 +19,7 @@
 //! The `SPED` floats of a `MOVT` are the left, right, forward and back
 //! speeds of the walk and the run (units a second), then how fast it
 //! turns (radians a second; xEdit's rotate-in-place walk and run, and
-//! while moving).
+//! while moving). The AI turns an actor at them ([`sky_physics::TurnRates`]).
 //!
 //! # The player's states
 //!
@@ -47,10 +47,10 @@ use std::collections::HashMap;
 use sky_ai::{FlightSpeeds, MovementModes};
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
-use sky_physics::{Movement, Speeds};
+use sky_physics::{Movement, Speeds, TurnRates};
 use sky_world::World;
 
-use crate::physics::{SPRINTING_MT, cstr, f32_at, speeds_from_sped, subrecords, u32_at};
+use crate::physics::{SPRINTING_MT, cstr, speeds_from_sped, subrecords, turns_from_sped, u32_at};
 
 /// Walk and run speeds by the `iState` of a behavior graph.
 pub type StateSpeeds = HashMap<i32, (Speeds, Speeds)>;
@@ -99,8 +99,9 @@ struct MoveType {
     state_name: String,
     walk: Speeds,
     run: Speeds,
-    /// Radians a second it turns at (the rotate-in-place walk).
-    turn: f32,
+    /// How fast it turns; a rate the record lacks is 0 until
+    /// [`on_top`] takes the base's.
+    turn: TurnRates,
 }
 
 impl MoveType {
@@ -173,7 +174,14 @@ impl RaceSpeeds {
                     .map_or_else(String::new, |(_, d)| cstr(d).to_ascii_lowercase()),
                 walk,
                 run,
-                turn: f32_at(&sped.1, 8).unwrap_or(0.0),
+                turn: turns_from_sped(
+                    &sped.1,
+                    TurnRates {
+                        standing_walk: 0.0,
+                        standing_run: 0.0,
+                        moving_run: 0.0,
+                    },
+                ),
             });
         }
         out
@@ -205,7 +213,7 @@ impl RaceSpeeds {
             });
             if let Some((_, t)) = found {
                 // As the initial value has it: the graphs never write it.
-                let m = on_top(&t.walk, &t.run, base, None);
+                let m = on_top(&t.walk, &t.run, base, base.turn, None);
                 out.insert(v.initial as i32, (m.walk, m.run));
             }
         }
@@ -328,10 +336,17 @@ impl RaceSpeeds {
         let keeps_run = run_type.run.forward <= run_type.walk.forward
             && run_type.run.forward < base.run.forward
             && !has_combat;
+        // The walk's rate on the spot is the walk type's, the two of the
+        // run the run type's.
+        let turns = |walk: &MoveType, run: &MoveType| TurnRates {
+            standing_walk: walk.turn.standing_walk,
+            ..run.turn
+        };
         let default = on_top(
             &walk_type.walk,
             &run_type.run,
             base,
+            turns(walk_type, run_type),
             keeps_run.then_some(base.run),
         );
         let combat = has_combat.then(|| {
@@ -339,15 +354,21 @@ impl RaceSpeeds {
                 &combat_walk.map_or(walk_type.walk, |t| t.walk),
                 &combat_run.map_or(run_type.run, |t| t.run),
                 base,
+                turns(
+                    combat_walk.unwrap_or(walk_type),
+                    combat_run.unwrap_or(run_type),
+                ),
                 None,
             )
         });
-        let of_type = |t: Option<&MoveType>| t.map(|t| on_top(&t.walk, &t.run, base, None));
+        let of_type = |t: Option<&MoveType>| t.map(|t| on_top(&t.walk, &t.run, base, t.turn, None));
         let flight = fly_t.filter(|t| t.moves()).map(|t| FlightSpeeds {
             cruise: t.walk.forward,
             fast: t.run.forward,
-            turn: positive(t.turn, FlightSpeeds::default().turn),
-            hover_turn: self.hovering(t).map_or(t.turn * 0.5, |h| h.turn),
+            turn: positive(t.turn.standing_walk, FlightSpeeds::default().turn),
+            hover_turn: self
+                .hovering(t)
+                .map_or(t.turn.standing_walk * 0.5, |h| h.turn.standing_walk),
         });
         RaceMovement {
             default,
@@ -367,7 +388,7 @@ impl RaceSpeeds {
         (name != flying.name)
             .then(|| self.by_name(&name))
             .flatten()
-            .filter(|t| t.turn > 0.0)
+            .filter(|t| t.turn.standing_walk > 0.0)
     }
 
     /// `base` with the walk and run of the movement types of `race` (see
@@ -385,8 +406,15 @@ fn positive(v: f32, or: f32) -> f32 {
 /// Movement made of a type's walk and run on top of `base`: a direction
 /// the type has no speed for (the four-legged creatures' left and right)
 /// keeps the base's, so a wolf strafes at the people's 80 and 370. The
-/// sprint is the run. `run_of_base` replaces the run by the base's.
-fn on_top(walk: &Speeds, run: &Speeds, base: Movement, run_of_base: Option<Speeds>) -> Movement {
+/// sprint is the run. `run_of_base` replaces the run by the base's. A
+/// turn rate the type lacks is the base's too.
+fn on_top(
+    walk: &Speeds,
+    run: &Speeds,
+    base: Movement,
+    turn: TurnRates,
+    run_of_base: Option<Speeds>,
+) -> Movement {
     let keep = |v: f32, b: f32| if v > 0.0 { v } else { b };
     let fill = |s: &Speeds, b: Speeds| Speeds {
         forward: s.forward,
@@ -400,6 +428,11 @@ fn on_top(walk: &Speeds, run: &Speeds, base: Movement, run_of_base: Option<Speed
         walk: fill(walk, base.walk),
         run,
         sprint: if walker { base.sprint } else { run },
+        turn: TurnRates {
+            standing_walk: keep(turn.standing_walk, base.turn.standing_walk),
+            standing_run: keep(turn.standing_run, base.turn.standing_run),
+            moving_run: keep(turn.moving_run, base.turn.moving_run),
+        },
         ..base
     }
 }

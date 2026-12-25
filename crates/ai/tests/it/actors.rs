@@ -3047,3 +3047,54 @@ fn a_far_actor_does_not_walk_for_a_default_package() {
         assert_eq!(moved > 100.0, walks, "{default_list} {far}: {moved}");
     }
 }
+
+/// A slow turner takes four seconds to turn about (the mammoth, 45
+/// degrees a second): the walk does not read that as being stuck, and
+/// people's 180 degrees a second still take them round a corner.
+#[test]
+fn a_walk_allows_for_the_time_a_turn_takes() {
+    let walled = floor_nav_with(|x, y| x == 10 && y < 20);
+    for (degrees, gait, seconds) in [(45.0f32, Gait::Walk, 90), (180.0, Gait::Run, 15)] {
+        let mut ai = Ai::new(AiConfig::default());
+        let mut s = spec(Vec3::new(500.0, 500.0, 0.0));
+        s.packages = Vec::new();
+        // Its way starts behind it.
+        s.yaw = -std::f32::consts::FRAC_PI_2;
+        let rate = degrees.to_radians();
+        s.capsule.movement.turn = sky_physics::TurnRates {
+            standing_walk: rate,
+            standing_run: rate,
+            moving_run: rate,
+        };
+        ai.add(s);
+        let goal = Vec3::new(1600.0, 500.0, 0.0);
+        ai.set_combat(
+            gid(0x50),
+            Some(sky_ai::Order::Go {
+                goal,
+                gait,
+                tolerance: 40.0,
+                face: None,
+            }),
+        );
+        let mut host = Host {
+            refs: HashMap::new(),
+        };
+        for _ in 0..60 * seconds {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &walled,
+                    collision: None,
+                    player: goal,
+                    ground_ready: &|_: Vec3| true,
+                },
+                &mut host,
+            );
+        }
+        let a = &ai.actors()[0];
+        assert!(a.feet().distance(goal) <= 60.0, "{degrees}: {:?}", a.feet());
+        assert_eq!(a.stats.paths, 1, "{degrees}");
+    }
+}
