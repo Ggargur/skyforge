@@ -114,8 +114,7 @@ impl Follower {
 /// weigh it hold. Under a bone switch one half holds the root and the
 /// other none, so the half that does moves the actor as if it were alone.
 pub fn on_root(clips: &[ClipSample], root: impl Fn(&ClipSample) -> f32) -> Vec<ClipSample> {
-    // A list may hold anything: within 0..1, no number being 0.
-    let root = |c: &ClipSample| root(c).max(0.0).min(1.0);
+    let root = |c: &ClipSample| share(root(c));
     let all: f32 = clips.iter().map(|c| c.weight * root(c)).sum();
     (clips.iter())
         .filter_map(|c| {
@@ -126,6 +125,16 @@ pub fn on_root(clips: &[ClipSample], root: impl Fn(&ClipSample) -> f32) -> Vec<C
             })
         })
         .collect()
+}
+
+/// A bone weight as a share of a move: within 0..1, no number being 0 (a
+/// list may hold anything).
+pub fn share(weight: f32) -> f32 {
+    if weight.is_nan() {
+        0.0
+    } else {
+        weight.clamp(0.0, 1.0)
+    }
 }
 
 /// Where a clip's root is at `t` seconds, from its start.

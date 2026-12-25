@@ -206,7 +206,7 @@ Attacks use it too. From an attack event the graph takes (`attackStart`, the
 power attacks, `bashStart`, a creature's `attackStart_Bite`...) until the
 graph raises `attackStop` (`bashStop` for a bash), the clips that started
 after the event move the actor by their root motion, the heaviest each frame.
-An event the graph refuses moves nobody. Clips under a blend by the actor's
+An event the graph refuses moves nobody, and a stagger ends the move. Clips under a blend by the actor's
 own speed (`Speed`, `SpeedSampled`, `SpeedDamped`, `SampledSpeed`,
 `HorseSpeedSampled`) add nothing: the input moves the actor, and their speed
 follows it. In the human graphs those are the walking and running swings,
@@ -385,8 +385,9 @@ leave alone). The clips carry these lists as their bone weights, as a
 blender's layers do, and the three things that are not poses go by these
 rules:
 
-- root motion, the lunge and the walking pace count each clip by what its
-  list gives the root bone, so one half moves the actor;
+- the lunge and the walking pace count each clip by what its list gives
+  the root bone, so one half moves the actor (the enter and exit of
+  furniture still take their clip whole);
 - both halves' clips send their events; one that two of them raise in the
   same update is sent once (TODO(unverified): no source read says what the
   engine does);

@@ -18,7 +18,7 @@ const EXIT: u32 = 4;
 const ENTER: u32 = 5;
 const GET_UP: u32 = 6;
 
-const EVENTS: [&str; 22] = [
+const EVENTS: [&str; 23] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -42,6 +42,7 @@ const EVENTS: [&str; 22] = [
     "JumpDirectionalStart",
     "JumpLand",
     "JumpLandDirectional",
+    "staggerStart",
 ];
 
 fn event(name: &str) -> i32 {
@@ -130,6 +131,15 @@ fn project_where(seated_takes_exit: bool) -> Arc<Project> {
 /// [`project_where`] whose walk clip plays `rate` times as fast as it
 /// was authored.
 fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
+    project_built(seated_takes_exit, rate, |_, _| {})
+}
+
+/// [`project_walking_at`] with the graph or the character changed.
+fn project_built(
+    seated_takes_exit: bool,
+    rate: f32,
+    change: impl FnOnce(&mut BehaviorGraph, &mut CharacterData),
+) -> Arc<Project> {
     let seated = if seated_takes_exit {
         vec![on("IdleChairFrontExit", 4)]
     } else {
@@ -196,7 +206,7 @@ fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
         kind: VariableType::Real,
         initial,
     };
-    let graph = BehaviorGraph {
+    let mut graph = BehaviorGraph {
         character_properties: Vec::new(),
         name: "Root.hkb".into(),
         root: Some(0),
@@ -251,7 +261,7 @@ fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
             ),
         ],
     };
-    let character = CharacterData {
+    let mut character = CharacterData {
         bone_weights: Vec::new(),
         name: "Man".into(),
         rig: "Rig\\skeleton.hkx".into(),
@@ -261,6 +271,7 @@ fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
             .to_vec(),
         scale: 1.0,
     };
+    change(&mut graph, &mut character);
     let mut p = Project::new(character, vec![("Behaviors\\Root.hkx".into(), graph)]);
     for i in 0..7 {
         p.set_length(i, 1.0);
@@ -994,6 +1005,85 @@ fn a_refused_attack_moves_nobody_and_leaves_one_under_way_be() {
     let first = moved(&mut b, 5);
     assert!(b.send_event("bashStart"));
     let y = first + moved(&mut b, 30);
+    assert!((y + 60.0).abs() < 1.0, "{y}");
+}
+
+/// The clips' root motion of [`project_with_root_motion`] on `project`.
+fn with_root_motion(project: Arc<Project>) -> Arc<Project> {
+    let mut p = (*project).clone();
+    let steps = |y: f32| sky_hkx::animdata::Motion {
+        duration: 1.0,
+        translations: vec![(1.0, [0.0, y, 0.0])],
+        rotations: Vec::new(),
+    };
+    p.set_motion(ENTER as usize, steps(-60.0));
+    p.set_motion(EXIT as usize, steps(50.0));
+    Arc::new(p)
+}
+
+/// How far the clips move the actor over `n` updates.
+fn moved(a: &mut Animator, n: usize) -> f32 {
+    let mut y = 0.0;
+    for _ in 0..n {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        y += a.take_root_motion().at.y;
+    }
+    y
+}
+
+#[test]
+fn a_stagger_ends_the_lunge_of_the_attack_it_cuts() {
+    let p = project_built(true, 1.0, |g, _| {
+        let NodeKind::StateMachine(root) = &mut g.nodes[0].kind else {
+            panic!("the root machine");
+        };
+        // The stagger plays the exit clip, which moves 50 units.
+        root.states.push(state(10, 6, vec![]));
+        root.wildcard.push(on("staggerStart", 10));
+    });
+    let mut a = Animator::new(with_root_motion(p), 0.0);
+    assert!(a.send_event("attackStart"));
+    let attack = moved(&mut a, 3);
+    assert!(attack < -5.0, "{attack}");
+    assert!(a.send_event("staggerStart"));
+    assert_eq!(moved(&mut a, 30), 0.0);
+}
+
+/// Under a bone switch the half that holds the root moves the actor, all
+/// of its way: the other half's clip moves nobody.
+#[test]
+fn an_attack_under_a_bone_switch_lunges_by_the_half_with_the_root() {
+    use sky_hkx::behavior::{BoneSwitchChild, VariableBinding};
+    let p = project_built(true, 1.0, |g, c| {
+        c.bone_weights = vec![("Arms".into(), vec![0.0, 1.0])];
+        g.character_properties = vec!["Arms".into()];
+        let switch = g.nodes.len() as u32;
+        g.nodes.push(Node {
+            class: "BSBoneSwitchGenerator".into(),
+            name: "Switch".into(),
+            bindings: Vec::new(),
+            kind: NodeKind::BoneSwitch {
+                generator: Some(7),
+                children: vec![BoneSwitchChild {
+                    generator: Some(6),
+                    bone_weights: Some(vec![1.0]),
+                    bindings: vec![VariableBinding {
+                        member: "spBoneWeight".into(),
+                        variable: 0,
+                        bit: -1,
+                        property: true,
+                    }],
+                }],
+            },
+        });
+        let NodeKind::StateMachine(root) = &mut g.nodes[0].kind else {
+            panic!("the root machine");
+        };
+        root.states[4].generator = Some(switch);
+    });
+    let mut a = Animator::new(with_root_motion(p), 0.0);
+    assert!(a.send_event("attackStart"));
+    let y = moved(&mut a, 30);
     assert!((y + 60.0).abs() < 1.0, "{y}");
 }
 

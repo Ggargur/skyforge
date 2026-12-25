@@ -92,7 +92,9 @@
 //! that the graph takes moves the actor by the root motion of the clips
 //! that start after it, the heaviest of them each update
 //! ([`root_motion::Follower`]), until the graph raises `attackStop`
-//! (`bashStop` for a bash) or [`LUNGE_TIMEOUT`]: a power attack's lunge.
+//! (`bashStop` for a bash), takes `staggerStart`, or [`LUNGE_TIMEOUT`]: a
+//! power attack's lunge. Under a bone switch only what weighs the root
+//! bone counts ([`root_motion::on_root`]).
 //! Clips under a blend by the actor's own speed
 //! ([`ClipSample::paced`]) add nothing. The host takes it ([`Animator::take_root_motion`]) and
 //! moves the actor through the collision.
@@ -256,6 +258,12 @@ pub fn is_attack_event(event: &str) -> bool {
     let e = event.to_ascii_lowercase();
     (e.starts_with("attack") && e != "attackrelease" && !e.starts_with("attackstop"))
         || e.starts_with("bash")
+}
+
+/// What the clip's bone weights give the root bone: 1 with none.
+fn on_root_bone(p: &Project, c: &ClipSample) -> f32 {
+    c.mask
+        .map_or(1.0, |m| sky_hkx::graph::bone_weight(p.bone_weights(m), 0))
 }
 
 /// The events that take an actor into a pose and out of it.
@@ -1458,10 +1466,7 @@ impl Animator {
         // counts as one ahead does.
         let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, glam::Vec2::ZERO);
         for c in self.instance.clips() {
-            let root = c
-                .mask
-                .map_or(1.0, |m| sky_hkx::graph::bone_weight(p.bone_weights(m), 0));
-            let w = c.weight * root.max(0.0).min(1.0);
+            let w = c.weight * root_motion::share(on_root_bone(p, c));
             all += w;
             if let Some(m) = p.motion(c.animation) {
                 known += w;
@@ -1510,14 +1515,25 @@ impl Animator {
         };
         lunge.elapsed += dt;
         let p = &*self.project;
-        let clips: Vec<ClipSample> = self
-            .instance
-            .clips()
-            .iter()
-            .filter(|c| !c.paced && !lunge.before.contains(&c.animation))
-            .copied()
-            .collect();
         let (elapsed, bash) = (lunge.elapsed, lunge.bash);
+        // A stagger cuts the attack short with no `attackStop`: what
+        // starts after it is not the attack's to move by.
+        let taken = self.instance.taken();
+        if p.event("staggerStart").is_some_and(|e| taken.contains(&e)) {
+            self.lunge = None;
+            return;
+        }
+        // An additive clip's weight is no share of the pose.
+        let clips: Vec<ClipSample> = root_motion::on_root(self.instance.clips(), |c| {
+            if p.is_additive(c.animation) {
+                0.0
+            } else {
+                on_root_bone(p, c)
+            }
+        })
+        .into_iter()
+        .filter(|c| !c.paced && !lunge.before.contains(&c.animation))
+        .collect();
         let step = self.follower.step(&clips, |a| p.motion(a));
         if self.rooted.is_none() && self.pose.is_none() {
             self.root_step.at += step.at;
