@@ -703,3 +703,60 @@ fn the_session_s_eye_follows_the_view_model_s_camera_node() {
     let plain = r.step(&Input::default()).camera.position;
     assert!(third.distance(plain) < 0.1, "{third} {plain}");
 }
+
+/// Issue #525, point 17: the session has the HUD put the stealth eye in
+/// the crosshair's place while the player sneaks, standing and after a
+/// load as the save left him (standing: a save keeps no crouch).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_session_shows_the_stealth_eye_while_sneaking() {
+    let Some(dir) = data() else { return };
+    let setup = open_worldspace(&dir, None, None, "Tamriel", (1, 1)).expect("Tamriel");
+    let saves = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = saves.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.data_dir = dir.clone();
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::exterior(setup, config),
+        scene: RecordingScene::default(),
+        dir: saves,
+    };
+    let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+    r.session.start_ui(sky_game::sink::UiTarget {
+        gpu: sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue),
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        size: (1280, 720),
+    });
+    r.until("the player to stand", 120, |s, _| {
+        s.runtime().is_some() && s.player_grounded() && !s.world_paused()
+    });
+    // The eye's clip: faded in by frame 5, out by 10.
+    let eye = |r: &mut Headless, input: Input| {
+        r.step(&input);
+        for _ in 0..90 {
+            r.step(&Input::default());
+        }
+        let hud = r.session.ui_mut().and_then(|u| u.hud()).expect("hud");
+        let at = "_root.HUDMovieBaseInstance.StealthMeterInstance._currentframe";
+        hud.menu_mut().get(at)
+    };
+    let (faded_in, faded_out) = (sky_ui::Value::Number(5.0), sky_ui::Value::Number(10.0));
+    assert_eq!(eye(&mut r, Input::default()), faded_out);
+    assert_eq!(eye(&mut r, Input::act(Act::Sneak)), faded_in);
+    r.step(&Input::press(winit::keyboard::KeyCode::F5));
+    r.step(&Input::release(winit::keyboard::KeyCode::F5));
+    let path = r.save_path();
+    r.until("the save to be written", 30, |_, _| path.exists());
+    r.step(&Input::press(winit::keyboard::KeyCode::F9));
+    r.step(&Input::release(winit::keyboard::KeyCode::F9));
+    // The load: read and restored on a worker.
+    for _ in 0..150 {
+        r.step(&Input::default());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(eye(&mut r, Input::default()), faded_out, "loaded standing");
+}

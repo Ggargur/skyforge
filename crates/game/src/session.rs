@@ -460,6 +460,8 @@ pub struct Session<A: AudioOut> {
     torch: bool,
     /// The player sneaks (as the fight has it).
     sneaking: bool,
+    /// `sSneakHidden` and `sSneakDetected`, read at the first crouch.
+    stealth_words: Option<[Arc<str>; 2]>,
     /// First or third person (F, the mouse wheel), and the zoom
     /// ([`crate::view`]).
     view: crate::view::View,
@@ -911,6 +913,7 @@ impl<A: AudioOut> Session<A> {
             jump: false,
             torch: false,
             sneaking: false,
+            stealth_words: None,
             view: crate::view::View {
                 third_person: config.third_person,
                 zoom: crate::view::clamp_zoom(config.camera_zoom),

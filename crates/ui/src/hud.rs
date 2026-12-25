@@ -36,6 +36,15 @@
 //!   The game also asks for `CartMode` (`Game.SetHudCartMode`) and
 //!   `MovementDisabled` (the movement controls taken), both mode names the
 //!   movie has.
+//! - The sneaking player's eye is the movie's `StealthMeterInstance`, the
+//!   engine's to drive (the movie hands it over with the text's clips in
+//!   `RegisterComponents`). Seen in the running movie: `StealthMode` shows
+//!   every part but the crosshair; the instance's frames are labeled
+//!   `FadeIn`, `FadeOut` and `FadedOut`; `SneakAnimInstance`'s 120 frames
+//!   go from a flat line (1) to a slightly open eye (from about 25), a
+//!   half-open one (about 60) and an open one (90 to 100, labeled
+//!   `visible`), and `SneakTextHolder` played from `Start` flashes the
+//!   text of `SneakTextClip.SneakTextInstance` and fades it by itself.
 //! - `ShowSurvivalElements(show, {aTemperatureLevel, aColdPenaltyPercent,
 //!   aHungerPenaltyPercent, aExhaustionPenaltyPercent}, force)`: Survival
 //!   Mode's parts. A penalty is drawn at the end of the health, stamina or
@@ -49,6 +58,7 @@
 //! its compiled ActionScript. It was compared with this module (docs/clean-room.md,
 //! "The interface movies"); nothing of the movie's code is here.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::item_menu::{num, obj};
@@ -116,6 +126,34 @@ pub struct HudState {
     pub mode: Option<&'static str>,
     /// Survival Mode's parts, while it runs.
     pub survival: Option<SurvivalHud>,
+    /// The eye in the crosshair's place, while the player sneaks.
+    pub stealth: Option<StealthHud>,
+}
+
+/// What a sneaking player is told.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StealthHud {
+    /// 0 (nobody notices) to 1 (detected).
+    pub meter: f32,
+    /// Whether anyone has detected the player.
+    pub detected: bool,
+    /// The word flashed when `detected` changes (`sSneakDetected` or
+    /// `sSneakHidden`).
+    pub text: Arc<str>,
+}
+
+/// The frame of `SneakAnimInstance` that is the open eye.
+const EYE_OPEN: f32 = 100.0;
+
+/// The eye's frame for `s`: from the flat line at a meter of 0 to the open
+/// eye at 1 or once detected.
+///
+/// TODO(unverified): that the original spreads its meter evenly over the
+/// frames; what its frames past 100 are for is not known either.
+fn eye_frame(s: &StealthHud) -> u16 {
+    let meter = if s.detected { 1.0 } else { s.meter };
+    // NaN casts to 0, and the frame is 1.
+    1 + (meter.clamp(0.0, 1.0) * (EYE_OPEN - 1.0)).round() as u16
 }
 
 /// What the movie's Survival Mode parts show.
@@ -141,6 +179,7 @@ impl Default for HudState {
             markers: Vec::new(),
             mode: None,
             survival: None,
+            stealth: None,
         }
     }
 }
@@ -198,6 +237,9 @@ pub struct Hud {
     sent: Option<HudState>,
     /// The mode pushed over "All", if any.
     mode: Option<&'static str>,
+    /// While `StealthMode` is pushed, under `mode`: the eye's frame and
+    /// whether the player was detected, as last sent.
+    stealth: Option<(u16, bool)>,
     /// The subtitle up now ([`Hud::subtitle`]).
     subtitle: Option<String>,
     /// The crosshair and opacity last set ([`Hud::settings`]).
@@ -233,6 +275,7 @@ impl Hud {
             menu,
             sent: None,
             mode: None,
+            stealth: None,
             subtitle: None,
             shown: (true, 1.0),
             hint: String::new(),
@@ -333,7 +376,40 @@ impl Hud {
         if s.survival != self.survival {
             self.show_survival(s.survival);
         }
+        self.show_stealth(s.stealth.as_ref());
         self.sent = Some(s.clone());
+    }
+
+    /// The sneaking player's eye: `StealthMode` pushed (below the mode of
+    /// [`Hud::set_mode`], which has the last word) and faded in on
+    /// crouching, faded out and popped on rising; the word flashes when
+    /// `detected` changes during a crouch.
+    fn show_stealth(&mut self, now: Option<&StealthHud>) {
+        let was = self.stealth;
+        self.stealth = now.map(|s| (eye_frame(s), s.detected));
+        let meter = "StealthMeterInstance";
+        if was.is_some() != now.is_some() {
+            let over = self.mode;
+            self.set_mode(None);
+            let shown = now.is_some();
+            let mode = Value::String("StealthMode".into());
+            self.call("ShowElements", &[mode, shown.into()]);
+            self.set_mode(over);
+            let fade = if shown { "FadeIn" } else { "FadeOut" };
+            self.call(&format!("{meter}.gotoAndPlay"), &[Value::String(fade.into())]);
+        }
+        let Some(s) = now else { return };
+        let frame = eye_frame(s);
+        if was.map(|w| w.0) != Some(frame) {
+            let frame = Value::Number(frame.into());
+            self.call(&format!("{meter}.SneakAnimInstance.gotoAndStop"), &[frame]);
+        }
+        if was.is_some_and(|w| w.1 != s.detected) {
+            let text = format!("{ROOT}.{meter}.SneakTextHolder.SneakTextClip.SneakTextInstance.text");
+            self.menu.set(&text, Value::String(s.text.to_string()));
+            let start = Value::String("Start".into());
+            self.call(&format!("{meter}.SneakTextHolder.gotoAndPlay"), &[start]);
+        }
     }
 
     /// `ShowSurvivalElements(show, data, force)` of `hudmenu.swf`: the
