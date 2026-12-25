@@ -324,6 +324,7 @@ struct Vars {
     walk_start: Option<u16>,
     run_start: Option<u16>,
     direction_forward: Option<u16>,
+    sync_moving: Option<u16>,
     pitch: Option<u16>,
     pitch_delta: Option<u16>,
     move_dir_z: Option<u16>,
@@ -547,6 +548,7 @@ impl Animator {
             walk_start: p.event("walkStart"),
             run_start: p.event("runStart"),
             direction_forward: p.variable("iDirectionForward"),
+            sync_moving: p.variable("iSyncIdleLocomotion"),
             pitch: p.variable("Pitch"),
             pitch_delta: p.variable("PitchDelta"),
             move_dir_z: p.variable("MoveDirZ"),
@@ -1129,6 +1131,12 @@ impl Animator {
             if let Some(e) = self.unsent {
                 self.instance.send(e);
             }
+        }
+        // What the machines that start moving or standing go by (the legs
+        // under a guard, an equip, a cast, a stagger). TODO(unverified):
+        // that the engine writes it so; the graphs read it and none sets it.
+        if let Some(v) = self.vars.sync_moving {
+            self.instance.set(v, f32::from(u8::from(self.moving)));
         }
         if self.moving && self.flight.is_none() && moved.truncate().length_squared() > 1e-6 {
             let heading = moved.y.atan2(moved.x);

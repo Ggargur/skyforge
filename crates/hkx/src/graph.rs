@@ -633,6 +633,13 @@ const SNEAK_MACHINES: [&str; 6] = [
     "MagicReadyRootBehavior",
 ];
 
+/// Whether the actor moves (0 standing, 1 moving), told by the host. Many
+/// machines bind their `startStateId` to it.
+pub const MOVING_SYNC: &str = "iSyncIdleLocomotion";
+
+/// The machine in sync with [`MOVING_SYNC`] instead: the guard's arms.
+const MOVING_MACHINES: [&str; 1] = ["BlockIdle_MovingStanding_Behavior"];
+
 /// The static part of a behavior project (see the module docs).
 #[derive(Debug, Clone, Default)]
 pub struct Project {
@@ -2115,17 +2122,22 @@ impl Instance {
 
     /// The state the variables ask `sm` to start in: its bound
     /// `startStateId`, else, for one of [`SNEAK_MACHINES`] in sync mode on
-    /// [`SNEAK_SYNC`], that variable's value.
+    /// [`SNEAK_SYNC`] (or of [`MOVING_MACHINES`] on [`MOVING_SYNC`]), that
+    /// variable's value.
     fn asked_start(&self, p: &Project, graph: u16, node: &Node, sm: &StateMachine) -> Option<i32> {
         if let Some(v) = self.bound(p, graph, node, "startStateId") {
             return Some(v as i32);
         }
-        if !SNEAK_MACHINES.contains(&node.name.as_str()) {
+        let follows = if SNEAK_MACHINES.contains(&node.name.as_str()) {
+            SNEAK_SYNC
+        } else if MOVING_MACHINES.contains(&node.name.as_str()) {
+            MOVING_SYNC
+        } else {
             return None;
-        }
+        };
         let vars = &p.data.get(usize::from(graph))?.vars;
         let var = *vars.get(usize::try_from(sm.sync_variable?).ok()?)?;
-        (Some(var) == p.variable(SNEAK_SYNC)).then(|| self.get(var) as i32)
+        (Some(var) == p.variable(follows)).then(|| self.get(var) as i32)
     }
 
     /// A clip's playback speed: the bound variable's, when it has one
