@@ -72,6 +72,18 @@ pub(super) fn swing_meets(a: &AiActor, from: Vec3, yaw: f32, reach: f32) -> bool
         })
 }
 
+/// Whether the actor `id` at `feet` is within `radius` of `at`: its
+/// feet, or the hide of its hull.
+pub(super) fn within(ai: &Ai, id: GlobalFormId, feet: Vec3, at: Vec3, radius: f32) -> bool {
+    feet.distance(at) <= radius
+        || ai.actor(id).is_some_and(|a| {
+            a.hull().is_some_and(|h| {
+                h.nearest(feet, a.yaw(), at)
+                    .any(|(p, r)| p.distance(at) - r <= radius)
+            })
+        })
+}
+
 /// Where along `from`..`to` a shot of radius `pad` first meets the actor.
 pub(super) fn shot(a: &AiActor, from: Vec3, to: Vec3, pad: f32) -> Option<f32> {
     let c = a.capsule();

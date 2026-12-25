@@ -87,7 +87,7 @@ with it:
   ending where it ends (wolf 74 units each way, cow 90, horse 103);
 - else nothing: the capsule (people).
 
-Blows, bashes, lunges, arrows and streams meet the hull. A creature's own
+Blows, bashes, lunges, arrows, streams and blasts meet the hull. A creature's own
 reach counts from where its hull ends toward the foe, so a wolf bites from
 its head. An actor's own walk, its navmesh paths, falls, triggers and the
 crosshair pick are unchanged.
