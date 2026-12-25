@@ -560,7 +560,7 @@ fn every_pointer_member_lands_and_the_numbers_stay_in_range() {
 }
 
 /// The pointer members named above.
-const MEMBERS: usize = 59;
+const MEMBERS: usize = 60;
 
 /// The values the vanilla files hold.
 fn values_are_the_files(n: &Numbers) {
