@@ -381,7 +381,9 @@ character that the child binds (`Arms`, `ExcludeRoot+Cam+CamCtrl+Look`),
 read from its `.hkx` under `characters`; the graph holds a placeholder.
 Blenders' children bound the same way read the character's list too,
 unless it is empty (a horse rider's saddle offset moved fingers it should
-leave alone). The clips carry these lists as their bone weights, as a
+leave alone). That this is how the engine plays a switch, and what it does
+with an empty list, is read from the data's names, not from a source
+(TODO(unverified)). The clips carry these lists as their bone weights, as a
 blender's layers do, and the three things that are not poses go by these
 rules:
 
