@@ -325,7 +325,7 @@ impl<A: AudioOut> Session<A> {
             self.stealth_words = Some([next(), next()]);
         }
         let combat = self.ai.as_ref().map(|ai| &ai.driver.combat);
-        let detected = combat.is_some_and(Combat::player_detected);
+        let detected = combat.is_some_and(Combat::eye_detected);
         Some(StealthHud {
             meter: combat.map_or(0.0, Combat::stealth_meter),
             detected,

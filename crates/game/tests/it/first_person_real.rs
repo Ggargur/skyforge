@@ -685,9 +685,14 @@ fn the_session_s_eye_follows_the_view_model_s_camera_node() {
         r.step(&Input::default());
     }
     assert!((drop(&mut r) + 34.1).abs() < 0.2, "{}", drop(&mut r));
+    // The standing node was posed all along (as under a guard): the eye
+    // comes up by steps, not in a frame.
     r.step(&Input::act(Act::Sneak));
-    r.step(&Input::default());
-    r.step(&Input::default());
+    let rising = drop(&mut r);
+    assert!((-34.0..-1.0).contains(&rising), "{rising}");
+    for _ in 0..30 {
+        r.step(&Input::default());
+    }
     assert!(drop(&mut r).abs() < 0.2, "{}", drop(&mut r));
     r.scene
         .model_nodes

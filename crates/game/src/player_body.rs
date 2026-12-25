@@ -99,6 +99,21 @@ pub fn sneaking_eye_drop(posed: f32, before: f32, rest: f32, dt: f32) -> f32 {
     eye_drop(posed, rest).min(held)
 }
 
+/// [`eye_drop`] out of sneaking, `before` being last frame's. While
+/// `rising` (the eye was held down by the crouch) it comes up no faster
+/// than it went down: a raised guard poses the standing node already, so
+/// standing up with it would otherwise move the view in one frame.
+/// `rising` ends once the pose is reached.
+pub fn standing_eye_drop(posed: f32, before: f32, rising: &mut bool, rest: f32, dt: f32) -> f32 {
+    let posed = eye_drop(posed, rest);
+    if !*rising {
+        return posed;
+    }
+    let eased = posed.min(before + CROUCH_RATE * dt);
+    *rising = eased < posed;
+    eased
+}
+
 /// The graph's hand type (`iRightHandType`, `iLeftHandType`) of a `WEAP`
 /// animation type. The two lists number the one-handed weapons
 /// differently (the graph: 1 dagger, 2 sword; the record: 1 sword,
@@ -278,6 +293,23 @@ mod tests {
         assert_eq!(sneaking_eye_drop(86.4, dip, rest, 0.1), low);
         // No height at rest: the eye stays.
         assert_eq!(sneaking_eye_drop(86.4, 0.0, 0.0, 0.1), 0.0);
+    }
+
+    #[test]
+    fn standing_up_brings_the_eye_up_at_the_rate_it_went_down() {
+        let (rest, low) = (120.5, eye_drop(CROUCHED_NODE, 120.5));
+        let mut rising = true;
+        // The standing node at once (a raised guard): a step at a time.
+        let step = standing_eye_drop(120.5, low, &mut rising, rest, 0.1);
+        assert!(rising && (step - (low + CROUCH_RATE * 0.1)).abs() < 1e-4);
+        assert_eq!(standing_eye_drop(120.5, step, &mut rising, rest, 10.0), 0.0);
+        // Up: the clips are followed again, both ways, at once.
+        assert!(!rising);
+        assert_eq!(standing_eye_drop(72.0, 0.0, &mut rising, rest, 0.01), -48.5);
+        assert_eq!(
+            standing_eye_drop(120.5, -48.5, &mut rising, rest, 0.01),
+            0.0
+        );
     }
 
     #[test]

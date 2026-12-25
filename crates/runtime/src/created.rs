@@ -252,6 +252,7 @@ impl State {
         a.essential.remove(&id);
         a.ghosts.remove(&id);
         a.pc_dialogue.remove(&id);
+        a.off_stealth_meter.remove(&id);
         a.flying.remove(&id);
         a.leveled_asked.retain(|_, r| *r != id);
         a.packages.remove(&id);
@@ -304,6 +305,7 @@ impl RuntimeSnapshot {
         self.essential.retain(|(a, _)| !out(a));
         self.ghosts.retain(|(a, _)| !out(a));
         self.pc_dialogue.retain(|(a, _)| !out(a));
+        self.off_stealth_meter.retain(|a| !out(a));
         self.flying.retain(|(a, _)| !out(a));
         self.packages.retain(|(a, _)| !out(a));
         self.evaluate.retain(|a| !out(a));

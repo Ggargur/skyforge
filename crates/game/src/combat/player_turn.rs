@@ -396,7 +396,7 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     // The stealth meter, for the log: hidden or detected.
     out.sneaking = f.driver.combat.player.sneaking;
     if out.sneaking {
-        let seen = f.driver.combat.player_detected();
+        let seen = f.driver.combat.eye_detected();
         if f.turn.stealth_shown != Some(seen) {
             f.turn.stealth_shown = Some(seen);
             eprintln!(

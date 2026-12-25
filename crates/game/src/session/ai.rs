@@ -113,6 +113,9 @@ pub(super) struct PlayerBodyView {
     /// ([`crate::player_body::eye_drop`]): set each frame from the posed
     /// view model (and, sneaking, last frame's), 0 without one. Not saved.
     pub(super) eye_drop: f32,
+    /// The eye is still coming up from a crouch
+    /// ([`crate::player_body::standing_eye_drop`]).
+    eye_rising: bool,
 }
 
 /// A body made and not yet drawn.
@@ -502,13 +505,18 @@ impl<A: AudioOut> Session<A> {
         let rest = self.player_body.view_camera;
         let before = self.player_body.eye_drop;
         let dt = if paused { 0.0 } else { dt };
-        self.player_body.eye_drop = posed.map_or(0.0, |p| {
-            if self.sneaking {
+        let rising = &mut self.player_body.eye_rising;
+        self.player_body.eye_drop = match posed {
+            Some(p) if self.sneaking => {
+                *rising = true;
                 crate::player_body::sneaking_eye_drop(p.z, before, rest.z, dt)
-            } else {
-                crate::player_body::eye_drop(p.z, rest.z)
             }
-        });
+            Some(p) => crate::player_body::standing_eye_drop(p.z, before, rising, rest.z, dt),
+            None => {
+                *rising = false;
+                0.0
+            }
+        };
         if first {
             let camera = posed.unwrap_or(rest);
             let place = crate::player_body::view_model_matrix(
