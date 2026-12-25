@@ -287,6 +287,28 @@ fn hulda_greets_and_offers_her_topics_on_a_new_game() {
 
 /// Every voice file of a voice type in the archive is the name this
 /// crate builds for its response.
+/// Who has something to discuss opens the menu; Sigrid's hello and Vex's
+/// goodbye one do not (UESP "Skyrim_talk:Trainers" reports Vex's).
+#[test]
+#[ignore]
+fn a_hello_with_nothing_to_discuss_opens_no_menu() {
+    let Some(mut g) = new_game() else { return };
+    let actors = [
+        (g.actor("Hulda"), true, false),
+        (g.actor("Sigrid"), false, false),
+        (g.actor("Vex"), false, true),
+    ];
+    for (who, menu, goodbye) in actors {
+        let lines = g.rt.dialogue_start(who);
+        let said = g.lines(&lines);
+        let opens = g.rt.dialogue_opens_menu(who, &lines);
+        eprintln!("{:08x}: menu {opens}, {said:?}", who.local_id());
+        assert_eq!(lines[0].goodbye, goodbye, "{said:?}");
+        assert_eq!(opens, menu, "{said:?}");
+        g.rt.dialogue_close(who);
+    }
+}
+
 #[test]
 #[ignore]
 fn voice_file_names_match_the_archive() {

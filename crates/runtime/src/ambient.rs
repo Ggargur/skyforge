@@ -428,7 +428,11 @@ impl State {
         self.barks_tick(dt);
         let listed: BTreeSet<_> = nearby.iter().take(MAX_ACTORS).map(|n| n.actor).collect();
         self.ambient.actors.retain(|a, _| listed.contains(a));
-        self.ambient.speaking.retain(|a| listed.contains(a));
+        // One saying its own line stays busy, listed or not.
+        let dialogue = &self.dialogue;
+        self.ambient
+            .speaking
+            .retain(|a| listed.contains(a) || dialogue.speaks_own_line(*a));
         self.ambient.overrides = nearby
             .iter()
             .take(MAX_ACTORS)

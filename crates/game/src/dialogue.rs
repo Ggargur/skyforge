@@ -107,6 +107,8 @@ pub struct Conversation {
     /// Close once nothing is left to say.
     leaving: bool,
     closed: bool,
+    /// The end fragments were handed out ([`Conversation::settle`]).
+    settled: bool,
 }
 
 impl Conversation {
@@ -120,6 +122,7 @@ impl Conversation {
             listening: false,
             leaving: false,
             closed: false,
+            settled: false,
         };
         c.say(lines);
         c
@@ -210,6 +213,19 @@ impl Conversation {
         }
     }
 
+    /// The responses not said to the end, for a caller that runs their end
+    /// fragments now (the line is cut, or the game is saved under it): no
+    /// [`Step::Ended`] follows, and asking again gives none.
+    pub fn settle(&mut self) -> Vec<DialogueLine> {
+        if std::mem::replace(&mut self.settled, true) {
+            return Vec::new();
+        }
+        let current = self.current.iter().map(|c| c.line.clone());
+        current
+            .chain(self.queue.iter().map(|s| s.line.clone()))
+            .collect()
+    }
+
     /// `dt` seconds pass.
     pub fn update(&mut self, dt: f32) -> Vec<Step> {
         let mut steps = Vec::new();
@@ -246,7 +262,9 @@ impl Conversation {
                 // A response cut short (the queue was replaced under it)
                 // has ended all the same: its fragment sets quest stages.
                 let goodbye = c.line.goodbye;
-                steps.push(Step::Ended(c.line));
+                if !self.settled {
+                    steps.push(Step::Ended(c.line));
+                }
                 if goodbye {
                     self.queue.clear();
                     self.leaving = true;
@@ -384,6 +402,24 @@ mod tests {
             text: text.to_owned(),
             voice: voice.map(str::to_owned),
             emotion: None,
+        }
+    }
+
+    #[test]
+    fn a_settled_line_is_said_out_and_ends_once() {
+        let one = || vec![spoken(1, false, &[("Hm.", None)])];
+        // Before it was said at all, and in the middle of it.
+        for said_first in [false, true] {
+            let mut c = Conversation::lines(gid(0x14), one());
+            if said_first {
+                assert_eq!(c.update(0.0), vec![say("Hm.", None)]);
+            }
+            assert_eq!(c.settle(), [line(1, false)]);
+            assert!(c.settle().is_empty());
+            let mut steps = c.update(0.0);
+            steps.extend(c.update(60.0));
+            assert!(!steps.iter().any(|s| matches!(s, Step::Ended(_))));
+            assert!(c.is_closed());
         }
     }
 

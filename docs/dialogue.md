@@ -20,6 +20,17 @@ the mouse) pick a topic, Enter skips a line and Tab leaves with the goodbye. `--
 runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter menu
 ([Items](items.md#barter)).
 
+The menu opens only when there is something to discuss
+(`Runtime::dialogue_opens_menu`): the speaker arrests the player, or its greeting is not
+flagged goodbye and has links, is a blocking branch's starting topic with a prompt, or
+there are topics. Otherwise the greeting is said as a line of the actor's own, turned to
+the player: the player keeps movement and look, no goodbye line follows, and activating
+the actor again does nothing until the line ends (an arrest cuts it). Leaving the space
+cuts it; a save runs its end fragment first. A blocking greeting with a prompt, no links
+and no goodbye lists that one topic (CK wiki "Dialogue Branch"). That a plain hello opens
+no menu is from players' reports matched to the records (the UESP pages are named in
+`dialogue.rs`); the rest of its staging is `TODO(unverified)`.
+
 The movie's own exit button ("Tab Exit", bottom right) shows with the topic list. Its `$Exit`
 label is translated like every `$` text of the movie ([UI](ui.md)), and the key art comes from
 the movie once the platform is set (`SetPlatform(0, false)`, keyboard and mouse). The movie has
@@ -73,10 +84,10 @@ the head limits and the signs of the lip file's head angles, and how the emotion
 scales the morph.
 
 `Actor.GetDialogueTarget` is the player for the actor in the conversation,
-and a scene line's target for its speaker, while the line is said and its
+a line said without the menu included, and a scene line's target for its speaker, while the line is said and its
 fragments run (a goodbye's end fragment runs after the conversation closed).
 It is None on the player (CK wiki "GetDialogueTarget - Actor"). Who an
-actor's own lines (hellos, idle chatter) are said to is not kept.
+actor's own unprompted lines (approach hellos, idle chatter) are said to is not kept.
 
 ## Service topics
 

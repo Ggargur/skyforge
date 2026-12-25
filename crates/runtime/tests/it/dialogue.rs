@@ -1156,6 +1156,9 @@ fn a_free_line_is_no_conversation_and_keeps_the_speaker_busy() {
     }
     assert_ne!(said[0], said[1]);
     assert_eq!(rt.ambient_speaking(), [own(LONE), own(LONE_TOPIC)]);
+    // Not listed for a frame (the AI does not run them yet): still busy.
+    rt.ambient_update(0.1, &[]);
+    assert_eq!(rt.ambient_speaking(), [own(LONE), own(LONE_TOPIC)]);
     // Neither a bark nor another line of its own while it speaks.
     assert!(!rt.favor_line(own(LONE), *b"HELO"));
     rt.say_finished(said[0]);
