@@ -1743,7 +1743,7 @@ impl World<'_> {
     /// send it to, is not known) and for one without a package of its own
     /// whose scripts have "ambush" in their name: it waits where it was
     /// put until they wake it. TODO(unverified): what the original does
-    /// with both; of 1528 placed actors with such a script, 16 have no
+    /// with both; of 1528 placed actors with such a script, 23 have no
     /// package of their own.
     pub fn actor_packages(
         &self,

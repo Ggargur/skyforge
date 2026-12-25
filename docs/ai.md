@@ -38,7 +38,7 @@ packages lie above it):
 Lists 2 and 3 are left out for an actor without a record (summoned or placed
 at play: where its editor location is, is not known) and for one without a
 `PKID` of its own whose scripts have "ambush" in their name, which waits where
-it was put (16 of 1528 placed actors with such a script).
+it was put (23 of 1528 placed actors with such a script).
 TODO(unverified): what the original does with both.
 
 `HasLinkedRef` chooses between the branches of the default packages. Branches
