@@ -2136,6 +2136,10 @@ impl Runtime {
         lock(&self.shared).poison_weapon(holder, poison)
     }
 
+    pub fn poison_of(&self, holder: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).poison_of(holder)
+    }
+
     pub fn take_poison(&mut self, holder: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).take_poison(holder)
     }

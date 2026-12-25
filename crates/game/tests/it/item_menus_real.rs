@@ -9,11 +9,13 @@ use sky_game::names::Names;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, MemorySource};
 use sky_runtime::Runtime;
-use sky_ui::{HudState, UiAssets, UiKey, UiLayer, UiOptions};
+use sky_ui::{HudState, ItemCard, ItemMenuKind, UiAssets, UiKey, UiLayer, UiOptions};
 use sky_world::World;
 
 /// `WhiterunBanneredMare`'s wardrobe.
 const WARDROBE: u64 = 0x616DF;
+/// Its innkeeper.
+const HULDA: u64 = 0x1A66E;
 
 struct Fixture {
     world: Arc<World<'static>>,
@@ -68,6 +70,35 @@ impl Fixture {
         self.frames(2);
     }
 
+    fn find(&self, sig: [u8; 4], edid: &str) -> GlobalFormId {
+        let mut ids = self.world.ids_with_signature(sig).into_iter();
+        ids.find(|&id| self.world.edid_of(id).is_some_and(|e| e == edid))
+            .unwrap_or_else(|| panic!("no {edid}"))
+    }
+
+    fn open_inventory(&mut self) {
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut self.rt,
+            world: &self.world,
+            names: Some(&self.names),
+            witnesses: &nobody,
+        };
+        self.view.open_inventory(&mut cx, &mut self.ui);
+        self.frames(30);
+    }
+
+    /// The card of `form` in the open menu, on the player's side or the
+    /// other.
+    fn card(&mut self, kind: ItemMenuKind, form: GlobalFormId, other: bool) -> ItemCard {
+        let menu = self.ui.item_menu(kind).expect("menu");
+        let mut items = menu.items().iter();
+        let item = items.find(|i| i.id == form.0 && i.in_container == other);
+        item.unwrap_or_else(|| panic!("{:08x} not listed", form.0))
+            .card
+            .clone()
+    }
+
     fn open_container(&mut self, container: GlobalFormId) {
         let nobody = |_: &Runtime| Vec::new();
         let mut cx = ItemsContext {
@@ -106,4 +137,89 @@ fn take_all_closes_the_containers_menu() {
             assert_eq!(f.rt.item_count(me, form), before + n, "{:08x}", form.0);
         }
     }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_cards_say_what_each_thing_does() {
+    let mut f = fixture();
+    let me = f.rt.player();
+    let flower = f.find(*b"INGR", "MountainFlower01Blue");
+    let healing = f.find(*b"ALCH", "RestoreHealth02");
+    let poison = f.find(*b"ALCH", "DamageHealth02");
+    let bread = f.find(*b"ALCH", "FoodBread01A");
+    let scroll = f.find(*b"SCRL", "FireboltScroll");
+    let sword = f.find(*b"WEAP", "EnchIronSwordFire01");
+    let all = [flower, healing, poison, bread, scroll, sword];
+    for form in all {
+        f.rt.add_item(me, form, 2);
+    }
+    f.open_inventory();
+    let kind = ItemMenuKind::Inventory;
+    let unknown = f.card(kind, flower, false).ingredient_effects;
+    assert_eq!(unknown, ["", "", "", ""]);
+    for (form, word) in [(healing, "Health"), (poison, "poison"), (bread, "Health")] {
+        let effects = f.card(kind, form, false).effects;
+        assert!(effects.contains(word), "{:08x}: {effects:?}", form.0);
+    }
+    let text = f.card(kind, scroll, false).description;
+    assert!(text.contains("fire"), "{text:?}");
+    let card = f.card(kind, sword, false);
+    assert!(card.effects.contains("fire"), "{:?}", card.effects);
+    assert_eq!((card.charge, card.poisoned), (Some(100.0), false));
+
+    // Eaten, one teaches its first effect: the open menu says so.
+    f.rt.eat_ingredient(flower);
+    f.frames(3);
+    let known = f.card(kind, flower, false).ingredient_effects;
+    assert_eq!(known, ["Restore Health", "", "", ""]);
+    // In hand, half empty and poisoned.
+    sky_game::inventory::equip(&*f.world, &mut f.rt, me, sword).expect("equips");
+    let full = 500.0;
+    assert!(f.rt.use_charge(me, sword, full, full / 2.0));
+    assert!(f.rt.poison_weapon(me, poison));
+    f.rt.remove_item(me, poison, 1);
+    f.frames(3);
+    let card = f.card(kind, sword, false);
+    assert_eq!((card.charge, card.poisoned), (Some(50.0), true));
+    f.tap(UiKey::Tab);
+    f.frames(40);
+    assert_eq!(f.ui.open_item_menu(), None);
+
+    // The same in a container, where the sword keeps its own charge.
+    let wardrobe = GlobalFormId(WARDROBE);
+    f.rt.fill_inventory(wardrobe);
+    for form in all {
+        f.rt.add_item(wardrobe, form, 1);
+    }
+    f.open_container(wardrobe);
+    let kind = ItemMenuKind::Container;
+    assert_eq!(f.card(kind, flower, true).ingredient_effects, known);
+    assert!(f.card(kind, healing, true).effects.contains("Health"));
+    assert!(f.card(kind, scroll, true).description.contains("fire"));
+    let theirs = f.card(kind, sword, true);
+    assert_eq!((theirs.charge, theirs.poisoned), (Some(100.0), false));
+    assert_eq!(f.card(kind, sword, false).charge, Some(50.0));
+    f.tap(UiKey::Tab);
+    f.frames(10);
+
+    // And in barter, the wares and the player's.
+    let nobody = |_: &Runtime| Vec::new();
+    let mut cx = ItemsContext {
+        rt: &mut f.rt,
+        world: &f.world,
+        names: Some(&f.names),
+        witnesses: &nobody,
+    };
+    let hulda = GlobalFormId(HULDA);
+    assert!(f.view.open_barter(&mut cx, Some(&mut f.ui), hulda));
+    f.frames(30);
+    let menu = f.ui.item_menu(ItemMenuKind::Barter).expect("barter");
+    let food: Vec<_> = (menu.items().iter())
+        .filter(|i| i.in_container && i.kind == sky_ui::ItemKind::Food)
+        .collect();
+    assert!(!food.is_empty());
+    assert!(food.iter().any(|i| !i.card.effects.is_empty()), "{food:?}");
+    let mine = f.card(ItemMenuKind::Barter, bread, false);
+    assert!(mine.effects.contains("Health"), "{:?}", mine.effects);
 }

@@ -19,8 +19,10 @@
 //! TODO(unverified): the HUD's "added" and "removed" lines are written
 //! as "Iron Sword added" and "Iron Arrow (12) added", not read from the
 //! game settings that hold them (`sAddItemtoInventory`,
-//! `sRemoveItemfromInventory`); item cards show no effects or
-//! descriptions yet, and the menus' `$` strings are not translated.
+//! `sRemoveItemfromInventory`); books' cards show no description yet.
+//!
+//! The card's fields are the ones `interface/inventorymenu.swf` reads (its
+//! compiled ActionScript; docs/clean-room.md, "The interface movies").
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -64,6 +66,9 @@ pub struct ItemCatalog {
     texts: Option<crate::crafting::CraftTexts>,
     /// What each item made at play was made from.
     made_from: HashMap<GlobalFormId, GlobalFormId>,
+    /// What each magic item (a potion, a scroll, an enchantment) says it
+    /// does, read once: a list is made again at each change.
+    effects: HashMap<GlobalFormId, String>,
 }
 
 impl ItemCatalog {
@@ -84,6 +89,23 @@ impl ItemCatalog {
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| info.edid.clone());
                 Some(Arc::new(CatalogItem { info, name }))
+            })
+            .clone()
+    }
+
+    fn effects_of(
+        &mut self,
+        rt: &Runtime,
+        world: &World<'_>,
+        names: Option<&Names>,
+        id: GlobalFormId,
+    ) -> String {
+        self.effects
+            .entry(id)
+            .or_insert_with(|| {
+                rt.magic_item(id).map_or_else(String::new, |m| {
+                    crate::magic_menu::describe(world, names, &m.effects)
+                })
             })
             .clone()
     }
@@ -115,6 +137,7 @@ impl ItemCatalog {
         let texts = self.crafting_texts(world, names).clone();
         let made = sky_runtime::CREATED_PLUGIN;
         self.items.retain(|id, _| id.plugin_index() != made);
+        self.effects.retain(|id, _| id.plugin_index() != made);
         self.made_from = rt.created_items().iter().map(|i| (i.id, i.base)).collect();
         for (id, name) in crate::crafting::made_names(rt, world, names, &texts) {
             if let Some(info) = rt.item_info(id) {
@@ -266,6 +289,84 @@ pub fn menu_items(
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     out
+}
+
+/// An ingredient's effects in order, up to the four the card shows: the
+/// name and form of those the player knows, an empty name for the rest.
+pub(crate) fn ingredient_effects(
+    rt: &Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+    ingredient: GlobalFormId,
+) -> Vec<(String, Option<GlobalFormId>)> {
+    let Some(ingr) = rt.ingredient(ingredient) else {
+        return Vec::new();
+    };
+    let known = rt.known_effects(ingredient);
+    (ingr.effects.iter().enumerate().take(4))
+        .map(|(i, e)| {
+            if known & (1 << i) == 0 {
+                return (String::new(), None);
+            }
+            let name = names.and_then(|n| n.full(world, e.effect));
+            (name.unwrap_or_default(), Some(e.effect))
+        })
+        .collect()
+}
+
+/// Puts on each card what its item does: a potion's, food's and poison's
+/// effects, an ingredient's known ones, an enchantment with a weapon's
+/// charge left, the poison on the weapon in hand. `other` holds the items
+/// of the menu's other side.
+///
+/// TODO(unverified): a scroll's card; it has the movie's book layout, so
+/// its effects go where a book's description does. A potion's card has
+/// room for a skill's name too, left empty. With a weapon in each hand
+/// both show the poison (the runtime keeps one per actor).
+pub(crate) fn describe_items(
+    catalog: &mut ItemCatalog,
+    rt: &Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+    other: Option<GlobalFormId>,
+    items: &mut [MenuItem],
+) {
+    let me = rt.player();
+    let poisoned = rt.poison_of(me).is_some();
+    for item in items {
+        let form = GlobalFormId(item.id);
+        match item.kind {
+            ItemKind::Ingredient => {
+                item.card.ingredient_effects = ingredient_effects(rt, world, names, form)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect();
+            }
+            ItemKind::Potion | ItemKind::Poison | ItemKind::Food => {
+                item.card.effects = catalog.effects_of(rt, world, names, form);
+            }
+            ItemKind::Scroll => {
+                item.card.description = catalog.effects_of(rt, world, names, form);
+            }
+            ItemKind::Weapon | ItemKind::Apparel => {
+                let weapon = item.kind == ItemKind::Weapon;
+                item.card.poisoned = weapon && item.equipped && !item.in_container && poisoned;
+                let Some(info) = catalog.get(world, names, form) else {
+                    continue;
+                };
+                let Some(enchantment) = info.info.enchantment else {
+                    continue;
+                };
+                item.card.effects = catalog.effects_of(rt, world, names, enchantment);
+                if weapon && info.info.charge > 0 {
+                    let holder = other.filter(|_| item.in_container).unwrap_or(me);
+                    let full = f32::from(info.info.charge);
+                    item.card.charge = Some(100.0 * rt.weapon_charge(holder, form, full) / full);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// What the items of `inv` weigh.

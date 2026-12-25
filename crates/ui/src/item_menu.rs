@@ -237,6 +237,13 @@ pub struct ItemCard {
     pub skill: String,
     /// Effects text (enchantments, potions); empty for none.
     pub effects: String,
+    /// Ingredients: the effects in order, the known ones named and the
+    /// others empty (the movie shows "UNKNOWN"); none for other kinds.
+    pub ingredient_effects: Vec<String>,
+    /// An enchanted weapon: the charge left, percent.
+    pub charge: Option<f32>,
+    /// The weapon carries a poison.
+    pub poisoned: bool,
     /// Books: the description, if any.
     pub description: String,
     /// Pickpocketing: the chance (percent) to take or place one, shown
@@ -999,6 +1006,24 @@ pub(crate) fn card_info(
     }
     if let Some(p) = c.pickpocket_chance {
         fields.push(("pickpocketChance", num(p.round().clamp(0.0, 100.0))));
+    }
+    if c.poisoned {
+        fields.push(("poisoned", true.into()));
+    }
+    // The meter wants both; `charge` is the second bar it draws for a
+    // change, so the same value shows none.
+    if let Some(p) = c.charge.filter(|p| p.is_finite()) {
+        let p = Value::Number(f64::from(p.clamp(0.0, 100.0)));
+        fields.push(("usedCharge", p.clone()));
+        fields.push(("charge", p));
+    }
+    const INGREDIENT: [&str; 4] = ["itemEffect0", "itemEffect1", "itemEffect2", "itemEffect3"];
+    for (field, e) in INGREDIENT.into_iter().zip(&c.ingredient_effects) {
+        fields.push((field, Value::String(e.clone())));
+    }
+    if !c.ingredient_effects.is_empty() {
+        let n = c.ingredient_effects.len().min(INGREDIENT.len());
+        fields.push(("numItemEffects", num(n as u32)));
     }
     obj(fields)
 }

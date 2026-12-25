@@ -78,7 +78,7 @@ use sky_world::items::ItemType;
 use crate::crafting::MadeRecords;
 use crate::favorites;
 use crate::items::{
-    Encumbrance, ItemCatalog, carried_weight, gold_of, max_carry_weight, menu_items, note_text,
+    Encumbrance, ItemCatalog, carried_weight, describe_items, gold_of, max_carry_weight, menu_items, note_text,
     player_info, take_from, value_of,
 };
 use crate::magic_menu::{self, MagicTexts};
@@ -757,6 +757,7 @@ impl ItemsView {
             gold,
             &marked,
         ));
+        self.describe(cx, v.chest(), &mut items);
         let p = cx.rt.barter_prices(&v);
         let barter = BarterInfo {
             vendor: name,
@@ -813,8 +814,19 @@ impl ItemsView {
             gold,
             &marked,
         ));
+        self.describe(cx, container, &mut items);
         let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
         (items, info)
+    }
+
+    fn describe(
+        &mut self,
+        cx: &ItemsContext<'_>,
+        other: Option<GlobalFormId>,
+        items: &mut [MenuItem],
+    ) {
+        let catalog = &mut self.catalog;
+        describe_items(catalog, cx.rt, cx.world, cx.names, other, items);
     }
 
     /// What the pickpocket menu lists: what of the victim's may be tried
@@ -873,6 +885,7 @@ impl ItemsView {
             });
             i.card.pickpocket_chance = Some(chance);
         }
+        self.describe(cx, Some(p.victim), &mut items);
         let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
         (items, info)
     }
