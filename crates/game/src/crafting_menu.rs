@@ -434,34 +434,14 @@ pub fn material_of(edid: &str) -> Option<usize> {
         .position(|(names, _)| names.iter().any(|n| n.eq_ignore_ascii_case(s)))
 }
 
-/// The text of each of `effects`: its `DNAM` with `<mag>`, `<dur>` and
-/// `<area>` filled in, one after another.
-pub fn effects_text(world: &World<'_>, names: Option<&Names>, effects: &[CreatedEffect]) -> String {
-    use sky_records::{LString, RecordView, magic::Mgef};
-    let mut out = Vec::new();
-    for e in effects {
-        let text = world
-            .with_record(e.effect, |info, body| {
-                Some(
-                    match Mgef::decode(body, info.localized).ok()?.description? {
-                        LString::Inline(t) => t.to_string(),
-                        LString::Id { id, table } => names?.table_text(info.plugin, id, table)?,
-                    },
-                )
-            })
-            .and_then(|r| r.ok().flatten());
-        let Some(text) = text else { continue };
-        let num = |n: f32| format!("{}", n.round() as i64);
-        let filled = text
-            .replace("<mag>", &num(e.magnitude))
-            .replace("<dur>", &e.duration.to_string())
-            .replace("<area>", &e.area.to_string());
-        let filled = filled.trim();
-        if !filled.is_empty() {
-            out.push(filled.to_string());
-        }
-    }
-    out.join(" ")
+/// The text of each of `effects`, one after another, as the magic menu
+/// says them.
+fn effects_text(cx: &CraftContext<'_>, effects: &[CreatedEffect]) -> String {
+    effects
+        .iter()
+        .filter_map(|e| crate::magic_menu::effect_text(cx.rt, cx.world, cx.names, e))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl CraftingSession {
@@ -641,35 +621,22 @@ impl CraftingSession {
         let mut rows = Vec::new();
         let mut effects: Vec<(String, GlobalFormId)> = Vec::new();
         for (&f, &n) in &inv.items {
-            let Some(ingr) = cx.rt.ingredient(f) else {
+            if cx.rt.ingredient(f).is_none() {
                 continue;
-            };
+            }
             let Some(item) = cx.item(f) else { continue };
-            let known = cx.rt.known_effects(f);
-            let mut names = Vec::new();
-            let mut ids = Vec::new();
-            for (i, e) in ingr.effects.iter().enumerate().take(4) {
-                if known & (1 << i) != 0 {
-                    let name = cx
-                        .names
-                        .and_then(|nm| nm.full(cx.world, e.effect))
-                        .unwrap_or_default();
-                    if !effects.iter().any(|(_, id)| *id == e.effect) {
-                        effects.push((name.clone(), e.effect));
-                    }
-                    names.push(name);
-                    ids.push(Some(e.effect));
-                } else {
-                    names.push(String::new());
-                    ids.push(None);
+            let listed = crate::items::ingredient_effects(cx.rt, cx.world, cx.names, f);
+            let (names, ids): (Vec<_>, Vec<_>) = listed.into_iter().unzip();
+            for (name, id) in names.iter().zip(&ids) {
+                if let Some(id) = *id
+                    && !effects.iter().any(|(_, e)| *e == id)
+                {
+                    effects.push((name.clone(), id));
                 }
             }
             let mut line = line_of(&item, n, 0);
             line.chosen = self.ingredients.contains(&f);
-            line.extra = CardExtra::Ingredient {
-                effects: names,
-                count: ingr.effects.len().min(4) as u32,
-            };
+            line.card.ingredient_effects = names;
             rows.push((line, f, ids));
         }
         effects.sort();
@@ -864,7 +831,7 @@ impl CraftingSession {
                     card: ItemCard {
                         value: i32::try_from(plan.value).unwrap_or(i32::MAX),
                         weight: 0.5,
-                        effects: effects_text(cx.world, cx.names, &plan.effects),
+                        effects: effects_text(cx, &plan.effects),
                         ..ItemCard::default()
                     },
                     requirements: Vec::new(),
@@ -876,7 +843,7 @@ impl CraftingSession {
                 let item = cx.item(self.item?)?;
                 let mut line = line_of(&item, 1, 0);
                 line.id = u64::MAX;
-                line.card.effects = effects_text(cx.world, cx.names, &plan.effects);
+                line.card.effects = effects_text(cx, &plan.effects);
                 line.extra = match self.flow {
                     Flow::Slider { .. } => CardExtra::EnchantingSlider {
                         used_percent: if plan.charge > 0 {

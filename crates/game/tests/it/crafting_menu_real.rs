@@ -182,13 +182,9 @@ fn the_alchemy_lab_mixes_a_potion_of_the_picks() {
     assert_eq!(cats, [f.texts.ingredients.as_str(), "Restore Health"]);
     let blue = line(&view, "Blue Mountain Flower");
     assert_eq!(blue.filter, 1, "in its known effect's category");
-    match &blue.extra {
-        CardExtra::Ingredient { effects, count } => {
-            assert_eq!((effects[0].as_str(), *count), ("Restore Health", 4));
-            assert!(effects[1].is_empty(), "unknown");
-        }
-        e => panic!("{e:?}"),
-    }
+    let effects = &blue.card.ingredient_effects;
+    assert_eq!((effects[0].as_str(), effects.len()), ("Restore Health", 4));
+    assert!(effects[1].is_empty(), "unknown");
     assert!(!view.can_craft);
     let (b, w) = (blue.id, line(&view, "Wheat").id);
     s.handle(CraftingEvent::Choose { id: b }, &mut f.cx());

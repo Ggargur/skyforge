@@ -596,20 +596,25 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
             }
             eprintln!("block: {}", if on { "up" } else { "down" });
         }
-        Act::Draw => match f.driver.combat.player_draw(f.rt) {
-            Ok(()) => {
-                f.turn.drawn = true;
-                let crossbow = f
-                    .driver
-                    .combat
-                    .gear(me)
-                    .and_then(|g| g.ranged.as_ref())
-                    .is_some_and(|w| w.info.animation_type == sky_world::actors::ANIM_CROSSBOW);
-                f.driver.player_act(PlayerAct::BowDraw { crossbow });
-                eprintln!("bow: drawing")
+        Act::Draw => {
+            // Arrows picked up with the bow in hand. TODO(unverified):
+            // when the original puts those on; no source says.
+            f.driver.combat.player_arm(f.world, f.rt);
+            match f.driver.combat.player_draw(f.rt) {
+                Ok(()) => {
+                    f.turn.drawn = true;
+                    let crossbow = f
+                        .driver
+                        .combat
+                        .gear(me)
+                        .and_then(|g| g.ranged.as_ref())
+                        .is_some_and(|w| w.info.animation_type == sky_world::actors::ANIM_CROSSBOW);
+                    f.driver.player_act(PlayerAct::BowDraw { crossbow });
+                    eprintln!("bow: drawing")
+                }
+                Err(e) => eprintln!("bow: {e:?}"),
             }
-            Err(e) => eprintln!("bow: {e:?}"),
-        },
+        }
         Act::Loose => match f.driver.combat.player_loose(f.rt, *eye, forward) {
             Ok(s) => {
                 f.driver.player_act(PlayerAct::BowRelease);
@@ -647,18 +652,10 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
                     }
                     eprintln!("weapon: bare hands");
                 }
-                Some(Some(w)) => {
-                    let ammo = crate::player::ammo_for(&db, &inv, w);
-                    let r = crate::inventory::equip(&db, f.rt, me, w).and_then(|_| {
-                        ammo.map_or(Ok(Vec::new()), |a| {
-                            crate::inventory::equip(&db, f.rt, me, a)
-                        })
-                    });
-                    match r {
-                        Ok(_) => eprintln!("weapon: {:08x}", w.local_id()),
-                        Err(e) => eprintln!("weapon: {e}"),
-                    }
-                }
+                Some(Some(w)) => match crate::inventory::equip(&db, f.rt, me, w) {
+                    Ok(_) => eprintln!("weapon: {:08x}", w.local_id()),
+                    Err(e) => eprintln!("weapon: {e}"),
+                },
             }
             f.driver.combat.sync_player(f.world, f.rt);
         }

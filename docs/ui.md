@@ -258,10 +258,25 @@ fills them as the original does, through the movies' own functions:
 - the item list's `entryList`, then `InvalidateListData`;
 - `UpdatePlayerInfo` for the bar and `UpdateItemCardInfo` for the card.
 
+What an item does goes on its card (`sky_game::items`), in the fields
+`interface/inventorymenu.swf` reads (its compiled ActionScript): `effects`
+for potions, poisons, food, ammunition, weapons and apparel (the item's own
+`DESC`, else its effects' `DNAM` filled in, as the magic menu says them:
+Creation Kit wiki, "Weapons", "Armor", "Ammo", "Magic Effect"; one enchanted at
+play keeps its base's `DESC`: UESP, "Skyrim:Silver"); `itemEffect0` to
+`itemEffect3` and `numItemEffects` for ingredients, an empty name showing as
+`$UNKNOWN`; `usedCharge` and `charge`, both the percent left, for a weapon's
+meter (none when every effect of its enchantment is `Hide in UI`: "Magic
+Effect"); `poisoned` on the weapon in hand. TODO(unverified): a scroll's card
+(its text goes in `description`, the movie's book layout being its type); a
+potion's `skillName` and books' descriptions are left empty.
+
 The movies call back with `ItemSelect`, `ItemDrop`, `ItemTransfer`,
 `TakeAllItems`, `RequestItemCardInfo` and `CloseMenu`. Keys go to the movie,
 so its lists, focus and quantity slider work as in the original. R (drop,
-take all) and F (favourite) are the game's.
+take all) and F (favourite) are the game's. "Take All" sends only `TakeAllItems`: the
+game takes what the menu lists and closes the container menu, as its
+`CloseMenu` would (UESP, Skyrim talk:Glitches/Archive 1, a talk page).
 
 Tab, Escape and I leave a menu. The inventory movie fades itself out
 (`StartMenuFade`, then `CloseMenu`). The container and barter movies have no
