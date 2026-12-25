@@ -1415,7 +1415,7 @@ impl Animator {
         for c in self.instance.clips() {
             let root = c
                 .mask
-                .map_or(1.0, |m| p.bone_weights(m).first().copied().unwrap_or(0.0));
+                .map_or(1.0, |m| sky_hkx::graph::bone_weight(p.bone_weights(m), 0));
             let w = c.weight * root;
             all += w;
             if let Some(m) = p.motion(c.animation) {
