@@ -5,52 +5,26 @@
 //! SKYRIM_DATA.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
 use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::GameLog;
-use sky_game::exterior::open_worldspace;
 use sky_game::player::Act;
-use sky_game::session::{Input, Pointer, Session, SessionConfig};
-use sky_game::sink::RecordingScene;
+use sky_game::session::{Input, Session};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::form_handle;
 
 use crate::common::Headless;
+use crate::common::real::{Place, start};
 
 const GAME_HOUR: GlobalFormId = GlobalFormId(0x38);
 const ADRIANNE: GlobalFormId = GlobalFormId(0x1A67C);
 const ULFBERTH: GlobalFormId = GlobalFormId(0xD15B0);
 
-fn config(saves: &std::path::Path) -> SessionConfig<FakeAudio> {
-    let mut config = SessionConfig::<FakeAudio>::default();
-    config.saves.dir = saves.to_path_buf();
-    config.saves.autosave = false;
-    config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
-    config.ui.on = false;
-    config.lod = false;
-    config
-}
-
 /// A session in `worldspace` at cell `at`, at noon, its people there.
 fn noon(worldspace: &str, at: (i32, i32)) -> Option<Headless> {
-    let Ok(data) = std::env::var("SKYRIM_DATA") else {
-        eprintln!("SKYRIM_DATA not set; skipping");
-        return None;
-    };
-    let setup =
-        open_worldspace(&PathBuf::from(data), None, None, worldspace, at).expect("worldspace");
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut r = Headless {
-        session: Session::exterior(setup, config(dir.path())),
-        scene: RecordingScene::default(),
-        dir,
-    };
-    r.until("the start", 180, |s, _| s.runtime().is_some() && s.stands());
+    let mut r = start(Place::Grid(worldspace, at), |_| {})?;
     let rt = r.session.runtime_mut().expect("runtime");
     rt.set_global(GAME_HOUR, 12.0);
     r.until("the people", 180, |s, _| {
@@ -120,25 +94,6 @@ fn windhelm_by_day_keeps_the_peace() {
     keeps_the_peace("WindhelmWorld", (32, 7));
 }
 
-/// Turns the player's eye to `point` with the mouse.
-fn look_at(r: &mut Headless, point: Vec3) {
-    let motion = |dx, dy| Input {
-        pointer: vec![Pointer::Motion { dx, dy }],
-        ..Input::default()
-    };
-    let yaw = r.session.camera().yaw;
-    r.step(&motion(10.0, 0.0));
-    let per = (yaw - r.session.camera().yaw) / 10.0;
-    for _ in 0..3 {
-        let eye = r.session.camera();
-        let to = point - eye.position;
-        let turn = to.y.atan2(to.x) - eye.yaw;
-        let turn = turn.sin().atan2(turn.cos());
-        let tilt = to.z.atan2(to.truncate().length()) - eye.pitch;
-        r.step(&motion(-turn / per, -tilt / per));
-    }
-}
-
 fn position(r: &Headless, id: GlobalFormId) -> Vec3 {
     let rt = r.session.runtime().expect("runtime");
     Vec3::from(rt.position(id).expect("placed"))
@@ -189,7 +144,7 @@ fn strike(r: &mut Headless) -> bool {
     let before = health(r);
     for _ in 0..3 {
         let chest = position(r, ADRIANNE) + Vec3::Z * 80.0;
-        look_at(r, chest);
+        r.face(chest);
         r.step(&Input::act(Act::Attack));
         for _ in 0..60 {
             r.step(&Input::default());
