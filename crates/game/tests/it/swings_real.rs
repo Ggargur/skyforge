@@ -131,16 +131,6 @@ fn a_swing_on_the_run_plays_the_running_clip() {
     assert!(lunged < 0.5, "moved {lunged} by its clips");
 }
 
-/// The heaviest clip's file name, lower case.
-fn heaviest(g: &PlayerGraph, p: &Project) -> String {
-    let path = g
-        .clips()
-        .first()
-        .and_then(|c| p.animation_path(c.animation));
-    let path = path.unwrap_or_default().to_ascii_lowercase();
-    path.rsplit('/').next().unwrap_or_default().to_owned()
-}
-
 /// The arms' clip: the heaviest that leaves the root to another (a bone
 /// switch's child), else the heaviest.
 fn arms(g: &PlayerGraph, p: &Project) -> String {
