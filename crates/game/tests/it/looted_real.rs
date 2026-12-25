@@ -272,9 +272,12 @@ fn a_corpse_placed_dead_loses_what_is_taken() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn an_outfit_a_spare_and_a_living_one() {
-    /// `ArmorBalgruufSteelPlateNoHelmetOutfit`, `ArmorIronCuirass`.
+    /// `ArmorBalgruufSteelPlateNoHelmetOutfit`, `ArmorIronCuirass`,
+    /// `HuntingBow`, `IronArrow`.
     const OUTFIT: GlobalFormId = GlobalFormId(0x101D9F);
     const SPARE: GlobalFormId = GlobalFormId(0x12E49);
+    const BOW: GlobalFormId = GlobalFormId(0x13985);
+    const ARROW: GlobalFormId = GlobalFormId(0x1397D);
     let Ok(data) = std::env::var("SKYRIM_DATA") else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return;
@@ -314,7 +317,9 @@ fn an_outfit_a_spare_and_a_living_one() {
     steps(&mut r);
     let rt = r.session.runtime_mut().expect("runtime");
     let pieces = rt.outfit_pieces(jarl).expect("set");
-    rt.add_item(jarl, SPARE, 1);
+    for form in [SPARE, BOW, ARROW] {
+        rt.add_item(jarl, form, 1);
+    }
     // The other one is stripped by a script while he lives.
     rt.fill_inventory(other);
     let me = rt.player();
@@ -329,6 +334,7 @@ fn an_outfit_a_spare_and_a_living_one() {
     for (form, _) in &pieces {
         rt.transfer(jarl, me, *form, u32::MAX);
     }
+    assert_eq!(rt.transfer(jarl, me, ARROW, 1), 1);
     assert!(rt.kill_outright(other, None));
     steps(&mut r);
     let bare = models(&drawn(&r.scene, jarl).expect("drawn"));
@@ -349,6 +355,8 @@ fn an_outfit_a_spare_and_a_living_one() {
         "{bare:?}"
     );
     assert_ne!(bare, spare, "the spare is not put on");
+    let bow = |parts: &[String]| parts.iter().any(|m| m.ends_with("bow.nif"));
+    assert!(bow(&bare), "without its arrows: {bare:?}");
     let fallen = models(&drawn(&r.scene, other).expect("drawn"));
     assert_ne!(fallen, at_first, "he died as the script left him");
     let who = ObjRef::new(form_handle(other), "Actor");
