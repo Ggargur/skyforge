@@ -1006,7 +1006,7 @@ impl Project {
     /// stage: those its start states name (none for a state that plays
     /// only clips), then, while the state it is in takes the event `end`,
     /// those that follow once a stage's have played. Never empty; at
-    /// most [`MAX_REST_STAGES`].
+    /// most four.
     ///
     /// TODO(unverified): that a sequence's `end` text key sends the graph
     /// that event is read from the two names.
