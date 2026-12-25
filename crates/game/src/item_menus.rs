@@ -78,8 +78,8 @@ use sky_world::items::ItemType;
 use crate::crafting::MadeRecords;
 use crate::favorites;
 use crate::items::{
-    Encumbrance, ItemCatalog, carried_weight, gold_of, max_carry_weight, menu_items, note_text,
-    player_info, take_from, value_of,
+    Encumbrance, ItemCatalog, carried_weight, describe_items, gold_of, max_carry_weight,
+    menu_items, note_text, player_info, take_from, value_of,
 };
 use crate::magic_menu::{self, MagicTexts};
 use crate::names::Names;
@@ -757,6 +757,7 @@ impl ItemsView {
             gold,
             &marked,
         ));
+        self.describe(cx, v.chest(), &mut items);
         let p = cx.rt.barter_prices(&v);
         let barter = BarterInfo {
             vendor: name,
@@ -813,8 +814,19 @@ impl ItemsView {
             gold,
             &marked,
         ));
+        self.describe(cx, container, &mut items);
         let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
         (items, info)
+    }
+
+    fn describe(
+        &mut self,
+        cx: &ItemsContext<'_>,
+        other: Option<GlobalFormId>,
+        items: &mut [MenuItem],
+    ) {
+        let catalog = &mut self.catalog;
+        describe_items(catalog, cx.rt, cx.world, cx.names, other, items);
     }
 
     /// What the pickpocket menu lists: what of the victim's may be tried
@@ -873,6 +885,7 @@ impl ItemsView {
             });
             i.card.pickpocket_chance = Some(chance);
         }
+        self.describe(cx, Some(p.victim), &mut items);
         let info = player_info(&mut self.catalog, cx.world, cx.names, cx.rt);
         (items, info)
     }
@@ -1075,6 +1088,20 @@ impl ItemsView {
                             .is_some_and(|i| i.info.playable);
                         if playable {
                             self.take(cx, c, form, n);
+                        }
+                    }
+                    // The movie only sends `TakeAllItems`: the game closes
+                    // the menu (UESP, Skyrim talk:Glitches/Archive 1), the
+                    // way its `CloseMenu` does.
+                    // TODO(unverified): that it closes with something left
+                    // behind (what the menu does not list stays) too.
+                    if let Some(m) = ui.and_then(|ui| ui.item_menu(ItemMenuKind::Container)) {
+                        m.close();
+                        // Its `Closed` is taken now: left for the next
+                        // frame, it would take away a container opened
+                        // before then.
+                        for e in m.take_events() {
+                            self.menu_event(cx, None, kind, e, step);
                         }
                     }
                 }

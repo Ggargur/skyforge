@@ -130,7 +130,12 @@ fn school_bit(skill: &str) -> Option<u32> {
 
 /// What one effect says: its `DNAM` filled in, None for one hidden in
 /// the UI or without a text.
-fn effect_text(world: &World<'_>, names: Option<&Names>, e: &CreatedEffect) -> Option<String> {
+pub(crate) fn effect_text(
+    rt: &Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+    e: &CreatedEffect,
+) -> Option<String> {
     let text = world
         .with_record(e.effect, |info, body| {
             let m = Mgef::decode(body, info.localized).ok()?;
@@ -144,13 +149,14 @@ fn effect_text(world: &World<'_>, names: Option<&Names>, e: &CreatedEffect) -> O
         })?
         .ok()
         .flatten()?;
+    let text = rt.expand_text(&text);
     let filled = fill_description(&text, e.magnitude, e.duration, e.area);
     (!filled.is_empty()).then_some(filled)
 }
 
 /// `text` with `<mag>`, `<dur>` and `<area>` filled in, and the angle
 /// brackets that mark other figures out.
-fn fill_description(text: &str, magnitude: f32, duration: u32, area: u32) -> String {
+pub(crate) fn fill_description(text: &str, magnitude: f32, duration: u32, area: u32) -> String {
     text.replace("<mag>", &format!("{}", magnitude.round() as i64))
         .replace("<dur>", &duration.to_string())
         .replace("<area>", &area.to_string())
@@ -159,7 +165,12 @@ fn fill_description(text: &str, magnitude: f32, duration: u32, area: u32) -> Str
         .to_string()
 }
 
-fn describe(world: &World<'_>, names: Option<&Names>, effects: &[ItemEffect]) -> String {
+pub(crate) fn describe(
+    rt: &Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+    effects: &[ItemEffect],
+) -> String {
     effects
         .iter()
         .filter_map(|e| {
@@ -169,7 +180,7 @@ fn describe(world: &World<'_>, names: Option<&Names>, effects: &[ItemEffect]) ->
                 area: e.area,
                 duration: e.duration,
             };
-            effect_text(world, names, &e)
+            effect_text(rt, world, names, &e)
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -237,7 +248,7 @@ fn spell_entry(
         section,
         mark: mark(rt, item.id),
         favorite: rt.is_favorite(item.id),
-        description: describe(world, names, &rt.shown_effects(me, item)),
+        description: describe(rt, world, names, &rt.shown_effects(me, item)),
         card,
     })
 }
@@ -274,7 +285,7 @@ fn shout_entry(
         .filter(|d| !d.is_empty())
         .or_else(|| {
             let item = rt.magic_item(spell?)?;
-            Some(describe(world, names, &rt.shown_effects(me, &item)))
+            Some(describe(rt, world, names, &rt.shown_effects(me, &item)))
         })
         .unwrap_or_default();
     let souls = rt.actor_value(me, "dragonsouls").unwrap_or(0.0).max(0.0) as u32;
@@ -342,7 +353,7 @@ fn effect_entries(rt: &Runtime, world: &World<'_>, names: Option<&Names>) -> Vec
                 mark: EquipMark::None,
                 favorite: false,
                 // An effect with no text of its own shows its ability's.
-                description: effect_text(world, names, &text)
+                description: effect_text(rt, world, names, &text)
                     .or_else(|| {
                         let source = rt.magic_item(e.source)?;
                         (source.spell_type == spell_type::ABILITY

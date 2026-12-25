@@ -712,6 +712,12 @@ fn the_player_draws_looses_and_runs_out_of_arrows() {
     a.give(BOLT, 3);
     a.give(ARROW, 2);
     a.equip(BOW).expect("carried");
+    assert!(
+        a.rt.inventory(player).equipped.contains(&gear_id(ARROW)),
+        "the bow takes its arrows"
+    );
+    assert!(unequip(&mut a.rt, player, gear_id(ARROW)));
+    a.tick();
     assert_eq!(a.driver.combat.player_draw(&a.rt), Err(NoShot::NoAmmo));
     a.equip(BOLT).expect("carried");
     assert_eq!(

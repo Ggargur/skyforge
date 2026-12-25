@@ -166,10 +166,6 @@ pub struct CraftingItem {
 pub enum CardExtra {
     #[default]
     None,
-    /// An ingredient's card (`ICT_INGREDIENT`): its effects, the known
-    /// ones named and the others empty, of `count` (the rest
-    /// "UNKNOWN").
-    Ingredient { effects: Vec<String>, count: u32 },
     /// The enchanter's card (`ICT_CRAFT_ENCHANTING`): an item's (with
     /// damage or armor), a soul gem's (with its soul's name) or an
     /// enchantment's; `effects` is the card's effects text.
@@ -768,12 +764,6 @@ impl CraftingMenu {
 fn extra_fields(extra: &CardExtra, fields: &mut std::collections::BTreeMap<String, Value>) {
     match extra {
         CardExtra::None => {}
-        CardExtra::Ingredient { effects, count } => {
-            for (i, e) in effects.iter().enumerate().take(4) {
-                fields.insert(format!("itemEffect{i}"), Value::String(e.clone()));
-            }
-            fields.insert("numItemEffects".into(), num(*count));
-        }
         CardExtra::Enchanting { soul } => {
             // `ICT_CRAFT_ENCHANTING`.
             fields.insert("type".into(), num(15));

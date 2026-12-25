@@ -1400,6 +1400,9 @@ pub struct PlayerFight {
     pub exterior: bool,
     /// The runtime's inventory revision its gear was made from.
     revision: Option<u64>,
+    /// The ammunition that was on when its gear was last made: run out,
+    /// the bow takes another. Not saved.
+    ammo: Option<GlobalFormId>,
     /// Its melee swing or bash under way ([`swing`]).
     swing: Option<swing::PlayerSwing>,
     /// The next swing of a combo started.
@@ -1981,6 +1984,7 @@ impl Combat {
         self.player.draw = None;
         self.player_end_swing();
         self.player.revision = None;
+        self.player.ammo = None;
         self.player.sneaking = false;
         self.stealth = Stealth::default();
         self.arrests.clear();
@@ -2027,7 +2031,14 @@ impl Combat {
         self.player.revision = Some(rev);
         let player = rt.player();
         let made = crate::crafting::MadeRecords::new(db, rt, player);
-        let gear = crate::inventory::gear_of(&made, &rt.inventory(player));
+        let mut gear = crate::inventory::gear_of(&made, &rt.inventory(player));
+        // The last of the ammunition that was on is shot, dropped or
+        // sold: the bow takes the weakest of what is left.
+        let spent = self.player.ammo.filter(|&a| rt.item_count(player, a) == 0);
+        if spent.is_some() && crate::inventory::arm(&made, rt, player).is_some() {
+            gear = crate::inventory::gear_of(&made, &rt.inventory(player));
+        }
+        self.player.ammo = gear.ammo.as_ref().map(|a| a.form);
         if !gear.can_shoot() {
             self.player.draw = None;
         }
@@ -4452,6 +4463,16 @@ impl Combat {
         let blow = self.player_swing(ai, scales, rt, at, Swing::Right, false, None, None);
         self.player.blocking = blocking;
         blow
+    }
+
+    /// Puts ammunition on a bow or crossbow the player has in hand with
+    /// none that fits ([`crate::inventory::arm`]).
+    pub fn player_arm(&mut self, db: &impl ActorRecords, rt: &mut Runtime) {
+        let player = rt.player();
+        let made = crate::crafting::MadeRecords::new(db, rt, player);
+        if crate::inventory::arm(&made, rt, player).is_some() {
+            self.sync_player(db, rt);
+        }
     }
 
     /// The player starts drawing its bow (or loading its crossbow); the

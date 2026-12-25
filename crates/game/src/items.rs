@@ -19,19 +19,23 @@
 //! TODO(unverified): the HUD's "added" and "removed" lines are written
 //! as "Iron Sword added" and "Iron Arrow (12) added", not read from the
 //! game settings that hold them (`sAddItemtoInventory`,
-//! `sRemoveItemfromInventory`); item cards show no effects or
-//! descriptions yet, and the menus' `$` strings are not translated.
+//! `sRemoveItemfromInventory`); books' cards show no description yet.
+//!
+//! The card's fields are the ones `interface/inventorymenu.swf` reads (its
+//! compiled ActionScript; docs/clean-room.md, "The interface movies").
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
+use sky_records::magic::MGEF_HIDE_IN_UI;
 use sky_runtime::Runtime;
 use sky_runtime::inventory::Inventory;
 use sky_ui::{ItemCard, ItemKind, MenuItem, PlayerInfo};
 use sky_world::World;
 use sky_world::items::{ItemInfo, ItemType};
 
+use crate::magic_menu::{describe, fill_description};
 use crate::names::Names;
 
 /// What the player may carry without a `CarryWeight` actor value.
@@ -266,6 +270,95 @@ pub fn menu_items(
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     out
+}
+
+/// An ingredient's effects in order, up to the four the card shows: the
+/// name and form of those the player knows, an empty name for the rest.
+pub(crate) fn ingredient_effects(
+    rt: &Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+    ingredient: GlobalFormId,
+) -> Vec<(String, Option<GlobalFormId>)> {
+    let Some(ingr) = rt.ingredient(ingredient) else {
+        return Vec::new();
+    };
+    let known = rt.known_effects(ingredient);
+    (ingr.effects.iter().enumerate().take(4))
+        .map(|(i, e)| {
+            if known & (1 << i) == 0 {
+                return (String::new(), None);
+            }
+            let name = names.and_then(|n| n.full(world, e.effect));
+            (name.unwrap_or_default(), Some(e.effect))
+        })
+        .collect()
+}
+
+/// Puts on each card what its item does: a potion's, food's and poison's
+/// effects, an ingredient's known ones, an enchantment with a weapon's
+/// charge left, the poison on the weapon in hand. `other` holds the items
+/// of the menu's other side.
+///
+/// TODO(unverified): a scroll's card; it has the movie's book layout, so
+/// its effects go where a book's description does. A potion's card has
+/// room for a skill's name too, left empty. With a weapon in each hand
+/// both show the poison (the runtime keeps one per actor).
+pub(crate) fn describe_items(
+    catalog: &mut ItemCatalog,
+    rt: &Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+    other: Option<GlobalFormId>,
+    items: &mut [MenuItem],
+) {
+    let me = rt.player();
+    let poisoned = rt.poison_of(me).is_some();
+    // An item's own description overrides what its magic says (Creation Kit
+    // wiki, "Weapons", "Armor", "Magic Effect"), its base's on one enchanted
+    // at play (UESP, "Skyrim:Silver", "Bugs").
+    let text = |item: GlobalFormId, magic: Option<GlobalFormId>| {
+        let own = names.and_then(|n| n.description(world, rt.base_item(item)));
+        own.map(|t| fill_description(&rt.expand_text(&t), 0.0, 0, 0))
+            .filter(|t| !t.is_empty())
+            .or_else(|| Some(describe(rt, world, names, &rt.magic_item(magic?)?.effects)))
+            .unwrap_or_default()
+    };
+    for item in items {
+        let form = GlobalFormId(item.id);
+        match item.kind {
+            ItemKind::Ingredient => {
+                item.card.ingredient_effects = ingredient_effects(rt, world, names, form)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect();
+            }
+            ItemKind::Potion | ItemKind::Poison | ItemKind::Food => {
+                item.card.effects = text(form, Some(form));
+            }
+            ItemKind::Scroll => item.card.description = text(form, Some(form)),
+            ItemKind::Weapon | ItemKind::Apparel | ItemKind::Ammo => {
+                let weapon = item.kind == ItemKind::Weapon;
+                item.card.poisoned = weapon && item.equipped && !item.in_container && poisoned;
+                let Some(info) = catalog.get(world, names, form) else {
+                    continue;
+                };
+                let enchantment = info.info.enchantment;
+                item.card.effects = text(form, enchantment);
+                // No meter when every effect is hidden (the wiki's "Magic
+                // Effect").
+                let magic = enchantment.and_then(|e| rt.magic_item(e));
+                let hidden = magic
+                    .is_none_or(|m| (m.effects.iter()).all(|e| e.def.flags & MGEF_HIDE_IN_UI != 0));
+                if weapon && !hidden && info.info.charge > 0 {
+                    let holder = other.filter(|_| item.in_container).unwrap_or(me);
+                    let full = f32::from(info.info.charge);
+                    item.card.charge = Some(100.0 * rt.weapon_charge(holder, form, full) / full);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// What the items of `inv` weigh.

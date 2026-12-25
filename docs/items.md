@@ -23,7 +23,7 @@ end of this page.
 | E on a container or a body | Open the container menu |
 | I | Open or close the inventory menu |
 | E (in a menu) | Equip, take off, drink or eat; take or store in a container |
-| R (in a menu) | Drop (inventory), take all (container) |
+| R (in a menu) | Drop (inventory), take all (container; the menu closes) |
 | F (in a menu) | Mark or unmark a [favourite](ui.md#favourites-menu) |
 | Tab, Escape, I | Close the menu |
 | `--ui-key-at <FRAME:KEY>` | Press a menu key at a frame (smoke runs), e.g. `--ui-key-at 400:tab` |
