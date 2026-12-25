@@ -20,7 +20,7 @@
 //!   [`crate::player_body::graph_hand_type`]; 8 a staff, 9 a spell, 10 a
 //!   shield), `bEquipOK` and `WeapEquip`, or for spells and staves
 //!   ([`readies_magic`]) `Magic_Equip` and, with the hands up, the force
-//!   equips ([`equip_event`]); put away: `Unequip`;
+//!   equips; put away: `Unequip`;
 //! * jumping: `JumpStandingStart` standing, `JumpDirectionalStart`
 //!   moving; off a ledge without a jump `JumpFall`; landing `JumpLand`
 //!   (`JumpLandDirectional` moving);
@@ -60,7 +60,7 @@
 //! Unverified: the cast release event (the graph raises
 //! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when a weapon
 //! changes while drawn, and which force equip when a spell does
-//! ([`equip_event`]); `JumpFall` for a fall without a jump, after
+//! (chosen by `equip_event`); `JumpFall` for a fall without a jump, after
 //! [`AIRBORNE_LAND`] in the air (a step down stays on the ground); telling
 //! the stance again for [`LAND_SETTLE`] after a landing. TODO(unverified):
 //! how the engine gets a moving player out of a standing state is not known;
