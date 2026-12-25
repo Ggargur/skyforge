@@ -147,14 +147,24 @@ impl SkeletonRig {
         }
         let mut model = crate::collision::model_collision(nif);
         // Before a capsule chain may replace the model.
-        let grounded = |node: &u32| rest.get(node).is_some_and(|m| m.w_axis.z.abs() < 1.0);
+        // A skeleton's phantom carries its node's place in its own
+        // transform too, which the model's parts add to the node's: take
+        // one of the two off.
+        let at = |node: &u32| rest.get(node).map_or(Vec3::ZERO, |m| m.w_axis.truncate());
         let hull = Hull::new(
             model
                 .parts
                 .iter()
                 .filter(|p| p.phantom && !p.no_collision && p.layer == CONTROLLER_LAYER)
-                .filter(|p| grounded(&p.node))
-                .flat_map(|p| p.pieces.iter().filter_map(hull_part)),
+                .filter(|p| at(&p.node).z.abs() < 1.0)
+                .flat_map(|p| {
+                    let node = at(&p.node);
+                    p.pieces.iter().filter_map(hull_part).map(move |h| HullPart {
+                        a: h.a - node,
+                        b: h.b - node,
+                        ..h
+                    })
+                }),
         )
         .or_else(|| bound.and_then(|(c, h)| Hull::lying(c, h)));
         let dynamic = model
