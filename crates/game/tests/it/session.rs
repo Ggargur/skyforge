@@ -186,6 +186,35 @@ fn a_save_holds_the_picture_taken_and_the_time_played() {
     assert_eq!(again.screenshot, None);
 }
 
+/// Right after a load the scene has not been seen whole: a save made then
+/// waits for its picture, and a load asked for takes it as it is.
+#[test]
+fn a_save_still_waiting_for_its_picture_is_written_when_a_load_is_asked() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let path = r.save_path();
+    drop(r.step(&key(KeyCode::F5)));
+    r.until("the save to be written", 30, |_, _| path.exists());
+    r.step(&key(KeyCode::F9));
+    let other = r.dir.path().join("save-1.skysave");
+    std::fs::rename(&path, &other).expect("rename");
+    let end = Instant::now() + Duration::from_secs(60);
+    r.session.load_when_ready(other);
+    while r.session.menu_load_pending() {
+        assert!(Instant::now() < end, "the load never comes");
+        std::thread::sleep(Duration::from_millis(2));
+        r.step(&Input::default());
+    }
+    r.step(&Input::release(KeyCode::F5));
+    let asked = Instant::now();
+    assert!(r.step(&key(KeyCode::F5)).shutters.is_empty(), "too soon");
+    assert!(!path.exists());
+    r.step(&Input::release(KeyCode::F9));
+    r.step(&key(KeyCode::F9));
+    assert_eq!(saved_info(&mut r, &path).screenshot, None);
+    assert!(asked.elapsed() < Duration::from_secs(8), "it waited out");
+}
+
 /// A script sends the player off and asks for a save in one go.
 #[test]
 fn a_save_asked_for_on_the_way_holds_the_place_arrived_at() {
