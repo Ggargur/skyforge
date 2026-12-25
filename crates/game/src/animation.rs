@@ -100,7 +100,7 @@
 //! The graph is asked for the speed the actor's gait calls for (the
 //! `Speed` variables, [`SPEED_VARIABLES`]), and its clips are the
 //! authority on how fast the feet go: [`Animator::pace`] is the speed
-//! along the facing of the root motion of the clips it plays (each clip's
+//! over the ground (ahead, back or sideways) of the root motion of the clips it plays (each clip's
 //! speed at its time, weighted by its weight on the root bone). While a
 //! walking actor has one, the AI moves it at that pace instead of its
 //! gait's (`sky_ai::Ai::set_pace`), so the feet do not slide: a wolf's
@@ -474,7 +474,7 @@ pub struct Animator {
     pair: Option<PairPlay>,
     /// Root motion not yet taken ([`Animator::take_root_motion`]).
     root_step: Offset,
-    /// How fast the clips move the actor forward ([`Animator::pace`]).
+    /// How fast the clips move the actor over the ground ([`Animator::pace`]).
     pace: Option<f32>,
     /// Seconds the clips of a walking actor stayed below [`MIN_PACE`].
     pace_still: f32,
@@ -1390,7 +1390,7 @@ impl Animator {
     }
 
     /// How fast the root of the clips the graph plays moves the actor
-    /// forward ([`Animator::pace`]): how far each clip's root went over
+    /// over the ground ([`Animator::pace`]): how far each clip's root went over
     /// this update (the graph plays its clips faster or slower than they
     /// were authored), weighted by the clip's weight on the root bone; a
     /// clip that has only just started goes at its authored speed.
@@ -1411,7 +1411,9 @@ impl Animator {
             return;
         }
         let p = &*self.project;
-        let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, 0.0f32);
+        // The roots' motion over the ground: a step back or to the side
+        // counts as one ahead does.
+        let (mut all, mut known, mut sum) = (0.0f32, 0.0f32, glam::Vec2::ZERO);
         for c in self.instance.clips() {
             let root = c
                 .mask
@@ -1422,8 +1424,10 @@ impl Animator {
                 known += w;
                 let before = self.pace_last.iter().find(|(a, _)| *a == c.animation);
                 sum += w * match before {
-                    Some(&(_, t)) if dt > 1e-4 => root_motion::travelled(m, t, c.time).at.y / dt,
-                    _ => root_motion::velocity(m, c.time).y,
+                    Some(&(_, t)) if dt > 1e-4 => {
+                        root_motion::travelled(m, t, c.time).at.truncate() / dt
+                    }
+                    _ => root_motion::velocity(m, c.time).truncate(),
                 };
             }
         }
@@ -1433,7 +1437,7 @@ impl Animator {
             self.pace_still = 0.0;
             return;
         }
-        let pace = (sum / known).max(0.0);
+        let pace = (sum / known).length();
         if pace < MIN_PACE {
             self.pace_still += dt;
         } else {
@@ -1444,8 +1448,8 @@ impl Animator {
         }
     }
 
-    /// How fast the clips the graph plays move the actor along its
-    /// facing (units per second): while it walks, the AI moves it at this
+    /// How fast the clips the graph plays move the actor over the ground
+    /// (units per second): while it walks, the AI moves it at this
     /// pace in place of its gait's speed, so that its feet do not slide
     /// (see the module docs). `None` when it does not walk, when the
     /// pose has no root motion data, or when its clips have not moved it

@@ -138,6 +138,10 @@ pub enum Order {
         goal: Vec3,
         gait: Gait,
         tolerance: f32,
+        /// The heading kept on the way, in radians: the body walks its
+        /// way sideways and backwards (with no sideways speed, backwards
+        /// only). None: it faces where it walks.
+        face: Option<f32>,
     },
     /// Hold the pose of this furniture marker.
     Use(Seat),
@@ -432,6 +436,7 @@ impl Procedure {
             goal,
             gait,
             tolerance,
+            face: None,
         }
     }
 
@@ -558,6 +563,7 @@ impl Procedure {
                     goal,
                     gait,
                     tolerance,
+                    face: None,
                 })
             }
         }

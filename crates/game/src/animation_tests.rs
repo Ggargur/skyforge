@@ -1123,6 +1123,33 @@ fn the_pace_is_how_far_the_root_went_at_the_rate_the_graph_plays_the_clip() {
 }
 
 #[test]
+fn the_pace_counts_a_step_back_or_to_the_side() {
+    // Facing +x: the clip's root goes back, or right (+x in the clip's
+    // own space), and the actor goes that way.
+    for (root, way) in [
+        ([0.0, -50.0, 0.0], Vec3::NEG_X),
+        ([50.0, 0.0, 0.0], Vec3::NEG_Y),
+        ([-50.0, 0.0, 0.0], Vec3::Y),
+    ] {
+        let mut p = (*project_walking_at(true, 1.0)).clone();
+        p.set_motion(
+            WALK as usize,
+            sky_hkx::animdata::Motion {
+                duration: 1.0,
+                translations: vec![(1.0, root)],
+                rotations: Vec::new(),
+            },
+        );
+        let mut a = Animator::new(Arc::new(p), 0.0);
+        for i in 0..90 {
+            a.update(way * i as f32, 0.0, 80.0, None, DT);
+        }
+        let pace = a.pace().expect("a walking actor has a pace");
+        assert!((pace - 50.0).abs() < 1.5, "{way:?}: {pace}");
+    }
+}
+
+#[test]
 fn a_graph_without_root_motion_data_leaves_the_actor_to_the_ai() {
     let mut a = Animator::new(project(), 0.0);
     stride(&mut a, 6, 80.0);

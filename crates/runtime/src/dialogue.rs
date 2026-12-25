@@ -1546,7 +1546,7 @@ impl crate::Runtime {
 
     /// `text` with its tags replaced where no name is needed: see
     /// [`crate::Runtime::expand_text_in`].
-    pub fn expand_text(&mut self, text: &str) -> String {
+    pub fn expand_text(&self, text: &str) -> String {
         self.expand_text_in(text, None, &mut |_, _| None)
     }
 
@@ -1563,7 +1563,7 @@ impl crate::Runtime {
     /// nothing to stand for (an unknown global, an alias nothing fills,
     /// no actor talked with) stays as written.
     pub fn expand_text_in(
-        &mut self,
+        &self,
         text: &str,
         quest: Option<GlobalFormId>,
         names: &mut NamesOf<'_>,

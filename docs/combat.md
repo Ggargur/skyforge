@@ -130,9 +130,18 @@ item is, and what equipping it takes off, comes from the records:
 - armor takes off whatever covers one of its biped slots;
 - ammunition replaces the ammunition equipped.
 
+A bow or crossbow the player equips (menu, favourites, a script, the start
+options) takes the weakest ammunition carried that fits it (least damage, then
+lowest FormID), unless some that fits is already on: what was chosen stays
+(UESP, "Skyrim:Archery"). So it does when the last of a kind is shot, dropped,
+stored or sold (the source says it of the bound bow's arrows, UESP
+"Skyrim:Conjuration Spells"; bound weapons are not ported), and at the draw
+with none on, for arrows picked up with the bow in hand
+(TODO(unverified): no source says when the original does that). Ammunition
+taken off by hand stays off until the draw. NPCs keep their own choice.
+
 The gear the player fights with is worked out from the equipped forms, again
-after every load. Which hand holds what is saved too. The Papyrus item natives (`AddItem`, `EquipItem`, ...) are
-not bound to it yet.
+after every load. Which hand holds what is saved too.
 
 ## Dual wielding
 
@@ -329,6 +338,20 @@ here; what the engine does with one is not known.
 4. **Fleeing.** A fighter flees below a health share that depends on its
    Confidence.
 5. **After.** The weapon is sheathed.
+
+Within 512 units of a foe that the world does not hide, a fighter keeps its
+face to it while it closes in and moves about it (circles, falls back,
+flanks, sidesteps, stalks): it walks its way sideways and backwards, at its
+movement type's side and back speeds (CK wiki "Movement Type"), and the
+graph picks those clips by `Direction`. A movement type with no side speed
+(the wolf's, the bear's, the deer's, the mammoth's) stands facing the foe
+where a move would take a step aside, and turns to its way unless it backs
+off. Whatever the side speed, the body goes the way its path leads (round a
+low wall the foe is seen over, too). A move that gets no further for half a
+second is over. Farther off, or round a wall that hides the foe, and while
+fleeing, it faces the way it goes. An archer makes none of these moves: it
+stands to shoot.
+TODO(unverified): the 512 units and the half second.
 
 While an actor fights, a combat order (approach, face or flee) replaces its
 package procedure. A package flagged "Ignore Combat" (CK wiki "Package

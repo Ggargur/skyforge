@@ -205,7 +205,7 @@ impl Names {
     }
 
     /// The description (`DESC`, from the long-text table) of the winning
-    /// record of `id`: a perk's or a skill's.
+    /// record of `id`: a perk's, a skill's or an item's.
     pub fn description(&self, world: &World<'_>, id: GlobalFormId) -> Option<String> {
         self.text_in(world, id, *b"DESC", StringTable::DlStrings)
     }
