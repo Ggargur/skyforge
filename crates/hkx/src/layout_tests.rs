@@ -274,6 +274,7 @@ impl Walk<'_, '_> {
                 }
             }
             "hkbBehaviorReferenceGenerator" => self.string("reference.behaviorName", at, 72),
+            "BGSGamebryoSequenceGenerator" => self.string("sequence.pSequence", at, 72),
             "hkbModifierGenerator" => {
                 self.child("modifierGenerator.modifier", at, 72, modifier);
                 self.child("modifierGenerator.generator", at, 80, generator);

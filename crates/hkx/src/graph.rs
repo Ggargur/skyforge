@@ -676,6 +676,10 @@ pub struct Project {
     nested_masks: HashMap<(u32, u32), u32>,
 }
 
+/// Stages of [`Project::rest_sequences`] at most, and the seconds that
+/// finish a transition's blend between them.
+const MAX_REST_STAGES: usize = 4;
+const REST_SETTLE: f32 = 100.0;
 /// Behavior graphs a project may load at most.
 const MAX_GRAPHS: usize = 64;
 /// Generators walked at most under one state for its paired clips
@@ -996,6 +1000,33 @@ impl Project {
             (o, None) => o,
             (None, i) => i,
         }
+    }
+
+    /// The model sequences a graph that was sent nothing plays, stage by
+    /// stage: those its start states name (none for a state that plays
+    /// only clips), then, while the state it is in takes the event `end`,
+    /// those that follow once the stage's have played. Never empty; at
+    /// most [`MAX_REST_STAGES`].
+    ///
+    /// TODO(unverified): that a sequence's `end` text key sends the graph
+    /// that event is read from the two names.
+    pub fn rest_sequences(&self) -> Vec<Vec<String>> {
+        let mut i = Instance::new(self);
+        i.hold_user_controlled();
+        i.update(self, 0.0);
+        let mut stages = vec![i.sequences(self)];
+        while stages.len() < MAX_REST_STAGES && i.would_take(self, "end") {
+            i.send_named(self, "end");
+            i.update(self, 0.0);
+            // Past any blend between the two states.
+            i.update(self, REST_SETTLE);
+            let next = i.sequences(self);
+            if stages.contains(&next) {
+                break;
+            }
+            stages.push(next);
+        }
+        stages
     }
 
     /// Loads the project file `path` (a VFS path such as
@@ -1424,7 +1455,10 @@ impl Project {
                 NodeKind::StateMachine(sm) => {
                     stack.extend(sm.states.iter().filter_map(|s| s.generator))
                 }
-                NodeKind::Reference { .. } | NodeKind::Modifier(_) | NodeKind::Other => {}
+                NodeKind::Reference { .. }
+                | NodeKind::Modifier(_)
+                | NodeKind::Sequence { .. }
+                | NodeKind::Other => {}
             }
         }
     }
@@ -1632,7 +1666,10 @@ fn global_path(
             .get(usize::from(graph))
             .and_then(|d| *d.references.get(id as usize)?)
             .and_then(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root), path)),
-        NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => None,
+        NodeKind::Clip(_)
+        | NodeKind::Modifier(_)
+        | NodeKind::Sequence { .. }
+        | NodeKind::Other => None,
     }
 }
 
@@ -1678,6 +1715,8 @@ pub struct Instance {
     tick: u32,
     visits: usize,
     out: Vec<ClipSample>,
+    /// The model sequence generators the last update walked.
+    sequences: Vec<u64>,
     /// The modifiers to run after the walk, in order.
     mods: Vec<(u16, NodeId)>,
     /// The variables `BSIsActiveModifier`s set last update, and what they
@@ -1793,6 +1832,25 @@ impl Instance {
     /// send it again).
     pub fn taken(&self) -> &[u16] {
         &self.taken
+    }
+
+    /// The model sequences the last update played
+    /// (`BGSGamebryoSequenceGenerator`), by name, in the order walked,
+    /// each once.
+    pub fn sequences(&self, p: &Project) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for &k in &self.sequences {
+            let node = p.node((k >> 32) as u16, k as NodeId);
+            if let Some(Node {
+                kind: NodeKind::Sequence { sequence },
+                ..
+            }) = node
+                && !names.contains(sequence)
+            {
+                names.push(sequence.clone());
+            }
+        }
+        names
     }
 
     /// The clips of the last update.
@@ -1911,7 +1969,10 @@ impl Instance {
                 .get(usize::from(graph))
                 .and_then(|d| *d.references.get(id as usize)?)
                 .is_some_and(|g| under(g, p.graphs.get(usize::from(g)).and_then(|g| g.root))),
-            NodeKind::Clip(_) | NodeKind::Modifier(_) | NodeKind::Other => false,
+            NodeKind::Clip(_)
+            | NodeKind::Modifier(_)
+            | NodeKind::Sequence { .. }
+            | NodeKind::Other => false,
         }
     }
 
@@ -1974,6 +2035,7 @@ impl Instance {
         self.taken.clear();
         std::mem::swap(&mut self.events, &mut self.pending);
         self.out.clear();
+        self.sequences.clear();
         self.visits = 0;
         self.mods.clear();
         self.led.clear();
@@ -2551,6 +2613,7 @@ impl Instance {
                     }
                 }
             }
+            NodeKind::Sequence { .. } => self.sequences.push(key(graph, id)),
             // A modifier is walked through its generator.
             NodeKind::Modifier(_) | NodeKind::Other => {}
         }

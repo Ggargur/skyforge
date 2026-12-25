@@ -416,6 +416,7 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                 }
             }
             NodeKind::Modifier(m) => write_modifier(&mut w, at, m, &node),
+            NodeKind::Sequence { sequence } => w.string(at + 72, sequence),
             NodeKind::Other => {}
         }
     }
