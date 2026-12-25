@@ -34,9 +34,10 @@ the game that saved), the seconds played and a picture. A save without the
 race and the time, from an older build, has none.
 
 The picture is the world as it was seen, without HUD or menus, squeezed
-into 320x192 as raw RGB (184 KB; the original keeps its picture in the header
-too, [UESP](https://en.uesp.net/wiki/Skyrim_Mod:Save_File_Format)). The
-window takes it from a frame it draws and reads it back without waiting,
+into 320x192 as raw RGB (184 KB). The original's saves hold one of that size
+too, right after their header
+([UESP](https://en.uesp.net/wiki/Skyrim_Mod:Save_File_Format)). The window
+takes it from a frame it draws and reads it back without waiting,
 while the save's writer waits for it, 10 seconds at most. A save made under a
 loading screen, or on arriving through a door, gets the first frame that
 shows that place with everything it draws loaded (10 frames in a row). A

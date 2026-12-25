@@ -67,8 +67,10 @@ pub struct LoadTimes {
 }
 
 /// The size of the picture a save keeps, the whole view squeezed into it:
-/// the size in the header of the original's `.ess` saves (UESP,
-/// <https://en.uesp.net/wiki/Skyrim_Mod:Save_File_Format>).
+/// what the original's `.ess` saves hold, and its shipped `SkyrimPrefs.ini`
+/// asks for on a wide screen (`iSaveGameScreenShotWidthWS`,
+/// `iSaveGameScreenShotHeight`; it has 256 for the width of a narrow one,
+/// not followed here).
 // TODO(unverified): whether the original squeezes a 16:9 view into it or
 // cuts the sides off; squeezed here, since the save movies stretch the
 // picture into their card's rectangle whatever its size.
