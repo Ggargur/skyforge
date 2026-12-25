@@ -174,7 +174,9 @@ pub use collision::{
 };
 pub use layers::{LayerMask, Layers};
 pub use loader::{ModelKey, ModelSource};
-pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};
+pub use player::{
+    Gait, MAX_GAIT_SPEED, MoveInput, Movement, Player, PlayerConfig, Speeds,
+};
 pub use units::HAVOK_SCALE;
 pub use world::{
     ANONYMOUS, BodyState, CartRig, CartWheel, CollisionWorld, FixedHit, FixedStep, GroundHit,

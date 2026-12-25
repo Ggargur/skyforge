@@ -248,6 +248,8 @@ pub struct Player {
     knock: Vec2,
     /// Multiplies the movement speeds ([`Player::set_speed_scale`]).
     speed_scale: f32,
+    /// [`Player::set_gait_speeds`].
+    gait_speeds: Option<(Speeds, Speeds)>,
     /// Whether a shaking move is held ([`Player::set_shake_hold`]).
     hold_shakes: bool,
     /// Its walk as the controller has it, to hide a shake.
@@ -262,6 +264,9 @@ pub struct Player {
 /// per second, each second). TODO(unverified): the original ragdolls a
 /// character pushed hard; this slide stands in for it.
 pub const KNOCK_FRICTION: f32 = 1200.0;
+
+/// Largest speed of [`Player::set_gait_speeds`] (game units a second).
+pub const MAX_GAIT_SPEED: f32 = 10_000.0;
 
 /// Largest [`Player::set_speed_scale`].
 pub const MAX_SPEED_SCALE: f32 = 32.0;
@@ -297,6 +302,7 @@ impl Player {
             squeeze: false,
             knock: Vec2::ZERO,
             speed_scale: 1.0,
+            gait_speeds: None,
             hold_shakes: true,
             shake: None,
             can_swim: false,
@@ -326,6 +332,27 @@ impl Player {
         } else {
             1.0
         };
+    }
+
+    /// The walk and run to move at on land instead of the movement's
+    /// own, until set again (`None`: the movement's): what the player's
+    /// body does asks for its own. Each speed is kept within 0 to
+    /// [`MAX_GAIT_SPEED`]; not a number counts as 0.
+    pub fn set_gait_speeds(&mut self, speeds: Option<(Speeds, Speeds)>) {
+        let fit = |v: f32| {
+            if v.is_nan() {
+                0.0
+            } else {
+                v.clamp(0.0, MAX_GAIT_SPEED)
+            }
+        };
+        let fit = |s: Speeds| Speeds {
+            forward: fit(s.forward),
+            back: fit(s.back),
+            left: fit(s.left),
+            right: fit(s.right),
+        };
+        self.gait_speeds = speeds.map(|(walk, run)| (fit(walk), fit(run)));
     }
 
     /// The same character owning the capsule `key` of the collision world
@@ -477,11 +504,12 @@ impl Player {
     /// ground plane.
     fn wish_velocity(&self, input: &MoveInput) -> Vec2 {
         let m = &self.cfg.movement;
+        let (walk, run) = self.gait_speeds.unwrap_or((m.walk, m.run));
         let speeds = match input.gait {
             Gait::Walk if self.swimming => &m.swim_walk,
             _ if self.swimming => &m.swim_run,
-            Gait::Walk => &m.walk,
-            Gait::Run => &m.run,
+            Gait::Walk => &walk,
+            Gait::Run => &run,
             Gait::Sprint => &m.sprint,
         };
         let wish = input.wish.clamp_length_max(1.0);

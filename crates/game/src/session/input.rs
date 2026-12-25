@@ -21,9 +21,6 @@ use glam::Vec3;
 use sky_render::MoveInput;
 use std::time::Instant;
 
-/// How much of its walking pace the player keeps while sneaking.
-const SNEAK_SPEED: f32 = 0.8;
-
 /// How long after asking a second press of the pause key quits, seconds.
 const QUIT_AGAIN: f64 = 3.0;
 
@@ -563,9 +560,14 @@ impl<A: AudioOut> Session<A> {
         {
             ai.driver.player_act(crate::player_graph::PlayerAct::Jump);
         }
-        if self.sneaking {
-            // TODO(unverified): the sneaking movement type's own speeds.
-            input.wish *= SNEAK_SPEED;
+        // What the body does picks the movement type (sneaking, a drawn
+        // bow, a raised guard, a swing).
+        let speeds = (self.ai.as_ref())
+            .and_then(|ai| ai.driver.player_graph())
+            .and_then(crate::player_graph::PlayerGraph::gait_speeds);
+        self.rig.set_gait_speeds(speeds);
+        // With no graph to say so, a sneaker only walks.
+        if self.sneaking && speeds.is_none() {
             input.gait = sky_physics::Gait::Walk;
         }
         if self.items.over_encumbered() {
