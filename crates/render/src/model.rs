@@ -347,6 +347,31 @@ pub struct Model {
     /// Its moving parts (sequences, billboards, particles), when it has
     /// any.
     pub effects: Option<std::sync::Arc<crate::effect_model::EffectGraph>>,
+    /// How the item menus pose it, when it says (`BSInvMarker`).
+    pub inv_marker: Option<InvMarker>,
+}
+
+/// The pose a model asks of the item menus, from its root's `BSInvMarker`
+/// (nifxml): three turns, stored in thousandths of a radian, and a zoom.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InvMarker {
+    /// Radians about X, Y and Z.
+    pub rotation: [f32; 3],
+    pub zoom: f32,
+}
+
+fn inv_marker(nif: &Nif) -> Option<InvMarker> {
+    let (i, _) = nif.roots().next()?;
+    let av = &nif.get::<sky_nif::NiNode>(i)?.av;
+    av.net.extra_data.iter().find_map(|&r| {
+        match nif.get_ref::<sky_nif::ExtraData>(r)?.value {
+            sky_nif::ExtraValue::InvMarker { rotation, zoom } => Some(InvMarker {
+                rotation: rotation.map(|a| f32::from(a) / 1000.0),
+                zoom,
+            }),
+            _ => None,
+        }
+    })
 }
 
 impl Model {
@@ -419,6 +444,7 @@ impl Model {
             weight_heavy: None,
             hangs_from,
             effects,
+            inv_marker: nif.and_then(inv_marker),
         })
     }
 

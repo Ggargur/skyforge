@@ -288,6 +288,10 @@ pub struct FramePlan {
     pub close_up: Option<(crate::CloseUp, ViewModelPlan)>,
     /// Particle quads (world space), drawn after the blended batches.
     pub particles: ParticleFrame,
+    /// The item menus' chosen item, in the space of
+    /// [`crate::item_view`]: drawn last over the finished frame, with that
+    /// view's eye and light.
+    pub item: ViewModelPlan,
 }
 
 impl FramePlan {
@@ -367,6 +371,8 @@ impl FramePlan {
             + v.opaque.len()
             + v.skinned.len()
             + v.blended.len()
+            + self.item.opaque.len()
+            + self.item.blended.len()
             + self
                 .close_up
                 .as_ref()
@@ -395,6 +401,11 @@ impl FramePlan {
     pub fn add_close_up(&mut self, view: crate::CloseUp, items: &[DrawItem], eye: Vec3) {
         let list = self.own_pass(items, &[], eye);
         self.close_up = (!list.is_empty()).then_some((view, list));
+    }
+
+    /// Adds the item view's draws (see [`FramePlan::item`]).
+    pub fn add_item(&mut self, items: &[DrawItem]) {
+        self.item = self.own_pass(items, &[], glam::Vec3::ZERO);
     }
 
     /// The draws of a pass of its own, far to near from `eye`.

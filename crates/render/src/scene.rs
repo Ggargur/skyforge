@@ -68,6 +68,8 @@ mod effects;
 mod face;
 #[path = "scene_grass.rs"]
 mod grass;
+#[path = "scene_item.rs"]
+mod item;
 #[path = "scene_lod.rs"]
 mod lod;
 #[path = "scene_terrain.rs"]
@@ -609,6 +611,10 @@ pub struct Scene {
     moving_sequences: HashMap<u64, (&'static str, f32)>,
     /// Those drawn close up ([`Scene::set_moving_close_up`]).
     moving_close_up: HashMap<u64, CloseUp>,
+    /// The item menus' chosen item ([`Scene::set_item_view`]).
+    item: Option<item::ItemShown>,
+    /// The box and marker of each resident model, for the item view.
+    item_poses: HashMap<String, item::ItemPose>,
     resident: HashMap<String, Vec<ResidentShape>>,
     /// Textured variants of resident actor parts, by
     /// [`crate::actor::ActorPart::variant_key`].
@@ -786,6 +792,8 @@ impl Scene {
             moving: HashMap::new(),
             moving_sequences: HashMap::new(),
             moving_close_up: HashMap::new(),
+            item: None,
+            item_poses: HashMap::new(),
             resident: HashMap::new(),
             variants: HashMap::new(),
             model_bounds: HashMap::new(),
@@ -1053,6 +1061,7 @@ impl Scene {
                 .instances
                 .iter()
                 .filter_map(|p| p.variant.as_deref())
+                .chain(self.item.iter().filter_map(|s| s.variant.as_deref()))
                 .collect();
             self.instance_variants
                 .retain(|k, _| used.contains(k.as_ref()));
@@ -1210,6 +1219,7 @@ impl Scene {
         if let Some(view) = self.moving_close_up.values().next() {
             plan.add_close_up(*view, &self.placed_items(self.draw_effects, true), eye);
         }
+        self.plan_item(&mut plan);
         plan.blood = self.blood_draws();
         plan.particles = self.fx.particles.clone();
         if self.view_model.is_none() && !plan.particles.view_model_draws.is_empty() {
@@ -2031,6 +2041,7 @@ impl Scene {
             .filter(|p| p.variant.is_none())
             .map(|p| (&p.key, true))
             .chain(self.moving.values().map(|(k, _)| (k, true)))
+            .chain(self.item.iter().map(|s| (&s.key, true)))
             .chain(self.body_blood.values().map(|d| (&d.model, true)))
             .chain(self.fx.effects.values().map(|e| (e.model(), true)))
             .chain(
@@ -2190,6 +2201,7 @@ impl Scene {
                         }
                     }
                     self.model_bounds.remove(&key);
+                    self.item_poses.remove(&key);
                     self.effect_graphs.remove(&key);
                     self.actors_dirty |= self.is_actor_part(&key);
                     self.picks.remove(&key);
@@ -2381,6 +2393,9 @@ impl Scene {
             .insert(key.to_owned(), model.effects.clone());
         if let Some(b) = model.bounds {
             self.model_bounds.insert(key.to_owned(), b);
+        }
+        if let Some(pose) = item::pose_of(model) {
+            self.item_poses.insert(key.to_owned(), pose);
         }
         if effects::has_effect_content(&shapes, model.effects.as_deref()) {
             self.fx.placed.dirty = true;
