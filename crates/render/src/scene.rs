@@ -612,7 +612,8 @@ pub struct Scene {
     variants: HashMap<String, Variant>,
     model_bounds: HashMap<String, Aabb>,
     waiters: TextureWaiters,
-    /// Texture → resident materials that bind it.
+    /// Texture → resident materials that bind it. An arriving texture
+    /// refreshes them all.
     users: HashMap<String, Vec<MaterialId>>,
     ready_models: VecDeque<String>,
     /// Head models asked for before their actor is added: their vertices
@@ -1877,6 +1878,11 @@ impl Scene {
                             .insert(Res::Texture(key.clone()), bytes, self.frame);
                         self.stats.textures_resident += 1;
                         uploaded += 1;
+                        // Every material that binds it, not only those
+                        // that asked: after an eviction the others are on
+                        // the white fallback, and a later `wait_for` finds
+                        // the texture resident. Complete ones are skipped.
+                        touched.extend(self.users.get(&key).into_iter().flatten().copied());
                     }
                     Err(e) => {
                         self.stats.textures_failed += 1;
@@ -2462,6 +2468,11 @@ impl Scene {
 
     pub fn stats(&self) -> StreamStats {
         self.stats
+    }
+
+    /// How many materials bind `texture`, resident or not.
+    pub fn texture_users(&self, texture: &str) -> usize {
+        self.users.get(&normalize_path(texture)).map_or(0, Vec::len)
     }
 
     /// Assets that failed to load or upload, with the reason.

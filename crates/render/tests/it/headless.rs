@@ -499,3 +499,122 @@ fn steel_weapons_reflect_their_cube_map() {
     assert!(changed > 200, "the cube map barely shows: {changed} pixels");
     assert!(brighter * 10 >= changed * 9, "reflections only add light");
 }
+
+/// The stone of Dustman's Cairn: its ring wall and its arches share it.
+const STONE: &str = "textures/dungeons/ridgedstone05.dds";
+
+fn mesh_path(vfs: &Vfs, file: &str) -> String {
+    let suffix = format!("/{file}");
+    let path = vfs.list("meshes/").find(|p| p.ends_with(&suffix));
+    path.unwrap_or_else(|| panic!("{file}")).to_owned()
+}
+
+/// Alternate textures that put dirt on every shape of `model` wearing
+/// [`STONE`], so that the instance keeps the model but not the stone.
+fn without_stone(vfs: &Vfs, model: &str) -> Arc<sky_render::AlternateTextures> {
+    let loaded = sky_render::model::Model::from_nif_bytes(&vfs.read(model).expect(model));
+    let sets: Vec<_> = loaded
+        .expect(model)
+        .shapes
+        .iter()
+        .filter(|s| {
+            let diffuse = s.material.textures.diffuse.as_deref();
+            diffuse.is_some_and(|d| sky_vfs::normalize_path(d) == STONE)
+        })
+        .map(|s| {
+            let mut textures: [Option<String>; 8] = Default::default();
+            textures[0] = Some("textures/landscape/dirt02.dds".into());
+            sky_render::ShapeTextureSet {
+                shape: s.name.clone().unwrap_or_default(),
+                index: s.index,
+                textures,
+                no_specular: false,
+            }
+        })
+        .collect();
+    assert!(!sets.is_empty(), "{model} wears {STONE}");
+    Arc::new(sky_render::AlternateTextures { sets, attach: None })
+}
+
+/// A block of distant land wearing every diffuse and normal map of
+/// `model`, so that nothing of it is left to be asked for.
+fn lod_wearing(vfs: &Vfs, model: &str) -> sky_render::lod::LodMesh {
+    use sky_render::lod::{LodBlock, LodKind, LodMesh, LodShape};
+    let loaded = sky_render::model::Model::from_nif_bytes(&vfs.read(model).expect(model));
+    let shapes = loaded.expect(model).shapes.into_iter().map(|s| LodShape {
+        bounds: s.mesh.bounds.expect("bounds"),
+        mesh: s.mesh,
+        cells: Vec::new(),
+        diffuse: s.material.textures.diffuse,
+        normal: s.material.textures.normal,
+        model_space_normals: false,
+        alpha_test: None,
+        two_sided: false,
+        clip_loaded: false,
+    });
+    LodMesh {
+        block: LodBlock::new(4, 0, 0),
+        kind: LodKind::Objects,
+        shapes: shapes.collect(),
+        water: Vec::new(),
+        trees: None,
+    }
+}
+
+/// A texture that left the GPU and comes back returns to every material
+/// that binds it, whoever asked for it: a model drawn afterwards finds it
+/// resident and waits for nothing. Before this the arches of Dustman's
+/// Cairn stood white beside its textured ring wall.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_texture_that_comes_back_returns_to_every_material() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let vfs = vanilla_vfs();
+    let arches = mesh_path(&vfs, "nordwelling03extpylons01.nif");
+    let ring = mesh_path(&vfs, "nordwelling03extbaseb.nif");
+    let plain = |m: &str| Instance::new(m, Mat4::IDENTITY);
+    let picture = |r: &mut Renderer, s: &Scene| draw(&gpu, r, s, 256, "stone").0;
+    let (wanted, _) = render(
+        &gpu,
+        vec![plain(&arches)],
+        256,
+        "stone-fresh",
+        ShadingSpace::default(),
+    );
+    // Who brings the stone back: another model, or distant land, which
+    // waits with no material.
+    for by_lod in [false, true] {
+        let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+        let mut scene = Scene::new(Arc::clone(&vfs), 4);
+        scene.add_instances([Instance {
+            alternate: Some(without_stone(&vfs, &arches)),
+            ..plain(&arches)
+        }]);
+        stream(&mut scene, &mut renderer, "stone-dirt");
+        scene.set_gpu_budget(1);
+        scene.update(&mut renderer, usize::MAX);
+        assert!(!renderer.has_texture(STONE), "the stone left the GPU");
+        assert_eq!(scene.stats().models_evicted, 0);
+        scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
+        if by_lod {
+            scene.add_lod(1, lod_wearing(&vfs, &arches));
+        } else {
+            scene.add_instances([plain(&ring)]);
+        }
+        for _ in 0..3 {
+            stream(&mut scene, &mut renderer, "stone-back");
+        }
+        assert!(renderer.has_texture(STONE), "lod {by_lod}");
+        scene.retain_instances(|_, _| false);
+        scene.remove_lod(1);
+        scene.add_instances([plain(&arches)]);
+        stream(&mut scene, &mut renderer, "stone-arches");
+        assert!(picture(&mut renderer, &scene) == wanted, "lod {by_lod}");
+
+        // Models that go take their materials off the texture's list.
+        scene.retain_instances(|_, _| false);
+        scene.set_gpu_budget(1);
+        scene.update(&mut renderer, usize::MAX);
+        assert_eq!(scene.texture_users(STONE), 0);
+    }
+}
