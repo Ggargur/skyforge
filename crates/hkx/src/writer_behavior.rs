@@ -165,17 +165,20 @@ fn write_modifier(
         }
         ModifierKind::IsActive { invert } => {
             for (i, v) in invert.iter().enumerate() {
-                w.set(at + 77 + 2 * i as u32, &[u8::from(*v)]);
+                w.set(at + 81 + 2 * i as u32, &[u8::from(*v)]);
             }
+        }
+        ModifierKind::OnDeactivate { event } => {
+            w.set_u32(at + 80, *event as u32);
         }
         ModifierKind::Interp {
             source,
             target,
             gain,
         } => {
-            w.set_f32(at + 76, *source);
-            w.set_f32(at + 80, *target);
-            w.set_f32(at + 88, *gain);
+            w.set_f32(at + 80, *source);
+            w.set_f32(at + 84, *target);
+            w.set_f32(at + 92, *gain);
         }
     }
 }

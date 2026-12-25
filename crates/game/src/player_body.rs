@@ -70,10 +70,21 @@ pub fn graph_hand_type(animation_type: u8) -> u8 {
     }
 }
 
+/// Whether a hand type of the graph is a weapon that takes both hands:
+/// greatsword, battleaxe or warhammer, bow, crossbow.
+pub fn takes_both_hands(right: u8) -> bool {
+    matches!(right, 5 | 6 | 7 | 12)
+}
+
 /// The hands the graph is told of for the player's gear: the bow when it
 /// shoots, else its melee weapon (fists: 0) and in the left hand its
 /// second weapon or its shield; a spell in a hand (`spells`: right,
-/// left) replaces an empty one.
+/// left) replaces an empty one. A weapon that takes both hands
+/// ([`takes_both_hands`]) is the left type too: the human graphs pick the
+/// block, bash and readied clips by the left type, whose entries 5, 6, 7
+/// (and 12 of the bashes) are those weapons' own, and they test
+/// `iLeftHandType != 7 && != 12` for a crossbow or bow
+/// (`blockbehavior.hkx`, `bashbehavior.hkx`, `1hm_behavior.hkx`).
 pub fn hands(gear: Option<&Gear>, ranged: bool, spells: [bool; 2]) -> Hands {
     let ty = |w: Option<&sky_world::actors::EquippedWeapon>| {
         w.map(|w| graph_hand_type(w.info.animation_type))
@@ -87,13 +98,12 @@ pub fn hands(gear: Option<&Gear>, ranged: bool, spells: [bool; 2]) -> Hands {
     if ranged && let Some(bow) = ty(g.ranged.as_ref()) {
         return Hands {
             right: bow,
-            left: 0,
+            left: bow,
         };
     }
     let right = ty(g.weapon.as_ref()).unwrap_or(if spells[0] { HAND_MAGIC } else { 0 });
-    let two_handed = g.weapon.as_ref().is_some_and(|w| w.info.two_handed());
-    let left = if two_handed {
-        0
+    let left = if takes_both_hands(right) {
+        right
     } else if let Some(l) = ty(g.left.as_ref()) {
         l
     } else if g.shield().is_some() {
@@ -328,7 +338,7 @@ mod tests {
         );
         assert_eq!(
             hands(Some(&sword_and_shield), true, [false; 2]),
-            Hands { right: 7, left: 0 }
+            Hands { right: 7, left: 7 }
         );
         let dual = Gear {
             weapon: Some(weapon(3)),

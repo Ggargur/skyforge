@@ -208,8 +208,9 @@ fn the_human_project_walks_runs_turns_and_sits() {
             .filter_map(|t| binding.bone(t))
             .filter(|&bone| {
                 samples.iter().all(|c| {
-                    c.mask
-                        .is_some_and(|m| p.bone_weights(m).get(bone).is_none_or(|w| *w <= 0.0))
+                    c.mask.is_some_and(|m| {
+                        sky_hkx::graph::bone_weight(p.bone_weights(m), bone) <= 0.0
+                    })
                 })
             })
             .map(|bone| bones[bone].name.as_str())
