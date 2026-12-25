@@ -356,7 +356,7 @@ impl Scene {
                 placed,
                 view_model: false,
                 faded: false,
-            hung: None,
+                hung: None,
                 fade: 1.0,
             },
         );

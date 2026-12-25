@@ -518,7 +518,10 @@ mod tests {
         assert_eq!((m.w_axis.x, view), (2.0, false), "on its sheath");
         // And hung there, for the scene to follow as it poses.
         let at = |node: &str| (PLAYER_KEY.to_owned(), node.to_owned());
-        assert_eq!(scene.hung_membranes.values().next(), Some(&at("weaponsword")));
+        assert_eq!(
+            scene.hung_membranes.values().next(),
+            Some(&at("weaponsword"))
+        );
         assert_eq!(scene.hung_effects.values().next(), Some(&at("weaponsword")));
         let (fx_model, ..) = scene.effects.values().next().unwrap();
         assert_eq!(fx_model, "meshes/effects/enchantfire.nif");

@@ -923,14 +923,13 @@ mod tests {
     /// A NIF of one node named `root`, with a `Prn` extra data saying
     /// `prn` when there is one.
     fn nif_of_a_root(root: &str, prn: Option<&str>) -> Vec<u8> {
-        let strings: Vec<&str> = [Some(root), Some("Prn"), prn].into_iter().flatten().collect();
+        let strings: Vec<&str> = [Some(root), Some("Prn"), prn]
+            .into_iter()
+            .flatten()
+            .collect();
         let refs: &[i32] = if prn.is_some() { &[1] } else { &[] };
         let mut node = Vec::new();
-        for v in [0, refs.len() as i32]
-            .iter()
-            .chain(refs)
-            .chain(&[-1, 14])
-        {
+        for v in [0, refs.len() as i32].iter().chain(refs).chain(&[-1, 14]) {
             node.extend(v.to_le_bytes());
         }
         for v in [0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 1f32] {
