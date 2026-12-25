@@ -143,6 +143,33 @@ level indoors, more with the torch out.
 An actor that fights a sneaking player and has not sensed it for 30 seconds
 gives up.
 
+**What the player sees.** Sneaking, the HUD shows an eye in the
+crosshair's place (`hudmenu.swf`'s `StealthMode`, which hides the
+crosshair): a flat line while nobody notices (each detector at its rest
+level), opening with the stealth meter (the most any actor notices, from
+its rest level to detection) to an open eye once detected, with
+`sSneakDetected` or `sSneakHidden` flashed under it when that changes
+([UESP, Sneak](https://en.uesp.net/wiki/Skyrim:Sneak)). It fades in on
+crouching and out on rising. A save keeps no crouch: the player stands
+after a load.
+
+Some actors detect, witness and count for sneak attacks and experience
+without moving the eye or its word:
+
+- those whose base has "Doesn't affect stealth meter" (`ACBS` 0x40, base
+  data: foxes, rabbits, deer; CK wiki "Actor");
+- those a script set so with `Actor.SetNotShowOnStealthMeter`, while not
+  hostile to the player (neither fighting it nor attacking it on sight;
+  CK wiki "SetNotShowOnStealthMeter - Actor"). The save keeps the setting;
+- the player's teammates (UESP "Skyrim:Sneak", "Followers") and summoned
+  creatures.
+
+Unverified: that the original's meter rises evenly from the rest level and
+spreads evenly over the eye's 100 frames; what the frames past 100 are
+for; that no word shows on crouching itself; that "Use Base Data" covers
+the meter flag; that a cell's reset undoes the script's setting; that
+every teammate is left out, and the summoned with them.
+
 **Sneak attacks.** A hit by the sneaking player on an actor that has not
 detected it is multiplied: 3 for a one-handed weapon, 2 for a two-handed
 weapon, a bow or fists. Perks multiply that again: Backstab makes it 6,
@@ -362,8 +389,8 @@ The first two run in a synthetic world. The others need `SKYRIM_DATA`.
 
 ## Not done
 
-- The stealth eye on the HUD. The engine has the value
-  (`Combat::stealth_meter`).
+- The stealth eye's degrees as the original tells them apart (a target may be
+  near, searching, found): the meter is one number.
 - The guards opening the cell door; the barred cell inside the jail interior
   is not told apart from the rest of the jail.
 - Actors searching for a player they lost, and NPCs that sneak.

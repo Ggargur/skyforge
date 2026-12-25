@@ -253,6 +253,8 @@ pub struct RuntimeSnapshot {
     pub invulnerable: Vec<(GlobalFormId, bool)>,
     /// References `Actor.AllowPCDialogue` changed.
     pub pc_dialogue: Vec<(GlobalFormId, bool)>,
+    /// References `Actor.SetNotShowOnStealthMeter` set true, sorted.
+    pub off_stealth_meter: Vec<GlobalFormId>,
     /// Locations `Location.SetCleared` changed.
     pub cleared: Vec<(GlobalFormId, bool)>,
     /// References `Actor.SetAllowFlying` changed.
@@ -713,6 +715,7 @@ impl Runtime {
             ghosts,
             invulnerable,
             pc_dialogue,
+            off_stealth_meter,
             cleared,
             flying,
             // Asked again by the script that wants it.
@@ -880,6 +883,7 @@ impl Runtime {
         invulnerable.sort_unstable();
         let mut pc_dialogue: Vec<_> = pc_dialogue.iter().map(|(&k, &v)| (k, v)).collect();
         pc_dialogue.sort_unstable();
+        let off_stealth_meter: Vec<_> = off_stealth_meter.iter().copied().collect();
         let mut cleared: Vec<_> = cleared.iter().map(|(&k, &v)| (k, v)).collect();
         cleared.sort_unstable();
         let mut flying: Vec<_> = flying.iter().map(|(&k, &v)| (k, v)).collect();
@@ -959,6 +963,7 @@ impl Runtime {
             ghosts,
             invulnerable,
             pc_dialogue,
+            off_stealth_meter,
             cleared,
             flying,
             questions: questions.save(&self.vm),
@@ -1270,6 +1275,7 @@ impl Runtime {
         st.actors.ghosts = snap.ghosts.iter().copied().collect();
         st.actors.invulnerable = snap.invulnerable.iter().copied().collect();
         st.actors.pc_dialogue = snap.pc_dialogue.iter().copied().collect();
+        st.actors.off_stealth_meter = snap.off_stealth_meter.iter().copied().collect();
         st.actors.cleared = snap.cleared.iter().copied().collect();
         st.actors.flying = snap.flying.iter().copied().collect();
         st.actors.leveled_asked.clear();

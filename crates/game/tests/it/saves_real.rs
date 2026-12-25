@@ -428,6 +428,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         ghosts,
         invulnerable,
         pc_dialogue,
+        off_stealth_meter,
         cleared,
         flying,
         sight,
@@ -496,6 +497,12 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("ghosts", ghosts, &b.ghosts, &mut o);
     list("invulnerable", invulnerable, &b.invulnerable, &mut o);
     list("pc_dialogue", pc_dialogue, &b.pc_dialogue, &mut o);
+    list(
+        "off_stealth_meter",
+        off_stealth_meter,
+        &b.off_stealth_meter,
+        &mut o,
+    );
     list("cleared", cleared, &b.cleared, &mut o);
     list("flying", flying, &b.flying, &mut o);
     list(

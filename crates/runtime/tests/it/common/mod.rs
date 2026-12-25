@@ -991,6 +991,7 @@ pub fn library() -> Vec<Script> {
             .func("", "SetCriticalStage", nat("None", &[i]))
             .func("", "AttachAshPile", nat("None", &[("b", "Form")]))
             .func("", "SetGhost", nat("None", &[b]))
+            .func("", "SetNotShowOnStealthMeter", nat("None", &[b]))
             .func("", "SetAllowFlying", nat("None", &[b]))
             .func("", "IsAllowedToFly", nat("Bool", &[]))
             .func("", "CanFlyHere", nat("Bool", &[]))

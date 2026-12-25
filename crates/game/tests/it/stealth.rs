@@ -38,6 +38,10 @@ fn id(local: u32) -> GlobalFormId {
 /// The base of a beast: an `NPC_` of `Beasts.esp` whose race has not
 /// `ActorTypeNPC`.
 const BEAST: u32 = 0x800;
+/// Bases of `Beasts.esp` off the stealth meter, by their own flag and by
+/// their template's.
+const SHY: u32 = 0x802;
+const HEIR: u32 = 0x803;
 
 fn beast_plugin() -> Vec<u8> {
     let mut f = sky_esp::testutil::tes4(0, 0, &[], None);
@@ -46,7 +50,35 @@ fn beast_plugin() -> Vec<u8> {
         sub(b"RNAM", &0x801_u32.to_le_bytes()),
     ]
     .concat();
-    f.extend(group(*b"NPC_", 0, &record(b"NPC_", 0, BEAST, &body)));
+    // One that doesn't affect the stealth meter (`ACBS` 0x40), and one
+    // that has the flag from its template's base data (template flag
+    // 0x80).
+    let acbs = |flags: u32, template: u16| {
+        let mut b = [0; 24];
+        b[..4].copy_from_slice(&flags.to_le_bytes());
+        b[18..20].copy_from_slice(&template.to_le_bytes());
+        sub(b"ACBS", &b)
+    };
+    let shy = [
+        sub(b"EDID", &zstr("Shy")),
+        acbs(0x40, 0),
+        sub(b"RNAM", &0x801_u32.to_le_bytes()),
+    ]
+    .concat();
+    let heir = [
+        sub(b"EDID", &zstr("Heir")),
+        acbs(0, 0x80),
+        sub(b"TPLT", &SHY.to_le_bytes()),
+        sub(b"RNAM", &0x801_u32.to_le_bytes()),
+    ]
+    .concat();
+    let npcs = [
+        record(b"NPC_", 0, BEAST, &body),
+        record(b"NPC_", 0, SHY, &shy),
+        record(b"NPC_", 0, HEIR, &heir),
+    ]
+    .concat();
+    f.extend(group(*b"NPC_", 0, &npcs));
     f
 }
 
@@ -203,8 +235,7 @@ fn one_in_plain_view_is_noticed_and_one_behind_a_back_is_not() {
     a.rt.set_actor_value(a.npc, "Aggression", 2.0);
     a.run(3.0);
     assert!(!a.detected() && !a.fights_player());
-    let meter = a.driver.combat.stealth_meter();
-    assert!(meter > 0.0 && meter < 1.0, "{meter}");
+    assert_eq!(a.driver.combat.stealth_meter(), 0.0);
     assert!(a.driver.combat.witnesses(&a.rt).is_empty());
     // Running up behind it is heard.
     for _ in 0..120 {
@@ -1301,4 +1332,85 @@ fn one_next_to_the_player_has_not_lost_it() {
         assert_eq!(a.driver.combat.mood(&a.rt, a.npc), Mood::Combat);
     }
     assert!(!a.detected(), "the test needs a player it does not detect");
+}
+
+// ------------------------------------------------- who moves the eye
+
+/// Far out of everyone's reach: the innkeeper of [`arena`] stands aside.
+const ASIDE: Vec3 = Vec3::new(50_000.0, 0.0, 0.0);
+
+/// An actor of `base` 200 units before the lit sneaker, facing it; the
+/// innkeeper out of reach.
+fn watched(base: GlobalFormId) -> (Arena, GlobalFormId) {
+    let mut a = arena(ASIDE, 0.0);
+    a.sneak(100.0);
+    let who = a.add(base, Vec3::new(200.0, 0.0, 0.0), PI);
+    (a, who)
+}
+
+/// Whether `who` detects the player, and what the eye shows.
+fn eye(a: &mut Arena, who: GlobalFormId) -> (bool, bool, f32) {
+    a.run(1.5);
+    let c = &a.driver.combat;
+    (
+        a.rt.detects(who, a.rt.player()) && c.player_detected(),
+        c.eye_detected(),
+        c.stealth_meter(),
+    )
+}
+
+#[test]
+fn one_that_does_not_affect_the_meter_detects_and_leaves_the_eye_shut() {
+    for base in [SHY, HEIR] {
+        let (mut a, who) = watched(GlobalFormId::new(2, base));
+        assert_eq!(eye(&mut a, who), (true, false, 0.0), "{base:x}");
+        assert_eq!(a.driver.combat.witnesses(&a.rt), [who]);
+        // An ordinary actor beside it still opens the eye.
+        let other = a.add(
+            fx::gid(fx::INNKEEPER_BASE),
+            Vec3::new(0.0, 200.0, 0.0),
+            -PI / 2.0,
+        );
+        assert_eq!(eye(&mut a, other), (true, true, 1.0), "{base:x}");
+    }
+}
+
+#[test]
+fn teammates_and_the_player_s_summons_leave_the_eye_shut() {
+    let base = fx::gid(fx::INNKEEPER_BASE);
+    let (mut a, mate) = watched(base);
+    a.rt.set_player_teammate(mate, true);
+    assert_eq!(eye(&mut a, mate), (true, false, 0.0));
+    let (mut a, summoned) = watched(base);
+    let p = a.rt.player();
+    a.driver.combat.summoned(summoned, p, 60.0);
+    assert_eq!(eye(&mut a, summoned), (true, false, 0.0));
+}
+
+#[test]
+fn one_a_script_keeps_off_the_meter_counts_once_hostile() {
+    let (mut a, who) = watched(fx::gid(fx::INNKEEPER_BASE));
+    a.rt.set_not_shown_on_stealth_meter(who, true);
+    assert_eq!(eye(&mut a, who), (true, false, 0.0));
+    // Attacking on sight is hostile.
+    a.rt.set_actor_value(who, "Aggression", 2.0);
+    assert_eq!(eye(&mut a, who), (true, true, 1.0));
+}
+
+#[test]
+fn an_unbothered_actor_leaves_the_eye_shut_and_some_light_opens_it_part_way() {
+    // Its back turned, the player still.
+    for distance in [600.0, 2000.0] {
+        let mut a = arena(Vec3::new(distance, 0.0, 0.0), 0.0);
+        a.sneak(100.0);
+        a.run(2.0);
+        assert!(!a.detected());
+        assert_eq!(a.driver.combat.stealth_meter(), 0.0, "{distance}");
+    }
+    // Facing it, in little light.
+    let mut a = arena(Vec3::new(1000.0, 0.0, 0.0), PI);
+    a.sneak(10.0);
+    a.run(2.0);
+    let meter = a.driver.combat.stealth_meter();
+    assert!(!a.detected() && meter > 0.0 && meter < 1.0, "{meter}");
 }

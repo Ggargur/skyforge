@@ -515,72 +515,87 @@ goes to first person, a notch out of first person goes back
 
 **First person.** The view model is the `_1stperson` skeleton
 (`meshes/actors/character/_1stperson/skeleton.nif`; the race records
-name only third-person skeletons) with the first-person models
-(`ARMA` `MOD4`/`MOD5`) of the skin's addons (the race's arms and hands)
-and of the worn armor's (a cuirass's sleeves), slot masking as in third
-person, no head, and the weapons it holds. Vanilla gauntlets, rings and
-shields have no first-person model: a worn addon without one on the
-hands, forearms, a ring or the shield (slots 33, 34, 36, 39) wears its
+name only third-person skeletons) with the first-person models (`ARMA`
+`MOD4`/`MOD5`) of the skin's addons (the race's arms and hands) and of
+the worn armor's (a cuirass's sleeves), slot masking as in third person,
+no head, and the weapons it holds. Vanilla gauntlets, rings and shields
+have no first-person model: a worn addon without one on the hands,
+forearms, a ring or the shield (slots 33, 34, 36, 39) wears its
 third-person model on the first person skeleton; any other (a helmet,
 boots) is not drawn. The High Elf and Wood Elf torsos have no
 first-person model either, so only their hands are drawn. One vanilla
 first-person model is missing from the archives
-(`ThievesGuildVariantCuirassAA`). A second graph plays
-it: the first person project (`_1stperson/firstperson.hkx`) with
-`i1stPerson` 1, told the same frames and acts as the third-person graph
-(`PlayerGraph::first_person`). Only the third-person graph's events go to
-scripts and only its root motion moves the player. The second graph is
-made once its project has loaded on a worker: it starts from the graph's
-initial state and catches up with what each frame says (a weapon drawn),
-but a one-shot act sent before it exists (a shout, a swing under way) is
-not played on it. The view model is placed with the skeleton's
+(`ThievesGuildVariantCuirassAA`). A second graph plays it: the first
+person project (`_1stperson/firstperson.hkx`) with `i1stPerson` 1, told
+the same frames and acts as the third-person graph
+(`PlayerGraph::first_person`). Only the third-person graph's events go
+to scripts and only its root motion moves the player. The second graph
+is made once its project has loaded on a worker: it starts from the
+graph's initial state and catches up with what each frame says (a weapon
+drawn), but a one-shot act sent before it exists (a shout, a swing under
+way) is not played on it. The view model is placed with the skeleton's
 `Camera1st [Cam1]` node (as posed) on the eye, turned with the camera's
-yaw and pitch. The renderer draws it after the world in its own pass over
-a cleared depth buffer, with its own field of view,
-`fDefault1stPersonFOV` (80 by default, read as the horizontal angle at
-4:3; unverified: `Skyrim.esm` does not set it, and the vanilla idles
-only fit near 80, see below): it never goes into a wall.
+yaw and pitch. The eye goes with that node: it stands at z 120.5 in the
+standing clips and at about 86 in the sneaking ones, so a crouched
+player sees from 34 units lower (UESP "Skyrim:Sneak": the first person
+view "will be lower as if sneaking"), and it dips with the landing and
+the swings. The view, the arms, the aim, the activation ray, a book and
+a lock being picked are all from that drawn eye; the feet are still
+taken from the eye at its standing height, and so is everything else.
+Sneaking, the eye does not rise over the crouched height: under a raised
+guard the first person graph poses the standing node (and near it in a
+punch), and rising from the crouch it comes up no faster than it went
+down. Without a posed view model (third person, furniture, arms hidden
+by a script) the eye is at its standing height. The renderer draws it
+after the world in its own pass over a cleared depth buffer, with its
+own field of view, `fDefault1stPersonFOV` (80 by default, read as the
+horizontal angle at 4:3; unverified: `Skyrim.esm` does not set it, and
+the vanilla idles only fit near 80, see below): it never goes into a
+wall.
 
 The pitch is the first person graph's own: `0_master.hkx` runs, while
 `IsFirstPerson`, a `hkbTwistModifier` (`LookNodeRotateModifierFixed`)
 that turns the `NPC LookNode [Look]` bone about model X by the
 `PitchOffset` variable (enabled by `m_bEnablePitchTwistModifier`, 1). In
 the vanilla skeleton every bone hangs from the look node, and the look
-node and the camera node are both at (0, 0, 120.5); no clip animates
-either. Turning the whole skeleton about the camera node is that twist,
-so the arms stay where the clips put them on the screen whatever the
-pitch. Looking level, the clips put the fists (`h2h_idle`) and the spell
-hands (`mlh_idle`, `mrh_idle`) 20 to 28 degrees under the view, in the
-lower half of the screen. The one-handed idle (`1hm_idle`) holds its grip
-34 degrees under it, at the bottom edge: the blade rises into the frame
-and the hand is mostly below it (`first_person_real` measures these).
-The graph's other first person twist, `1stPRotTwistModifier` (`NPC
-Rotate` about Z by up to `RotMax` 5 when moving sideways,
-`sind(Direction * 360) * RotMax * clamp(Speed, 0, 1)`, damped), is not
-run.
+node and the camera node are both at (0, 0, 120.5) standing. Turning the
+whole skeleton about the camera node is that twist, so the arms stay
+where the clips put them on the screen whatever the pitch. Looking
+level, the clips put the fists (`h2h_idle`) and the spell hands
+(`mlh_idle`, `mrh_idle`) 20 to 28 degrees under the view, in the lower
+half of the screen. The one-handed idle (`1hm_idle`) holds its grip 34
+degrees under it, at the bottom edge: the blade rises into the frame and
+the hand is mostly below it (`first_person_real` measures these). The
+graph's other first person twist, `1stPRotTwistModifier` (`NPC Rotate`
+about Z by up to `RotMax` 5 when moving sideways, `sind(Direction * 360)
+* RotMax * clamp(Speed, 0, 1)`, damped), is not run.
 
 **Third person** (F, the wheel, or `--third-person`, `--camera-zoom`).
-The body is drawn where the player stands, facing where the camera faces,
-with the weapons it carries and the armor it wears: the third-person
-models of its equipped `ARMO`s' addons for its race and sex, the skin's
-addons only for the slots nothing covers, and the body's partitions under
-worn slots hidden (the NPCs' rules, with the player's equipment in place
-of the outfit). The camera orbits a pivot 110 units over the feet: it
-sits behind it by the zoom, between `fVanityModeMinDist` and
-`fVanityModeMaxDist`, moved over the shoulder by `fOverShoulderPosX` and
-`fOverShoulderPosZ` (with a weapon out, the `fOverShoulderCombat...`
-settings). A ray from the pivot to that spot stops it 12 units in front
-of a wall (what never moves: the landscape, walls, fixed props; clutter
-and characters do not stop it). The player's eye (what it aims, activates and hears from) does
-not move with the view camera. Both graphs run whatever the view.
+The body is drawn where the player stands, facing where the camera
+faces, with the weapons it carries and the armor it wears: the
+third-person models of its equipped `ARMO`s' addons for its race and
+sex, the skin's addons only for the slots nothing covers, and the body's
+partitions under worn slots hidden (the NPCs' rules, with the player's
+equipment in place of the outfit). The camera orbits a pivot 110 units
+over the feet: it sits behind it by the zoom, between
+`fVanityModeMinDist` and `fVanityModeMaxDist`, moved over the shoulder
+by `fOverShoulderPosX` and `fOverShoulderPosZ` (with a weapon out, the
+`fOverShoulderCombat...` settings). A ray from the pivot to that spot
+stops it 12 units in front of a wall (what never moves: the landscape,
+walls, fixed props; clutter and characters do not stop it). The player's
+eye (what it aims, activates and hears from) does not move with the view
+camera, and in third person it is not lowered in a crouch. Both graphs
+run whatever the view.
 
 Unverified: which slots fall back to the third-person model in first
 person; the settings' defaults when the load order sets none (the
 community's `Skyrim.ini` values); the pivot height; a ray where the game
-may sweep a sphere; that the game sets `PitchOffset` to the whole
-camera pitch (no graph expression sets it); that the game places the view
-model by the camera node as posed (the vanilla clips leave it at rest, so
-the two agree); `i1stPerson` stays 0 on the third-person graph.
+may sweep a sphere; that the game sets `PitchOffset` to the whole camera
+pitch (no graph expression sets it); that the game places the view model
+and its camera by the camera node as posed, one to one; that the view
+stays down under a crouched player's guard, and the 120 units a second
+at which the eye comes down when no clip takes it; `i1stPerson` stays 0
+on the third-person graph.
 
 ### The player's furniture
 
