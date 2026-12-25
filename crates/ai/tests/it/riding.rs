@@ -69,6 +69,7 @@ struct World {
     ai: Ai,
     nav: NavWorld,
     host: Host,
+    player: Vec3,
 }
 
 impl World {
@@ -91,6 +92,7 @@ impl World {
         }
         ai.set_horse(gid(RIDER), Some(gid(HORSE)));
         World {
+            player: Vec3::new(1500.0, 500.0, 0.0),
             ai,
             nav: floor_nav(),
             host: Host {
@@ -108,7 +110,7 @@ impl World {
                     time: GameTime::from_days_since_start(0.5),
                     nav: &self.nav,
                     collision: None,
-                    player: Vec3::new(1500.0, 500.0, 0.0),
+                    player: self.player,
                     ground_ready: &|_| true,
                 },
                 &mut self.host,
@@ -406,4 +408,26 @@ fn a_horse_taken_from_its_marker_stays_where_its_rider_left_it() {
     w.tick(0.1);
     assert!(!w.mounted());
     assert!(w.feet(HORSE).distance(left) < 50.0, "{}", w.feet(HORSE));
+}
+
+#[test]
+fn a_far_rider_goes_by_its_own_package_not_its_horses_default_one() {
+    let mut w = World::new();
+    let mut own = travel(STAY, false);
+    own.default_list = true;
+    w.ai.add(ActorSpec {
+        reference: gid(HORSE),
+        packages: vec![own],
+        feet: Vec3::new(600.0, 500.0, 0.0),
+        yaw: 0.0,
+        editor_cell: None,
+        cell: None,
+        capsule: PlayerConfig::default(),
+        modes: Default::default(),
+    });
+    w.ai.set_horse(gid(RIDER), Some(gid(HORSE)));
+    w.player = Vec3::new(100_000.0, 500.0, 0.0);
+    w.tick(10.0);
+    assert!(w.mounted());
+    assert!(w.feet(HORSE).x > 1000.0, "{}", w.feet(HORSE));
 }
