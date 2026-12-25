@@ -536,7 +536,7 @@ but a one-shot act sent before it exists (a shout, a swing under way) is
 not played on it. The view model is placed with the skeleton's
 `Camera1st [Cam1]` node (as posed) on the eye, turned with the camera's
 yaw and pitch. The eye goes with that node: it stands at z 120.5 in the
-standing clips (124 with a bow drawn) and at 86.4 in the sneaking ones, so
+standing clips and at about 86 in the sneaking ones, so
 a crouched player sees from 34 units lower (UESP "Skyrim:Sneak": the first
 person view "will be lower as if sneaking"), and it dips with the landing
 and the swings. The view, the arms, the aim, the activation ray, a book

@@ -1759,7 +1759,6 @@ fn the_first_person_camera_node_goes_down_in_a_crouch() {
         go(&mut g, &mut f, 0.0, 2.0);
         let up = height(&g);
         println!("{what}: {standing} {crouched} {walking} {up}");
-        // The drawn bow's idle holds it at 124.
         assert!((119.0..125.0).contains(&standing), "{what}: {standing}");
         for low in [crouched, walking] {
             assert!((low - 86.4).abs() < 2.0, "{what}: {low}");

@@ -42,8 +42,8 @@
 //!   every part but the crosshair; the instance's frames are labeled
 //!   `FadeIn`, `FadeOut` and `FadedOut`; `SneakAnimInstance`'s 120 frames
 //!   go from a flat line (1) to a slightly open eye (from about 25), a
-//!   half-open one (about 60) and an open one (90 to 100, labeled
-//!   `visible`), and `SneakTextHolder` played from `Start` flashes the
+//!   half-open one (about 60) and an open one (from about 90; frame 100
+//!   is labeled `visible`), and `SneakTextHolder` played from `Start` flashes the
 //!   text of `SneakTextClip.SneakTextInstance` and fades it by itself.
 //! - `ShowSurvivalElements(show, {aTemperatureLevel, aColdPenaltyPercent,
 //!   aHungerPenaltyPercent, aExhaustionPenaltyPercent}, force)`: Survival
