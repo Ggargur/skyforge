@@ -125,6 +125,8 @@ impl<A: AudioOut> Session<A> {
         let up = self.loading.gate.step(busy, dt);
         if up && !self.loading.up {
             self.let_go();
+            // Its release would go unread under the screen.
+            self.map.turning = false;
             if let Some(a) = self.audio.as_mut() {
                 a.leave();
             }

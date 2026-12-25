@@ -472,6 +472,44 @@ fn the_wheel_zooms_and_the_right_button_turns_until_the_focus_is_lost() {
     assert_eq!(drag(&mut r, 40.0, 0.0), lost);
 }
 
+/// A right button let go under a loading screen, whose pointer is not
+/// read, does not leave the next map turning.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_loading_screen_ends_the_right_drag() {
+    let mut r = whiterun();
+    let riverwood = GlobalFormId::new(0, RIVERWOOD);
+    discover(&mut r, riverwood);
+    button(&mut r, PointerButton::Right, true);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let inn = rt.parent_cell(GlobalFormId(108151)).expect("Dragonsreach");
+    let jarl = ObjRef::new(form_handle(GlobalFormId(108151)), "ObjectReference");
+    let player = ObjRef::new(form_handle(rt.player()), "ObjectReference");
+    let mut args = vec![Value::Object(jarl)];
+    args.extend([Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
+    args.push(Value::Bool(false));
+    rt.vm_mut().call_method(player, "MoveTo", args);
+    r.until("the loading screen", 60, |s, _| s.loading_screen_up());
+    button(&mut r, PointerButton::Right, false);
+    r.until("indoors", 240, |s, _| {
+        s.space() == SpaceKey::Interior(inn) && s.stands() && !s.loading_screen_up()
+    });
+    tap(&mut r, KeyCode::KeyM);
+    wait(&mut r, 5);
+    tap(&mut r, KeyCode::KeyL);
+    // Off the middle, which a turn goes round.
+    button(&mut r, PointerButton::Left, true);
+    pointer(&mut r, Pointer::Cursor { x: 300.0, y: 300.0 });
+    pointer(&mut r, Pointer::Cursor { x: 500.0, y: 400.0 });
+    button(&mut r, PointerButton::Left, false);
+    wait(&mut r, 3);
+    let still = placed(&mut r, riverwood);
+    for x in [600.0, 500.0, 400.0] {
+        pointer(&mut r, Pointer::Cursor { x, y: 400.0 });
+    }
+    assert_eq!(placed(&mut r, riverwood), still);
+}
+
 /// Indoors the map shows the world outside, and a trip is refused.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
