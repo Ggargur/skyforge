@@ -128,6 +128,8 @@ struct ResidentShape {
     hangs_from: Option<Arc<str>>,
     /// A weapon's scabbard ([`crate::model::ModelShape::scabbard`]).
     scabbard: bool,
+    /// The arrow on the string, not the quiver ([`crate::ActorPart::ammo`]).
+    arrow: bool,
     /// Its NIF block and whether it is effect-shaded
     /// ([`crate::model::ModelShape::effect`]).
     block: u32,
@@ -146,6 +148,11 @@ fn skin_stream_bytes(skin: Option<&ShapeSkin>) -> u64 {
     skin.map_or(0, |k| {
         (k.vertices.len() * size_of::<crate::skin::SkinVertex>()) as u64
     })
+}
+
+/// Whether `shape` is part of an ammunition model's quiver.
+fn in_quiver(shape: &crate::model::ModelShape) -> bool {
+    (shape.nodes.iter()).any(|n| n.eq_ignore_ascii_case("ArrowQuiver"))
 }
 
 /// Where an unskinned shape of an actor hangs: the skeleton node its
@@ -181,9 +188,17 @@ struct StaticLocal {
     /// Which of the actor's weapons it belongs to
     /// ([`crate::WeaponAttach::slot`]).
     slot: u8,
+    /// The arrow on the string: in the hand only nocked.
+    arrow: bool,
 }
 
 impl StaticLocal {
+    /// Which of `weapon`'s two places it is in, the actor holding the
+    /// weapon `held` with an arrow `nocked` or not.
+    fn hand(&self, held: Option<u8>, nocked: bool) -> usize {
+        usize::from(held == Some(self.slot) && (nocked || !self.arrow))
+    }
+
     fn place(&self, item: &mut DrawItem, actor: Mat4) {
         let m = actor * self.node_xf;
         item.transform = m * self.local;
@@ -1178,8 +1193,59 @@ impl Scene {
                 }
             }
         }
-        self.motion.insert(key, (transform, pose));
+        let was = self.arrow_nocked(&key);
+        match self.motion.get_mut(&key) {
+            Some(m) => *m = (transform, pose),
+            None => drop(self.motion.insert(key.clone(), (transform, pose))),
+        }
         self.motion_dirty = true;
+        if self.arrow_nocked(&key) != was {
+            self.rehang(&key);
+        }
+    }
+
+    /// Whether the actor `key` has an arrow on its bow: its pose says so
+    /// and it does not lie limp.
+    fn arrow_nocked(&self, key: &str) -> bool {
+        let pose = self.motion.get(key).and_then(|m| m.1);
+        pose.is_some_and(|p| p.nocked()) && !self.ragdolls.contains_key(key)
+    }
+
+    /// Moves the weapons and the arrow of the actor `key` to the nodes
+    /// they belong on now.
+    fn rehang(&mut self, key: &str) {
+        let held = self.weapons_drawn.get(key).copied();
+        let nocked = self.arrow_nocked(key);
+        let Some(a) = self.posed_index.get(key).and_then(|&i| self.posed.get(i)) else {
+            return;
+        };
+        for k in a.statics.clone() {
+            if let (Some(item), Some(l)) =
+                (self.actor_static.get_mut(k), self.static_local.get_mut(k))
+                && let Some(w) = l.weapon
+            {
+                let to = w[l.hand(held, nocked)];
+                if (l.node, l.node_xf) != to {
+                    (l.node, l.node_xf) = to;
+                    l.place(item, a.transform);
+                }
+            }
+        }
+    }
+
+    /// The skeleton node each unskinned draw of the actor `key` hangs
+    /// from (a weapon, a shield, the quiver), in the order of its parts;
+    /// `None` for one not shown.
+    pub fn actor_hung(&self, key: &str) -> Vec<Option<String>> {
+        let key = normalize_path(key);
+        let Some(a) = self.posed_index.get(&key).and_then(|&i| self.posed.get(i)) else {
+            return Vec::new();
+        };
+        a.statics
+            .clone()
+            .filter_map(|k| self.static_local.get(k))
+            .map(|l| Some(a.skeleton.nodes.get(l.node?)?.name.clone()))
+            .collect()
     }
 
     /// Puts the weapon `hand` of the actor `key` (its
@@ -1196,18 +1262,7 @@ impl Scene {
         if old == hand {
             return;
         }
-        let Some(a) = self.posed_index.get(&key).and_then(|&i| self.posed.get(i)) else {
-            return;
-        };
-        for k in a.statics.clone() {
-            if let (Some(item), Some(l)) =
-                (self.actor_static.get_mut(k), self.static_local.get_mut(k))
-                && let Some(w) = l.weapon
-            {
-                (l.node, l.node_xf) = w[usize::from(hand == Some(l.slot))];
-                l.place(item, a.transform);
-            }
-        }
+        self.rehang(&key);
         self.motion_dirty = true;
     }
 
@@ -1362,12 +1417,11 @@ impl Scene {
                     // A weapon is hung whole from its node: a bow's own
                     // bones (its string and limbs) are not the actor's, so
                     // it is drawn at rest, unskinned.
-                    let skin = s.skin.as_ref().filter(|_| part.attach.is_none());
+                    let skin =
+                        (s.skin.as_ref()).filter(|_| part.attach.is_none() && part.ammo.is_none());
                     let Some(skin) = skin else {
                         // Hung from its skeleton node, at rest until posed;
                         // a weapon from its sheath or hand node.
-                        let slot = part.attach.as_ref().map_or(0, |a| a.slot);
-                        let drawn = self.weapons_drawn.get(key) == Some(&slot);
                         // A weapon shown only in the hand collapses to a
                         // point sheathed.
                         let sheath = |a: &crate::WeaponAttach| {
@@ -1377,23 +1431,46 @@ impl Scene {
                                 rest_node(Some(&a.sheathed), &skel)
                             }
                         };
-                        let weapon = part
-                            .attach
-                            .as_ref()
-                            .filter(|_| !s.scabbard)
-                            .map(|a| [sheath(a), rest_node(Some(&a.drawn), &skel)]);
-                        let (node, node_xf) = match (&part.attach, weapon) {
-                            (_, Some(w)) => w[usize::from(drawn)],
-                            (Some(a), None) => sheath(a),
-                            (None, None) => rest_node(s.hangs_from.as_deref(), &skel),
+                        // Ammunition on a skeleton without its node is
+                        // not drawn.
+                        let ammo_on = |name| match rest_node(Some(name), &skel) {
+                            (None, _) => (None, Mat4::ZERO),
+                            on => on,
                         };
-                        let l = StaticLocal {
+                        let arrow = part.ammo.is_some() && s.arrow;
+                        let weapon = if arrow {
+                            let string = if part.ammo == Some(crate::Ammunition::Arrows) {
+                                ammo_on("weapon")
+                            } else {
+                                (None, Mat4::ZERO)
+                            };
+                            Some([(None, Mat4::ZERO), string])
+                        } else {
+                            part.attach
+                                .as_ref()
+                                .filter(|_| !s.scabbard)
+                                .map(|a| [sheath(a), rest_node(Some(&a.drawn), &skel)])
+                        };
+                        let mut l = StaticLocal {
                             local: s.local,
                             center: s.center,
-                            node,
-                            node_xf,
+                            node: None,
+                            node_xf: Mat4::ZERO,
                             weapon,
-                            slot,
+                            // The arrow goes with the bow.
+                            slot: part.attach.as_ref().map_or(u8::from(arrow), |a| a.slot),
+                            arrow,
+                        };
+                        let held = self.weapons_drawn.get(key).copied();
+                        (l.node, l.node_xf) = match (&part.attach, weapon) {
+                            (_, Some(w)) => w[l.hand(held, self.arrow_nocked(key))],
+                            (Some(a), None) => sheath(a),
+                            // The first person's back is behind its eye.
+                            (None, None) if part.ammo.is_some() && recipe.view_model => {
+                                (None, Mat4::ZERO)
+                            }
+                            (None, None) if part.ammo.is_some() => ammo_on("quiver"),
+                            (None, None) => rest_node(s.hangs_from.as_deref(), &skel),
                         };
                         let mut item = DrawItem {
                             mesh: s.mesh,
@@ -1562,6 +1639,8 @@ impl Scene {
                 }
             }
         }
+        // A limp hand holds no arrow. A write per draw, on a change only.
+        self.rehang(key);
         if !self.pose_dirty.contains(key) {
             self.pose_dirty.insert(key.to_owned());
         }
@@ -2377,6 +2456,7 @@ impl Scene {
             .iter()
             .any(|(_, _, r)| r.parts.iter().any(|p| p.head && p.model == key))
             || self.awaited_heads.contains(key);
+        let quivered = model.shapes.iter().any(in_quiver);
         for s in &model.shapes {
             let mesh = match &s.skin {
                 Some(skin) => r.upload_skinned_mesh(&s.mesh, &skin.vertices),
@@ -2418,6 +2498,7 @@ impl Scene {
                 nodes: s.nodes.clone().into(),
                 hangs_from: model.hangs_from.as_deref().map(Arc::from),
                 scabbard: s.scabbard,
+                arrow: quivered && !in_quiver(s),
                 block: s.block,
                 effect: s.effect,
                 local_center: s.mesh.bounds.map_or(Vec3::ZERO, |b| b.center()),
@@ -2711,6 +2792,7 @@ mod tests {
             node_xf: Mat4::from_translation(Vec3::new(0.0, 10.0, 100.0)),
             weapon: None,
             slot: 0,
+            arrow: false,
         };
         let mut item = DrawItem {
             mesh: MeshId(0),

@@ -1228,6 +1228,7 @@ mod tests {
             nodes: std::sync::Arc::from(Vec::new()),
             hangs_from: None,
             scabbard: false,
+            arrow: false,
             block: 0,
             effect,
             local_center: Vec3::ZERO,
