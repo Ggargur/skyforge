@@ -98,7 +98,7 @@ use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
     ProjectData, StateMachine, Transition, VariableBinding, VariableType, blender_flags,
-    effect_self_transition, machine_self_transition, transition_flags,
+    clip_flags, effect_self_transition, machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
@@ -192,6 +192,9 @@ pub struct ClipSample {
     /// ([`OWN_SPEED_VARIABLES`]): the clip's speed follows the actor's, so
     /// its root motion must not move the actor.
     pub paced: bool,
+    /// Played mirrored ([`clip_flags::MIRROR`]): its root motion goes the
+    /// other way sideways.
+    pub mirrored: bool,
 }
 
 /// The variables that hold the actor's own horizontal speed, that movement
@@ -1991,8 +1994,8 @@ impl Instance {
         let tick = self.tick;
         self.slots.retain(|_, s| s.seen == tick);
         self.nested.clear();
-        // One sample per animation, time and bones (synchronised clips of
-        // one animation at several speeds play it at one time).
+        // One sample per animation, time, side and bones (synchronised
+        // clips of one animation at several speeds play it at one time).
         let mut i = 0;
         while i < self.out.len() {
             let c = self.out[i];
@@ -2000,6 +2003,7 @@ impl Instance {
                 o.animation == c.animation
                     && o.mask == c.mask
                     && o.paced == c.paced
+                    && o.mirrored == c.mirrored
                     && (o.time - c.time).abs() < 1e-4
             }) {
                 self.out[j].weight += c.weight;
@@ -2916,6 +2920,7 @@ impl Instance {
                     raw_weight: ctx.weight * ctx.scale,
                     mask: ctx.mask,
                     paced: ctx.paced,
+                    mirrored: c.flags & clip_flags::MIRROR != 0,
                 });
             }
             return;
@@ -3026,6 +3031,7 @@ impl Instance {
                 raw_weight: ctx.weight * ctx.scale,
                 mask: ctx.mask,
                 paced: ctx.paced,
+                mirrored: c.flags & clip_flags::MIRROR != 0,
             });
         }
     }

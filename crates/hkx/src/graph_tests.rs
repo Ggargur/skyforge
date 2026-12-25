@@ -3,7 +3,7 @@
 use crate::behavior::{
     BehaviorGraph, Blender, BlenderChild, BoneSwitchChild, CharacterData, Clip, ClipMode,
     ClipTrigger, EventMode, Modifier, ModifierKind, Node, NodeKind, ProjectData, State,
-    StateMachine, Transition, Variable, VariableBinding, VariableType, blender_flags,
+    StateMachine, Transition, Variable, VariableBinding, VariableType, blender_flags, clip_flags,
     transition_flags,
 };
 use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project, bone_weight};
@@ -846,6 +846,47 @@ fn a_clip_reached_twice_in_an_update_advances_once() {
     a.update(&p, 0.25);
     assert!(approx(time(a.clips(), IDLE), 0.25), "{:?}", a.clips());
     assert!(approx(weight(a.clips(), IDLE), 1.0));
+}
+
+#[test]
+fn a_mirrored_clip_and_its_plain_one_are_two_samples() {
+    let plain = || {
+        clip(
+            "Idle",
+            "Animations\\male\\Idle.hkx",
+            ClipMode::Looping,
+            vec![],
+        )
+    };
+    let mut mirrored = plain();
+    let NodeKind::Clip(c) = &mut mirrored.kind else {
+        unreachable!("a clip");
+    };
+    c.flags |= clip_flags::MIRROR;
+    let p = bare(
+        vec![
+            node(
+                "hkbBlenderGenerator",
+                "Sides",
+                NodeKind::Blender(Blender {
+                    blend_parameter: 0.0,
+                    min_cyclic: 0.0,
+                    max_cyclic: 1.0,
+                    sync_master: -1,
+                    flags: 0,
+                    children: vec![child(1, 1.0), child(2, 1.0)],
+                }),
+            ),
+            plain(),
+            mirrored,
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.25);
+    let sides: Vec<bool> = a.clips().iter().map(|c| c.mirrored).collect();
+    assert_eq!(sides, [false, true], "{:?}", a.clips());
 }
 
 #[test]

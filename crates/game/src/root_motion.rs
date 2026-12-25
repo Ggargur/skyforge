@@ -71,7 +71,8 @@ pub struct Follower {
 impl Follower {
     /// The root's move since the last call (in the frame the actor faced
     /// then), from the heaviest of `clips` whose motion moves the root,
-    /// scaled by its weight; a clip new since starts from its rest.
+    /// scaled by its weight and mirrored as the clip is; a clip new since
+    /// starts from its rest.
     pub fn step<'m>(
         &mut self,
         clips: &[ClipSample],
@@ -89,7 +90,10 @@ impl Follower {
                     .iter()
                     .find(|(a, _)| *a == c.animation)
                     .map_or(0.0, |(_, t)| *t);
-                let step = travelled(m, before, c.time);
+                let mut step = travelled(m, before, c.time);
+                if c.mirrored {
+                    (step.at.x, step.turn) = (-step.at.x, -step.turn);
+                }
                 let w = c.weight.clamp(0.0, 1.0);
                 Offset {
                     at: step.at * w,
@@ -113,10 +117,11 @@ impl Follower {
 /// weights give the root bone (`root`), those sharing what the clips that
 /// weigh it hold. Under a bone switch one half holds the root and the
 /// other none, so the half that does moves the actor as if it were alone.
+/// Heaviest on the root first, as [`Follower::step`] takes them.
 pub fn on_root(clips: &[ClipSample], root: impl Fn(&ClipSample) -> f32) -> Vec<ClipSample> {
     let root = |c: &ClipSample| share(root(c));
     let all: f32 = clips.iter().map(|c| c.weight * root(c)).sum();
-    (clips.iter())
+    let mut out: Vec<ClipSample> = (clips.iter())
         .filter_map(|c| {
             let w = c.weight * root(c);
             (w > 0.0).then_some(ClipSample {
@@ -124,7 +129,9 @@ pub fn on_root(clips: &[ClipSample], root: impl Fn(&ClipSample) -> f32) -> Vec<C
                 ..*c
             })
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| b.weight.total_cmp(&a.weight));
+    out
 }
 
 /// A bone weight as a share of a move: within 0..1, no number being 0 (a
@@ -297,7 +304,22 @@ mod tests {
             raw_weight: weight,
             mask: None,
             paced: false,
+            mirrored: false,
         }
+    }
+
+    #[test]
+    fn a_mirrored_clip_turns_and_steps_the_other_way() {
+        let m = walk_and_turn();
+        let mut aside = m.clone();
+        aside.translations = vec![(2.0, [40.0, 100.0, 0.0])];
+        let clip = ClipSample {
+            mirrored: true,
+            ..playing(3, 2.0, 1.0)
+        };
+        let step = Follower::default().step(&[clip], |_| Some(&aside));
+        assert!((step.turn + FRAC_PI_2).abs() < 1e-3, "{step:?}");
+        assert!(approx(step.at, Vec3::new(-40.0, 100.0, 0.0)), "{step:?}");
     }
 
     /// A lunge: 120 units forward over a second.
@@ -403,6 +425,15 @@ mod tests {
         assert!(on_root(&halves, |_| 0.0).is_empty());
         let bad = on_root(&halves, |c| if c.animation == 1 { f32::NAN } else { 1e30 });
         assert_eq!((bad.len(), bad[0].weight), (1, 1.0));
+    }
+
+    #[test]
+    fn the_heaviest_on_the_root_comes_first() {
+        // The first clip weighs the most on the pose, the second on the
+        // root: the second is the one that moves the actor.
+        let clips = [playing(1, 0.0, 0.7), playing(2, 0.0, 0.3)];
+        let moved = on_root(&clips, |c| if c.animation == 1 { 0.2 } else { 1.0 });
+        assert_eq!(moved[0].animation, 2, "{moved:?}");
     }
 
     #[test]

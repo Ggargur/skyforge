@@ -130,6 +130,7 @@ fn walk(vfs: &sky_vfs::Vfs, renderer: &mut Renderer, scene: &mut Scene, recipe: 
         raw_weight: 1.0,
         mask: None,
         paced: false,
+        mirrored: false,
     }]);
     // The first posing asks for the clip, the second has it.
     for _ in 0..2 {

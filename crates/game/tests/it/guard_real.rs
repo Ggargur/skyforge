@@ -5,10 +5,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sky_game::animation::vfs_projects;
+use glam::Vec3;
+use sky_game::animation::{Animator, vfs_projects};
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_hkx::AnimationContainer;
-use sky_hkx::graph::{Project, bone_weight};
+use sky_hkx::graph::{ClipSample, Project, bone_weight};
 use sky_world::actors::FIRST_PERSON_BEHAVIOR;
 
 const DT: f32 = 1.0 / 30.0;
@@ -36,8 +37,8 @@ fn project(path: &str, lower: &str) -> Option<(Arc<Project>, [usize; 2])> {
 }
 
 /// The files that weigh the bone `at`, heaviest first.
-fn on_bone(g: &PlayerGraph, p: &Project, at: usize) -> Vec<String> {
-    let mut clips: Vec<(f32, String)> = (g.clips().iter())
+fn on_bone(clips: &[ClipSample], p: &Project, at: usize) -> Vec<String> {
+    let mut clips: Vec<(f32, String)> = (clips.iter())
         .filter_map(|c| {
             let w = c.weight * c.mask.map_or(1.0, |m| bone_weight(p.bone_weights(m), at));
             let path = p.animation_path(c.animation)?.to_ascii_lowercase();
@@ -87,7 +88,7 @@ fn the_legs_walk_under_a_raised_guard_in_both_views() {
             (g, f)
         };
         let walks = |g: &PlayerGraph| {
-            let legs = on_bone(g, &p, lower);
+            let legs = on_bone(g.clips(), &p, lower);
             (
                 legs.first()
                     .is_some_and(|c| c.contains("walk") || c.contains("run")),
@@ -95,7 +96,7 @@ fn the_legs_walk_under_a_raised_guard_in_both_views() {
             )
         };
         let guards = |g: &PlayerGraph| {
-            let arm = on_bone(g, &p, forearm);
+            let arm = on_bone(g.clips(), &p, forearm);
             (
                 arm.first().is_some_and(|c| c.contains("shd_blockidle")),
                 arm,
@@ -137,7 +138,10 @@ fn the_legs_walk_under_a_raised_guard_in_both_views() {
             go(&mut g, &mut f, 80.0, 1.0);
             (f.sneaking, f.sprinting) = (sneaking, sprinting);
             go(&mut g, &mut f, speed, 1.5);
-            let (l, a) = (on_bone(&g, &p, lower), on_bone(&g, &p, forearm));
+            let (l, a) = (
+                on_bone(g.clips(), &p, lower),
+                on_bone(g.clips(), &p, forearm),
+            );
             let case = format!("third {third_person}, sneak {sneaking}: {l:?} {a:?}");
             let gait = if sneaking { "sneak" } else { "run" };
             assert!(l.first().is_some_and(|c| c.contains(gait)), "{case}");
@@ -146,5 +150,77 @@ fn the_legs_walk_under_a_raised_guard_in_both_views() {
                 "{case}"
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bash_on_the_move_leaves_the_legs_walking_and_the_guard_up() {
+    let Some((p, [lower, forearm])) = project("meshes/actors/character/defaultmale.hkx", "[LThg]")
+    else {
+        return;
+    };
+    let mut g = PlayerGraph::new(Arc::clone(&p));
+    let mut f = PlayerFrame {
+        grounded: true,
+        yaw: std::f32::consts::FRAC_PI_2,
+        drawn: Some(Hands { right: 1, left: 10 }),
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 3.0);
+    g.act(PlayerAct::Block(true));
+    go(&mut g, &mut f, 80.0, 1.5);
+    g.act(PlayerAct::Bash);
+    // The bash takes the whole body, the legs too, as the graph has it.
+    go(&mut g, &mut f, 80.0, 0.2);
+    let arm = on_bone(g.clips(), &p, forearm);
+    assert!(arm.first().is_some_and(|c| c.contains("bash")), "{arm:?}");
+    // Over, the guard is still up and the legs walk again.
+    go(&mut g, &mut f, 80.0, 1.3);
+    let (l, a) = (
+        on_bone(g.clips(), &p, lower),
+        on_bone(g.clips(), &p, forearm),
+    );
+    assert!(l.first().is_some_and(|c| c.contains("walk")), "{l:?} {a:?}");
+    assert!(a.first().is_some_and(|c| c == "shd_blockidle.hkx"), "{a:?}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_npc_walks_under_its_raised_guard() {
+    let Some((p, [lower, forearm])) = project("meshes/actors/character/defaultmale.hkx", "[LThg]")
+    else {
+        return;
+    };
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    let mut feet = Vec3::ZERO;
+    let mut walk = |a: &mut Animator, speed: f32, seconds: f32| {
+        for _ in 0..(seconds / DT).round() as usize {
+            feet.x += speed * DT;
+            a.update(feet, 0.0, speed, None, DT);
+            a.take_root_motion();
+        }
+        (
+            on_bone(a.clips(), &p, lower),
+            on_bone(a.clips(), &p, forearm),
+        )
+    };
+    a.set_variable("iRightHandType", 1.0);
+    a.set_variable("iLeftHandType", 10.0);
+    a.send_event("weapEquip");
+    walk(&mut a, 0.0, 3.0);
+    a.set_variable("iWantBlock", 1.0);
+    a.send_event("blockStart");
+    walk(&mut a, 0.0, 1.0);
+    for (speed, gait) in [(80.0, "walk"), (0.0, "blockidle")] {
+        let (l, arm) = walk(&mut a, speed, 1.5);
+        assert!(
+            l.first().is_some_and(|c| c.contains(gait)),
+            "{speed}: {l:?}"
+        );
+        assert!(
+            arm.first().is_some_and(|c| c == "shd_blockidle.hkx"),
+            "{speed}: {arm:?}"
+        );
     }
 }

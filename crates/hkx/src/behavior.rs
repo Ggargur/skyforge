@@ -258,6 +258,15 @@ pub struct BoneSwitchChild {
     pub bindings: Vec<VariableBinding>,
 }
 
+/// `hkbClipGenerator::flags`.
+pub mod clip_flags {
+    /// The clip plays mirrored, left for right. Seen in the vanilla
+    /// creature behaviors: every clip named "Mirrored" or "Mirror" has
+    /// this bit, and the others with it play the other side's animation
+    /// (`RightSlow` plays `Left`).
+    pub const MIRROR: u8 = 0x4;
+}
+
 /// `hkbBlenderGenerator` flags.
 pub mod blender_flags {
     pub const SYNC: u16 = 0x1;
