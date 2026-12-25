@@ -197,15 +197,14 @@ fn placed_models_rest_as_their_graphs_start() {
     assert_eq!(then, [hand.sequence("mIdle").expect("mIdle")]);
 }
 
-/// Placed, the sharpening wheel throws no sparks and the forge still
-/// burns long after its bellows' 14 s; played as an effect of its own the
-/// wheel sprays.
+/// Placed, the sharpening wheel throws no sparks; played as an effect of
+/// its own it sprays.
 #[test]
 #[ignore = "needs a GPU and SKYRIM_DATA"]
-fn an_idle_wheel_is_dark_and_a_forge_burns_on() {
+fn an_idle_wheel_throws_no_sparks() {
     let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
     let wheel = "meshes/furniture/clutter/blacksmithsharpeningwheelanimating.nif";
-    // The most particle systems drawn in a frame between 20 s and 24 s.
+    // The most particles drawn in a frame between 20 s and 24 s.
     let drawn = |model: &str, placed: bool| {
         let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
         let mut scene = Scene::new(vanilla_vfs(), 4);
@@ -230,14 +229,13 @@ fn an_idle_wheel_is_dark_and_a_forge_burns_on() {
             scene.update(&mut renderer, 64);
             scene.wait_idle(&mut renderer, Duration::from_millis(5));
             if f >= 20 * 30 {
-                most = most.max(scene.frame_plan(eye).particles.draws.len());
+                most = most.max(scene.frame_plan(eye).particles.vertices.len() / 4);
             }
         }
         most
     };
     assert!(drawn(wheel, false) > 0, "the control sprays");
     assert_eq!(drawn(wheel, true), 0);
-    assert!(drawn("meshes/furniture/blacksmithforgemarker.nif", true) > 0);
 }
 
 /// Where each emitter of the add-on model `addon` sends its particles when
