@@ -9,6 +9,7 @@ use std::sync::Arc;
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::ActorBase;
+use sky_records::actors::RACE_CANT_OPEN_DOORS;
 use sky_records::quest::{ALIAS_ESSENTIAL, ALIAS_PROTECTED, AliasKind};
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_records::{Fact, Npc, Race, RecordView, Rela};
@@ -792,6 +793,13 @@ impl State {
             .flatten();
         self.actors.race_flags.insert(race, flags);
         flags
+    }
+
+    /// Whether `actor` opens doors: its race lacks "Can't Open Doors". One
+    /// whose race cannot be read does.
+    pub(crate) fn actor_opens_doors(&mut self, actor: GlobalFormId) -> bool {
+        self.race_data_flags(actor)
+            .is_none_or(|f| f & RACE_CANT_OPEN_DOORS == 0)
     }
 
     /// Whether anything may shove `actor`: its race lacks "Not Pushable",

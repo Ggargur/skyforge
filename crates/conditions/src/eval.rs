@@ -768,6 +768,11 @@ fn function(
             None => 0.0,
         },
         35 => on_ref(q, &|q, s| b(q.is_disabled(s))),
+        // HasLinkedRef: with the keyword, without one when it is empty.
+        362 => {
+            let keyword = form(p1);
+            on_ref(q, &|q, s| b(q.linked_ref(s, keyword).is_some()))
+        }
         491 => on_ref(q, &|q, s| q.map_marker_visible(s)),
         65 => on_ref(q, &|q, s| q.lock_level(s).map_or(0.0, f32::from)),
         // GetLocked: a lock that is shut (a reference with no lock is not

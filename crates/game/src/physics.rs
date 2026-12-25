@@ -38,7 +38,7 @@ use sky_render::{Aabb, BonePose, Instance, NodePoses, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 
-pub use crate::movement_types::{RaceMovement, RaceSpeeds};
+pub use crate::movement_types::{RaceMovement, RaceSpeeds, StateSpeeds};
 use crate::sink::{SceneSink, matrix_bits};
 
 /// Collision within this many units of the player must be resident before
@@ -54,7 +54,7 @@ pub const INSERT_BUDGET: Duration = Duration::from_millis(1);
 
 /// `NPC_Default_MT` and `NPC_Sprinting_MT` in `Skyrim.esm`.
 const DEFAULT_MT: u32 = 0x0003_580D;
-const SPRINTING_MT: u32 = 0x0003_4D9C;
+pub(crate) const SPRINTING_MT: u32 = 0x0003_4D9C;
 /// `NPC_Swimming_MT`. The playable races name no `SWMV` of their own.
 const SWIMMING_MT: u32 = 0x0003_6D42;
 /// `L_CHARCONTROLLER`'s layer index (`COLL` `BNAM`).
@@ -760,6 +760,11 @@ impl Rig {
     /// Whether the walking player swims.
     pub fn swimming(&self) -> bool {
         self.mode == Mode::Walk && self.player.swimming()
+    }
+
+    /// [`Player::set_gait_speeds`].
+    pub fn set_gait_speeds(&mut self, speeds: Option<(sky_physics::Speeds, sky_physics::Speeds)>) {
+        self.player.set_gait_speeds(speeds);
     }
 
     /// Whether deep water makes the player swim: not a dead one's body,

@@ -2641,6 +2641,11 @@ impl Runtime {
         lock(&self.shared).actor_is_pushable(actor)
     }
 
+    /// Whether `actor` opens doors (its race lacks "Can't Open Doors").
+    pub fn actor_opens_doors(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).actor_opens_doors(actor)
+    }
+
     /// Whether `actor` may be knocked down (its race's "No Knockdowns").
     pub fn actor_can_be_knocked_down(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).actor_can_be_knocked_down(actor)

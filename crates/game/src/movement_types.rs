@@ -21,6 +21,15 @@
 //! turns (radians a second; xEdit's rotate-in-place walk and run, and
 //! while moving).
 //!
+//! # The player's states
+//!
+//! A type's `MNAM` is the end of a variable `iState_<MNAM>` of the
+//! behavior graphs, whose value is the state a
+//! `BSiStateTaggingGenerator` sets while it plays. The player walks and
+//! runs at the type of its graph's state ([`RaceSpeeds::states`]): a
+//! drawn bow, a raised guard, a swing and sneaking each name their own.
+//! The sprint keeps its own speeds ([`crate::physics::movement`]).
+//!
 //! # Switching
 //!
 //! The AI moves an actor at its default type's speeds, and at the combat
@@ -36,11 +45,15 @@
 use std::collections::HashMap;
 
 use sky_ai::{FlightSpeeds, MovementModes};
+use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{Movement, Speeds};
 use sky_world::World;
 
-use crate::physics::{cstr, f32_at, speeds_from_sped, subrecords, u32_at};
+use crate::physics::{SPRINTING_MT, cstr, f32_at, speeds_from_sped, subrecords, u32_at};
+
+/// Walk and run speeds by the `iState` of a behavior graph.
+pub type StateSpeeds = HashMap<i32, (Speeds, Speeds)>;
 
 /// Race stems for the types named for another: the type stem and the
 /// race stem it also belongs to (`MCrab_Default_MT` is the mudcrab's,
@@ -82,6 +95,8 @@ enum Gait {
 struct MoveType {
     /// Lower-cased editor ID.
     name: String,
+    /// Lower-cased `MNAM`: the end of the graphs' `iState_` variable.
+    state_name: String,
     walk: Speeds,
     run: Speeds,
     /// Radians a second it turns at (the rotate-in-place walk).
@@ -152,10 +167,47 @@ impl RaceSpeeds {
             out.by_id.insert(id, out.types.len());
             out.types.push(MoveType {
                 name: cstr(&name.1).to_ascii_lowercase(),
+                state_name: subs
+                    .iter()
+                    .find(|(s, _)| s == b"MNAM")
+                    .map_or_else(String::new, |(_, d)| cstr(d).to_ascii_lowercase()),
                 walk,
                 run,
                 turn: f32_at(&sped.1, 8).unwrap_or(0.0),
             });
+        }
+        out
+    }
+
+    /// The speeds of each state `project` names a movement type for, on
+    /// top of `base` (a direction a type has no speed for keeps its). A
+    /// type that does not move or whose speeds are not numbers is left
+    /// out, as is the sprint's, which the sprint gait has.
+    pub fn states(&self, project: &Project, base: Movement) -> StateSpeeds {
+        let sprint = self.by_id.get(&GlobalFormId::new(0, SPRINTING_MT));
+        let finite = |s: &Speeds| {
+            [s.forward, s.back, s.left, s.right]
+                .iter()
+                .all(|v| v.is_finite())
+        };
+        let mut out = StateSpeeds::new();
+        for v in &project.variables {
+            let name = v.name.to_ascii_lowercase();
+            let Some(name) = name.strip_prefix("istate_").filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let found = self.types.iter().enumerate().find(|(i, t)| {
+                t.state_name == name
+                    && Some(i) != sprint
+                    && t.moves()
+                    && finite(&t.walk)
+                    && finite(&t.run)
+            });
+            if let Some((_, t)) = found {
+                // As the initial value has it: the graphs never write it.
+                let m = on_top(&t.walk, &t.run, base, None);
+                out.insert(v.initial as i32, (m.walk, m.run));
+            }
         }
         out
     }
