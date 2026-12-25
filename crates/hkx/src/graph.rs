@@ -138,7 +138,15 @@ const MAX_PLAYBACK_SPEED: f32 = 16.0;
 /// fingers. `Bow_AttackUpperLowerBody1stPBlend` (`1hm_behavior.hkx`)
 /// gives the bow the list `[0]`, and in
 /// `Magic_1stP_UpperBodyRHandBlend` (`magicbehavior.hkx`) every child has
-/// `[0]`: at 0 past the end these blends would move no bone at all.
+/// one to four zeros: at 0 past the end these blends would move no bone at
+/// all.
+///
+/// Not done (#525): a child may bind its list to a property of the
+/// character, whose file (`hkbCharacterData`) holds one for its own rig;
+/// the graph's list is used instead. For a rider (`SaddleOffsetBlend`,
+/// `horsebehavior.hkx`) that is the horse's, of 53 weights, where a human's
+/// is 99 zeros: the fingers and twist bones, past its end, take half of
+/// their pose from `Saddle_offset.hkx` and should take none.
 pub fn bone_weight(weights: &[f32], bone: usize) -> f32 {
     weights.get(bone).copied().unwrap_or(1.0)
 }

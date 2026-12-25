@@ -439,9 +439,27 @@ impl Scene {
                 self.fx.placed.starved = true;
                 break;
             }
+            let part = actor.as_deref().map(|a| self.part_place(a, &key));
             self.fx.placed.active.insert(id, actor);
             self.insert_effect(id, key, transform, None, now - placed_phase(id), true);
+            if let (Some(p), Some(e)) = (part, self.fx.effects.get_mut(&id)) {
+                (e.hung, e.view_model) = p;
+            }
         }
+    }
+
+    /// Where the effect of the part `model` of the actor `key` hangs, as the
+    /// model's other shapes do ([`crate::Model::hangs_from`]; at the actor
+    /// without that node), and whether the actor is the first person view
+    /// model, which has a pass of its own.
+    fn part_place(&self, key: &str, model: &str) -> (Option<Hung>, bool) {
+        let shape = self.resident.get(model).and_then(|s| s.first());
+        let hung = shape.and_then(|s| s.hangs_from.as_deref()).map(|n| Hung {
+            key: key.to_owned(),
+            node: n.to_owned(),
+        });
+        let mut actors = self.actors.iter();
+        (hung, actors.any(|(k, _, r)| k == key && r.view_model))
     }
 
     /// Moves the effects of actors' parts with their actors; one whose
@@ -1485,6 +1503,39 @@ mod tests {
         s.remove_effect(1, true);
         s.place_hung();
         assert_eq!(s.fx.effects[&1].transform.w_axis.x, 105.0);
+    }
+
+    /// A shield's glow is on the arm with the shield, and the first person
+    /// one's in the view model's pass.
+    #[test]
+    fn a_worn_glow_hangs_from_the_node_its_model_names() {
+        let at = |x: f32| Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+        let mut s = town();
+        let mut glow = shape(true);
+        glow.hangs_from = Some("shield".into());
+        s.resident.insert("meshes/shield.nif".into(), vec![glow]);
+        // The last one's skeleton has no such node.
+        let keys = ["actors/a", "actors/view", "actors/armless"];
+        for key in keys {
+            actor_at(&mut s, key, "meshes/shield.nif", 100.0);
+        }
+        std::sync::Arc::make_mut(&mut s.actors[1].2).view_model = true;
+        let mut skeleton = crate::skin::Skeleton::default();
+        skeleton.index.insert("shield".into(), 0);
+        let skeleton = std::sync::Arc::new(skeleton);
+        for a in &mut s.posed[..2] {
+            (a.skeleton, a.pose) = (skeleton.clone(), vec![at(5.0)]);
+        }
+        for x in [100.0, 160.0] {
+            s.posed.iter_mut().for_each(|a| a.transform = at(x));
+            s.refresh_placed_effects();
+            s.place_hung();
+            let glows = keys.map(|key| {
+                let e = &s.fx.effects[&actor_effect_id(key, "meshes/shield.nif")];
+                (e.transform.w_axis.x - x, e.view_model)
+            });
+            assert_eq!(glows, [(5.0, false), (5.0, true), (0.0, false)]);
+        }
     }
 
     #[test]
