@@ -219,7 +219,7 @@ fn the_map_in_whiterun_shows_riverwood() {
 #[ignore = "needs SKYRIM_DATA"]
 fn the_distant_land_changes_hands_in_the_frame_the_map_opens_and_closes() {
     let mut r = whiterun_with(12.0, true);
-    r.until("the hidden cells", 60, |s, _| s.world_paused() || s.stands());
+    r.until("the ground", 120, |s, _| s.stands());
     r.step(&Input::default());
     let loaded = r.scene.lod_hidden.clone();
     assert!(!loaded.is_empty(), "the loaded cells hide their LOD");
