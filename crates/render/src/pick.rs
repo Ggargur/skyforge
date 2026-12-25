@@ -254,7 +254,7 @@ mod tests {
             unshaded: Vec::new(),
             bounds: None,
             weight_heavy: None,
-            root: None,
+            hangs_from: None,
             effects: None,
         };
         let p = PickMesh::from_model(&model, false);

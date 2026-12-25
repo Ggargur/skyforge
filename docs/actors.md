@@ -584,6 +584,14 @@ The equipped weapon hangs from its sheath node (`WeaponSword`,
 `WeaponBack`, ...) and moves to the `WEAPON` node when drawn. The scabbard
 stays on the body.
 
+A worn model's unskinned shapes, those that glow included, hang from the
+skeleton node its NIF names: the root's `Prn` string extra data, else the
+root's own name, else the actor's root. In the five masters' `ARMA` and head
+part models it is the shields that need it: of 35 such models with `Prn` =
+`SHIELD`, 30 have a root of another name (`IronShield`, `HideShield`, ...)
+and 5 one called `SHIELD`. The only other is the Vampire Lord's cape (`Prn` =
+`NPC Spine2 [Spn2]`). No head part has an unskinned shape.
+
 ## Dead actors
 
 - `ACHR` flag 0x200 marks a reference as starting dead. `Skyrim.esm` has

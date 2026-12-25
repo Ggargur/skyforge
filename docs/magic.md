@@ -113,7 +113,10 @@ over the weapon's blade as a membrane (`Scene::set_model_membrane`: the
 weapon model's shapes, minus its scabbard, drawn again with the membrane
 material, at the hand's node when the weapon is drawn and its sheath's
 else) and the art hangs from the same node as an effect
-([`enchant_fx`](../crates/game/src/enchant_fx.rs)). The player's first
+([`enchant_fx`](../crates/game/src/enchant_fx.rs)). Both name the actor and
+the node, and the scene reads the node's place after the frame's poses
+(`Scene::hang_model_membrane`, `Scene::hang_effect`), so the glow is on the
+weapon of the same frame while its holder walks or turns. The player's first
 person view model shows them in its pass. Those near the player
 (3000 units, the 32 nearest) show; staves do not. A weapon lying on the
 ground plays the art where it lies (the placed instance carries it,
