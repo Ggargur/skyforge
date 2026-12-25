@@ -13,7 +13,7 @@
 //!
 //! Generators are read into an arena ([`Node`]) from the graph's root:
 //! state machines, clips, blenders, manual selectors, behavior references,
-//! bone switches
+//! bone switches, the model sequences (`BGSGamebryoSequenceGenerator`)
 //! and the wrappers that hand on one generator (modifier generators and
 //! the Bethesda generators below). A modifier generator also keeps its
 //! modifier, and the modifiers the runtime runs are read ([`Modifier`]):
@@ -61,6 +61,7 @@
 //! | `BSEventOnDeactivateModifier` | `event` 80 (its id; the payload follows) |
 //! | `BSInterpValueModifier` | `source` 80, `target` 84, `result` 88, `gain` 92 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
+//! | `BGSGamebryoSequenceGenerator` | `pSequence` 72 |
 //! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
 //! | `BSiStateTaggingGenerator` | `iStateToSetAs` i32 88, `iPriority` i32 92 |
 //! | `BSBoneSwitchGenerator` | `pDefaultGenerator` 80, `ChildrenA` 88 |
@@ -428,6 +429,11 @@ pub enum NodeKind {
     },
     /// A modifier the runtime runs.
     Modifier(Modifier),
+    /// `BGSGamebryoSequenceGenerator`: the model's own sequence of this
+    /// name plays while it is active.
+    Sequence {
+        sequence: String,
+    },
     /// A generator class not read here.
     Other,
 }
@@ -853,6 +859,9 @@ impl GraphReader<'_, '_> {
             "BSBoneSwitchGenerator" => NodeKind::BoneSwitch {
                 generator: self.child(field(at, 80)?)?,
                 children: self.bone_switch_children(at)?,
+            },
+            "BGSGamebryoSequenceGenerator" => NodeKind::Sequence {
+                sequence: pf.string(field(at, 72)?).unwrap_or_default(),
             },
             _ => NodeKind::Other,
         };
