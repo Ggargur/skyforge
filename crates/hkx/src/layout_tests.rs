@@ -148,6 +148,41 @@ impl Walk<'_, '_> {
         self.numbers.int(name, v);
     }
 
+    /// The bone weight lists among a character's properties.
+    fn properties(&mut self, root: u32, strings: u32) {
+        let name = "character.characterPropertyNames";
+        let (_, names) = self.array(name, strings, 80);
+        self.strings(name, strings, 80);
+        let (infos, n) = self.array("character.characterPropertyInfos", root, 96);
+        let is_values: Expect = |c| c == "hkbVariableValueSet";
+        let Some(values) = self.object("character.values", root, 128, is_values) else {
+            return;
+        };
+        let (words, nwords) = self.array("characterValues.wordVariableValues", values, 16);
+        let (variants, nvariants) = self.array("characterValues.variants", values, 48);
+        for i in 0..n.min(nwords).min(names) {
+            self.plain(infos, &[6 * i + 4]);
+            if self
+                .pf
+                .u8(Self::at(infos, 6 * i + 4), "type")
+                .expect("type")
+                != 5
+            {
+                continue;
+            }
+            self.plain(words, &[4 * i]);
+            let word = self.pf.u32(Self::at(words, 4 * i), "word").expect("word");
+            if word >= nvariants {
+                continue;
+            }
+            let value = self.target("characterValues.variants", Self::at(variants, 8 * word));
+            if let Some(v) = value.filter(|&v| self.pf.class_at(v) == Some("hkbBoneWeightArray")) {
+                let (start, n) = self.array("boneWeights.boneWeights", v, 48);
+                (0..n).for_each(|i| self.plain(start, &[4 * i]));
+            }
+        }
+    }
+
     fn graph(&mut self, root: u32) {
         self.string("graph.name", root, 56);
         let data = self.object("graph.data", root, 136, |c| c == "hkbBehaviorGraphData");
@@ -169,6 +204,7 @@ impl Walk<'_, '_> {
             if let Some(strings) = strings {
                 self.strings("strings.eventNames", strings, 16);
                 self.strings("strings.variableNames", strings, 48);
+                self.strings("strings.characterPropertyNames", strings, 64);
             }
         }
         self.child("graph.rootGenerator", root, 128, generator);
@@ -227,13 +263,7 @@ impl Walk<'_, '_> {
                     self.child("child.generator", child, 48, generator);
                     self.bindings(child);
                     self.plain(child, &[64, 68]);
-                    let weights = self.object("child.boneWeights", child, 56, |c| {
-                        c == "hkbBoneWeightArray"
-                    });
-                    if let Some(w) = weights {
-                        let (start, n) = self.array("boneWeights.boneWeights", w, 48);
-                        (0..n).for_each(|i| self.plain(start, &[4 * i]));
-                    }
+                    self.bone_weights("child.boneWeights", child, 56);
                 }
             }
             "hkbManualSelectorGenerator" => {
@@ -282,10 +312,26 @@ impl Walk<'_, '_> {
             "BSEventOnDeactivateModifier" => self.plain(at, &[80]),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
-            | "BSBoneSwitchGenerator"
             | "BSSynchronizedClipGenerator"
             | "BSOffsetAnimationGenerator" => self.child("wrapper.generator", at, 80, generator),
+            "BSBoneSwitchGenerator" => {
+                self.child("boneSwitch.default", at, 80, generator);
+                let is_child: Expect = |c| c == "BSBoneSwitchGeneratorBoneData";
+                for child in self.objects("boneSwitch.children", at, 88, is_child) {
+                    self.child("boneSwitch.generator", child, 48, generator);
+                    self.bindings(child);
+                    self.bone_weights("boneSwitch.boneWeights", child, 56);
+                }
+            }
             _ => {}
+        }
+    }
+
+    fn bone_weights(&mut self, name: &'static str, at: u32, field: u32) {
+        let is_weights: Expect = |c| c == "hkbBoneWeightArray";
+        if let Some(w) = self.object(name, at, field, is_weights) {
+            let (start, n) = self.array("boneWeights.boneWeights", w, 48);
+            (0..n).for_each(|i| self.plain(start, &[4 * i]));
         }
     }
 
@@ -496,6 +542,7 @@ fn every_pointer_member_lands_and_the_numbers_stay_in_range() {
                         walk.string("character.rigName", s, 168);
                         walk.string("character.behaviorFilename", s, 184);
                         walk.strings("character.animationNames", s, 48);
+                        walk.properties(root, s);
                     }
                 }
             }
@@ -509,7 +556,7 @@ fn every_pointer_member_lands_and_the_numbers_stay_in_range() {
 }
 
 /// The pointer members named above.
-const MEMBERS: usize = 49;
+const MEMBERS: usize = 59;
 
 /// The values the vanilla files hold.
 fn values_are_the_files(n: &Numbers) {
@@ -563,8 +610,8 @@ fn values_are_the_files(n: &Numbers) {
         ("damping.kI", 0.0, 0.015),
         ("damping.kP", 0.006, 0.2),
         ("effect.duration", 0.0, 16.0),
-        // Zero in every file (their bindings feed them), so these three
-        // say nothing of their offsets.
+        // Zero in every file for `source` and `target` (their bindings
+        // feed them), so those two say nothing of their offsets.
         ("interp.gain", 0.0, 1.0),
         ("interp.source", 0.0, 0.0),
         ("interp.target", 0.0, 0.0),

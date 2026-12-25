@@ -541,12 +541,12 @@ impl PlayerGraph {
             self.apply(c);
         }
         // Back in a standing state while it moves: an attack's, a draw's,
-        // a cast's and others end there. Sent once, not owed until taken:
-        // an attack taken instead would leave it to end the next block.
+        // a cast's and others end there, and so does the block's lower
+        // body. Sent once, not owed until taken: an attack taken instead
+        // would leave it to end the next block.
         if self.stance.moving
             && now.moving
             && f.pose.is_none()
-            && !blocking
             && !now.airborne
             && self.animator.would_take("moveStart")
         {

@@ -12,7 +12,8 @@
 //!   of generators ([`BehaviorGraph`]).
 //!
 //! Generators are read into an arena ([`Node`]) from the graph's root:
-//! state machines, clips, blenders, manual selectors, behavior references
+//! state machines, clips, blenders, manual selectors, behavior references,
+//! bone switches
 //! and the wrappers that hand on one generator (modifier generators and
 //! the Bethesda generators below). A modifier generator also keeps its
 //! modifier, and the modifiers the runtime runs are read ([`Modifier`]):
@@ -31,12 +32,12 @@
 //! |---|---|
 //! | `hkbProjectData` | `worldUpWS` 16, `stringData` 32 |
 //! | `hkbProjectStringData` | `animationFilenames` 16, `behaviorFilenames` 32, `characterFilenames` 48 |
-//! | `hkbCharacterData` | `modelUpMS` 48, `modelForwardMS` 64, `modelRightMS` 80, `stringData` 152, `scale` 168 |
-//! | `hkbCharacterStringData` | `animationNames` 48, `name` 160, `rigName` 168, `ragdollName` 176, `behaviorFilename` 184 |
+//! | `hkbCharacterData` | `modelUpMS` 48, `modelForwardMS` 64, `modelRightMS` 80, `stringData` 152, `scale` 168, `characterPropertyInfos` 96 (as `variableInfos`), `characterPropertyValues` 128 |
+//! | `hkbCharacterStringData` | `animationNames` 48, `characterPropertyNames` 80, `name` 160, `rigName` 168, `ragdollName` 176, `behaviorFilename` 184 |
 //! | `hkbBehaviorGraph` | `rootGenerator` 128, `data` 136 |
 //! | `hkbBehaviorGraphData` | `variableInfos` 32 (6 bytes: role, flags, type), `variableInitialValues` 112, `stringData` 120 |
-//! | `hkbBehaviorGraphStringData` | `eventNames` 16, `variableNames` 48 |
-//! | `hkbVariableValueSet` | `wordVariableValues` 16 (`i32`), `quadVariableValues` 32 (16 bytes) |
+//! | `hkbBehaviorGraphStringData` | `eventNames` 16, `variableNames` 48, `characterPropertyNames` 64 |
+//! | `hkbVariableValueSet` | `wordVariableValues` 16 (`i32`), `quadVariableValues` 32 (16 bytes), `variantVariableValues` 48 (what a pointer variable's word indexes) |
 //! | `hkbVariableBindingSet` | `bindings` 16 (40 bytes: `memberPath` 0, `variableIndex` 28, `bitIndex` 32, `bindingType` 33) |
 //! | `hkbStateMachine` | `startStateId` 104, `selfTransitionMode` 135, `states` 144, `wildcardTransitions` 160 |
 //! | `hkbStateMachineStateInfo` | `enterNotifyEvents` 64, `exitNotifyEvents` 72, `transitions` 80, `generator` 88, `name` 96, `stateId` 104, `probability` 108, `enable` 112 |
@@ -60,7 +61,9 @@
 //! | `BSEventOnDeactivateModifier` | `event` 80 (its id; the payload follows) |
 //! | `BSInterpValueModifier` | `source` 80, `target` 84, `result` 88, `gain` 92 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
-//! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSBoneSwitchGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
+//! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
+//! | `BSBoneSwitchGenerator` | `pDefaultGenerator` 80, `ChildrenA` 88 |
+//! | `BSBoneSwitchGeneratorBoneData` | `pGenerator` 48, `spBoneWeight` 56 |
 //! | `hkbStateMachine` (sync) | `syncVariableIndex` 124, `startStateMode` 134 |
 //! | `hkbStateMachineEventPropertyArray` | `events` 16 (16 bytes: id 0, payload 8) |
 //!
@@ -92,6 +95,11 @@ const PTR: usize = 8;
 pub const MAX_NODES: usize = 1 << 16;
 /// Upper bound on the elements of any array read here.
 const MAX_ARRAY: u32 = 1 << 20;
+/// Character properties read, and the bones of one's list, at most.
+const MAX_PROPERTIES: u32 = 1024;
+const MAX_BONES: u32 = 4096;
+/// Children of one bone switch read at most (the vanilla ones have one).
+const MAX_SWITCH_CHILDREN: u32 = 16;
 
 /// Index of a [`Node`] in [`BehaviorGraph::nodes`].
 pub type NodeId = u32;
@@ -115,6 +123,20 @@ pub struct CharacterData {
     /// folder.
     pub animations: Vec<String>,
     pub scale: f32,
+    /// The character's properties that hold a list of bone weights, by
+    /// name (`hkbBoneWeightArray`, one weight per bone of its rig): what
+    /// a behavior binds a blender's or bone switch's child to.
+    pub bone_weights: Vec<(String, Vec<f32>)>,
+}
+
+impl CharacterData {
+    /// The bone weights of the property `name` (case-insensitive).
+    pub fn property(&self, name: &str) -> Option<&[f32]> {
+        self.bone_weights
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, w)| w.as_slice())
+    }
 }
 
 /// Type of a behavior variable (`hkbVariableInfo::type`).
@@ -222,6 +244,16 @@ pub struct BlenderChild {
     /// The weight of each bone of the rig, when it blends only some bones
     /// (`boneWeights` set), by [`crate::graph::bone_weight`]. `None`:
     /// every bone at full weight.
+    pub bone_weights: Option<Vec<f32>>,
+    pub bindings: Vec<VariableBinding>,
+}
+
+/// `BSBoneSwitchGeneratorBoneData`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoneSwitchChild {
+    pub generator: Option<NodeId>,
+    /// The list in the graph. In the vanilla files it is a placeholder of
+    /// one entry, and the child binds it to a property of the character.
     pub bone_weights: Option<Vec<f32>>,
     pub bindings: Vec<VariableBinding>,
 }
@@ -378,6 +410,12 @@ pub enum NodeKind {
     Wrapper {
         generator: Option<NodeId>,
     },
+    /// `BSBoneSwitchGenerator`: `generator` on every bone but those of
+    /// its children's bone weights, where each child plays instead.
+    BoneSwitch {
+        generator: Option<NodeId>,
+        children: Vec<BoneSwitchChild>,
+    },
     /// `hkbModifierGenerator`: plays `generator`, running `modifier`
     /// while it is active.
     ModifierGenerator {
@@ -492,6 +530,8 @@ pub struct BehaviorGraph {
     pub root: Option<NodeId>,
     pub variables: Vec<Variable>,
     pub events: Vec<String>,
+    /// The names a binding to a character property indexes.
+    pub character_properties: Vec<String>,
     pub nodes: Vec<Node>,
 }
 
@@ -604,12 +644,53 @@ impl CharacterData {
             behavior: pf.string(field(strings, 184)?).unwrap_or_default(),
             animations: string_array(pf, field(strings, 48)?, "animationNames")?,
             scale,
+            bone_weights: property_bone_weights(pf, at, strings)?,
         })
     }
 
     pub fn parse(bytes: &[u8]) -> Result<CharacterData> {
         CharacterData::read(&Packfile::parse(bytes)?)
     }
+}
+
+/// The bone weight lists among the character properties of the
+/// `hkbCharacterData` at `at` (of the pointer type, 5 of
+/// `hkbVariableInfo`).
+fn property_bone_weights(
+    pf: &Packfile<'_>,
+    at: u32,
+    strings: u32,
+) -> Result<Vec<(String, Vec<f32>)>> {
+    let names = string_array(pf, field(strings, 80)?, "characterPropertyNames")?;
+    let (infos, ninfo) = array(pf, field(at, 96)?, 6, "characterPropertyInfos")?;
+    let Some(values) = pf.ptr(field(at, 128)?) else {
+        return Ok(Vec::new());
+    };
+    let (words, nwords) = array(pf, field(values, 16)?, 4, "wordVariableValues")?;
+    let (variants, nvariants) = array(pf, field(values, 48)?, PTR, "variantVariableValues")?;
+    let mut out = Vec::new();
+    for (i, name) in (0..ninfo.min(nwords).min(MAX_PROPERTIES)).zip(names) {
+        if pf.u8(field(infos, 6 * i + 4)?, "type")? != 5 {
+            continue;
+        }
+        let word = pf.u32(field(words, 4 * i)?, "wordVariableValues")?;
+        if word >= nvariants {
+            continue;
+        }
+        let Some(value) = pf.ptr(field(variants, word * PTR as u32)?) else {
+            continue;
+        };
+        if pf.class_at(value) != Some("hkbBoneWeightArray") {
+            continue;
+        }
+        let (start, n) = array(pf, field(value, 48)?, 4, "boneWeights")?;
+        // Properties may share a list: a bound on what one may hold.
+        let weights = (0..n.min(MAX_BONES))
+            .map(|i| pf.f32(field(start, 4 * i)?, "boneWeights"))
+            .collect::<Result<_>>()?;
+        out.push((name, weights));
+    }
+    Ok(out)
 }
 
 /// `(start, count)` of an array, with the element count capped.
@@ -650,6 +731,7 @@ fn read_graph_data(pf: &Packfile<'_>, data: u32, g: &mut BehaviorGraph) -> Resul
     if let Some(strings) = pf.ptr(field(data, 120)?) {
         events = string_array(pf, field(strings, 16)?, "eventNames")?;
         names = string_array(pf, field(strings, 48)?, "variableNames")?;
+        g.character_properties = string_array(pf, field(strings, 64)?, "characterPropertyNames")?;
     }
     g.events = events;
     g.variables = (0..ninfo)
@@ -745,10 +827,13 @@ impl GraphReader<'_, '_> {
             | "BSEventOnDeactivateModifier" => NodeKind::Modifier(self.modifier(&class, at)?),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
-            | "BSBoneSwitchGenerator"
             | "BSSynchronizedClipGenerator"
             | "BSOffsetAnimationGenerator" => NodeKind::Wrapper {
                 generator: self.child(field(at, 80)?)?,
+            },
+            "BSBoneSwitchGenerator" => NodeKind::BoneSwitch {
+                generator: self.child(field(at, 80)?)?,
+                children: self.bone_switch_children(at)?,
             },
             _ => NodeKind::Other,
         };
@@ -758,6 +843,23 @@ impl GraphReader<'_, '_> {
             bindings,
             kind,
         })
+    }
+
+    fn bone_switch_children(&mut self, at: u32) -> Result<Vec<BoneSwitchChild>> {
+        let pf = self.pf;
+        let (start, n) = array(pf, field(at, 88)?, PTR, "ChildrenA")?;
+        let mut children = Vec::new();
+        for i in 0..n.min(MAX_SWITCH_CHILDREN) {
+            let Some(c) = pf.ptr(field(start, i * PTR as u32)?) else {
+                continue;
+            };
+            children.push(BoneSwitchChild {
+                generator: self.child(field(c, 48)?)?,
+                bone_weights: bone_weight_array(pf, field(c, 56)?)?,
+                bindings: bindings(pf, c)?,
+            });
+        }
+        Ok(children)
     }
 
     fn modifier(&mut self, class: &str, at: u32) -> Result<Modifier> {
@@ -864,10 +966,7 @@ impl GraphReader<'_, '_> {
                 generator: self.child(field(c, 48)?)?,
                 weight: pf.f32(field(c, 64)?, "weight")?,
                 world_from_model_weight: pf.f32(field(c, 68)?, "worldFromModelWeight")?,
-                bone_weights: match pf.ptr(field(c, 56)?) {
-                    Some(bw) => Some(f32_array(pf, field(bw, 48)?, "boneWeights")?),
-                    None => None,
-                },
+                bone_weights: bone_weight_array(pf, field(c, 56)?)?,
                 bindings: bindings(pf, c)?,
             });
         }
@@ -880,6 +979,15 @@ impl GraphReader<'_, '_> {
             children,
         })
     }
+}
+
+/// The `hkbBoneWeightArray` the pointer at `at` points to.
+fn bone_weight_array(pf: &Packfile<'_>, at: u32) -> Result<Option<Vec<f32>>> {
+    let Some(bw) = pf.ptr(at) else {
+        return Ok(None);
+    };
+    let weights = f32_array(pf, field(bw, 48)?, "boneWeights")?;
+    Ok(Some(weights))
 }
 
 fn bindings(pf: &Packfile<'_>, at: u32) -> Result<Vec<VariableBinding>> {
