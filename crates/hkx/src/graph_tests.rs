@@ -4,7 +4,7 @@ use crate::behavior::{
     BehaviorGraph, Blender, BlenderChild, BoneSwitchChild, CharacterData, Clip, ClipMode,
     ClipTrigger, EventMode, Modifier, ModifierKind, Node, NodeKind, ProjectData, State,
     StateMachine, Transition, Variable, VariableBinding, VariableType, blender_flags, clip_flags,
-    transition_flags,
+    transition_flags, StateTag,
 };
 use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project, bone_weight};
 use crate::writer_behavior::{write_behavior, write_character, write_project};
@@ -160,7 +160,10 @@ fn graph() -> BehaviorGraph {
     let mut wrap = node(
         "BSCyclicBlendTransitionGenerator",
         "DirWrap",
-        NodeKind::Wrapper { generator: Some(3) },
+        NodeKind::Wrapper {
+            generator: Some(3),
+            tag: None,
+        },
     );
     wrap.bindings = vec![bind("fBlendParameter", 1)];
     let dir = node(
@@ -1185,7 +1188,10 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
             node(
                 "BSSynchronizedClipGenerator",
                 "Sync",
-                NodeKind::Wrapper { generator: Some(3) },
+                NodeKind::Wrapper {
+            generator: Some(3),
+            tag: None,
+        },
             ),
             node(
                 "hkbManualSelectorGenerator",
@@ -3014,4 +3020,66 @@ fn a_hostile_bone_switch_costs_a_bounded_update() {
     for _ in 0..3 {
         assert!(a.update(&p, 0.1).is_empty());
     }
+}
+
+fn tagged(name: &str, state: i32, priority: i32, clip: u32) -> Node {
+    node(
+        "BSiStateTaggingGenerator",
+        name,
+        NodeKind::Wrapper {
+            generator: Some(clip),
+            tag: Some(StateTag { state, priority }),
+        },
+    )
+}
+
+#[test]
+fn the_tag_of_greatest_priority_playing_is_the_state() {
+    let idle = clip(
+        "Idle",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        vec![],
+    );
+    // The lower priority walked first and last: the order is not it.
+    let p = bare(
+        vec![
+            sync_blender(vec![child(1, 1.0), child(2, 1.0), child(3, 1.0)]),
+            tagged("Swing", 12, 8, 4),
+            tagged("Guard", 4, 15, 4),
+            tagged("Ready", 6, 2, 4),
+            idle,
+        ],
+        Vec::new(),
+        Vec::new(),
+    );
+    let mut a = Instance::new(&p);
+    assert_eq!(a.state(), 0, "nothing has played");
+    a.update(&p, 0.1);
+    assert_eq!(a.state(), 4);
+    // It survives the files, and is gone with the node.
+    let g = BehaviorGraph::parse(&write_behavior(&p.graphs[0])).unwrap();
+    let tags: Vec<_> = (g.nodes.iter())
+        .filter_map(|n| match n.kind {
+            NodeKind::Wrapper { tag, .. } => tag,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tags.len(), 3);
+    assert!(tags.contains(&StateTag {
+        state: 4,
+        priority: 15
+    }));
+    let gone = bare(
+        vec![clip(
+            "Idle",
+            "Animations\\male\\Idle.hkx",
+            ClipMode::Looping,
+            vec![],
+        )],
+        Vec::new(),
+        Vec::new(),
+    );
+    a.update(&gone, 0.1);
+    assert_eq!(a.state(), 0);
 }
