@@ -1269,6 +1269,12 @@ impl<A: AudioOut> Session<A> {
         if std::mem::take(&mut self.reload_after_death) {
             self.load_last_save();
         }
+        // Spoken lines wait under what stops the world, the loading screen
+        // included (which nothing else of the audio runs under).
+        let held = self.world_paused();
+        if let Some(audio) = self.audio.as_mut() {
+            audio.hold_voices(held);
+        }
         if !self.loading.up {
             self.update_audio(dt, world_dt);
         }

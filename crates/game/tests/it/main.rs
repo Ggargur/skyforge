@@ -81,6 +81,7 @@ mod main_menu_real;
 mod map_markers;
 mod mare_real;
 mod materials_real;
+mod menu_voices_real;
 mod message_real;
 mod models_real;
 mod names;
