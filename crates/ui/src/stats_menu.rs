@@ -1002,10 +1002,17 @@ mod tests {
     fn a_click_on_another_skills_name_turns_to_it_and_on_the_faced_ones_opens_its_tree() {
         let mut m = bare();
         m.open(StatsPlayer::default(), ring(|_| 15.0));
-        // Clicking the sky or the empty row does nothing.
-        click(&mut m, 0.5, 0.2);
+        // Clicking above the sky or under the names does nothing.
+        click(&mut m, 0.5, 0.05);
         click(&mut m, 0.9, 0.9);
         assert_eq!((m.skill(), m.take_events().len()), ("enchanting", 0));
+        // The sky: a neighbour's part of it, then the faced constellation.
+        click(&mut m, 0.75, 0.2);
+        assert_eq!(m.skill(), "smithing");
+        click(&mut m, 0.25, 0.2);
+        assert_eq!(m.skill(), "enchanting");
+        click(&mut m, 0.5, 0.2);
+        assert_eq!(m.take_events(), [StatsEvent::ShowTree("enchanting")]);
         // The next name to the right, two along, and the first one back
         // round the end of the ring.
         click(&mut m, 870.0 / 1280.0, RING_ROW);
