@@ -1005,7 +1005,7 @@ impl Project {
     /// The model sequences a graph that was sent nothing plays, stage by
     /// stage: those its start states name (none for a state that plays
     /// only clips), then, while the state it is in takes the event `end`,
-    /// those that follow once a stage's have played. Never empty; at
+    /// those that follow once one of a stage's has ended. Never empty; at
     /// most four.
     ///
     /// TODO(unverified): that a sequence's `end` text key sends the graph

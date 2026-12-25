@@ -198,6 +198,13 @@ fn placed_models_rest_as_their_graphs_start() {
     let (then, _) = hand.at_rest(60.0).expect("graph");
     assert_eq!(first, [hand.sequence("mIntro").expect("mIntro")]);
     assert_eq!(then, [hand.sequence("mIdle").expect("mIdle")]);
+    // The waves' intro is a thirtieth of a second, beside a shader loop
+    // of eight: the intro's end leads on.
+    let waves = loader.load("meshes/water/dlc2oceanwavesstraight.nif");
+    let waves = waves.expect("waves").effects.expect("waves");
+    let (then, _) = waves.at_rest(1.0).expect("graph");
+    let named = |n: &str| waves.sequence(n).expect("sequence");
+    assert_eq!(then, [named("ShaderLoopIdle"), named("mLoop")]);
 }
 
 /// Placed, the sharpening wheel throws no sparks; played as an effect of

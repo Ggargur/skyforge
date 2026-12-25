@@ -806,8 +806,8 @@ plays when nothing was sent to it: the sequences of the
 at once. The sharpening wheel starts in a state that plays only a Havok clip,
 so its `Sparks` stay still; a forge plays `Wait`, not the 14 s of `Bellows`.
 Where the state the graph is in takes the event `end`, what it leads to
-follows once the sequences have run (`mIntro`, then `mIdle`; `mBegin`, then
-`mLoop`). The loader thread reads the graph with the model
+follows once the first of the sequences has run (`mIntro`, then `mIdle`;
+`mBegin`, then `mLoop`). The loader thread reads the graph with the model
 (`Project::rest_sequences`). Models without a graph, or with one that does
 not load, and art attached to a reference or worn by an actor keep the
 sequence above. A name the model has no sequence for plays nothing (two

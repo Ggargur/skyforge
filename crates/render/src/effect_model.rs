@@ -375,16 +375,18 @@ impl EffectGraph {
 
     /// What a placed reference of a model with a graph plays `seconds`
     /// after it began: the sequences and the seconds into them. A stage
-    /// gives way to the next when the longest of its sequences has run
-    /// once. None without a graph.
+    /// gives way to the next when the first of its sequences has run once
+    /// (the ocean waves' short `mBegin` plays beside a long shader loop).
+    /// None without a graph.
     pub fn at_rest(&self, mut seconds: f64) -> Option<(&[usize], f64)> {
         let (last, first) = self.rest.as_ref()?.split_last()?;
         for stage in first {
-            let ran = stage.iter().map(|&s| self.duration(s)).fold(0.0, f32::max);
-            if seconds < f64::from(ran) {
+            let ran = stage.iter().map(|&s| self.duration(s));
+            let ran = f64::from(ran.reduce(f32::min).unwrap_or(0.0));
+            if seconds < ran {
                 return Some((stage, seconds));
             }
-            seconds -= f64::from(ran);
+            seconds -= ran;
         }
         Some((last, seconds))
     }
@@ -658,6 +660,10 @@ mod tests {
         assert_eq!(g.at_rest(1.0), Some((&[][..], 1.0)));
         g.set_rest(&[names(&["mintro"]), names(&["Sparks", "UVanim"])]);
         assert_eq!(g.at_rest(1.5), Some((&[1][..], 1.5)));
+        assert_eq!(g.at_rest(5.0), Some((&[0, 2][..], 3.0)));
+        // The first to end leads on, whatever longer one plays beside it.
+        g.set_rest(&[names(&["Sparks", "mIntro"]), names(&["Sparks", "UVanim"])]);
+        assert_eq!(g.at_rest(1.5), Some((&[0, 1][..], 1.5)));
         assert_eq!(g.at_rest(5.0), Some((&[0, 2][..], 3.0)));
         for hostile in [f64::NAN, f64::INFINITY, -1.0] {
             assert!(g.at_rest(hostile).is_some());
