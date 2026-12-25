@@ -252,7 +252,9 @@ fills them as the original does, through the movies' own functions:
 The movies call back with `ItemSelect`, `ItemDrop`, `ItemTransfer`,
 `TakeAllItems`, `RequestItemCardInfo` and `CloseMenu`. Keys go to the movie,
 so its lists, focus and quantity slider work as in the original. R (drop,
-take all) and F (favourite) are the game's.
+take all) and F (favourite) are the game's. "Take All" sends only `TakeAllItems`: the
+game takes what the menu lists and closes the container menu, as its
+`CloseMenu` would (UESP, Skyrim talk:Glitches/Archive 1, a talk page).
 
 Tab, Escape and I leave a menu. The inventory movie fades itself out
 (`StartMenuFade`, then `CloseMenu`). The container and barter movies have no

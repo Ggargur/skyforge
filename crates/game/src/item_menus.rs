@@ -1077,6 +1077,14 @@ impl ItemsView {
                             self.take(cx, c, form, n);
                         }
                     }
+                    // The movie only sends `TakeAllItems`: the game closes
+                    // the menu (UESP, Skyrim talk:Glitches/Archive 1), the
+                    // way its `CloseMenu` does.
+                    // TODO(unverified): that it closes with something left
+                    // behind (what the menu does not list stays) too.
+                    if let Some(m) = ui.and_then(|ui| ui.item_menu(ItemMenuKind::Container)) {
+                        m.close();
+                    }
                 }
             }
             ItemMenuEvent::Buy { id, count } => {

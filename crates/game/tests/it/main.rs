@@ -58,6 +58,7 @@ mod interrupt_flags_real;
 mod jail;
 mod jail_real;
 mod journal;
+mod item_menus_real;
 mod journal_real;
 mod killmove_real;
 mod launcher_real;
