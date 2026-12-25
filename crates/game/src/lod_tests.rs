@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -171,6 +171,10 @@ struct FakeSink {
     hidden: HashSet<Grid>,
     /// Keys not ready yet (textures loading).
     pending: HashSet<u64>,
+    /// Keys the scene would still be dissolving in or out.
+    fading: HashSet<u64>,
+    /// Keys removed while dissolving: a hole in the land.
+    cut_short: usize,
 }
 
 impl LodSink for FakeSink {
@@ -179,9 +183,16 @@ impl LodSink for FakeSink {
     }
     fn remove_lod(&mut self, key: u64) {
         self.meshes.remove(&key);
+        self.cut_short += usize::from(self.fading.remove(&key));
     }
     fn show_lod(&mut self, key: u64, shown: bool) {
-        *self.meshes.get_mut(&key).expect("shown before added") = shown;
+        let now = self.meshes.get_mut(&key).expect("shown before added");
+        if std::mem::replace(now, shown) != shown {
+            self.fading.insert(key);
+        }
+    }
+    fn cut_lod_fades(&mut self) {
+        self.fading.clear();
     }
     fn lod_ready(&self, key: u64) -> bool {
         self.meshes.contains_key(&key) && !self.pending.contains(&key)
@@ -389,6 +400,92 @@ fn unwanted_blocks_beyond_the_cache_are_evicted() {
     let spare = s.loaded() - s.shown().len();
     assert!(spare <= 4, "{spare} spare blocks kept");
     assert_eq!(sink.meshes.len(), s.loaded());
+}
+
+const AT_MAP: Vec3 = Vec3::new(65000.0, 65000.0, 0.0);
+const AT_WORLD: Vec3 = Vec3::new(2000.0, 2000.0, 0.0);
+
+/// The world's distances, and a settled stream around [`AT_WORLD`].
+fn in_the_world() -> (LodStream, FakeSink, Arc<AtomicUsize>, LodDistances) {
+    let loads = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&loads);
+    let world = LodDistances {
+        level0: 20000.0,
+        level1: 40000.0,
+        maximum: 80000.0,
+    };
+    let cfg = LodConfig {
+        distances: world,
+        max_in_flight: 4,
+        cache: 4,
+    };
+    let mut s = LodStream::with_loader("Test", small_world(), None, cfg, 2, move |b| {
+        count.fetch_add(1, Ordering::SeqCst);
+        fake_block(b)
+    });
+    let mut sink = FakeSink::default();
+    settle(&mut s, &mut sink, AT_WORLD, &HashSet::new());
+    sink.fading.clear();
+    (s, sink, loads, world)
+}
+
+/// Updates until settled, the land whole and nothing dissolving in any
+/// frame.
+fn switch_to(s: &mut LodStream, sink: &mut FakeSink, eye: Vec3, d: LodDistances) -> usize {
+    s.set_distances(d);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut frames = 0;
+    loop {
+        s.update(sink, eye, &HashSet::new());
+        frames += 1;
+        assert_tiled(sink, s);
+        assert!(sink.fading.is_empty(), "frame {frames} dissolves");
+        assert_eq!(sink.cut_short, 0);
+        if s.settled() {
+            return frames;
+        }
+        assert!(Instant::now() < deadline, "never settled");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn opening_and_closing_the_map_never_leaves_ground_without_a_block() {
+    let (mut s, mut sink, loads, world) = in_the_world();
+    let near = s.shown().clone();
+    switch_to(&mut s, &mut sink, AT_MAP, LodDistances::MAP);
+    let map = s.shown().clone();
+    assert!(map.iter().all(|b| b.level == 16), "{map:?}");
+    // Closing: the world's blocks were kept, past the cache of four.
+    let loaded = loads.load(Ordering::SeqCst);
+    assert_eq!(switch_to(&mut s, &mut sink, AT_WORLD, world), 1);
+    assert_eq!(s.shown(), &near);
+    // And so were the map's.
+    assert_eq!(switch_to(&mut s, &mut sink, AT_MAP, LodDistances::MAP), 1);
+    assert_eq!(s.shown(), &map);
+    assert_eq!(loads.load(Ordering::SeqCst), loaded, "read again");
+}
+
+#[test]
+fn a_map_closed_before_its_land_arrived_gives_the_world_back_at_once() {
+    let (mut s, mut sink, _, world) = in_the_world();
+    let near = s.shown().clone();
+    s.set_distances(LodDistances::MAP);
+    s.update(&mut sink, AT_MAP, &HashSet::new());
+    assert_tiled(&sink, &s);
+    assert_eq!(switch_to(&mut s, &mut sink, AT_WORLD, world), 1);
+    assert_eq!(s.shown(), &near);
+}
+
+#[test]
+fn moving_dissolves_again_once_the_view_has_switched() {
+    let (mut s, mut sink, _, world) = in_the_world();
+    switch_to(&mut s, &mut sink, AT_MAP, LodDistances::MAP);
+    switch_to(&mut s, &mut sink, AT_WORLD, world);
+    // The player moves: a new cell, and dissolves as before.
+    s.update(&mut sink, AT_MAP, &HashSet::new());
+    settle(&mut s, &mut sink, AT_MAP, &HashSet::new());
+    assert!(!sink.fading.is_empty());
 }
 
 #[test]

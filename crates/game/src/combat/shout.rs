@@ -527,6 +527,7 @@ mod tests {
             }),
         };
         let graph = BehaviorGraph {
+            character_properties: Vec::new(),
             name: "Root".into(),
             root: Some(0),
             variables: Vec::new(),

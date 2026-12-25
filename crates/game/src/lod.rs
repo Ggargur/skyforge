@@ -18,11 +18,18 @@
 //!   A block's `.btr`, `.bto` and `.btt` (tree billboards) load together;
 //!   the scene dissolves swapped blocks into each other.
 //!
-//! LOD under the cells loaded at full detail is hidden: level-4 object
-//! and water segments per cell, terrain per pixel (see
-//! `sky_render::lod`). Level 4 always covers the loaded cells (the level-0
-//! distance is raised to cover the unload distance), so coarser blocks,
-//! which have no per-cell segments, are never under loaded cells.
+//! LOD under the cells loaded at full detail is hidden: object segments
+//! per cell, level-4 water per cell, terrain per pixel (see
+//! `sky_render::lod`). Level 4 covers the loaded cells once settled (the
+//! level-0 distance is raised to cover the unload distance), but a coarser
+//! block can be under them while the finer ones load (after a long jump),
+//! so its objects are cut up by cell too.
+//!
+//! The world map draws the same worldspace at other distances
+//! ([`LodStream::set_distances`]). The stream keeps what each of the two
+//! wanted loaded while the other is up, so that the switch back is
+//! immediate; only the map's first opening waits for loads, with the old
+//! land drawn until then.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -189,6 +196,9 @@ pub trait LodSink {
     fn add_lod(&mut self, key: u64, mesh: LodMesh);
     fn remove_lod(&mut self, key: u64);
     fn show_lod(&mut self, key: u64, shown: bool);
+    /// Ends every dissolve now: what is shown draws whole, what is hidden
+    /// not at all.
+    fn cut_lod_fades(&mut self);
     /// Uploaded with every texture on the GPU (or failed): showing it
     /// draws what it will look like.
     fn lod_ready(&self, key: u64) -> bool;
@@ -207,6 +217,9 @@ impl LodSink for Scene {
     }
     fn show_lod(&mut self, key: u64, shown: bool) {
         Scene::show_lod(self, key, shown);
+    }
+    fn cut_lod_fades(&mut self) {
+        Scene::cut_lod_fades(self);
     }
     fn lod_ready(&self, key: u64) -> bool {
         Scene::lod_ready(self, key)
@@ -385,7 +398,8 @@ pub struct LodConfig {
     pub distances: LodDistances,
     /// Loads queued on the workers at once.
     pub max_in_flight: usize,
-    /// Loaded blocks kept while not wanted (moving back needs no reload).
+    /// Loaded blocks kept while not wanted (moving back needs no reload),
+    /// besides those of the other view (see [`LodStream::set_distances`]).
     pub cache: usize,
 }
 
@@ -412,6 +426,11 @@ pub struct LodStream {
     in_flight: usize,
     shown: BTreeSet<LodBlock>,
     wanted: BTreeSet<LodBlock>,
+    /// What the other distances wanted, kept loaded for the switch back.
+    kept: BTreeSet<LodBlock>,
+    /// The distances switched and their blocks are not all shown yet:
+    /// swaps cut instead of dissolving.
+    cut: bool,
     last_cell: Option<Grid>,
     hidden: HashSet<Grid>,
     water_keys: HashSet<u64>,
@@ -494,6 +513,8 @@ impl LodStream {
             in_flight: 0,
             shown: BTreeSet::new(),
             wanted: BTreeSet::new(),
+            kept: BTreeSet::new(),
+            cut: false,
             last_cell: None,
             hidden: HashSet::new(),
             water_keys: HashSet::new(),
@@ -503,9 +524,14 @@ impl LodStream {
         }
     }
 
-    /// Splits by `distances` from the next update.
+    /// Splits by `distances` from the next update: the other view (the
+    /// world map, or the world again). What the last distances wanted stays
+    /// loaded until the next switch, and until the new blocks are all shown
+    /// they swap in without dissolving, as the view jumps.
     pub fn set_distances(&mut self, distances: LodDistances) {
         if self.cfg.distances != distances {
+            self.kept.clone_from(&self.wanted);
+            self.cut = true;
             self.cfg.distances = distances;
             self.last_cell = None;
         }
@@ -643,6 +669,10 @@ impl LodStream {
                 }
             }
         }
+        if self.cut {
+            sink.cut_lod_fades();
+            self.cut = !self.settled();
+        }
         self.water_dirty |= changed;
         if self.water_dirty {
             self.water_dirty = false;
@@ -702,7 +732,9 @@ impl LodStream {
         let mut spare: Vec<(u64, LodBlock)> = self
             .blocks
             .iter()
-            .filter(|(b, _)| !self.wanted.contains(b) && !self.shown.contains(b))
+            .filter(|(b, _)| {
+                !self.wanted.contains(b) && !self.shown.contains(b) && !self.kept.contains(b)
+            })
             .filter_map(|(b, s)| match s {
                 Slot::Loaded { used, .. } => Some((*used, *b)),
                 Slot::Loading => None,
@@ -736,6 +768,8 @@ impl LodStream {
         }
         self.shown.clear();
         self.wanted.clear();
+        self.kept.clear();
+        self.cut = false;
         self.last_cell = None;
         self.in_flight = 0;
         // Loads still running land in `blocks` as fresh entries next
