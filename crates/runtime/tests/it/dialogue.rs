@@ -257,12 +257,9 @@ fn talk_plugin() -> Vec<u8> {
     let mut branches = branch(0x0100_3000, Q_GENERIC, top, T_ROOM);
     branches.extend(branch(0x0100_3001, Q_TOWN, top, T_RUMOUR));
     branches.extend(branch(0x0100_3002, Q_GENERIC, 0, T_HIDDEN));
-    branches.extend(branch(
-        0x0100_3003,
-        Q_GENERIC,
-        top | BRANCH_BLOCKING,
-        T_BLOCK,
-    ));
+    // Blocking and not top-level, as most blocking branches of the
+    // masters are.
+    branches.extend(branch(0x0100_3003, Q_GENERIC, BRANCH_BLOCKING, T_BLOCK));
     branches.extend(branch(
         0x0100_3004,
         Q_GENERIC,

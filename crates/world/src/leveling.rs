@@ -518,6 +518,14 @@ impl World<'_> {
             })
     }
 
+    /// [`World::home_location`] of `cell` and the locations that one is in
+    /// (`LCTN` `PNAM`), nearest first.
+    pub fn location_chain(&self, cell: GlobalFormId) -> Vec<GlobalFormId> {
+        std::iter::successors(self.home_location(cell), |&l| self.form_field(l, b"PNAM"))
+            .take(MAX_PARENTS)
+            .collect()
+    }
+
     /// The encounter zone of `cell`: its own `XEZN`, else its location's
     /// or the nearest parent location's (see the module docs).
     pub fn cell_zone(&self, cell: GlobalFormId) -> Option<GlobalFormId> {

@@ -49,6 +49,7 @@ mod flight_real;
 mod followers_real;
 mod footsteps_real;
 mod furniture_motion_real;
+mod gate_real;
 mod grass_real;
 mod holes_real;
 mod interaction_real;
