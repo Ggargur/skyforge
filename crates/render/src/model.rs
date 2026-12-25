@@ -342,7 +342,7 @@ pub struct Model {
     /// whether this file is the heavy (`_1`) one.
     pub weight_heavy: Option<bool>,
     /// For an unskinned actor part, the skeleton node it hangs from,
-    /// lowercase (see [`hangs_from`]).
+    /// lowercase: the root's `Prn` string extra data, else its own name.
     pub hangs_from: Option<String>,
     /// Its moving parts (sequences, billboards, particles), when it has
     /// any.
