@@ -26,6 +26,7 @@ use sky_runtime::{Runtime, SoundRequest};
 use sky_vfs::Vfs;
 use sky_world::World;
 
+use crate::adapt::EYE_HEIGHT;
 use crate::ai::Footstep;
 use ambience::Ambience;
 use bank::{Lookup, SoundBank, SoundDef};
@@ -696,7 +697,14 @@ impl<O: AudioOut> GameAudio<O> {
         match runtime {
             Some(rt) => {
                 let requests = rt.take_sound_requests();
-                self.requests(requests, |s| rt.position(s));
+                let player = rt.player();
+                // The player's own sounds come from his head, where the
+                // listener is, not from his position: his feet.
+                let head = |s| {
+                    let up = if s == player { EYE_HEIGHT } else { 0.0 };
+                    rt.position(s).map(|[x, y, z]| [x, y, z + up])
+                };
+                self.requests(requests, head);
             }
             // Plays still waiting on a read go on without the runtime.
             None if !self.deferred.is_empty() => self.requests(Vec::new(), |_| None),

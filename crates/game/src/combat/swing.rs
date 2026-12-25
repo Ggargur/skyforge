@@ -342,6 +342,7 @@ impl Combat {
     /// The player's swing goes on `dt` seconds: it hits, hears the combo
     /// window, starts the next one and ends by what `graph` (its body's)
     /// raised in its last update, or by time without one.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn advance_player_swing(
         &mut self,
         ai: &Ai,

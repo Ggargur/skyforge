@@ -366,11 +366,7 @@ fn riders_get_out(r: &mut Headless) {
         let now = r.session.runtime().expect("scripts").riders();
         for &(rider, cart) in seated.iter().filter(|x| !now.contains(x)) {
             let rt = r.session.runtime().expect("scripts");
-            let mut at = glam::Vec3::from(rt.position(rider).expect("placed"));
-            // The runtime has the player at its eye.
-            if rider == rt.player() {
-                at.z -= sky_game::adapt::EYE_HEIGHT;
-            }
+            let at = glam::Vec3::from(rt.position(rider).expect("placed"));
             // On the ground (the cart's own frame tilts with the road).
             let ground = r.session.cart_ground(at + glam::Vec3::Z * 100.0);
             let above = at.z - ground.expect("ground");

@@ -91,7 +91,7 @@ impl State {
         if let Some(t) = target.filter(|_| loaded)
             && let Some(angle) = self.reference(t).map(|r| r.angle)
         {
-            let at = self.standing_position(t).unwrap_or_default();
+            let at = self.reference(t).map(|r| r.position).unwrap_or_default();
             let cell = self.parent_cell(t);
             self.put(id, at, angle, cell, cell.unwrap_or(t));
         } else if let Some(home) = home {

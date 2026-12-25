@@ -462,6 +462,8 @@ impl Runtime {
             // (the host saves between frames).
             deferred: _,
             scriptless: _,
+            // From the records.
+            scripted_lists: _,
             teleports,
         } = self;
         let vm = vm.snapshot();
@@ -1028,14 +1030,16 @@ impl Runtime {
                 .resume(StackId(s), sky_papyrus::Value::Bool(false));
         }
         self.attached = snap.attached.iter().cloned().collect();
+        // Found again from the records and the loaded levels.
+        self.scriptless.clear();
         self.fragments = snap
             .fragments
             .iter()
             .map(|&(id, q)| (StackId(id), q))
             .collect();
         self.teleports = snap.teleports.iter().copied().collect();
-        let mut st = lock(&self.shared);
-        let st = &mut *st;
+        let mut guard = lock(&self.shared);
+        let st = &mut *guard;
 
         // Waits of the stacks just replaced go; the host tells the graphs
         // again.
@@ -1392,6 +1396,9 @@ impl Runtime {
         // gets them now; one that has them is left alone.
         let player = st.player;
         st.ensure_abilities(player);
+        // The lock above is a local of this function: the pass takes it anew.
+        drop(guard);
+        self.add_template_scripts();
         report
     }
 }

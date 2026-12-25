@@ -93,6 +93,9 @@ pub enum ProcedureKind {
     Wait,
     /// Keep near the target.
     Follow,
+    /// Walk up to the target and activate it (CK wiki "Activate
+    /// (Procedure)").
+    Activate,
     /// A procedure not done yet; the actor stands.
     Other(String),
 }
@@ -124,6 +127,7 @@ impl ProcedureKind {
             "useidlemarker" => ProcedureKind::UseIdleMarker,
             "wait" | "holdposition" | "guard" | "keepaneyeon" => ProcedureKind::Wait,
             "follow" => ProcedureKind::Follow,
+            "activate" => ProcedureKind::Activate,
             _ => ProcedureKind::Other(main.to_owned()),
         }
     }
@@ -143,6 +147,7 @@ impl ProcedureKind {
             ProcedureKind::Dialogue => "Dialogue",
             ProcedureKind::Wait => "Wait",
             ProcedureKind::Follow => "Follow",
+            ProcedureKind::Activate => "Activate",
             ProcedureKind::Other(s) => s,
         }
     }

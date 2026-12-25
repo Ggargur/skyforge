@@ -80,6 +80,8 @@ mod stage_items;
 mod stage_items_real;
 mod stats;
 mod story;
+mod template_scripts;
+mod template_scripts_real;
 mod tether;
 mod thievery;
 mod time_skip;

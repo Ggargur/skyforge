@@ -1146,6 +1146,12 @@ pub fn send_package_events(runtime: &mut Runtime, events: &[AiEvent]) -> usize {
     events
         .iter()
         .map(|e| match *e {
+            // TODO(unverified): that a disabled reference is not
+            // activated.
+            AiEvent::Activate { actor, target } if !runtime.is_disabled(target) => {
+                runtime.activate(target, Some(actor)).handlers
+            }
+            AiEvent::Activate { .. } => 0,
             AiEvent::End { actor, package } => {
                 runtime.package_event(actor, PackagePhase::End, package)
             }

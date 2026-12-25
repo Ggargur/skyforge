@@ -93,7 +93,7 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rapier3d::geometry::BoundingVolume;
 use rapier3d::math::{Pose, Rotation, Vector};
-use rapier3d::parry::query::{PointQuery, ShapeCastOptions, cast_shapes, contact};
+use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, contact};
 use rapier3d::prelude::{
     ActiveHooks, CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, GenericJoint,
     GenericJointBuilder, ImpulseJointHandle, InteractionGroups, JointAxesMask, JointAxis,

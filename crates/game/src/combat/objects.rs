@@ -219,7 +219,7 @@ mod tests {
             w.node(&[], 1, [0.0; 3], 1.0);
             w.collision_object(0, 2);
             w.block("bhkRigidBody", Body::new(3, 1, 0.0, 7).bytes());
-            let havok = half.map(|h| sky_physics::units::to_havok(h));
+            let havok = half.map(sky_physics::units::to_havok);
             w.box_shape(havok, 0.0);
             Ok(w.bytes())
         });
