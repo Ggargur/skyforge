@@ -70,9 +70,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::{Duration, SystemTime};
 
     use sky_esp::testutil::{group, record, tes4};
 
+    use super::{OPENED, key, lock};
     use crate::World;
 
     fn plugin(records: u32) -> Vec<u8> {
@@ -111,6 +113,11 @@ mod tests {
         drop(two);
         assert!(held.upgrade().is_none());
         assert_eq!(open(&files).stats().records, 2);
+
+        // Nor does the table keep its files past the next open.
+        open(&[write(dir.path(), "C.esm", 1)]);
+        let key = key(&files).expect("key");
+        assert!(lock(&OPENED).iter().all(|(k, _)| *k != key));
     }
 
     #[test]
@@ -127,34 +134,38 @@ mod tests {
         }
     }
 
+    /// Gives the file `time` as that of its last change.
+    fn touch(path: &Path, time: SystemTime) {
+        let file = std::fs::File::options().append(true).open(path);
+        file.and_then(|f| f.set_modified(time)).expect("touch");
+    }
+
     #[test]
-    fn another_order_size_time_or_file_is_another_index() {
+    fn another_order_name_file_time_or_size_is_another_index() {
         let dir = tempfile::tempdir().expect("temp dir");
         let files = [write(dir.path(), "A.esm", 1), write(dir.path(), "B.esm", 1)];
+        let a = &files[0].1;
+        let time = std::fs::metadata(a)
+            .and_then(|m| m.modified())
+            .expect("time");
         let one = open(&files);
         let other = |w: &World<'static>| assert!(!Arc::ptr_eq(&one.index, &w.index));
 
         other(&open(&[files[1].clone(), files[0].clone()]));
         other(&open(&files[..1]));
+
+        // From here on a single thing is another each time.
+        other(&open(&[("C.esm".to_owned(), a.clone()), files[1].clone()]));
         let elsewhere = tempfile::tempdir().expect("temp dir");
-        other(&open(&[
-            write(elsewhere.path(), "A.esm", 1),
-            files[1].clone(),
-        ]));
-
-        // The same size, another time.
-        let file = std::fs::File::options()
-            .append(true)
-            .open(&files[0].1)
-            .expect("plugin");
-        let time = file.metadata().and_then(|m| m.modified()).expect("time");
-        file.set_modified(time + std::time::Duration::from_secs(5))
-            .expect("touch");
+        let copy = write(elsewhere.path(), "A.esm", 1);
+        touch(&copy.1, time);
+        other(&open(&[copy, files[1].clone()]));
+        touch(a, time + Duration::from_secs(5));
         other(&open(&files));
-
-        // Another size. Replaced, not rewritten: `one` maps the old file.
-        std::fs::remove_file(&files[0].1).expect("remove");
+        // Replaced, not rewritten: `one` maps the old file.
+        std::fs::remove_file(a).expect("remove");
         write(dir.path(), "A.esm", 2);
+        touch(a, time);
         let new = open(&files);
         other(&new);
         assert_eq!((one.stats().records, new.stats().records), (2, 3));

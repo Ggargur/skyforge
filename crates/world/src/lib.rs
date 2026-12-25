@@ -3,10 +3,11 @@
 //!
 //! [`World::build`] indexes every record once (in parallel, one task per
 //! plugin): FormID to winning record, interior cells by EditorID, and cell to
-//! child groups. What is read from the plugins alone is shared by every
-//! world opened over the same files while one of them is held; the levels
-//! and the asset reader are each world's own. [`World::interior`] then assembles a [`CellScene`]: lighting,
-//! placed instances with normalised model paths and transforms, and lights.
+//! child groups. The worlds opened over the same files share that index
+//! while one of them is held; the levels and the asset probe and reader are
+//! each world's own. [`World::interior`] then assembles a [`CellScene`]:
+//! lighting, placed instances with normalised model paths and transforms,
+//! and lights.
 //!
 //! Exteriors: the index also walks `WRLD` → world children (persistent cell,
 //! exterior block/sub-block groups) and maps `(worldspace, XCLC x, y)` to

@@ -302,7 +302,6 @@ pub(crate) struct State {
     pub(crate) ref_baseline: RefMap<RefState>,
     pub(crate) globals: HashMap<GlobalFormId, Option<f32>>,
     pub(crate) types: HashMap<GlobalFormId, &'static str>,
-    /// Unique actor base to its placed reference, built on first use.
     /// The newest [`MAX_MESSAGES`] messages.
     pub(crate) messages: VecDeque<Message>,
     /// Messages dropped because the buffer was full.

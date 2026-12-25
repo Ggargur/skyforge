@@ -618,7 +618,6 @@ impl Runtime {
             unfilled_aliases: _,
             // Debug output and diagnostics, not game state.
             unfilled_by_fill: _,
-            // A cache of records, rebuilt on demand.
             user_logs,
             weather,
             // A cache of records, rebuilt on demand.

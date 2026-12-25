@@ -15,8 +15,8 @@ const PERSISTENT: u32 = 0x400;
 
 impl World<'_> {
     /// Every persistent reference and actor that is not deleted: the
-    /// `REFR`s, then the `ACHR`s, each in FormID order. Reads record
-    /// headers only.
+    /// `REFR`s, then the `ACHR`s, each in FormID order. Reads the record
+    /// headers, and the data of the compressed records only.
     pub fn persistent_references(&self) -> &[GlobalFormId] {
         self.persistent_references.get_or_init(|| {
             let mut out = Vec::new();
