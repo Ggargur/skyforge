@@ -166,9 +166,14 @@ close it. The movie is loaded at each opening and dropped as it closes.
   parent's map (Whiterun shows Tamriel). The camera takes its heights,
   first pitch and the cells it may look at from `WRLD` `MNAM`
   (`sky_game::world_map`). The left button drags the ground, the right one
-  turns, the wheel zooms and the movement keys pan.
+  turns (dragged sideways) and tilts (up and down), the wheel zooms and the
+  movement keys pan. The window holds no pointer under a menu, so the turn
+  is the cursor's movement, 0.25 degrees a pixel (unverified).
+- The blood on the player's screen is not drawn over the world map.
 - **Markers:** found ones with their icon, those only visible as their
-  outline, the name of the one under the cursor, and the player's arrow.
+  outline, the name of the one under the cursor at its icon, and the player's
+  arrow. The movie is drawn in the frame its icons or the name moved, so they
+  stay on the land; otherwise at its own frame rate.
 - **Indoors** the world map shows the world outside the nearest load door
   that leads there. Without one there is only the [local map](#local-map).
 - **Quest targets:** the [targets](#quest-targets) of the tracked quests,
