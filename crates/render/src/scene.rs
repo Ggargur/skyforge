@@ -2747,6 +2747,7 @@ mod tests {
             node_xf: Mat4::from_translation(Vec3::new(0.0, 10.0, 100.0)),
             weapon: None,
             slot: 0,
+            arrow: false,
         };
         let mut item = DrawItem {
             mesh: MeshId(0),

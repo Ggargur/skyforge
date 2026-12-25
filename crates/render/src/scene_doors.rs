@@ -447,6 +447,7 @@ mod tests {
             nodes: Arc::from(Vec::new()),
             hangs_from: None,
             scabbard: false,
+            arrow: false,
             block,
             effect: false,
             local_center: Vec3::ZERO,

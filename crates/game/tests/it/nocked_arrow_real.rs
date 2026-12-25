@@ -122,7 +122,7 @@ fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
         "Skyrim - Textures0.bsa",
     ];
     let v = Vfs::builder()
-        .archives(archives.map(|n| data.join(n)).into_iter())
+        .archives(archives.map(|n| data.join(n)))
         .build()
         .expect("vfs");
     let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
