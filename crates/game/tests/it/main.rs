@@ -19,6 +19,7 @@ mod bow_ammo_real;
 mod calendar_real;
 mod carts_real;
 mod cells;
+mod chair_entry_real;
 mod claw_doors_real;
 mod collision_vs_render;
 mod combat;

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Mat4, Vec3};
-use sky_ai::furniture::{MarkerUse, Seat};
+use sky_ai::furniture::{MarkerUse, Seat, Side};
 use sky_ai::procedure::Order;
 use sky_ai::{AiConfig, GameTime};
 use sky_game::adapt::{is_visible, model_matrix};
@@ -701,7 +701,7 @@ fn the_player_sits_on_the_seat_and_gets_up_free_of_it() {
         }
         let root = marker.at.z - floor;
         assert!(root.abs() < 2.0, "{model}: root {root:.1} above the floor");
-        state.stand_up().expect("seated");
+        state.stand_up(false).expect("seated");
         driver.player_leave_seat(me);
         frame.pose = None;
         let mut held = 0.0;
@@ -745,4 +745,61 @@ fn the_player_sits_on_the_seat_and_gets_up_free_of_it() {
     assert!(seen.len() >= 4, "{:?}", seen.keys());
     // Most have room where their clip ends.
     assert!(by_clip * 2 > seen.len(), "{by_clip} of {}", seen.len());
+}
+
+/// Point 41 of issue #525: the enter clip begins beside the chair, as far
+/// off the marker as its root motion travels: 63.5 units from the front,
+/// 52 from a side, for both sexes.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_enter_clips_begin_beside_the_chair() {
+    let Some((setup, mut c)) = mare() else { return };
+    let world = Arc::clone(&setup.world);
+    c.actors.clear();
+    let furniture = c.furniture.clone();
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.set_idles(Arc::new(IdleTree::read(&world)));
+    driver.add_cell(c);
+    let me = GlobalFormId::new(0, 0x14);
+    for sex in ["defaultmale", "defaultfemale"] {
+        let project = sky_game::animation::vfs_projects(Arc::clone(&setup.vfs))(&format!(
+            "meshes/actors/character/{sex}.hkx"
+        ))
+        .expect("the project");
+        for (chair, side, travel) in [
+            (CHAIR, Side::Front, 63.5),
+            (0x000C_8FC3, Side::Left, 52.1),
+            (0x000C_8FC3, Side::Right, 52.1),
+        ] {
+            let f = furniture
+                .iter()
+                .find(|f| f.reference == GlobalFormId(u64::from(chair)))
+                .expect("the chair");
+            driver.set_player_graph(Some(PlayerGraph::new(Arc::clone(&project))));
+            let m = f.markers[0];
+            let from = m.at + (m.entry_for(side) - m.at) * 2.0;
+            let seat = driver
+                .player_take_seat(me, f.reference, from)
+                .expect("a free marker");
+            assert_eq!(seat.pose.1, side);
+            let mut frame = PlayerFrame {
+                grounded: true,
+                yaw: m.yaw,
+                feet: from,
+                ..PlayerFrame::default()
+            };
+            driver.animate_player(&frame, DT, me);
+            frame.pose = Some(seat.pose);
+            frame.feet = m.at;
+            driver.animate_player(&frame, DT, me);
+            let (at, _) = driver
+                .player_graph()
+                .and_then(|g| g.placement())
+                .expect("placed by the enter");
+            let off = at.truncate().distance(m.at.truncate());
+            eprintln!("{sex} {side:?}: starts {off:.1} off");
+            assert!((off - travel).abs() < 1.0, "{sex} {side:?}: {off}");
+            driver.player_leave_seat(me);
+        }
+    }
 }
