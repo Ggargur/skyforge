@@ -162,7 +162,12 @@ impl Walk<'_, '_> {
         let (variants, nvariants) = self.array("characterValues.variants", values, 48);
         for i in 0..n.min(nwords).min(names) {
             self.plain(infos, &[6 * i + 4]);
-            if self.pf.u8(Self::at(infos, 6 * i + 4), "type").expect("type") != 5 {
+            if self
+                .pf
+                .u8(Self::at(infos, 6 * i + 4), "type")
+                .expect("type")
+                != 5
+            {
                 continue;
             }
             self.plain(words, &[4 * i]);

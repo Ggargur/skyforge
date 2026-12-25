@@ -721,8 +721,7 @@ fn read_graph_data(pf: &Packfile<'_>, data: u32, g: &mut BehaviorGraph) -> Resul
     if let Some(strings) = pf.ptr(field(data, 120)?) {
         events = string_array(pf, field(strings, 16)?, "eventNames")?;
         names = string_array(pf, field(strings, 48)?, "variableNames")?;
-        g.character_properties =
-            string_array(pf, field(strings, 64)?, "characterPropertyNames")?;
+        g.character_properties = string_array(pf, field(strings, 64)?, "characterPropertyNames")?;
     }
     g.events = events;
     g.variables = (0..ninfo)

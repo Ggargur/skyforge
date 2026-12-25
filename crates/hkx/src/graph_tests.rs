@@ -1,9 +1,10 @@
 //! Behavior files and graph runs on a small synthetic project.
 
 use crate::behavior::{
-    BehaviorGraph, Blender, BlenderChild, BoneSwitchChild, CharacterData, Clip, ClipMode, ClipTrigger, EventMode,
-    Modifier, ModifierKind, Node, NodeKind, ProjectData, State, StateMachine, Transition, Variable,
-    VariableBinding, VariableType, blender_flags, transition_flags,
+    BehaviorGraph, Blender, BlenderChild, BoneSwitchChild, CharacterData, Clip, ClipMode,
+    ClipTrigger, EventMode, Modifier, ModifierKind, Node, NodeKind, ProjectData, State,
+    StateMachine, Transition, Variable, VariableBinding, VariableType, blender_flags,
+    transition_flags,
 };
 use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project, bone_weight};
 use crate::writer_behavior::{write_behavior, write_character, write_project};
@@ -2818,7 +2819,11 @@ fn a_bone_switch_plays_its_child_on_the_character_s_bones() {
     let mut a = Instance::new(&p);
     a.update(&p, 0.1);
     let bones = |a: &Instance, anim| {
-        let c = a.clips().iter().find(|c| c.animation == anim).expect("plays");
+        let c = a
+            .clips()
+            .iter()
+            .find(|c| c.animation == anim)
+            .expect("plays");
         p.bone_weights(c.mask.expect("masked")).to_vec()
     };
     assert_eq!(bones(&a, IDLE)[..3], [0.0, 1.0, 0.0]);
@@ -2879,7 +2884,11 @@ fn a_blend_s_bound_bone_weights_are_the_character_s() {
     let mut a = Instance::new(&p);
     a.update(&p, 0.1);
     let bones = |anim| {
-        let c = a.clips().iter().find(|c| c.animation == anim).expect("plays");
+        let c = a
+            .clips()
+            .iter()
+            .find(|c| c.animation == anim)
+            .expect("plays");
         p.bone_weights(c.mask.expect("masked")).to_vec()
     };
     assert_eq!(bones(IDLE), [0.0, 0.0]);

@@ -145,7 +145,8 @@ fn heaviest(g: &PlayerGraph, p: &Project) -> String {
 /// switch's child), else the heaviest.
 fn arms(g: &PlayerGraph, p: &Project) -> String {
     let off_root = |c: &&sky_hkx::graph::ClipSample| {
-        c.mask.is_some_and(|m| bone_weight(p.bone_weights(m), 0) == 0.0)
+        c.mask
+            .is_some_and(|m| bone_weight(p.bone_weights(m), 0) == 0.0)
     };
     let c = g.clips().iter().find(off_root).or(g.clips().first());
     let path = c.and_then(|c| p.animation_path(c.animation));
@@ -198,7 +199,7 @@ fn a_weapon_in_both_hands_blocks_and_stands_with_its_own_clips() {
             go(&mut g, &mut f, 0.0, 6.0);
             let name = arms(&g, p);
             assert_eq!(name, idle, "type {kind}, third {third_person}");
-            
+
             g.act(PlayerAct::Block(true));
             go(&mut g, &mut f, 0.0, 1.0);
             assert_eq!(arms(&g, p), block, "type {kind}, third {third_person}");

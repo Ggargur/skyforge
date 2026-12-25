@@ -26,7 +26,10 @@ fn project(path: &str, lower: &str) -> Option<(Arc<Project>, [usize; 2])> {
     let rig = AnimationContainer::parse(&rig).expect("skeleton");
     let bone = |name: &str| {
         let bones = &rig.skeletons[0].bones;
-        bones.iter().position(|b| b.name.contains(name)).expect(name)
+        bones
+            .iter()
+            .position(|b| b.name.contains(name))
+            .expect(name)
     };
     let at = [bone(lower), bone("[LLar]")];
     Some((p, at))
@@ -85,16 +88,24 @@ fn the_legs_walk_under_a_raised_guard_in_both_views() {
         };
         let walks = |g: &PlayerGraph| {
             let legs = on_bone(g, &p, lower);
-            (legs.first().is_some_and(|c| c.contains("walk") || c.contains("run")), legs)
+            (
+                legs.first()
+                    .is_some_and(|c| c.contains("walk") || c.contains("run")),
+                legs,
+            )
         };
         let guards = |g: &PlayerGraph| {
             let arm = on_bone(g, &p, forearm);
-            (arm.first().is_some_and(|c| c.contains("shd_blockidle")), arm)
+            (
+                arm.first().is_some_and(|c| c.contains("shd_blockidle")),
+                arm,
+            )
         };
         for speed in [80.0, -80.0] {
             for block_first in [true, false] {
                 let (mut g, mut f) = armed();
-                let case = format!("third {third_person}, speed {speed}, block first {block_first}");
+                let case =
+                    format!("third {third_person}, speed {speed}, block first {block_first}");
                 if block_first {
                     g.act(PlayerAct::Block(true));
                     go(&mut g, &mut f, 0.0, 1.0);
@@ -130,7 +141,10 @@ fn the_legs_walk_under_a_raised_guard_in_both_views() {
             let case = format!("third {third_person}, sneak {sneaking}: {l:?} {a:?}");
             let gait = if sneaking { "sneak" } else { "run" };
             assert!(l.first().is_some_and(|c| c.contains(gait)), "{case}");
-            assert!(a.first().is_some_and(|c| c == "shd_blockidle.hkx"), "{case}");
+            assert!(
+                a.first().is_some_and(|c| c == "shd_blockidle.hkx"),
+                "{case}"
+            );
         }
     }
 }

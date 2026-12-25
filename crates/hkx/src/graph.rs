@@ -97,8 +97,8 @@ use std::sync::Arc;
 use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
-    ProjectData, StateMachine, Transition, VariableBinding, VariableType, blender_flags, effect_self_transition,
-    machine_self_transition, transition_flags,
+    ProjectData, StateMachine, Transition, VariableBinding, VariableType, blender_flags,
+    effect_self_transition, machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
@@ -2499,10 +2499,12 @@ impl Instance {
                 let raised = self.pending.len();
                 // The default generator on the other bones, then each
                 // child on its own.
-                let parts = (generator.iter().map(|&g| (g, mask_of(children.len()))))
-                    .chain(children.iter().enumerate().filter_map(|(i, c)| {
-                        Some((c.generator?, Some(mask_of(i)?)))
-                    }));
+                let parts = (generator.iter().map(|&g| (g, mask_of(children.len())))).chain(
+                    children
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| Some((c.generator?, Some(mask_of(i)?)))),
+                );
                 for (g, mask) in parts {
                     let mask = p.nested_mask(ctx.mask, mask);
                     self.walk(
