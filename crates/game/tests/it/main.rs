@@ -120,6 +120,7 @@ mod skin_blood_real;
 mod sleep_real;
 mod speeds_real;
 mod spell_art_real;
+mod spell_ready_real;
 mod stealth;
 mod swings_real;
 mod talk_real;
