@@ -31,7 +31,7 @@ use glam::{Mat4, Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{
     CollisionWorld, FixedStep, Gait, LayerMask, Layers, ModelSource, MoveInput, Movement, PLAYER,
-    Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
+    Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, TurnRates, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
 use sky_render::{Aabb, BonePose, CloseUp, Instance, NodePoses, WaterPlane};
@@ -200,6 +200,20 @@ pub(crate) fn speeds_from_sped(
     Some((walk, run))
 }
 
+/// The turn rates of a movement type's `SPED`: the two on the spot, then
+/// while running, which the shorter form (40 bytes) lacks: its running
+/// one on the spot then stands in. A rate that is missing, not positive or
+/// not a number is `fallback`'s.
+pub(crate) fn turns_from_sped(sped: &[u8], fallback: TurnRates) -> TurnRates {
+    let read = |i| f32_at(sped, i).filter(|v: &f32| v.is_finite() && *v > 0.0);
+    let standing_run = read(9);
+    TurnRates {
+        standing_walk: read(8).unwrap_or(fallback.standing_walk),
+        standing_run: standing_run.unwrap_or(fallback.standing_run),
+        moving_run: read(10).or(standing_run).unwrap_or(fallback.moving_run),
+    }
+}
+
 /// Walk and run speeds of a movement type.
 fn movement_type(
     world: &World<'_>,
@@ -234,6 +248,10 @@ pub fn game_setting_f32(world: &World<'_>, edid: &str) -> Option<f32> {
 /// the vanilla values ([`Movement::default`]) for whatever is missing.
 pub fn movement(world: &World<'_>) -> Movement {
     let mut m = Movement::default();
+    let turns = subrecords(world, GlobalFormId::new(0, DEFAULT_MT));
+    if let Some((_, sped)) = turns.iter().find(|(s, _)| s == b"SPED") {
+        m.turn = turns_from_sped(sped, m.turn);
+    }
     let default = movement_type(world, DEFAULT_MT, None);
     if let Some((walk, run)) = default {
         m.walk = walk;

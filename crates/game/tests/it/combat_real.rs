@@ -697,15 +697,19 @@ fn staggered_before_its_first_attack(data: &Path, reference: u32, race: &str, ra
     }
     assert!(ready, "{race} never drew");
     f.driver.combat.stagger_actor(foe);
-    let (mut drawing, mut free) = (0.0, None);
+    // The draw under way and the longest: the bandit may stagger it again,
+    // and it then takes its weapon out once more.
+    let (mut drawing, mut longest, mut free) = (0.0f32, 0.0f32, None);
     let mut attacked = false;
     for frame in 0..(30.0 / DT) as usize {
         f.tick();
         let now = phase(&f).expect("fighter");
-        match now {
-            Phase::Drawing => drawing += DT,
-            Phase::Staggered => {}
-            _ => {
+        if now == Phase::Drawing {
+            drawing += DT;
+            longest = longest.max(drawing);
+        } else {
+            drawing = 0.0;
+            if now != Phase::Staggered {
                 free.get_or_insert(frame as f32 * DT);
             }
         }
@@ -719,9 +723,9 @@ fn staggered_before_its_first_attack(data: &Path, reference: u32, race: &str, ra
             break;
         }
     }
-    eprintln!("{race}: free after {free:?}, {drawing:.1} s drawing");
-    assert!(drawing > 0.0, "{race} took nothing out again");
-    assert!(drawing < 5.5, "{race} stood for {drawing:.1} s");
+    eprintln!("{race}: free after {free:?}, {longest:.1} s drawing at most");
+    assert!(longest > 0.0, "{race} took nothing out again");
+    assert!(longest < 5.5, "{race} stood for {longest:.1} s");
     assert!(attacked, "{race} did not attack after the stagger");
 }
 

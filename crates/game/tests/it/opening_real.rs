@@ -374,8 +374,10 @@ fn riders_get_out(r: &mut Headless) {
             let cart = r.session.cart_pose(cart).expect("driven");
             let at = cart.inverse().transform_point3(at);
             eprintln!("{rider:?} got out at {at}");
-            // The exit clips walk 288 to 385 units back.
-            assert!(at.y < -270.0 && at.y > -420.0 && at.x.abs() < 60.0, "{at}");
+            // The exit clips walk 288 to 385 units back; on a slope the
+            // drop to the ground moves that along the tilted cart by up
+            // to a few dozen.
+            assert!(at.y < -250.0 && at.y > -420.0 && at.x.abs() < 60.0, "{at}");
         }
         seated = now;
     }

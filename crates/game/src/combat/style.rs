@@ -8,9 +8,9 @@
 //! style (offensive and defensive 0.5, every melee multiplier 1) fights
 //! exactly as an NPC without one:
 //!
-//! - Offensive: the pause between attacks, by 0.5 / offensive; the group
-//!   offensive multiplier divides it again while an ally fights the same
-//!   foe.
+//! - Offensive: the pause between attacks, by 0.5 / offensive; while an
+//!   ally fights the same foe the group offensive multiplier takes its
+//!   place (CK wiki "Combat Style": it overrides the offensive one).
 //! - Defensive: the chance to block a swing, by defensive / 0.5.
 //! - Melee: the power attack chance by the power attack multiplier for a
 //!   staggered or a blocking foe; a staggered foe also cuts the pause
@@ -49,8 +49,8 @@ use super::{ATTACK_PAUSE, BASH_CHANCE, BLOCK_CHANCE, MELEE_SWITCH, POWER_CHANCE,
 pub struct Tactics {
     /// Seconds between attacks.
     pub attack_pause: (f32, f32),
-    /// The pause's divisor while an ally fights the same foe.
-    pub group_offensive: f32,
+    /// Seconds between attacks while an ally fights the same foe.
+    pub group_pause: (f32, f32),
     pub block_chance: f32,
     pub power_chance: f32,
     pub power_staggered: f32,
@@ -91,7 +91,10 @@ impl Tactics {
         let s = style.copied().unwrap_or_default();
         let g = &s.general;
         let m = &s.melee;
-        let pause = (0.5 / g.offensive_mult.max(0.05)).clamp(0.25, 4.0);
+        let pause = |offensive: f32| {
+            let by = (0.5 / offensive.max(0.05)).clamp(0.25, 4.0);
+            (ATTACK_PAUSE.0 * by, ATTACK_PAUSE.1 * by)
+        };
         let ratio = |melee: f32, ranged: f32| (melee / ranged).clamp(0.5, 2.0);
         let (melee_switch, ranged_switch) = match (g.melee > 0.0, g.ranged > 0.0) {
             (_, false) => (None, None),
@@ -103,8 +106,8 @@ impl Tactics {
         };
         let dueling = s.dueling();
         Tactics {
-            attack_pause: (ATTACK_PAUSE.0 * pause, ATTACK_PAUSE.1 * pause),
-            group_offensive: g.group_offensive_mult.max(0.1),
+            attack_pause: pause(g.offensive_mult),
+            group_pause: pause(g.group_offensive_mult),
             block_chance: (BLOCK_CHANCE * g.defensive_mult / 0.5).clamp(0.0, 0.9),
             power_chance: POWER_CHANCE,
             power_staggered: (POWER_CHANCE * m.power_attack_staggered).clamp(0.0, 1.0),
@@ -122,6 +125,16 @@ impl Tactics {
             melee_switch,
             ranged_switch,
             flight: s.flight,
+        }
+    }
+
+    /// Seconds between attacks: with an `ally` on the same foe the group
+    /// multiplier's.
+    pub fn pause(&self, ally: bool) -> (f32, f32) {
+        if ally {
+            self.group_pause
+        } else {
+            self.attack_pause
         }
     }
 
@@ -293,6 +306,20 @@ mod tests {
         assert_eq!(pick_move(&d, [0.9, 0.9, 0.9], false, 100.0), None);
         // No style record: it stands and waits.
         assert_eq!(pick_move(&Tactics::of(None), [0.0; 3], true, 100.0), None);
+    }
+
+    /// With an ally on the foe the group multiplier takes the offensive
+    /// one's place: `csGiant`'s 0.62 and 0.2 are 2 to 5 seconds, not 3.2
+    /// to 8.1.
+    #[test]
+    fn the_group_multiplier_overrides_the_offensive_one() {
+        let mut s = CombatStyle::default();
+        s.general.offensive_mult = 0.62;
+        s.general.group_offensive_mult = 0.2;
+        let t = Tactics::of(Some(&s));
+        assert_eq!(t.pause(true), (2.0, 5.0));
+        let alone = t.pause(false);
+        assert!((alone.0 - 0.645).abs() < 0.01 && (alone.1 - 1.613).abs() < 0.01);
     }
 
     #[test]
