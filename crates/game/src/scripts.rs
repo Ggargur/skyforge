@@ -585,10 +585,6 @@ impl Table {
         true
     }
 
-    /// Draws the actor `id` as the runtime has it: lying down (dead, or a
-    /// living actor thrown down as a ragdoll, [`Runtime::is_fallen`]) or
-    /// standing, and a corpse whose head was cut off (a killmove, in this
-    /// or an earlier session) beheaded ([`Runtime::note_beheaded`]).
     /// Shows `id` with the model damage gave it, or its own again: the
     /// next [`Table::apply`] adds it anew, with its collision. A graph
     /// poses the whole model only.
@@ -622,6 +618,10 @@ impl Table {
         }
     }
 
+    /// Draws the actor `id` as the runtime has it: lying down (dead, or a
+    /// living actor thrown down as a ragdoll, [`Runtime::is_fallen`]) or
+    /// standing, and a corpse whose head was cut off (a killmove, in this
+    /// or an earlier session) beheaded ([`Runtime::note_beheaded`]).
     fn set_body(&mut self, id: GlobalFormId, rt: &Runtime) {
         self.set_model(id, rt.damaged_model(id));
         self.set_dead(id, rt.is_fallen(id));

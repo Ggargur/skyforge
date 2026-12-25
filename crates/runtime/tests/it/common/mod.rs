@@ -776,6 +776,7 @@ pub fn library() -> Vec<Script> {
             .func("", "InterruptCast", nat("None", &[]))
             .func("", "DamageObject", nat("None", &[("f", "Float")]))
             .func("", "GetCurrentDestructionStage", nat("Int", &[]))
+            .func("", "SetActorCause", nat("None", &[("a", "Actor")]))
             .func("", "ClearDestruction", nat("None", &[]))
             .func("", "MoveToMyEditorLocation", nat("None", &[]))
             .func("", "ProcessTrapHit", {

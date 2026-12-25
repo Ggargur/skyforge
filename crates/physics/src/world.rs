@@ -93,7 +93,7 @@ use std::time::{Duration, Instant};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use rapier3d::geometry::BoundingVolume;
 use rapier3d::math::{Pose, Rotation, Vector};
-use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, contact};
+use rapier3d::parry::query::{PointQuery, ShapeCastOptions, cast_shapes, contact};
 use rapier3d::prelude::{
     ActiveHooks, CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, GenericJoint,
     GenericJointBuilder, ImpulseJointHandle, InteractionGroups, JointAxesMask, JointAxis,
@@ -2729,6 +2729,24 @@ impl CollisionWorld {
             .filter_map(|c| c.shape().cast_ray(c.position(), &ray, max, true))
             .min_by(f32::total_cmp);
         Some(nearest.map(to_game))
+    }
+
+    /// The point of the instance `key`'s solid collision nearest `to`
+    /// (game units); `to` itself from inside it. `None` as
+    /// [`CollisionWorld::ray_hit`] answers it.
+    pub fn nearest_point(&self, key: u64, to: Vec3) -> Option<Vec3> {
+        let e = self.entries.get(*self.by_key.get(&key)?)?;
+        if e.state != EntryState::Inserted {
+            return None;
+        }
+        let at = havok_point(to);
+        e.handles
+            .iter()
+            .chain(&e.body_colliders)
+            .filter_map(|&h| self.physics.colliders.get(h))
+            .map(|c| c.shape().project_point(c.position(), at, true).point)
+            .map(game_point)
+            .min_by(|a, b| a.distance(to).total_cmp(&b.distance(to)))
     }
 
     /// The scene queries for the world itself: sensors, disabled colliders

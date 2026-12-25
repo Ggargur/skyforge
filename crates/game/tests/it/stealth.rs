@@ -434,6 +434,7 @@ fn a_sneak_attack_multiplies_by_weapon_and_perks() {
         (a.player, 0.0),
         sky_game::combat::Swing::Left,
         false,
+        None,
     );
     let blows = a.driver.combat.take_blows();
     assert_eq!(blows.first().map(|b| b.sneak), Some(3.0));

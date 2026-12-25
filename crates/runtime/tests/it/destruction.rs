@@ -5,20 +5,26 @@ use std::time::Duration;
 
 use common::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
-use sky_runtime::destruction::ObjectHit;
+use sky_runtime::destruction::{MAX_WRECKS, ObjectHit};
 use sky_runtime::{Message, Runtime, form_handle};
 
 const WEB: u32 = 0x800;
 const ORE: u32 = 0x801;
 const FUSE: u32 = 0x802;
 const PLAIN: u32 = 0x803;
+/// The explosion the fuse's last stage sets off.
+const BOOM: u32 = 0x804;
+/// An actor with no script, and its reference.
+const NOBODY: u32 = 0x805;
+const HIM: u32 = 0x910;
 /// The references of the four.
 const REFS: u32 = 0x900;
 
-/// (percent, model damage stage, flags, self damage, model)
-type Stage = (u8, u8, u8, i32, Option<&'static str>);
+/// (percent, model damage stage, flags, self damage, model, explosion)
+type Stage = (u8, u8, u8, i32, Option<&'static str>, u32);
 
 fn base(id: u32, health: i32, stages: &[Stage]) -> Vec<u8> {
     let mut b = sub(b"EDID", &zstr("Thing"));
@@ -26,10 +32,11 @@ fn base(id: u32, health: i32, stages: &[Stage]) -> Vec<u8> {
     let mut head = health.to_le_bytes().to_vec();
     head.extend([stages.len() as u8, 0, 0, 0]);
     b.extend(sub(b"DEST", &head));
-    for &(percent, stage, flags, own, model) in stages {
+    for &(percent, stage, flags, own, model, explosion) in stages {
         let mut d = vec![percent, 0, stage, flags];
         d.extend(own.to_le_bytes());
-        d.extend([0; 12]);
+        d.extend(explosion.to_le_bytes());
+        d.extend([0; 8]);
         b.extend(sub(b"DSTD", &d));
         if let Some(m) = model {
             b.extend(sub(b"DMDL", &zstr(m)));
@@ -46,11 +53,15 @@ fn booted() -> Runtime {
         base(
             WEB,
             10,
-            &[(99, 1, 1, 0, None), (0, 2, 0, 0, Some("Gone.nif"))],
+            &[(99, 1, 1, 0, None, 0), (0, 2, 0, 0, Some("Gone.nif"), 0)],
         ),
         // As an ore vein: only the object itself gets through.
-        base(ORE, 100, &[(50, 0, 9, 0, Some("Mined.nif"))]),
-        base(FUSE, 100, &[(90, 1, 0, 20, None), (50, 2, 2, 0, None)]),
+        base(ORE, 100, &[(50, 0, 9, 0, Some("Mined.nif"), 0)]),
+        base(
+            FUSE,
+            100,
+            &[(90, 1, 0, 20, None, 0), (50, 2, 2, 0, None, BOOM)],
+        ),
         base(PLAIN, 0, &[]),
     ]
     .concat();
@@ -62,6 +73,11 @@ fn booted() -> Runtime {
         b.extend(sub(b"DATA", &[0; 24]));
         refs.extend(record(b"REFR", 0x400, REFS + i as u32, &b));
     }
+    let him = sub(b"EDID", &zstr("Nobody"));
+    f.extend(group(*b"NPC_", 0, &record(b"NPC_", 0, NOBODY, &him)));
+    let mut b = sub(b"NAME", &NOBODY.to_le_bytes());
+    b.extend(sub(b"DATA", &[0; 24]));
+    refs.extend(record(b"ACHR", 0x400, HIM, &b));
     let label = 0x700u32.to_le_bytes();
     let mut contents = record(b"CELL", 0, 0x700, &sub(b"EDID", &zstr("Webs")));
     contents.extend(group(label, 6, &group(label, 8, &refs)));
@@ -89,10 +105,16 @@ fn booted() -> Runtime {
         ])
         .locals(&[("::NoneVar", "None")])
         .code(&trace("hit"));
+    // Holds what it is given as an `ObjectReference` and casts it back.
+    let probe = Func::new("None")
+        .params(&[("r", "ObjectReference")])
+        .locals(&[("::NoneVar", "None"), ("a", "Actor"), ("s", "String")])
+        .code("Cast a r\nCast s a\nCallStatic Debug Trace ::NoneVar s 0");
     let breaker = Script::new("Breaker")
         .extends("ObjectReference")
         .func("", "OnDestructionStageChanged", said("stage"))
-        .func("", "OnHit", hit);
+        .func("", "OnHit", hit)
+        .func("", "Probe", probe);
     let mut src = MemorySource::default();
     for s in library().iter().chain([&breaker]) {
         src.insert(s.name(), s.build());
@@ -102,6 +124,7 @@ fn booted() -> Runtime {
     for i in 0..4 {
         rt.reference_loaded(gid(REFS + i));
     }
+    rt.reference_loaded(gid(HIM));
     rt.run_ops(1_000_000);
     rt
 }
@@ -219,4 +242,48 @@ fn a_stage_burns_on_until_the_next_and_a_save_keeps_it() {
     assert_eq!(traces(&mut back, "stage"), ["stage 1 2"]);
     call(&mut back, object(REFS + 2), "ClearDestruction", vec![]);
     assert!(!back.is_disabled(fuse), "enabled again");
+}
+
+#[test]
+fn a_stages_explosion_goes_off_where_it_stands_and_names_who_caused_it() {
+    let mut rt = booted();
+    let fuse = object(REFS + 2);
+    let him = Value::Object(ObjRef::new(form_handle(gid(HIM)), "Actor"));
+    call(&mut rt, fuse.clone(), "SetActorCause", vec![him]);
+    assert!(rt.take_blasts().is_empty());
+    blow(&mut rt, REFS + 2, 100.0);
+    blow(&mut rt, REFS + 2, 100.0);
+    let blasts = rt.take_blasts();
+    assert_eq!(blasts.len(), 1, "{blasts:?}");
+    let blast = blasts[0];
+    assert_eq!(blast.base, gid(BOOM));
+    assert_eq!(Some(blast.position), rt.position(gid(REFS + 2)));
+    assert_eq!(blast.cell, gid(0x700));
+    assert_eq!(blast.cause, Some(gid(HIM)));
+}
+
+#[test]
+fn a_full_list_of_causes_still_takes_another_for_one_of_them() {
+    let mut rt = booted();
+    let mut snap = rt.snapshot();
+    let fuse = gid(REFS + 2);
+    let others = (1..MAX_WRECKS as u64).map(|i| (GlobalFormId(1 << 40 | i), gid(HIM)));
+    snap.causes = std::iter::once((fuse, gid(HIM))).chain(others).collect();
+    rt.restore(&snap);
+    let other = Value::Object(object(REFS));
+    call(&mut rt, object(REFS + 2), "SetActorCause", vec![other]);
+    let causes = rt.snapshot().causes;
+    assert!(causes.contains(&(fuse, gid(REFS))), "replaced");
+    assert_eq!(causes.len(), MAX_WRECKS);
+}
+
+#[test]
+fn an_actor_with_no_script_casts_back_to_an_actor() {
+    let mut rt = booted();
+    let him = Value::Object(object(HIM));
+    call(&mut rt, object(REFS), "Probe", vec![him]);
+    let said = rt.take_messages();
+    let none = |m: &Message| matches!(m, Message::Trace { text, .. } if text == "None");
+    let trace = |m: &Message| matches!(m, Message::Trace { .. });
+    assert!(said.iter().any(trace) && !said.iter().any(none), "{said:?}");
 }

@@ -2636,6 +2636,7 @@ impl AiDriver {
         at: (Vec3, f32),
         swing: crate::combat::Swing,
         power: bool,
+        collision: Option<&CollisionWorld>,
     ) -> crate::combat::swing::Press {
         let press = self.combat.player_press(
             &self.ai,
@@ -2645,6 +2646,7 @@ impl AiDriver {
             swing,
             power,
             self.player.as_ref().map(PlayerGraph::animator),
+            collision,
         );
         // A combo's press inside its window also ends the swing before.
         if press == crate::combat::swing::Press::Started {
@@ -2683,7 +2685,7 @@ impl AiDriver {
         yaw: f32,
         power: bool,
     ) -> Option<crate::combat::Blow> {
-        self.player_swing(rt, (feet, yaw), crate::combat::Swing::Right, power)
+        self.player_swing(rt, (feet, yaw), crate::combat::Swing::Right, power, None)
     }
 
     /// The player swings with the hands of `swing` (see
@@ -2694,6 +2696,7 @@ impl AiDriver {
         at: (Vec3, f32),
         swing: crate::combat::Swing,
         power: bool,
+        collision: Option<&CollisionWorld>,
     ) -> Option<crate::combat::Blow> {
         let blow = self.combat.player_swing(
             &self.ai,
@@ -2703,6 +2706,7 @@ impl AiDriver {
             swing,
             power,
             self.player.as_ref().map(PlayerGraph::animator),
+            collision,
         );
         self.send_pending(rt.player());
         blow

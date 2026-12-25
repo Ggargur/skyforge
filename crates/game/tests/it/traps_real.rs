@@ -42,6 +42,25 @@ impl Walker {
         Walker::cell(data, "BleakFallsBarrow01", start, yaw, fps, difficulty)
     }
 
+    /// The player of `session`, once it stands.
+    pub(crate) fn of(session: Session<FakeAudio>, dir: tempfile::TempDir, fps: u32) -> Walker {
+        let mut b = Walker {
+            r: Headless {
+                session,
+                scene: RecordingScene::default(),
+                dir,
+            },
+            fps,
+        };
+        b.r.until("the player to stand", 120, |s, _| {
+            s.runtime().is_some() && s.player_grounded() && !s.world_paused()
+        });
+        let rt = b.r.session.runtime_mut().expect("scripts");
+        let me = rt.player();
+        rt.set_actor_value(me, "Health", HEALTH);
+        b
+    }
+
     pub(crate) fn cell(
         data: &Path,
         cell: &str,
@@ -62,21 +81,7 @@ impl Walker {
         config.difficulty = difficulty;
         config.start_pos = Some(start + Vec3::Z * EYE_HEIGHT);
         config.look = Some((yaw, 0.0));
-        let mut b = Walker {
-            r: Headless {
-                session: Session::interior(setup, config),
-                scene: RecordingScene::default(),
-                dir,
-            },
-            fps,
-        };
-        b.r.until("the player to stand", 120, |s, _| {
-            s.runtime().is_some() && s.player_grounded() && !s.world_paused()
-        });
-        let rt = b.r.session.runtime_mut().expect("scripts");
-        let me = rt.player();
-        rt.set_actor_value(me, "Health", HEALTH);
-        b
+        Walker::of(Session::interior(setup, config), dir, fps)
     }
 
     pub(crate) fn health(&self) -> f32 {

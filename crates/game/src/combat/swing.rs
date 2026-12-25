@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use glam::Vec3;
 use sky_ai::Ai;
 use sky_loadorder::GlobalFormId;
+use sky_physics::CollisionWorld;
 use sky_runtime::Runtime;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
@@ -187,6 +188,7 @@ impl Combat {
         swing: Swing,
         power: bool,
         graph: Option<&crate::animation::Animator>,
+        collision: Option<&CollisionWorld>,
     ) -> Press {
         let player = rt.player();
         let gear = self.gear.get(&player);
@@ -208,7 +210,7 @@ impl Combat {
                 return Press::Queued;
             }
             // The blow of the one left behind is not lost.
-            self.land_player_swing(ai, scales, rt, at);
+            self.land_player_swing(ai, scales, rt, at, collision);
         }
         self.begin_player_swing(ai, scales, rt, at, (swing, power), bash, graph)
     }
@@ -290,6 +292,7 @@ impl Combat {
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
         (feet, yaw): (Vec3, f32),
+        collision: Option<&CollisionWorld>,
     ) -> Option<Blow> {
         let player = rt.player();
         let s = self.player.swing.as_mut().filter(|s| !s.hit)?;
@@ -303,7 +306,7 @@ impl Combat {
         let target = Self::player_target(ai, rt, feet, yaw, reach);
         // A thing takes the swing where no actor is in reach, or where it
         // stands between.
-        let things = objects::Things::of(rt);
+        let things = objects::Things::of(rt, collision);
         let thing = match target.and_then(|t| ai.actor(t)) {
             Some(a) => things.between(feet, a.feet()),
             None => things.in_reach(feet, yaw, reach),
@@ -346,6 +349,7 @@ impl Combat {
         rt: &mut Runtime,
         feet: Vec3,
         graph: Option<&PlayerGraph>,
+        collision: Option<&CollisionWorld>,
         dt: f32,
     ) {
         let player = rt.player();
@@ -396,7 +400,7 @@ impl Combat {
         }
         let at = (feet, self.player.yaw);
         if at_hit {
-            self.land_player_swing(ai, scales, rt, at);
+            self.land_player_swing(ai, scales, rt, at, collision);
         }
         let Some(s) = self.player.swing.as_ref() else {
             return;

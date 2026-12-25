@@ -23,6 +23,10 @@
 //! Damage of the object itself and of `DamageObject` passes: the only
 //! stage of an ore vein has the flag, and `MineOreScript` mines it with
 //! `DamageObject`. TODO(unverified): the wiki says "while at this stage".
+//! A stage that disables leaves a reference with an enable parent as it
+//! is (72 in the masters, oil pools and falling lamps among them):
+//! `Disable` does nothing to such a reference (CK wiki "Disable -
+//! ObjectReference").
 //! Not done: debris, the stages' alternate textures.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -427,12 +431,15 @@ fn clear_destruction(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 fn set_actor_cause(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
+    let causes = &mut st.destruction.causes;
     match form_arg(c, 0) {
-        Some(actor) if st.destruction.causes.len() < MAX_WRECKS => {
-            st.destruction.causes.insert(id, actor);
+        // Full, one that has a cause still takes another.
+        Some(actor) if causes.len() < MAX_WRECKS || causes.contains_key(&id) => {
+            causes.insert(id, actor);
         }
-        _ => {
-            st.destruction.causes.remove(&id);
+        Some(_) => {}
+        None => {
+            causes.remove(&id);
         }
     }
     Ok(Value::None)

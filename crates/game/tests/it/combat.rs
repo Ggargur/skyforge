@@ -1354,7 +1354,8 @@ fn the_player_dual_wields_and_swings_either_hand_or_both() {
         Err(EquipError::NotOneHanded)
     );
     let swing = |a: &mut Arena, s: Swing, power: bool| {
-        a.driver.player_swing(&mut a.rt, (a.player, 0.0), s, power);
+        a.driver
+            .player_swing(&mut a.rt, (a.player, 0.0), s, power, None);
         a.driver.combat.take_blows()
     };
     // Both swing: a blow from each sword (7 × 1.1).

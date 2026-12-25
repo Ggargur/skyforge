@@ -830,10 +830,10 @@ arrows, the script native `DamageObject` and its own damage per second. The
 player's blow or arrow takes off the weapon's damage. A stage reached may
 change the object's model and its collision, set off an explosion, disable or
 destroy it; its scripts get `OnDestructionStageChanged` once, after `OnHit`.
-A new character with an iron sword cuts each passage web of Bleak Falls
-Barrow and Ustengrav in three blows (two arrows of a long bow, tried on one);
-the web that holds Arvel takes six from where the test stands, three of them
-on the strips in front of it.
+A weapon or an arrow meets only a thing's solid collision, so a gas cloud
+or an oil pool without any is met by neither. A new character with an iron
+sword cuts each passage web of Bleak Falls Barrow and Ustengrav, and the web
+that holds Arvel, in three blows (two arrows of a long bow, tried on one).
 
 Which stages ignore outside damage and what a cell reset does:
 `sky_runtime::destruction`. How a swing or an arrow meets a thing:

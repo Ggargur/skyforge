@@ -2479,7 +2479,7 @@ fn player_frame(
     f.driver.combat.player.yaw = yaw;
     let pressed = press.map(|(swing, power)| {
         f.driver
-            .player_press(&mut f.rt, (f.player, yaw), swing, power)
+            .player_press(&mut f.rt, (f.player, yaw), swing, power, None)
     });
     let frame = PlayerFrame {
         feet: f.player,

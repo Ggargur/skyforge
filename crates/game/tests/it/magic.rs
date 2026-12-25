@@ -1302,7 +1302,7 @@ fn a_swing_reaches_as_far_as_the_weapon_of_its_hand() {
     };
     a.driver.combat.set_gear(player, gear);
     let at = (a.player, 0.0);
-    let mut swing = |hand| a.driver.player_swing(&mut a.rt, at, hand, false);
+    let mut swing = |hand| a.driver.player_swing(&mut a.rt, at, hand, false, None);
     assert_eq!(swing(Swing::Right), None);
     let blow = swing(Swing::Left).expect("in reach");
     assert_eq!(blow.source, Some(id(SWORD)));
@@ -2163,6 +2163,7 @@ fn the_left_swords_enchantment_burns_and_it_is_worn() {
         (a.player, 0.0),
         sky_game::combat::Swing::Left,
         false,
+        None,
     );
     let blows = a.driver.combat.take_blows();
     assert_eq!(spells(&blows).len(), 1);
@@ -2192,6 +2193,7 @@ fn a_left_blow_uses_the_charge_of_the_left_hands_sword() {
         (a.player, 0.0),
         sky_game::combat::Swing::Left,
         false,
+        None,
     );
     let left = |hand| a.rt.hand_charge(player, hand, id(FIRE_SWORD), 35.0);
     assert!(left(HAND_LEFT) < 35.0, "{}", left(HAND_LEFT));
