@@ -2964,14 +2964,17 @@ fn actors_walk_round_a_long_animals_hull_which_turns_with_it() {
             &mut host,
         );
     };
-    let mut near = f32::MAX;
+    let (mut near, mut south) = (f32::MAX, f32::MAX);
     for _ in 0..60 * 20 {
         tick(&mut ai, &mut world);
         let feet = ai.actors()[0].feet();
+        south = south.min(feet.y);
         let rump = Vec3::new(1700.0, feet.y.clamp(2426.0, 2674.0), 0.0);
         near = near.min((feet - rump).truncate().length());
     }
     assert!(near > 26.0 + 22.0 - 3.0, "into its rump: {near}");
+    // Steered round it, not merely slid along it (which gets to 2377).
+    assert!(south < 2370.0, "did not steer: {south}");
     let feet = ai.actors()[0].feet();
     assert!(feet.x > 2300.0, "did not get there: {feet}");
     let cow = ai.actor(gid(0x51)).expect("cow");
