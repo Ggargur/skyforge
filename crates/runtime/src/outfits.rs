@@ -182,6 +182,8 @@ impl State {
         self.wear_outfit(actor);
         // The newest of a trade and a script says what it wears.
         self.followers.dressed.remove(&actor);
+        // The old pieces are no loss, and the new ones are all on it.
+        self.inventories.taken.remove(&actor);
         // Even when nothing carried changed, the look does.
         self.inventories.revision = next_revision();
     }

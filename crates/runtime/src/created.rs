@@ -261,6 +261,7 @@ impl State {
         let inv = &mut self.inventories;
         inv.by_holder.remove(&id);
         inv.filled.remove(&id);
+        inv.taken.remove(&id);
         inv.held.retain(|&r, &mut h| r != id && h != id);
         inv.stacks.remove(&id);
         inv.dropped.remove(&id);
@@ -317,6 +318,7 @@ impl RuntimeSnapshot {
         self.paused.retain(|h| !handles.contains(h));
         self.inventories.retain(|i| !out(&i.holder));
         self.items.filled.retain(|a| !out(a));
+        self.items.taken.retain(|(a, _)| !out(a));
         self.items.held.retain(|(r, h)| !out(r) && !out(h));
         self.items.stacks.retain(|(r, _, _)| !out(r));
         self.items.dropped.retain(|(r, _)| !out(r));

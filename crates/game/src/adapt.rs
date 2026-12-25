@@ -284,21 +284,27 @@ fn beheaded_parts(a: &Appearance) -> Vec<ActorPart> {
         .collect()
 }
 
+/// A weapon on the right hand's side of an actor: none without a model.
+pub(crate) fn weapon_part(w: &sky_world::actors::EquippedWeapon) -> Option<ActorPart> {
+    Some(ActorPart {
+        model: w.info.model.clone()?,
+        attach: Some(sky_render::WeaponAttach::for_animation_type(
+            w.info.animation_type,
+        )?),
+        ..ActorPart::default()
+    })
+}
+
 /// The melee weapon and the bow, each as a part hung from its sheath
 /// node, and the left hand's weapon, shown only drawn (see
 /// [`sky_render::WeaponAttach`]); none for one without a model.
 fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
     let melee = a.weapon.as_ref();
     let ranged = a.ranged.as_ref().map(|(bow, _)| bow);
-    let right = [melee, ranged].into_iter().flatten().filter_map(|w| {
-        Some(ActorPart {
-            model: w.info.model.clone()?,
-            attach: Some(sky_render::WeaponAttach::for_animation_type(
-                w.info.animation_type,
-            )?),
-            ..ActorPart::default()
-        })
-    });
+    let right = [melee, ranged]
+        .into_iter()
+        .flatten()
+        .filter_map(weapon_part);
     let left = a.left.as_ref().and_then(|w| {
         Some(ActorPart {
             model: w.info.model.clone()?,

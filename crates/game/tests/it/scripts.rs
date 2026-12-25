@@ -1221,3 +1221,41 @@ fn a_made_thing_that_changes_cells_is_kept_or_unloaded() {
     settle(&mut host, &mut scene);
     assert_eq!(state(&host), (true, true), "it loads with the inn");
 }
+
+/// A body given another look is drawn with it where it lies, neither
+/// taken out nor added again, and keeps the pose it was placed in.
+#[test]
+fn a_bodys_look_changes_where_it_lies() {
+    let mut host = ScriptHost::new(HostConfig::default());
+    host.set_runtime(runtime(GameLog::new(None).expect("log")));
+    let mut scene = scene();
+    let mut refs = cell();
+    let target = refs.iter_mut().find(|r| r.id == gid(TARGET));
+    let target = target.and_then(|r| r.draw.as_mut()).expect("target");
+    let placed: std::sync::Arc<[_]> = [(glam::Vec3::ONE, glam::Quat::IDENTITY)].into();
+    target.actor = Some(std::sync::Arc::new(sky_render::ActorRecipe {
+        dead: true,
+        placed_pose: Some(std::sync::Arc::clone(&placed)),
+        ..Default::default()
+    }));
+    host.cell_loaded(CellKey::Interior, refs);
+    let rt = host.runtime_mut().expect("runtime");
+    assert!(rt.kill_outright(gid(TARGET), None));
+    settle(&mut host, &mut scene);
+    let (added, removed) = (scene.added, scene.removed);
+    let bare = sky_render::ActorRecipe {
+        weight: 0.75,
+        ..Default::default()
+    };
+    host.set_look(gid(TARGET), std::sync::Arc::new(bare));
+    settle(&mut host, &mut scene);
+    assert_eq!((scene.added, scene.removed), (added, removed));
+    let drawn: Vec<_> = scene
+        .instances
+        .iter()
+        .filter_map(|i| i.actor.as_ref())
+        .collect();
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn[0].weight, 0.75);
+    assert!(drawn[0].dead && drawn[0].placed_pose.is_some());
+}

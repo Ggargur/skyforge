@@ -72,7 +72,9 @@ dropped and reported.
   stolen items (the player's, containers', bodies'), what each hand holds, the containers already
   filled, the seed their leveled lists roll with, the references picked up
   and who holds them, dropped stacks, and the copies (quality and used charge)
-  of what lies dropped; see [Items](items.md#saves);
+  of what lies dropped, and (appended, a save without it has none) the
+  armor, weapons and ammunition actors had the last of taken from them; see
+  [Items](items.md#saves);
 - magic: the effects on actors and their time left, abilities applied, the
   spells in hands and poisons on weapons (section
   `MAGI`); the summoned creatures, their casters and their time left

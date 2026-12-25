@@ -2584,6 +2584,26 @@ impl Runtime {
         lock(&self.shared).inventories.revision
     }
 
+    /// The armor, weapons and ammunition `actor` had the last of taken
+    /// from it, sorted: what it no longer has on. A living actor that
+    /// gets one back is rid of the note; a body keeps it. A trade or a
+    /// script's outfit forgets them all, and nothing is noted of the living
+    /// one it dressed, which wears what it carries.
+    pub fn taken_gear(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        let st = lock(&self.shared);
+        let forms = st.inventories.taken.get(&actor);
+        forms.map_or_else(Vec::new, |f| f.iter().copied().collect())
+    }
+
+    /// The dead actors with [`Runtime::taken_gear`], sorted.
+    pub fn actors_with_taken_gear(&self) -> Vec<GlobalFormId> {
+        let mut st = lock(&self.shared);
+        let all: Vec<_> = st.inventories.taken.keys().copied().collect();
+        all.into_iter()
+            .filter(|&a| st.is_dead(a) == Some(true))
+            .collect()
+    }
+
     /// The actors in combat with `target` (whose combat target it is),
     /// in no order.
     pub fn attackers_of(&self, target: GlobalFormId) -> Vec<GlobalFormId> {

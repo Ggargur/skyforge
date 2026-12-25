@@ -168,6 +168,8 @@ impl Runtime {
         let mut st = lock(&self.shared);
         if st.followers.dressed.len() < MAX_DRESSED {
             st.followers.dressed.insert(actor);
+            // What it carries says what it wears from now on.
+            st.inventories.taken.remove(&actor);
         }
     }
 

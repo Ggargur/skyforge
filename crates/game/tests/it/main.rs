@@ -76,6 +76,7 @@ mod local_map;
 mod lockpicking_real;
 mod locomotion_real;
 mod lod_real;
+mod looted_real;
 mod made_items_real;
 mod magic;
 mod magic_menu;
