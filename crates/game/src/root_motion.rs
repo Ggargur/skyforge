@@ -109,6 +109,23 @@ impl Follower {
     }
 }
 
+/// `clips` as they move the root: each by its weight times what its bone
+/// weights give the root bone (`root`), those sharing what the clips that
+/// weigh it hold. Under a bone switch one half holds the root and the
+/// other none, so the half that does moves the actor as if it were alone.
+pub fn on_root(clips: &[ClipSample], root: impl Fn(&ClipSample) -> f32) -> Vec<ClipSample> {
+    let all: f32 = clips.iter().map(|c| c.weight * root(c)).sum();
+    (clips.iter())
+        .filter_map(|c| {
+            let w = c.weight * root(c);
+            (w > 0.0).then_some(ClipSample {
+                weight: w / all,
+                ..*c
+            })
+        })
+        .collect()
+}
+
 /// Where a clip's root is at `t` seconds, from its start.
 pub fn sample(m: &Motion, t: f32) -> Offset {
     let at = interpolate(&m.translations, t, [0.0; 3], |a, b, f| {
@@ -364,6 +381,15 @@ mod tests {
         let (fr, yr) = rel.place(fa, ya);
         assert!(approx(fr, fb), "{fr} {fb}");
         assert!((yr - yb).abs() < 1e-4);
+    }
+
+    #[test]
+    fn only_what_weighs_the_root_moves_it() {
+        let halves = [playing(1, 0.0, 0.5), playing(2, 0.0, 0.5)];
+        let moved = on_root(&halves, |c| f32::from(u8::from(c.animation == 2)));
+        assert_eq!(moved.len(), 1);
+        assert_eq!((moved[0].animation, moved[0].weight), (2, 1.0));
+        assert!(on_root(&halves, |_| 0.0).is_empty());
     }
 
     #[test]

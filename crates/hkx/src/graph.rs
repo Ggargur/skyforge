@@ -103,8 +103,11 @@ use crate::behavior::{
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
 
-/// Clips returned by one update at most (the heaviest are kept).
-pub const MAX_CLIPS: usize = 8;
+/// Clips returned by one update at most (the heaviest are kept). A pose
+/// under a bone switch or bone-weighted layers comes as a sample for each
+/// list of bones: the vanilla human graph reaches 16 walking under a guard
+/// or changing states (seen in the player's graph with a sword and shield).
+pub const MAX_CLIPS: usize = 32;
 /// Generators walked per update at most (a guard against cycles).
 const MAX_VISITS: usize = 4096;
 /// Nesting of generators walked at most.

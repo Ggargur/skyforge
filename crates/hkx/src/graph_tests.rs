@@ -1395,9 +1395,14 @@ fn a_pose_under_several_bone_weights_is_kept_or_dropped_whole() {
             ));
         }
         let mut children = vec![child(1, walk_weight)];
-        for (i, path) in paths.iter().take(singles).enumerate() {
+        // Six animations, each again a little later: a pose apiece.
+        for i in 0..singles {
             children.push(child(nodes.len() as u32, 1.0));
-            nodes.push(clip(others[i], path, ClipMode::Looping, vec![]));
+            let mut single = clip(others[i % 6], paths[i % 6], ClipMode::Looping, vec![]);
+            if let NodeKind::Clip(c) = &mut single.kind {
+                c.start_time = 0.01 * (i / 6) as f32;
+            }
+            nodes.push(single);
         }
         let NodeKind::Blender(b) = &mut nodes[0].kind else {
             unreachable!()
@@ -1413,16 +1418,16 @@ fn a_pose_under_several_bone_weights_is_kept_or_dropped_whole() {
             .map(|(i, _)| i)
             .collect()
     };
-    // Six others and the light walk's three: nine samples, the walk
-    // dropped whole.
-    let p = project(6, 0.5);
+    // The light walk's three after all but two places: one sample too
+    // many, the walk dropped whole.
+    let p = project(MAX_CLIPS - 2, 0.5);
     let mut a = Instance::new(&p);
     a.update(&p, 0.1);
-    assert_eq!(a.clips().len(), 6, "{:?}", a.clips());
+    assert_eq!(a.clips().len(), MAX_CLIPS - 2, "{:?}", a.clips());
     assert!(walks(&a).is_empty());
-    // The heavy walk and five others: all kept, the walk's side by side
-    // and first.
-    let p = project(5, 9.0);
+    // The heavy walk and others to the last place: all kept, the walk's
+    // side by side and first.
+    let p = project(MAX_CLIPS - 3, 90.0);
     let mut a = Instance::new(&p);
     a.update(&p, 0.1);
     assert_eq!(a.clips().len(), MAX_CLIPS, "{:?}", a.clips());
