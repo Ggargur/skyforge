@@ -13,7 +13,7 @@
 //! what the original does with the quiver.
 //!
 //! A dead one that only a trade dressed, with nothing taken, is left as it
-//! is.
+//! is; one a load made whole again is dressed again.
 
 use std::sync::Arc;
 
@@ -44,6 +44,8 @@ pub(super) struct Dressed {
     revision: u64,
     gear: Gear,
     recipe: Option<Arc<ActorRecipe>>,
+    /// Chosen for a looted body: chosen again when a load makes it whole.
+    looted: bool,
 }
 
 fn recipe_of(
@@ -110,7 +112,8 @@ impl LiveAi {
             // pick is left as it was, unless looted.
             let dead = rt.is_dead(id);
             let loot = looted.binary_search(&id).is_ok();
-            if dead && !loot && rt.outfit_pieces(id).is_none() {
+            let was_looted = self.dressed.get(&id).is_some_and(|d| d.looted);
+            if dead && !loot && !was_looted && rt.outfit_pieces(id).is_none() {
                 continue;
             }
             let revision = rt.inventory_revision();
@@ -127,7 +130,7 @@ impl LiveAi {
                 };
                 let gear = without(worn, &taken);
                 match self.dressed.get_mut(&id) {
-                    Some(d) if d.gear == gear => d.revision = revision,
+                    Some(d) if d.gear == gear => (d.revision, d.looted) = (revision, loot),
                     _ => {
                         // Nothing it wore is gone: the look it has.
                         let recipe = if loot && !dressed && gear == k.gear {
@@ -141,6 +144,7 @@ impl LiveAi {
                                 revision,
                                 gear,
                                 recipe,
+                                looted: loot,
                             },
                         );
                     }

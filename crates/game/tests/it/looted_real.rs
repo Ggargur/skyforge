@@ -93,8 +93,9 @@ fn steps(r: &mut Headless) {
 }
 
 /// In `name`, the actor `pick` accepts is killed if need be and stripped
-/// of its cuirass, boots and helmet (those of them it has).
-fn strip_one(name: &str, pick: impl Fn(&World<'_>, GlobalFormId) -> bool) {
+/// of its cuirass, boots and helmet (those of them it has). `traded`: a
+/// trade has dressed it.
+fn strip_one(name: &str, traded: bool, pick: impl Fn(&World<'_>, GlobalFormId) -> bool) {
     let Ok(data) = std::env::var("SKYRIM_DATA") else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return;
@@ -131,6 +132,10 @@ fn strip_one(name: &str, pick: impl Fn(&World<'_>, GlobalFormId) -> bool) {
         s.stands() && drawn(scene, who).is_some()
     });
     let rt = r.session.runtime_mut().expect("runtime");
+    if traded {
+        rt.fill_inventory(who);
+        rt.set_dressed(who);
+    }
     if !rt.is_dead(who) {
         assert!(rt.kill_outright(who, None));
     }
@@ -247,7 +252,7 @@ fn base_named(world: &World<'_>, actor: GlobalFormId, part: &str) -> bool {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_guards_body_loses_what_is_taken() {
-    strip_one("DragonBridgePenitusOculatusOutpost", |w, a| {
+    strip_one("DragonBridgePenitusOculatusOutpost", false, |w, a| {
         base_named(w, a, "guard")
     });
 }
@@ -255,15 +260,23 @@ fn a_guards_body_loses_what_is_taken() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_bandits_body_loses_what_is_taken() {
-    strip_one("EmbershardMine01", |w, a| base_named(w, a, "bandit"));
+    strip_one("EmbershardMine01", false, |w, a| base_named(w, a, "bandit"));
 }
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_corpse_placed_dead_loses_what_is_taken() {
-    strip_one("BleakFallsBarrow01", |w, a| {
+    strip_one("BleakFallsBarrow01", false, |w, a| {
         w.placed_actor(a).is_some_and(|a| a.flags.starts_dead)
     });
+}
+
+/// One a trade dressed, dead: a load from before the looting dresses it
+/// again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_traded_body_loses_what_is_taken() {
+    strip_one("EmbershardMine01", true, |w, a| base_named(w, a, "bandit"));
 }
 
 /// Balgruuf in an outfit a script set: stripped as a body, he puts on no
