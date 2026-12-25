@@ -116,6 +116,7 @@ impl C {
 
 #[derive(Default)]
 struct Mock {
+    actors: HashSet<GlobalFormId>,
     friend_hits: std::collections::HashMap<GlobalFormId, u32>,
     /// Those with their 3D, where the host knows.
     loaded: Option<HashSet<GlobalFormId>>,
@@ -320,6 +321,9 @@ impl Queries for Mock {
     }
     fn parent_location(&mut self, l: GlobalFormId) -> Option<GlobalFormId> {
         self.parents.get(&l).copied()
+    }
+    fn is_actor(&mut self, r: GlobalFormId) -> bool {
+        self.actors.contains(&r)
     }
     fn linked_ref(&mut self, r: GlobalFormId, k: Option<GlobalFormId>) -> Option<GlobalFormId> {
         self.linked.get(&(r, k)).copied()
@@ -1629,4 +1633,44 @@ fn has_linked_ref_asks_for_the_keyword_it_names() {
     m.linked.insert((g(ACTOR), None), g(0xB00));
     assert!(eval(&mut m, Some(ACTOR), &has(0)));
     assert!(!eval(&mut m, None, &has(0)));
+}
+
+/// `IsActor` (353), `IsLinkedTo` (650) with the linked reference a
+/// package input names, and a numeric input's value (612).
+#[test]
+fn the_functions_of_package_branches_are_evaluated() {
+    let mut m = Mock::default();
+    m.actors.insert(g(ACTOR));
+    let is_actor = [c(353, EQ, 1.0)];
+    assert!(eval(&mut m, Some(ACTOR), &is_actor));
+    assert!(!eval(&mut m, Some(0xB00), &is_actor));
+    assert!(!eval(&mut m, None, &is_actor));
+
+    let kw = 0xAA90E;
+    m.linked.insert((g(ACTOR), None), g(0xB00));
+    let linked_to = |argument, keyword: Option<u32>| Cond {
+        params: [argument, Param::Form(keyword.map(g))],
+        ..c(650, EQ, 1.0).build()
+    };
+    let run = |m: &mut Mock, cond: Cond| {
+        Evaluator::new().evaluate(&[cond], Subjects::subject(Some(g(ACTOR))), m)
+    };
+    assert!(run(&mut m, linked_to(Param::Form(Some(g(0xB00))), None)));
+    assert!(!run(&mut m, linked_to(Param::Form(Some(g(0xB01))), None)));
+    assert!(!run(
+        &mut m,
+        linked_to(Param::Form(Some(g(0xB00))), Some(kw))
+    ));
+    assert!(run(&mut m, linked_to(Param::Linked(None), None)));
+    assert!(!run(&mut m, linked_to(Param::Linked(Some(g(kw))), None)));
+    // Nothing linked is linked to nothing.
+    m.linked.clear();
+    assert!(!run(&mut m, linked_to(Param::Linked(None), None)));
+
+    let value = |v| Cond {
+        params: [Param::Value(v), Param::None],
+        ..c(612, EQ, 1.0).build()
+    };
+    assert!(run(&mut m, value(1.0)));
+    assert!(!run(&mut m, value(0.0)));
 }

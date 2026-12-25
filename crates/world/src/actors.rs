@@ -1749,8 +1749,8 @@ impl World<'_> {
     /// that waits where it was put: its scripts have "ambush" in their
     /// name, an activate parent wakes it (`XAPR`), or it is linked without
     /// a keyword to a furniture (a wall pod, a coffin, a chair), which the
-    /// master package's patrol branch would take it to and the runtime
-    /// cannot run yet. TODO(unverified): what the original does with a
+    /// master package's patrol branch would walk it out to, and a patrol
+    /// uses no furniture. TODO(unverified): what the original does with a
     /// summoned actor's lists, and with an ambusher's.
     pub fn actor_packages(
         &self,
@@ -1779,8 +1779,7 @@ impl World<'_> {
     }
 
     /// Whether the placed actor is to stay where it is until something
-    /// wakes it or a branch the runtime does not run moves it
-    /// ([`World::actor_packages`]).
+    /// wakes it ([`World::actor_packages`]).
     fn waits_where_put(&self, base: GlobalFormId, reference: GlobalFormId) -> bool {
         let order = self.load_order();
         let placed = self.with_record(reference, |info, body| {

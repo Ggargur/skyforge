@@ -2,11 +2,14 @@
 //! answers from the records (no script runtime).
 
 use glam::Vec3;
+use sky_ai::package::TreeNode;
 use sky_ai::{AiHost, Location, ProcedureKind, Target};
+use sky_conditions::Param;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{GameHost, RefCache, load_navmesh, load_package};
 use sky_physics::Gait;
 use sky_records::FormRef;
+use sky_records::condition::RunOn;
 use sky_records::navmesh::{EdgeLink, NavTriangle, TRI_EDGE_LINK, encode_nvnm};
 use sky_world::testutil::{gid, world_of};
 
@@ -200,6 +203,80 @@ fn target_packages() -> Vec<u8> {
     .concat()
 }
 
+/// A `CTDA`: `function` `== 1` with first parameter `p1` (`flags` 0x08: a
+/// package input's index), run on `run_on` (6: the input `p3`).
+fn ctda(flags: u8, function: u16, p1: u32, run_on: u32, p3: u32) -> Vec<u8> {
+    let mut d = vec![flags, 0, 0, 0];
+    d.extend(1f32.to_le_bytes());
+    d.extend(u32::from(function).to_le_bytes());
+    d.extend(u32s(&[p1, 0, run_on, 0, p3]));
+    sub(b"CTDA", &d)
+}
+
+/// A tree whose first branch asks about the package's inputs: input 16
+/// the linked reference, 17 the actor, 18 an alias, 19 a number.
+fn asking_package() -> Vec<u8> {
+    let mut b = sub(b"EDID", &zstr("Asking"));
+    b.extend(sub(b"PKDT", &[0, 0, 0, 0, 19, 0, 2, 0, 0, 0, 0, 0]));
+    b.extend(sub(b"PKCU", &u32s(&[4, 0, 10])));
+    for target in [[3, 0, 0], [6, 0, 0], [4, 7, 0]] {
+        b.extend(sub(b"ANAM", &zstr("SingleRef")));
+        b.extend(sub(b"PTDA", &u32s(&target)));
+    }
+    b.extend(sub(b"ANAM", &zstr("Int")));
+    b.extend(sub(b"CNAM", &u32s(&[3])));
+    for i in 16..20 {
+        b.extend(sub(b"UNAM", &[i]));
+    }
+    b.extend(sub(b"XNAM", &[0x20]));
+    b.extend(sub(b"ANAM", &zstr("Stacked")));
+    b.extend(sub(b"CITC", &u32s(&[0])));
+    b.extend(sub(b"PRCB", &u32s(&[2, 0])));
+    b.extend(sub(b"ANAM", &zstr("Procedure")));
+    b.extend(sub(b"CITC", &u32s(&[5])));
+    b.extend(ctda(0x08, 650, 16, 6, 17));
+    b.extend(ctda(0, 353, 0, 6, 16));
+    b.extend(ctda(0, 46, 0, 6, 18));
+    b.extend(ctda(0, 612, 19, 0, u32::MAX));
+    // Not one answered on an input: left as it is.
+    b.extend(ctda(0, 639, 0, 6, 16));
+    b.extend(sub(b"PNAM", &zstr("Patrol")));
+    b.extend(sub(b"FNAM", &u32s(&[0])));
+    b.extend(sub(b"PKC2", &[16]));
+    b.extend(sub(b"ANAM", &zstr("Procedure")));
+    b.extend(sub(b"CITC", &u32s(&[0])));
+    b.extend(sub(b"PNAM", &zstr("Sandbox")));
+    b.extend(sub(b"FNAM", &u32s(&[0])));
+    record(b"PACK", 0, 0x947, &b)
+}
+
+#[test]
+fn what_a_branch_asks_about_an_input_is_put_in_its_place() {
+    let w = world_of(vec![("Skyrim.esm", plugin())]).unwrap();
+    let p = load_package(&w, gid(0x947)).expect("package");
+    let tree = p.tree.expect("tree");
+    let conditions = tree
+        .nodes
+        .iter()
+        .find_map(|n| match n {
+            TreeNode::Procedure { conditions, .. } if !conditions.is_empty() => Some(conditions),
+            _ => None,
+        })
+        .expect("conditions");
+    let [linked, actor, dead, number, other] = &conditions[..] else {
+        panic!("{conditions:?}");
+    };
+    assert_eq!(linked.run_on, RunOn::Subject);
+    assert_eq!(linked.params[0], Param::Linked(None));
+    assert_eq!(
+        (actor.run_on, actor.link_keyword),
+        (RunOn::LinkedReference, None)
+    );
+    assert_eq!((dead.run_on, dead.param3), (RunOn::QuestAlias, 7));
+    assert_eq!(number.params[0], Param::Value(3.0));
+    assert_eq!(other.run_on, RunOn::PackageData);
+}
+
 /// A placed reference at `at`, linked to 0x911 without a keyword.
 fn reference(id: u32, at: [f32; 3]) -> Vec<u8> {
     let mut b = sub(b"NAME", &u32s(&[0x7]));
@@ -257,6 +334,7 @@ fn plugin() -> Vec<u8> {
             patrol_instance(),
             sit_package(),
             target_packages(),
+            asking_package(),
         ]
         .concat(),
     ));

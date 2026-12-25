@@ -1091,3 +1091,142 @@ fn nobody_walks_on_the_spot() {
         assert!(found.is_empty(), "outside {cell}: {found:#?}");
     }
 }
+
+/// Where a placed reference's record has it.
+fn recorded(world: &World<'_>, id: GlobalFormId) -> Vec3 {
+    let mut refs = sky_game::ai::RefCache::default();
+    let mut host = sky_game::ai::GameHost {
+        world,
+        refs: &mut refs,
+        runtime: None,
+        ways: None,
+        nav: None,
+        owners: None,
+    };
+    sky_ai::AiHost::position_of(&mut host, id).expect("placed")
+}
+
+/// The master package asks about its own inputs: Fort Greymoor's
+/// bandits, recorded side by side in the yard, each stand at the marker
+/// it is linked to, outside or inside the fort; one without a link
+/// stays with its sandbox.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn fort_greymoor_bandits_stand_at_their_patrol_markers() {
+    let gid = |n| GlobalFormId::new(0, n);
+    let Some(mut town) = Town::in_space(
+        |_| RecordingScene::default(),
+        "Tamriel",
+        |world, _| recorded(world, gid(0x000E_5F72)),
+    ) else {
+        return;
+    };
+    town.settle();
+    town.read_ai();
+    town.warm_up();
+    let at = town.position(gid(0x000E_5F72)).expect("outside");
+    let marker = recorded(&town.world, gid(0x000E_5FAB));
+    assert!(at.distance(marker) < 256.0, "{at} not at {marker}");
+    let rt = town.host.runtime().expect("runtime");
+    let cell = rt.parent_cell(gid(0x000E_5F78));
+    assert_eq!(cell, Some(gid(0x0003_52C7)), "not inside FortGreymoor02");
+    let mut sandboxing = 0;
+    for a in town.ai.driver.ai.actors() {
+        let master = a
+            .package()
+            .is_some_and(|p| p.edid == "DefaultMasterPackage");
+        let linked = town
+            .host
+            .runtime()
+            .and_then(|rt| rt.linked_reference(a.reference, None));
+        if master && linked.is_none() {
+            let choice = a.choice().map(|c| c.procedure.clone());
+            assert_eq!(
+                choice,
+                Some(sky_ai::ProcedureKind::Sandbox),
+                "{:?}",
+                a.reference
+            );
+            sandboxing += 1;
+        }
+    }
+    eprintln!("{sandboxing} without a link sandbox");
+}
+
+/// The giant 00033F9F walks its patrol: to the marker 00033FA0 it is
+/// linked to and on to 00033FA1.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_giant_walks_its_patrol() {
+    let gid = |n| GlobalFormId::new(0, n);
+    let giant = gid(0x0003_3F9F);
+    let Some(mut town) = Town::in_space(
+        |_| RecordingScene::default(),
+        "Tamriel",
+        |world, _| recorded(world, giant),
+    ) else {
+        return;
+    };
+    // Away from it, within the radius an actor of a default list walks in.
+    town.player += Vec3::new(0.0, -3000.0, 400.0);
+    town.settle();
+    town.read_ai();
+    let markers = [0x0003_3FA0, 0x0003_3FA1].map(|m| recorded(&town.world, gid(m)));
+    let mut reached = 0;
+    for _ in 0..(180.0 / DT) as usize {
+        town.frame(true);
+        let Some(at) = town.ai.driver.ai.actor(giant).map(sky_ai::AiActor::feet) else {
+            continue;
+        };
+        if at.truncate().distance(markers[reached].truncate()) < 128.0 {
+            reached += 1;
+            if reached == markers.len() {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let a = town.ai.driver.ai.actor(giant);
+    let choice = a.map(|a| (a.feet(), a.choice().cloned()));
+    panic!("reached {reached} of {markers:?}: {choice:?}");
+}
+
+/// The master package's patrol starts at the nearest point: a warlock
+/// recorded at a later point of its chain has that point for its place,
+/// not the first one, 560 units away.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_patrol_that_starts_at_the_nearest_point_leaves_its_actor_there() {
+    use sky_game::ai::{Places, RefCache, load_package};
+    use sky_game::setup;
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let setup = setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("load");
+    let world = &setup.world;
+    let reference = GlobalFormId::new(0, 0x0001_F2F4);
+    let feet = recorded(world, reference);
+    let spec = sky_ai::ActorSpec {
+        reference,
+        packages: Vec::new(),
+        feet,
+        yaw: 0.0,
+        editor_cell: world.reference_home_cell(reference),
+        cell: world.reference_home_cell(reference),
+        capsule: sky_physics::PlayerConfig::default(),
+        modes: Default::default(),
+    };
+    let master = load_package(world, GlobalFormId::new(0, 0x0003_EAB9)).expect("master");
+    let places = Places::of(world, &mut RefCache::default(), &spec, &master);
+    let patrol = places
+        .at(
+            &master,
+            Some(sky_ai::PackageLocation {
+                place: sky_ai::Location::NearLinkedReference(None),
+                radius: 0.0,
+            }),
+        )
+        .expect("patrol place");
+    let off = patrol.at.distance(feet);
+    assert!(off < 64.0, "its place is {off} away");
+}

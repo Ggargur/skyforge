@@ -21,6 +21,13 @@ pub enum Param {
     String(String),
     /// The raw value of a parameter of an unknown function.
     Raw(u32),
+    /// The reference the subject is linked to with this keyword (None:
+    /// without one): what a package input of that kind names, put here
+    /// where the package is loaded.
+    Linked(Option<GlobalFormId>),
+    /// The value of a numeric package input, put here likewise
+    /// (`GetNumericPackageData`).
+    Value(f32),
 }
 
 /// What the function result is compared with.

@@ -1876,7 +1876,8 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
             );
         }
     }
-    walk(a, order, how.allow, t);
+    let listed = a.package().is_some_and(|p| p.default_list);
+    walk(a, order, how.allow, listed, t);
 
     // 4. A walk of the procedure's that ended (the body got there, or
     // there is no way) is taken now, not at the next tick: the steer of
@@ -1916,7 +1917,8 @@ fn tick_mounted(rider: &mut AiActor, horse: &mut AiActor, t: &mut Tick<'_, '_>) 
         };
         // A detour is the rider's, walked and ended by the horse.
         let own = std::mem::replace(&mut horse.detour, rider.detour);
-        walk(horse, order, how.allow, t);
+        let listed = rider.package().is_some_and(|p| p.default_list);
+        walk(horse, order, how.allow, listed, t);
         rider.detour = std::mem::replace(&mut horse.detour, own);
         if rider.detour.is_none() && matches!(order, Order::Go { .. }) {
             arrive(horse);
@@ -2003,7 +2005,7 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
 }
 
 /// Moves the body of `a` as `order` says.
-fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
+fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<'_, '_>) {
     let Tick {
         f,
         dt,
@@ -2018,15 +2020,11 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, t: &mut Tick<'_, '_>) {
     let (dt, near) = (*dt, *near);
     let feet = a.feet();
     // Without collision under it a shut cage or gate would not hold it: a
-    // walk only a default list asks for waits until there is.
+    // walk only a default list asks for (`listed`: the list of the package
+    // walked for, a rider's for its horse) waits until there is.
     let loose = !near || (f.collision.is_some() && !(f.ground_ready)(feet));
     let order = match order {
-        Order::Go { .. }
-            if loose
-                && a.combat.is_none()
-                && a.detour.is_none()
-                && a.package().is_some_and(|p| p.default_list) =>
-        {
+        Order::Go { .. } if loose && a.combat.is_none() && a.detour.is_none() && listed => {
             Order::Stand
         }
         order => order,
