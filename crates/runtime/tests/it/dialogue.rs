@@ -1080,11 +1080,23 @@ fn lone_plugin() -> Vec<u8> {
             50.0,
             &[info(0x0100_2207, "Farewell.")],
         ),
-        custom(0x0100_1100, Some("Ask."), &[says(0x0100_2205, "Ask away.", LONE_TOPIC)]),
+        custom(
+            0x0100_1100,
+            Some("Ask."),
+            &[says(0x0100_2205, "Ask away.", LONE_TOPIC)],
+        ),
         custom(0x0100_1101, None, &[greet]),
-        custom(0x0100_1102, None, &[says(0x0100_2208, "Halt.", LONE_MUTE_BLOCK)]),
+        custom(
+            0x0100_1102,
+            None,
+            &[says(0x0100_2208, "Halt.", LONE_MUTE_BLOCK)],
+        ),
         custom(0x0100_1104, Some("Fine."), &[info(0x0100_2209, "Good.")]),
-        custom(0x0100_1105, None, &[info(0x0100_220A, "Now go.").flags(INFO_GOODBYE)]),
+        custom(
+            0x0100_1105,
+            None,
+            &[info(0x0100_220A, "Now go.").flags(INFO_GOODBYE)],
+        ),
     ]
     .concat();
     f.extend(group(*b"DIAL", 0, &topics));
