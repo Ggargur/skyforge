@@ -440,7 +440,7 @@ NPC without one.
 
 | Field | What it changes |
 |---|---|
-| Offensive | The pause between attacks, by 0.5 / offensive. Group offensive divides it again while an ally fights the same foe |
+| Offensive | The pause between attacks, by 0.5 / offensive. While an ally fights the same foe, group offensive takes its place (CK wiki "Combat Style": it overrides it) |
 | Defensive | The chance to block a swing, by defensive / 0.5 |
 | Power attack (staggered, blocking) | The power attack chance against such a foe |
 | Attack staggered | A staggered foe cuts the pause short |

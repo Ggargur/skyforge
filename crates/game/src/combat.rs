@@ -3271,6 +3271,7 @@ impl Combat {
             if !ahead && !covered {
                 continue;
             }
+            let ally = fights.iter().any(|&(o, t)| o != id && t == target);
             // The foe swinging at it: block now and then, or bash.
             if ahead
                 && swinging.contains(&target)
@@ -3299,15 +3300,13 @@ impl Combat {
                         a.send_event("blockStart");
                     }
                 }
-                fighter.pause = self
-                    .rng
-                    .range(tactics.attack_pause.0, tactics.attack_pause.1);
+                let pause = tactics.pause(ally);
+                fighter.pause = self.rng.range(pause.0, pause.1);
                 continue;
             }
             if !covered {
                 continue;
             }
-            let ally = fights.iter().any(|&(o, t)| o != id && t == target);
             let dual = self.gear.get(&id).is_some_and(|g| g.dual());
             let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
             let power_chance =
@@ -3358,10 +3357,8 @@ impl Combat {
                 swing,
             };
             fighter.attack(phase, cost, false);
-            fighter.pause = self
-                .rng
-                .range(tactics.attack_pause.0, tactics.attack_pause.1)
-                / if ally { tactics.group_offensive } else { 1.0 };
+            let pause = tactics.pause(ally);
+            fighter.pause = self.rng.range(pause.0, pause.1);
             if tactics.moves {
                 let rolls = [
                     self.rng.range(0.0, 1.0),
