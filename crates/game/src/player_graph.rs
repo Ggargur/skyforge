@@ -32,7 +32,9 @@
 //! * casting: `bWantCastRight` with `BeginCastRight`, then
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
 //!   `BeginCastLeft`, `MLh_SpellRelease_Event`); with no hand casting,
-//!   `CastStop`.
+//!   `CastStop`, which the CK wiki's "Animation Events"
+//!   (<https://ck.uesp.net/wiki/Animation_Events>) lists as what a stopped
+//!   cast raises.
 //!
 //! `moveStart` is told when the movement starts, and again whenever a
 //! state the graph is in would take it while the player moves (not during
