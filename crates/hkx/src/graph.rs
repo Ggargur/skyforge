@@ -49,6 +49,14 @@
 //!   weights ([`ClipSample::mask`], [`Project::bone_weights`]); one under
 //!   another such child carries the product of both. Whoever poses the
 //!   rig blends each bone over the clips that weigh it.
+//! * **Bone switches** (`BSBoneSwitchGenerator`) play their default
+//!   generator and each child at once, the child on the bones of its
+//!   list and the default on the others, by the same bone weights as a
+//!   blender's layer. The list is the character's property the child
+//!   binds; blenders' children bind theirs the same way. Both halves run:
+//!   state machines, events (one that two of them raise in an update is
+//!   sent once) and triggers. A synchronised blender measures a switch by
+//!   its default generator.
 //! * **Modifiers**: a modifier generator runs its modifier while its
 //!   generator is active, after the walk, so the variables a modifier
 //!   writes are read by the next update (TODO(unverified): the order in the
@@ -81,7 +89,7 @@
 //! damper and the event modes of the expressions, transition
 //! intervals and delays, `isActive` bindings, character properties,
 //! ragdoll and the Bethesda generators' own behaviour beyond handing on
-//! their generator (bone switches play their default generator).
+//! their generator.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -89,14 +97,17 @@ use std::sync::Arc;
 use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
-    ProjectData, StateMachine, Transition, VariableType, blender_flags, clip_flags,
-    effect_self_transition, machine_self_transition, transition_flags,
+    ProjectData, StateMachine, Transition, VariableBinding, VariableType, blender_flags,
+    clip_flags, effect_self_transition, machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
 
-/// Clips returned by one update at most (the heaviest are kept).
-pub const MAX_CLIPS: usize = 8;
+/// Clips returned by one update at most (the heaviest are kept). A pose
+/// under a bone switch or bone-weighted layers comes as a sample for each
+/// list of bones: the vanilla human graph reaches 16 walking under a guard
+/// or changing states (seen in the player's graph with a sword and shield).
+pub const MAX_CLIPS: usize = 32;
 /// Generators walked per update at most (a guard against cycles).
 const MAX_VISITS: usize = 4096;
 /// Nesting of generators walked at most.
@@ -104,6 +115,9 @@ const MAX_DEPTH: usize = 96;
 /// Bone weights interned for nested blenders' products at most (floats:
 /// a guard against a graph of many large nested bone weights).
 const MAX_NESTED_FLOATS: usize = 1 << 20;
+/// Bones a bone switch's default weights cover: more than any vanilla rig
+/// has.
+const SWITCH_BONES: usize = 256;
 /// Children below this weight are not played.
 const MIN_WEIGHT: f32 = 1e-3;
 /// Sync leaders' and followers' events held in one update at most (each).
@@ -146,12 +160,9 @@ const MAX_PLAYBACK_SPEED: f32 = 16.0;
 /// one to four zeros: at 0 past the end these blends would move no bone at
 /// all.
 ///
-/// Not done (#525): a child may bind its list to a property of the
-/// character, whose file (`hkbCharacterData`) holds one for its own rig;
-/// the graph's list is used instead. For a rider (`SaddleOffsetBlend`,
-/// `horsebehavior.hkx`) that is the horse's, of 53 weights, where a human's
-/// is 99 zeros: the fingers and twist bones, past its end, take half of
-/// their pose from `Saddle_offset.hkx` and should take none.
+/// A child may bind its list to a property of the character instead
+/// (`spBoneWeight`, `boneWeights`): a rider's `SaddleOffsetBlend` then takes a human's
+/// 99 zeros, not the horse's 53 weights of its graph.
 pub fn bone_weight(weights: &[f32], bone: usize) -> f32 {
     weights.get(bone).copied().unwrap_or(1.0)
 }
@@ -576,7 +587,9 @@ struct GraphData {
     /// triggers (the animation's annotations; empty when unknown).
     annotations: Vec<Vec<(f32, u16)>>,
     /// Node → the bone weights ([`Project::bone_weights`]) of each child
-    /// (blenders only; `None`: every bone).
+    /// (blenders and bone switches; `None`: every bone, and for a bone
+    /// switch's child, not played). A bone switch's has one more at the
+    /// end: the default generator's.
     masks: Vec<Vec<Option<u32>>>,
     /// Node → the variable assignments of an expression modifier, in
     /// order (the others are not run: see [`Instance::update`]).
@@ -622,6 +635,13 @@ const SNEAK_MACHINES: [&str; 6] = [
     "H2H_Standing_ArmPoseBehavior",
     "MagicReadyRootBehavior",
 ];
+
+/// Whether the actor moves (0 standing, 1 moving), told by the host. Many
+/// machines bind their `startStateId` to it.
+pub const MOVING_SYNC: &str = "iSyncIdleLocomotion";
+
+/// The machine in sync with [`MOVING_SYNC`] instead: the guard's arms.
+const MOVING_MACHINES: [&str; 1] = ["BlockIdle_MovingStanding_Behavior"];
 
 /// The static part of a behavior project (see the module docs).
 #[derive(Debug, Clone, Default)]
@@ -828,6 +848,7 @@ impl Project {
                 (masks.len() - 1) as u32
             })
         };
+        let owner = &self.character;
         for (g, d) in self.graphs.iter().zip(&mut self.data) {
             d.masks = g
                 .nodes
@@ -837,13 +858,35 @@ impl Project {
                         .children
                         .iter()
                         .map(|c| {
-                            c.bone_weights
-                                .as_deref()
+                            // The character's list, when it has one that
+                            // says anything, else the graph's.
+                            property_list(owner, g, &c.bindings)
+                                .flatten()
+                                .filter(|w| !w.is_empty())
+                                .or(c.bone_weights.as_deref())
                                 // An empty array weighs every bone.
                                 .filter(|w| !w.is_empty())
                                 .map(|w| intern(w, &mut masks))
                         })
                         .collect(),
+                    NodeKind::BoneSwitch { children, .. } => {
+                        // A child bound to a list the character lacks is
+                        // not played: its own is a placeholder.
+                        let lists: Vec<Option<&[f32]>> = children
+                            .iter()
+                            .map(|c| {
+                                property_list(owner, g, &c.bindings)
+                                    .unwrap_or(c.bone_weights.as_deref())
+                                    .filter(|w| !w.is_empty())
+                            })
+                            .collect();
+                        let rest = rest_of(&lists);
+                        lists
+                            .iter()
+                            .chain([&rest.as_deref()])
+                            .map(|l| l.map(|w| intern(w, &mut masks)))
+                            .collect()
+                    }
                     _ => Vec::new(),
                 })
                 .collect();
@@ -855,12 +898,10 @@ impl Project {
         for (gi, d) in self.data.iter().enumerate() {
             for (ni, children) in d.masks.iter().enumerate() {
                 for (ci, m) in children.iter().enumerate() {
-                    let (Some(m), Some(NodeKind::Blender(b))) =
-                        (m, self.graphs[gi].node(ni as NodeId).map(|n| &n.kind))
-                    else {
+                    let Some(n) = self.graphs[gi].node(ni as NodeId) else {
                         continue;
                     };
-                    if let Some(c) = b.children.get(ci).and_then(|c| c.generator) {
+                    if let (Some(m), Some(c)) = (m, masked_child(&n.kind, ci)) {
                         stack.push((gi as u16, c, *m));
                     }
                 }
@@ -876,9 +917,9 @@ impl Project {
                 continue;
             };
             match &node.kind {
-                NodeKind::Blender(b) => {
+                NodeKind::Blender(_) | NodeKind::BoneSwitch { .. } => {
                     let inner = &self.data[usize::from(g)].masks[id as usize];
-                    for (c, m) in b.children.iter().zip(inner) {
+                    for (i, m) in inner.iter().enumerate() {
                         let carried = match m {
                             Some(m) => {
                                 let key = (outer, *m);
@@ -905,7 +946,7 @@ impl Project {
                             }
                             None => outer,
                         };
-                        if let Some(c) = c.generator {
+                        if let Some(c) = masked_child(&node.kind, i) {
                             stack.push((g, c, carried));
                         }
                     }
@@ -1171,6 +1212,7 @@ impl Project {
                     }
                     NodeKind::Wrapper { generator }
                     | NodeKind::ModifierGenerator { generator, .. } => queue.extend(*generator),
+                    NodeKind::BoneSwitch { .. } => queue.extend(switched(&n.kind)),
                     _ => {}
                 }
             }
@@ -1376,6 +1418,7 @@ impl Project {
                     stack.extend(*generator)
                 }
                 NodeKind::Selector { generators, .. } => stack.extend(generators.iter().flatten()),
+                NodeKind::BoneSwitch { .. } => stack.extend(switched(&n.kind)),
                 NodeKind::Blender(b) => stack.extend(b.children.iter().filter_map(|c| c.generator)),
                 NodeKind::StateMachine(sm) => {
                     stack.extend(sm.states.iter().filter_map(|s| s.generator))
@@ -1397,6 +1440,67 @@ impl Project {
 
     fn node(&self, graph: u16, node: NodeId) -> Option<&Node> {
         self.graphs.get(usize::from(graph))?.node(node)
+    }
+}
+
+/// The list of bone weights a child's binding to a character property
+/// names: `None` when it binds none, `Some(None)` when the character
+/// lacks it.
+fn property_list<'a>(
+    owner: &'a CharacterData,
+    g: &BehaviorGraph,
+    bindings: &[VariableBinding],
+) -> Option<Option<&'a [f32]>> {
+    let b = bindings
+        .iter()
+        .find(|b| b.property && matches!(b.member.as_str(), "boneWeights" | "spBoneWeight"))?;
+    let name = usize::try_from(b.variable)
+        .ok()
+        .and_then(|i| g.character_properties.get(i));
+    Some(name.and_then(|n| owner.property(n)))
+}
+
+/// The weights of a bone switch's default generator: what its children's
+/// lists leave of each bone. A bone past a child's list is the child's
+/// ([`bone_weight`]), so the list runs on in zeros past theirs. `None`
+/// when no child has a list: every bone.
+fn rest_of(lists: &[Option<&[f32]>]) -> Option<Vec<f32>> {
+    let lists: Vec<&[f32]> = lists.iter().flatten().copied().collect();
+    let longest = lists.iter().map(|l| l.len()).max()?;
+    let mut rest: Vec<f32> = (0..longest)
+        .map(|i| {
+            let taken = lists.iter().map(|l| bone_weight(l, i)).fold(0.0, f32::max);
+            (1.0 - taken).clamp(0.0, 1.0)
+        })
+        .collect();
+    rest.resize(longest.max(SWITCH_BONES), 0.0);
+    Some(rest)
+}
+
+/// Every generator a bone switch may play.
+fn switched(kind: &NodeKind) -> impl Iterator<Item = NodeId> + '_ {
+    let (generator, children) = match kind {
+        NodeKind::BoneSwitch {
+            generator,
+            children,
+        } => (*generator, children.as_slice()),
+        _ => (None, &[][..]),
+    };
+    generator
+        .into_iter()
+        .chain(children.iter().filter_map(|c| c.generator))
+}
+
+/// The generator that plays under the bone weights `i` of a node
+/// ([`GraphData::masks`]).
+fn masked_child(kind: &NodeKind, i: usize) -> Option<NodeId> {
+    match kind {
+        NodeKind::Blender(b) => b.children.get(i).and_then(|c| c.generator),
+        NodeKind::BoneSwitch {
+            generator,
+            children,
+        } => children.get(i).map_or(*generator, |c| c.generator),
+        _ => None,
     }
 }
 
@@ -1519,6 +1623,9 @@ fn global_path(
             generators.iter().find_map(|g| under(graph, *g, path))
         }
         NodeKind::Blender(b) => (b.children.iter()).find_map(|c| under(graph, c.generator, path)),
+        NodeKind::BoneSwitch { .. } => {
+            switched(&node.kind).find_map(|c| under(graph, Some(c), path))
+        }
         NodeKind::Reference { .. } => p
             .data
             .get(usize::from(graph))
@@ -1795,6 +1902,7 @@ impl Instance {
                 under(graph, chosen.copied().flatten())
             }
             NodeKind::Blender(b) => b.children.iter().any(|c| under(graph, c.generator)),
+            NodeKind::BoneSwitch { .. } => switched(&node.kind).any(|c| under(graph, Some(c))),
             NodeKind::Reference { .. } => p
                 .data
                 .get(usize::from(graph))
@@ -1886,8 +1994,8 @@ impl Instance {
         let tick = self.tick;
         self.slots.retain(|_, s| s.seen == tick);
         self.nested.clear();
-        // One sample per animation, time and bones (synchronised clips of
-        // one animation at several speeds play it at one time).
+        // One sample per animation, time, side and bones (synchronised
+        // clips of one animation at several speeds play it at one time).
         let mut i = 0;
         while i < self.out.len() {
             let c = self.out[i];
@@ -1895,6 +2003,7 @@ impl Instance {
                 o.animation == c.animation
                     && o.mask == c.mask
                     && o.paced == c.paced
+                    && o.mirrored == c.mirrored
                     && (o.time - c.time).abs() < 1e-4
             }) {
                 self.out[j].weight += c.weight;
@@ -2017,17 +2126,22 @@ impl Instance {
 
     /// The state the variables ask `sm` to start in: its bound
     /// `startStateId`, else, for one of [`SNEAK_MACHINES`] in sync mode on
-    /// [`SNEAK_SYNC`], that variable's value.
+    /// [`SNEAK_SYNC`] (or of [`MOVING_MACHINES`] on [`MOVING_SYNC`]), that
+    /// variable's value.
     fn asked_start(&self, p: &Project, graph: u16, node: &Node, sm: &StateMachine) -> Option<i32> {
         if let Some(v) = self.bound(p, graph, node, "startStateId") {
             return Some(v as i32);
         }
-        if !SNEAK_MACHINES.contains(&node.name.as_str()) {
+        let follows = if SNEAK_MACHINES.contains(&node.name.as_str()) {
+            SNEAK_SYNC
+        } else if MOVING_MACHINES.contains(&node.name.as_str()) {
+            MOVING_SYNC
+        } else {
             return None;
-        }
+        };
         let vars = &p.data.get(usize::from(graph))?.vars;
         let var = *vars.get(usize::try_from(sm.sync_variable?).ok()?)?;
-        (Some(var) == p.variable(SNEAK_SYNC)).then(|| self.get(var) as i32)
+        (Some(var) == p.variable(follows)).then(|| self.get(var) as i32)
     }
 
     /// A clip's playback speed: the bound variable's, when it has one
@@ -2372,6 +2486,51 @@ impl Instance {
                     self.walk(p, graph, *c, inner);
                 }
             }
+            NodeKind::BoneSwitch {
+                generator,
+                children,
+            } => {
+                self.slot(key(graph, id), Rt::Plain);
+                let masks = p
+                    .data
+                    .get(usize::from(graph))
+                    .and_then(|d| d.masks.get(id as usize))
+                    .map_or(&[][..], Vec::as_slice);
+                let mask_of = |i: usize| masks.get(i).copied().flatten();
+                let raised = self.pending.len();
+                // The default generator on the other bones, then each
+                // child on its own.
+                let parts = (generator.iter().map(|&g| (g, mask_of(children.len())))).chain(
+                    children
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| Some((c.generator?, Some(mask_of(i)?)))),
+                );
+                for (g, mask) in parts {
+                    let mask = p.nested_mask(ctx.mask, mask);
+                    self.walk(
+                        p,
+                        graph,
+                        g,
+                        Ctx {
+                            param: None,
+                            mask,
+                            ..inner
+                        },
+                    );
+                }
+                // The halves play the same stride: an event both raise
+                // (a footstep) is one. TODO(unverified): no source read
+                // here says whether the engine sends it twice.
+                let mut i = raised;
+                while i < self.pending.len() {
+                    if self.pending[raised..i].contains(&self.pending[i]) {
+                        self.pending.remove(i);
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
             // A modifier is walked through its generator.
             NodeKind::Modifier(_) | NodeKind::Other => {}
         }
@@ -2639,9 +2798,9 @@ impl Instance {
             let node = p.node(graph, id)?;
             match &node.kind {
                 NodeKind::StateMachine(_) => return Some(key(graph, id)),
-                NodeKind::Wrapper { generator } | NodeKind::ModifierGenerator { generator, .. } => {
-                    id = (*generator)?
-                }
+                NodeKind::Wrapper { generator }
+                | NodeKind::BoneSwitch { generator, .. }
+                | NodeKind::ModifierGenerator { generator, .. } => id = (*generator)?,
                 NodeKind::Selector {
                     generators,
                     selected,
@@ -3043,7 +3202,10 @@ impl Instance {
                 let param = self.bound(p, graph, node, "fBlendParameter").or(param);
                 self.cycle(p, graph, *g, depth + 1, param, budget)
             }
-            NodeKind::ModifierGenerator {
+            NodeKind::BoneSwitch {
+                generator: Some(g), ..
+            }
+            | NodeKind::ModifierGenerator {
                 generator: Some(g), ..
             } => self.cycle(p, graph, *g, depth + 1, param, budget),
             _ => UNKNOWN_LENGTH,
@@ -3079,6 +3241,9 @@ impl Instance {
             }
             Some(
                 NodeKind::Wrapper { generator: Some(g) }
+                | NodeKind::BoneSwitch {
+                    generator: Some(g), ..
+                }
                 | NodeKind::ModifierGenerator {
                     generator: Some(g), ..
                 },

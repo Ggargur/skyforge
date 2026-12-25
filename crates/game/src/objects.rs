@@ -500,6 +500,7 @@ mod tests {
             }),
         };
         let graph = BehaviorGraph {
+            character_properties: Vec::new(),
             name: "Wall.hkb".into(),
             root: Some(0),
             variables: Vec::new(),
@@ -507,6 +508,7 @@ mod tests {
             nodes: vec![machine],
         };
         let character = CharacterData {
+            bone_weights: Vec::new(),
             name: "Wall".into(),
             rig: "skeleton.hkx".into(),
             behavior: "Wall.hkx".into(),

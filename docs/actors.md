@@ -216,7 +216,7 @@ Attacks use it too. From an attack event the graph takes (`attackStart`, the
 power attacks, `bashStart`, a creature's `attackStart_Bite`...) until the
 graph raises `attackStop` (`bashStop` for a bash), the clips that started
 after the event move the actor by their root motion, the heaviest each frame.
-An event the graph refuses moves nobody. Clips under a blend by the actor's
+An event the graph refuses moves nobody, and a stagger ends the move. Clips under a blend by the actor's
 own speed (`Speed`, `SpeedSampled`, `SpeedDamped`, `SampledSpeed`,
 `HorseSpeedSampled`) add nothing: the input moves the actor, and their speed
 follows it. In the human graphs those are the walking and running swings,
@@ -383,6 +383,33 @@ motion and the pace do not follow a clip backward yet, #254). The events of expr
 owns, and the variables they read (`IsAttacking`, `IsStaggering`...) are the
 engine's and not all provided.
 
+### Bone switches
+
+A `BSBoneSwitchGenerator` plays its default generator and each of its
+children at once, the child on the bones of a list and the default on the
+rest: the guard over walking legs (`Block_3rdP_BoneSwitch`), an equip
+over them, first person's readied arms. The list is a property of the
+character that the child binds (`Arms`, `ExcludeRoot+Cam+CamCtrl+Look`),
+read from its `.hkx` under `characters`; the graph holds a placeholder.
+Blenders' children bound the same way read the character's list too,
+unless it is empty (a horse rider's saddle offset moved fingers it should
+leave alone). That this is how the engine plays a switch, and what it does
+with an empty list, is read from the data's names, not from a source
+(TODO(unverified)). The clips carry these lists as their bone weights, as a
+blender's layers do, and the three things that are not poses go by these
+rules:
+
+- the lunge and the walking pace count each clip by what its list gives
+  the root bone, so one half moves the actor (the enter and exit of
+  furniture still take their clip whole);
+- both halves' clips send their events; one that two of them raise in the
+  same update is sent once (TODO(unverified): no source read says what the
+  engine does);
+- a synchronised blend takes a switch's cycle from its default generator.
+
+One pose comes as a sample for each list it plays on, so an update keeps up
+to 32 samples (`MAX_CLIPS`).
+
 ### The player's graph
 
 The player plays its own race's project (`defaultmale.hkx` or
@@ -405,9 +432,9 @@ where the camera faces. The rest comes from what the player does:
 A weapon that takes both hands (greatsword, battleaxe or warhammer, bow,
 crossbow) is the left hand type too, for the player and the NPCs: the block,
 bash and readied selectors pick by the left type, and their entries 5, 6, 7
-(and the bashes' 12) are those weapons' own clips. In first person a bow,
-crossbow or greatsword still stands in the lower body's `1hm_idle`: the
-arms' own idle is a child of a bone switch, which is not run yet.
+(and the bashes' 12) are those weapons' own clips. In first person the
+arms' own idle for a greatsword, battleaxe, bow or crossbow is a bone
+switch's child (below).
 
 NPCs' graphs are told the same hand variables as they draw and put away.
 `iRightHandEquipped` / `iLeftHandEquipped` take the hand types' numbers
@@ -421,10 +448,18 @@ jump and landing clips are the same for every value (the crossbow adds a
 bone switch of its own), and the stagger goes by `iRightHandType`.
 
 `moveStart` is told when the player starts moving, and again whenever a
-state the graph is in would take it while the player still moves (not
-during a block). The states of an attack, a draw or a sheathe, a block, a
-bow shot and a cast end in standing ones, so without this the player
-glided in its idle afterwards.
+state the graph is in would take it while the player still moves. The
+states of an attack, a draw or a sheathe, a block, a bow shot and a cast
+end in standing ones, so without this the player glided in its idle
+afterwards, and the legs stood under a raised guard.
+
+Every actor's graph is also told `iSyncIdleLocomotion` each update (0
+standing, 1 moving). Many machines bind their start state to it, so an
+equip, a cast or a stagger entered on the move starts in its moving state;
+the arms' guard (`BlockIdle_MovingStanding_Behavior`) follows it in sync
+mode. TODO(unverified): that the engine writes the variable so; the graphs
+read it and none sets it. So in first person a spell charged on the move
+shows the walking arms until it starts.
 
 The human graph's locomotion and drawn idle machines are in sync mode
 (`startStateMode` 1) with `iIsInSneak`: entered while sneaking, the six the
