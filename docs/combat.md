@@ -141,8 +141,7 @@ with none on, for arrows picked up with the bow in hand
 taken off by hand stays off until the draw. NPCs keep their own choice.
 
 The gear the player fights with is worked out from the equipped forms, again
-after every load. Which hand holds what is saved too. The Papyrus item natives (`AddItem`, `EquipItem`, ...) are
-not bound to it yet.
+after every load. Which hand holds what is saved too.
 
 ## Dual wielding
 

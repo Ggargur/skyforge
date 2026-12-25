@@ -28,12 +28,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
+use sky_records::magic::MGEF_HIDE_IN_UI;
 use sky_runtime::Runtime;
 use sky_runtime::inventory::Inventory;
 use sky_ui::{ItemCard, ItemKind, MenuItem, PlayerInfo};
 use sky_world::World;
 use sky_world::items::{ItemInfo, ItemType};
 
+use crate::magic_menu::{describe, fill_description};
 use crate::names::Names;
 
 /// What the player may carry without a `CarryWeight` actor value.
@@ -66,9 +68,6 @@ pub struct ItemCatalog {
     texts: Option<crate::crafting::CraftTexts>,
     /// What each item made at play was made from.
     made_from: HashMap<GlobalFormId, GlobalFormId>,
-    /// What each magic item (a potion, a scroll, an enchantment) says it
-    /// does, read once: a list is made again at each change.
-    effects: HashMap<GlobalFormId, String>,
 }
 
 impl ItemCatalog {
@@ -89,23 +88,6 @@ impl ItemCatalog {
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| info.edid.clone());
                 Some(Arc::new(CatalogItem { info, name }))
-            })
-            .clone()
-    }
-
-    fn effects_of(
-        &mut self,
-        rt: &Runtime,
-        world: &World<'_>,
-        names: Option<&Names>,
-        id: GlobalFormId,
-    ) -> String {
-        self.effects
-            .entry(id)
-            .or_insert_with(|| {
-                rt.magic_item(id).map_or_else(String::new, |m| {
-                    crate::magic_menu::describe(world, names, &m.effects)
-                })
             })
             .clone()
     }
@@ -137,7 +119,6 @@ impl ItemCatalog {
         let texts = self.crafting_texts(world, names).clone();
         let made = sky_runtime::CREATED_PLUGIN;
         self.items.retain(|id, _| id.plugin_index() != made);
-        self.effects.retain(|id, _| id.plugin_index() != made);
         self.made_from = rt.created_items().iter().map(|i| (i.id, i.base)).collect();
         for (id, name) in crate::crafting::made_names(rt, world, names, &texts) {
             if let Some(info) = rt.item_info(id) {
@@ -333,6 +314,16 @@ pub(crate) fn describe_items(
 ) {
     let me = rt.player();
     let poisoned = rt.poison_of(me).is_some();
+    // An item's own description overrides what its magic says (Creation Kit
+    // wiki, "Weapons", "Armor", "Magic Effect"), its base's on one enchanted
+    // at play (UESP, "Skyrim:Silver", "Bugs").
+    let text = |item: GlobalFormId, magic: Option<GlobalFormId>| {
+        let own = names.and_then(|n| n.description(world, rt.base_item(item)));
+        own.map(|t| fill_description(&rt.expand_text(&t), 0.0, 0, 0))
+            .filter(|t| !t.is_empty())
+            .or_else(|| Some(describe(rt, world, names, &rt.magic_item(magic?)?.effects)))
+            .unwrap_or_default()
+    };
     for item in items {
         let form = GlobalFormId(item.id);
         match item.kind {
@@ -343,22 +334,23 @@ pub(crate) fn describe_items(
                     .collect();
             }
             ItemKind::Potion | ItemKind::Poison | ItemKind::Food => {
-                item.card.effects = catalog.effects_of(rt, world, names, form);
+                item.card.effects = text(form, Some(form));
             }
-            ItemKind::Scroll => {
-                item.card.description = catalog.effects_of(rt, world, names, form);
-            }
-            ItemKind::Weapon | ItemKind::Apparel => {
+            ItemKind::Scroll => item.card.description = text(form, Some(form)),
+            ItemKind::Weapon | ItemKind::Apparel | ItemKind::Ammo => {
                 let weapon = item.kind == ItemKind::Weapon;
                 item.card.poisoned = weapon && item.equipped && !item.in_container && poisoned;
                 let Some(info) = catalog.get(world, names, form) else {
                     continue;
                 };
-                let Some(enchantment) = info.info.enchantment else {
-                    continue;
-                };
-                item.card.effects = catalog.effects_of(rt, world, names, enchantment);
-                if weapon && info.info.charge > 0 {
+                let enchantment = info.info.enchantment;
+                item.card.effects = text(form, enchantment);
+                // No meter when every effect is hidden (the wiki's "Magic
+                // Effect").
+                let magic = enchantment.and_then(|e| rt.magic_item(e));
+                let hidden = magic
+                    .is_none_or(|m| (m.effects.iter()).all(|e| e.def.flags & MGEF_HIDE_IN_UI != 0));
+                if weapon && !hidden && info.info.charge > 0 {
                     let holder = other.filter(|_| item.in_container).unwrap_or(me);
                     let full = f32::from(info.info.charge);
                     item.card.charge = Some(100.0 * rt.weapon_charge(holder, form, full) / full);

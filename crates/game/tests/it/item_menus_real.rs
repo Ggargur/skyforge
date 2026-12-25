@@ -154,6 +154,48 @@ fn a_container_opened_right_after_take_all_stays_the_menus() {
     assert_eq!(f.view.container(), Some(wardrobe));
 }
 
+/// Its own description comes before what its magic says, on one enchanted
+/// at play too.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_items_own_description_is_on_its_card() {
+    let mut f = fixture();
+    let me = f.rt.player();
+    let mut listed = Vec::new();
+    for (sig, edid, says, charge) in [
+        (*b"WEAP", "NightingaleBlade01", "per second", Some(100.0)),
+        // Every effect of its enchantment is hidden: no meter.
+        (*b"WEAP", "dunKatariahScimitar", "Bash", None),
+        // Says nothing itself; its enchantment has a counter.
+        (*b"WEAP", "DLC1DawnguardRuneAxe", " 7 undead", Some(100.0)),
+        (*b"AMMO", "DLC1BoltSteelExplodingFire", "10 points", None),
+        (*b"SCRL", "CallToArmsScroll", "10 minutes", None),
+    ] {
+        listed.push((f.find(sig, edid), says, charge));
+        f.rt.add_item(me, listed[listed.len() - 1].0, 1);
+    }
+    let silver = f.find(*b"WEAP", "SilverSword");
+    let embers = f.find(*b"WEAP", "EnchIronSwordFire01");
+    let mut gems = f.world.ids_with_signature(*b"SLGM").into_iter();
+    let gem = gems.find(|&g| f.rt.soul_gem(g).is_some_and(|g| g.soul == 5));
+    let gem = gem.expect("a filled soul gem");
+    for form in [silver, embers, gem] {
+        f.rt.add_item(me, form, 1);
+    }
+    f.rt.disenchant(embers).expect("disenchants");
+    let fire = f.rt.known_enchantments();
+    let made = f.rt.enchant(silver, &fire, gem, 1.0, "").expect("enchants");
+    listed.push((made, "undead", Some(100.0)));
+    f.rt.set_global(f.find(*b"GLOB", "DLC1UndeadKilled"), 7.0);
+    f.open_inventory();
+    for (form, says, charge) in listed {
+        let card = f.card(ItemMenuKind::Inventory, form, false);
+        let text = card.effects + &card.description;
+        assert!(text.contains(says), "{:08x}: {text:?}", form.0);
+        assert_eq!(card.charge, charge, "{:08x}", form.0);
+    }
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_cards_say_what_each_thing_does() {

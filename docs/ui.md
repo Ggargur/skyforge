@@ -260,12 +260,15 @@ fills them as the original does, through the movies' own functions:
 
 What an item does goes on its card (`sky_game::items`), in the fields
 `interface/inventorymenu.swf` reads (its compiled ActionScript): `effects`
-for potions, poisons, food and enchanted weapons and apparel (the effects'
-`DNAM` filled in, as the magic menu says them); `itemEffect0` to
+for potions, poisons, food, ammunition, weapons and apparel (the item's own
+`DESC`, else its effects' `DNAM` filled in, as the magic menu says them:
+Creation Kit wiki, "Weapons", "Armor", "Ammo", "Magic Effect"; one enchanted at
+play keeps its base's `DESC`: UESP, "Skyrim:Silver"); `itemEffect0` to
 `itemEffect3` and `numItemEffects` for ingredients, an empty name showing as
 `$UNKNOWN`; `usedCharge` and `charge`, both the percent left, for a weapon's
-meter; `poisoned` on the weapon in hand. TODO(unverified): a scroll's card
-(its effects go in `description`, the movie's book layout being its type); a
+meter (none when every effect of its enchantment is `Hide in UI`: "Magic
+Effect"); `poisoned` on the weapon in hand. TODO(unverified): a scroll's card
+(its text goes in `description`, the movie's book layout being its type); a
 potion's `skillName` and books' descriptions are left empty.
 
 The movies call back with `ItemSelect`, `ItemDrop`, `ItemTransfer`,

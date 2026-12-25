@@ -436,10 +436,10 @@ pub fn material_of(edid: &str) -> Option<usize> {
 
 /// The text of each of `effects`, one after another, as the magic menu
 /// says them.
-pub fn effects_text(world: &World<'_>, names: Option<&Names>, effects: &[CreatedEffect]) -> String {
+fn effects_text(cx: &CraftContext<'_>, effects: &[CreatedEffect]) -> String {
     effects
         .iter()
-        .filter_map(|e| crate::magic_menu::effect_text(world, names, e))
+        .filter_map(|e| crate::magic_menu::effect_text(cx.rt, cx.world, cx.names, e))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -831,7 +831,7 @@ impl CraftingSession {
                     card: ItemCard {
                         value: i32::try_from(plan.value).unwrap_or(i32::MAX),
                         weight: 0.5,
-                        effects: effects_text(cx.world, cx.names, &plan.effects),
+                        effects: effects_text(cx, &plan.effects),
                         ..ItemCard::default()
                     },
                     requirements: Vec::new(),
@@ -843,7 +843,7 @@ impl CraftingSession {
                 let item = cx.item(self.item?)?;
                 let mut line = line_of(&item, 1, 0);
                 line.id = u64::MAX;
-                line.card.effects = effects_text(cx.world, cx.names, &plan.effects);
+                line.card.effects = effects_text(cx, &plan.effects);
                 line.extra = match self.flow {
                     Flow::Slider { .. } => CardExtra::EnchantingSlider {
                         used_percent: if plan.charge > 0 {
