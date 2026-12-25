@@ -200,7 +200,10 @@ fn sneaking_puts_the_eye_in_the_crosshair_s_place() {
     let named = m.get("_root.HUDMovieBaseInstance.RolloverNameInstance._visible");
     assert_eq!(named, Value::Bool(true));
     let text = m.get("_root.HUDMovieBaseInstance.RolloverNameInstance.text");
-    assert!(matches!(&text, Value::String(t) if t.contains("Steal Apple")), "{text:?}");
+    assert!(
+        matches!(&text, Value::String(t) if t.contains("Steal Apple")),
+        "{text:?}"
+    );
     ui.hud().expect("hud").settings(false, 1.0);
     step(&mut ui, &sneak(0.2, false, None), 10);
     assert!(visible(&mut ui, "StealthMeterInstance"));

@@ -202,11 +202,7 @@ impl<A: AudioOut> Session<A> {
         eprintln!("book {:08x}: {pages} pages", request.book.0);
         let clips = self.book_art.get(view.note).clips.clone();
         let reading = Reading::new(request, view, clips);
-        let at = book_transform(
-            self.drawn_eye(),
-            self.camera.forward(),
-            reading.view.note,
-        );
+        let at = book_transform(self.drawn_eye(), self.camera.forward(), reading.view.note);
         scene.add_instances(vec![sky_render::Instance {
             model: BOOK_KEY.to_owned(),
             transform: at,

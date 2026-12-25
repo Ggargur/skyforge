@@ -1526,9 +1526,7 @@ impl Poser {
         let mut world = Vec::new();
         let rig = self.rig.as_ref().expect("rig");
         rig.blend(&self.nif, &layers, &mut self.scratch, &mut world);
-        world[self.nif.index[node]]
-            .transform_point3(Vec3::ZERO)
-            .z
+        world[self.nif.index[node]].transform_point3(Vec3::ZERO).z
     }
 }
 

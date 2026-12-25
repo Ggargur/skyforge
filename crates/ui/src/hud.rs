@@ -396,7 +396,10 @@ impl Hud {
             self.call("ShowElements", &[mode, shown.into()]);
             self.set_mode(over);
             let fade = if shown { "FadeIn" } else { "FadeOut" };
-            self.call(&format!("{meter}.gotoAndPlay"), &[Value::String(fade.into())]);
+            self.call(
+                &format!("{meter}.gotoAndPlay"),
+                &[Value::String(fade.into())],
+            );
         }
         let Some(s) = now else { return };
         let frame = eye_frame(s);
@@ -405,7 +408,8 @@ impl Hud {
             self.call(&format!("{meter}.SneakAnimInstance.gotoAndStop"), &[frame]);
         }
         if was.is_some_and(|w| w.1 != s.detected) {
-            let text = format!("{ROOT}.{meter}.SneakTextHolder.SneakTextClip.SneakTextInstance.text");
+            let text =
+                format!("{ROOT}.{meter}.SneakTextHolder.SneakTextClip.SneakTextInstance.text");
             self.menu.set(&text, Value::String(s.text.to_string()));
             let start = Value::String("Start".into());
             self.call(&format!("{meter}.SneakTextHolder.gotoAndPlay"), &[start]);
