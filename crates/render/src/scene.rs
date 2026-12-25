@@ -1393,11 +1393,10 @@ impl Scene {
                         };
                         let arrow = part.ammo.is_some() && s.arrow;
                         let weapon = if arrow {
-                            let bolt = part.ammo == Some(crate::Ammunition::Bolts);
-                            let string = if bolt {
-                                (None, Mat4::ZERO)
-                            } else {
+                            let string = if part.ammo == Some(crate::Ammunition::Arrows) {
                                 ammo_on("weapon")
+                            } else {
+                                (None, Mat4::ZERO)
                             };
                             Some([(None, Mat4::ZERO), string])
                         } else {

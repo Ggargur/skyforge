@@ -253,8 +253,8 @@ pub(crate) fn player_recipe(a: &Appearance, gear: Option<&Gear>) -> ActorRecipe 
 /// the appearance's recipe already.
 pub(crate) fn add_bowless_ammo(recipe: &mut ActorRecipe, gear: &Gear) {
     if gear.ranged.is_none() {
-        let ammo = gear.ammo.as_ref().and_then(crate::adapt::ammo_part);
-        recipe.parts.extend(ammo);
+        let ammo = gear.ammo.as_ref();
+        (recipe.parts).extend(ammo.and_then(|a| crate::adapt::ammo_part(a, None)));
     }
 }
 
@@ -301,6 +301,23 @@ mod tests {
         assert_eq!(added(&gear), 1);
         gear.ranged = Some(weapon(7));
         assert_eq!(added(&gear), 0);
+    }
+
+    /// A crossbow leaves the arrows that are on where they are when no
+    /// bolt is carried, and its graph has something on it when equipped.
+    #[test]
+    fn an_arrow_is_nocked_on_a_bow_only() {
+        use sky_render::Ammunition::{Arrows, QuiverOnly};
+        let drawn = |kind: u8, bolt: bool| {
+            let mut ammo = no_ammo();
+            ammo.info.model = Some("meshes/arrow.nif".into());
+            ammo.info.bolt = bolt;
+            crate::adapt::ammo_part(&ammo, Some(&weapon(kind))).and_then(|p| p.ammo)
+        };
+        assert_eq!(drawn(7, false), Some(Arrows));
+        for (kind, bolt) in [(9, false), (9, true), (7, true)] {
+            assert_eq!(drawn(kind, bolt), Some(QuiverOnly), "{kind} {bolt}");
+        }
     }
 
     #[test]

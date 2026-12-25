@@ -314,19 +314,26 @@ fn weapon_parts(a: &Appearance) -> impl Iterator<Item = ActorPart> + '_ {
             ..ActorPart::default()
         })
     });
-    let ammo = a.ranged.as_ref().and_then(|(_, ammo)| ammo_part(ammo));
+    let ammo = a
+        .ranged
+        .as_ref()
+        .and_then(|(bow, ammo)| ammo_part(ammo, Some(bow)));
     right.chain(left).chain(ammo)
 }
 
 /// The ammunition that is on: its quiver on the back, and the arrow the
-/// graph puts on the bow ([`sky_render::Ammunition`]).
-pub(crate) fn ammo_part(a: &sky_world::actors::EquippedAmmo) -> Option<ActorPart> {
+/// graph puts on `bow` if it shoots arrows ([`sky_render::Ammunition`]).
+pub(crate) fn ammo_part(
+    a: &sky_world::actors::EquippedAmmo,
+    bow: Option<&sky_world::actors::EquippedWeapon>,
+) -> Option<ActorPart> {
+    let nocks = !a.info.bolt && bow.is_some_and(|b| b.info.shoots(&a.info));
     Some(ActorPart {
         model: a.info.model.clone()?,
-        ammo: Some(if a.info.bolt {
-            sky_render::Ammunition::Bolts
-        } else {
+        ammo: Some(if nocks {
             sky_render::Ammunition::Arrows
+        } else {
+            sky_render::Ammunition::QuiverOnly
         }),
         ..ActorPart::default()
     })

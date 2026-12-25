@@ -74,10 +74,12 @@ pub enum Ammunition {
     /// pose has it on the string ([`ClipMix::nocked`]): the bow clips
     /// move that node to where the arrow's point is.
     Arrows,
-    /// The single bolt is not drawn. TODO(unverified): where the original
-    /// puts it on a crossbow. `WEAPON` carries the crossbow there, and
-    /// neither the crossbow's model nor the skeleton has a node for it.
-    Bolts,
+    /// The single one is not drawn: arrows with no bow for them (beside a
+    /// crossbow, say, whose graph has something on it when equipped), and
+    /// bolts. TODO(unverified): where the original puts a bolt on a
+    /// crossbow. `WEAPON` carries the crossbow there, and neither the
+    /// crossbow's model nor the skeleton has a node for it.
+    QuiverOnly,
 }
 
 /// Where a weapon hangs: lowercase skeleton node names.

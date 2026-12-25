@@ -711,7 +711,7 @@ no arrow.
   TODO(unverified): whether the original takes arrows out of it.
 - A crossbow has no bolt on it. TODO(unverified): where the original puts it.
   `WEAPON` carries the crossbow, and neither its model nor the skeleton has a
-  node for the bolt.
+  node for the bolt. Arrows left on beside a crossbow stay in the quiver.
 - The bow's string stays straight.
 
 A worn model's unskinned shapes, those that glow included, hang from the

@@ -163,7 +163,7 @@ fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
         parts: vec![
             hands.clone(),
             ActorPart {
-                ammo: Some(Ammunition::Bolts),
+                ammo: Some(Ammunition::QuiverOnly),
                 ..part("meshes/dlc01/weapons/crossbow/steelbolt.nif")
             },
         ],

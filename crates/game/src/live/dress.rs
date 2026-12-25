@@ -7,10 +7,10 @@
 //! A body (UESP "Skyrim talk:Waking Nightmare" speaks of one stripped
 //! naked) wears what it wore less the armor, weapons and ammunition taken
 //! from it ([`Runtime::taken_gear`]), the skin beneath. Its bow stays
-//! without its arrows; the port draws no quiver.
+//! without its arrows, and the quiver goes with the last of them.
 //! TODO(unverified): that a piece put back on a body does not show before
 //! it is raised (UESP "Skyrim:Dead Thrall" says a thrall equips it), and
-//! what the original does with the quiver.
+//! that the original takes the quiver off.
 //!
 //! A dead one that only a trade dressed, with nothing taken, is left as it
 //! is; one a load made whole again is dressed again.
