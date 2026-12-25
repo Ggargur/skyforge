@@ -116,6 +116,7 @@ pub use traps::TrapContact;
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
 use crate::collision::JointKind;
+use crate::hull::Hull;
 use crate::layers::{LayerMask, Layers};
 use crate::loader::{Done, Job, Loader, ModelKey, ModelSource};
 use crate::units::{game_point, havok_point, to_game, to_havok};
@@ -687,6 +688,35 @@ pub struct CollisionWorld {
     source: ModelSource,
 }
 
+/// The pose of a hull's collider: at the feet, turned to `yaw`.
+fn hull_pose(feet: Vec3, yaw: f32) -> Pose {
+    let q = Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
+    let r = Rotation::from_xyzw(q.x, q.y, q.z, q.w);
+    Pose::from_parts(havok_point(feet), r)
+}
+
+/// The collider of an actor at `feet`: its hull, else its capsule.
+fn actor_shape(
+    feet: Vec3,
+    radius: f32,
+    height: f32,
+    hull: Option<&(Arc<Hull>, f32)>,
+) -> (SharedShape, Pose) {
+    let Some((hull, yaw)) = hull else {
+        return capsule(feet, radius, height);
+    };
+    let local = |v: Vec3| Vector::new(to_havok(v.x), to_havok(v.y), to_havok(v.z));
+    let parts = hull
+        .parts()
+        .iter()
+        .map(|p| {
+            let shape = SharedShape::capsule(local(p.a), local(p.b), to_havok(p.radius));
+            (Pose::IDENTITY, shape)
+        })
+        .collect();
+    (SharedShape::compound(parts), hull_pose(feet, *yaw))
+}
+
 /// A character's capsule (see [`CollisionWorld::set_actor`]).
 struct ActorCapsule {
     handle: ColliderHandle,
@@ -694,6 +724,9 @@ struct ActorCapsule {
     feet: Vec3,
     radius: f32,
     height: f32,
+    /// What others meet in place of the upright capsule, and the yaw it
+    /// is turned by ([`CollisionWorld::set_actor_hull`]).
+    hull: Option<(Arc<Hull>, f32)>,
     /// The skeleton it is posed with, when known
     /// ([`CollisionWorld::set_actor_skeleton`]).
     rig: Option<Arc<ragdoll::SkeletonRig>>,
@@ -2790,27 +2823,22 @@ impl CollisionWorld {
     /// simulation: clutter and triggers ignore it, and so do
     /// [`CollisionWorld::queries`].
     pub fn set_actor(&mut self, key: u64, feet: Vec3, radius: f32, height: f32) {
-        let (shape, pose) = capsule(feet, radius, height);
-        let rig = self.actors.get(&key).and_then(|a| a.rig.clone());
-        let handle = match self.actors.get(&key) {
+        let old = self.actors.remove(&key);
+        let rig = old.as_ref().and_then(|a| a.rig.clone());
+        let hull = old.as_ref().and_then(|a| a.hull.clone());
+        let handle = match &old {
             Some(a) if a.radius == radius && a.height == height => {
+                let (_, pose) = actor_shape(feet, radius, height, hull.as_ref());
                 if let Some(c) = self.physics.colliders.get_mut(a.handle) {
                     c.set_position(pose);
                 }
                 a.handle
             }
             other => {
-                if let Some(old) = other.map(|a| a.handle) {
+                if let Some(old) = other.as_ref().map(|a| a.handle) {
                     self.physics.remove_collider(old);
                 }
-                let c = ColliderBuilder::new(shape)
-                    .position(pose)
-                    // Nothing in the simulation touches it: only the
-                    // characters' queries find it.
-                    .collision_groups(InteractionGroups::none())
-                    .user_data(ACTOR_TAG | u128::from(key))
-                    .build();
-                self.physics.insert_collider(c, None)
+                self.insert_actor(key, actor_shape(feet, radius, height, hull.as_ref()))
             }
         };
         self.refresh_aabb(handle);
@@ -2821,9 +2849,64 @@ impl CollisionWorld {
                 feet,
                 radius,
                 height,
+                hull,
                 rig,
             },
         );
+    }
+
+    fn insert_actor(&mut self, key: u64, (shape, pose): (SharedShape, Pose)) -> ColliderHandle {
+        let c = ColliderBuilder::new(shape)
+            .position(pose)
+            // Nothing in the simulation touches it: only the characters'
+            // queries find it.
+            .collision_groups(InteractionGroups::none())
+            .user_data(ACTOR_TAG | u128::from(key))
+            .build();
+        self.physics.insert_collider(c, None)
+    }
+
+    /// Gives the actor `key` the hull others meet in place of its upright
+    /// capsule (`None`: the capsule again), turned to `yaw`. Nothing
+    /// without a capsule.
+    pub fn set_actor_hull(&mut self, key: u64, hull: Option<Arc<Hull>>, yaw: f32) {
+        let Some(a) = self.actors.get(&key) else {
+            return;
+        };
+        let (old, feet, radius, height) = (a.handle, a.feet, a.radius, a.height);
+        if hull.is_none() && a.hull.is_none() {
+            return;
+        }
+        let yaw = if yaw.is_finite() { yaw } else { 0.0 };
+        let hull = hull.map(|h| (h, yaw));
+        self.physics.remove_collider(old);
+        let handle = self.insert_actor(key, actor_shape(feet, radius, height, hull.as_ref()));
+        self.refresh_aabb(handle);
+        if let Some(a) = self.actors.get_mut(&key) {
+            a.handle = handle;
+            a.hull = hull;
+        }
+    }
+
+    /// Turns the hull of `key`, if it has one, to `yaw`.
+    pub fn turn_actor(&mut self, key: u64, yaw: f32) {
+        let Some(a) = self.actors.get_mut(&key) else {
+            return;
+        };
+        let (handle, feet) = (a.handle, a.feet);
+        match a.hull.as_mut() {
+            Some((_, old)) if yaw.is_finite() && *old != yaw => *old = yaw,
+            _ => return,
+        }
+        if let Some(c) = self.physics.colliders.get_mut(handle) {
+            c.set_position(hull_pose(feet, yaw));
+        }
+        self.refresh_aabb(handle);
+    }
+
+    /// The hull of `key`, if it has one.
+    pub fn actor_hull(&self, key: u64) -> Option<&Arc<Hull>> {
+        self.actors.get(&key)?.hull.as_ref().map(|h| &h.0)
     }
 
     /// Moves the capsule of `key` to `feet`; false (nothing done) when it
@@ -2836,7 +2919,10 @@ impl CollisionWorld {
             return true;
         }
         a.feet = feet;
-        let (_, pose) = capsule(feet, a.radius, a.height);
+        let pose = match &a.hull {
+            Some((_, yaw)) => hull_pose(feet, *yaw),
+            None => capsule(feet, a.radius, a.height).1,
+        };
         let handle = a.handle;
         if let Some(c) = self.physics.colliders.get_mut(handle) {
             c.set_position(pose);

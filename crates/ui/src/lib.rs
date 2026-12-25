@@ -83,7 +83,8 @@ pub use journal_menu::{
     JournalOption, JournalPage, JournalQuest, JournalStat, JournalWidget, SaveRow,
 };
 pub use layer::{
-    HUD_CRAFTING_MODE, HUD_DIALOGUE_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings,
+    HUD_BARTER_MODE, HUD_BOOK_MODE, HUD_CRAFTING_MODE, HUD_DIALOGUE_MODE, HUD_INVENTORY_MODE,
+    HUD_MAP_MODE, HUD_TWEEN_MODE, MenuOrigin, MenuStatus, UiLayer, UiOptions, UiTimings,
 };
 pub use level_up_menu::{LevelUpChoice, LevelUpMenu};
 pub use loading_menu::LoadingMenu;

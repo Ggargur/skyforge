@@ -67,6 +67,25 @@ const LOADING: &str = crate::loading_menu::PATH;
 const GAME_MENUS: usize = 17;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
+/// The HUD's mode under the inventory.
+///
+/// This and the four below are the movie's own modes, and none of them
+/// shows the subtitle (read from the running movie).
+/// TODO(unverified): the movie has no mode for the container and magic
+/// menus; they take the inventory's, so that no subtitle stands over them.
+/// Under the message box and the favourites, which leave the HUD to be
+/// seen, it stays as it was (the line under them waits with its voice).
+/// Under the other menus that stop the world the HUD is not drawn
+/// ([`UiLayer::hud_drawn`]).
+pub const HUD_INVENTORY_MODE: &str = "InventoryMode";
+/// The HUD's mode under the barter menu.
+pub const HUD_BARTER_MODE: &str = "BarterMode";
+/// The HUD's mode under a book.
+pub const HUD_BOOK_MODE: &str = "BookMode";
+/// The HUD's mode under the tween menu.
+pub const HUD_TWEEN_MODE: &str = "TweenMode";
+/// The HUD's mode under the map.
+pub const HUD_MAP_MODE: &str = "WorldMapMode";
 /// The HUD's mode while someone talks to the player: the crosshair and
 /// its prompt, which would stand over the speaker's name, are hidden.
 pub const HUD_DIALOGUE_MODE: &str = "DialogueMode";
@@ -1695,22 +1714,40 @@ impl UiLayer {
         }
     }
 
+    /// The HUD's mode under the menu that is up, if it has one.
+    fn menu_hud_mode(&self) -> Option<&'static str> {
+        // Under the crafting menu the HUD shows only its notifications
+        // (what crafting tells the player, the skill increases); the
+        // movie has no crafting mode, and its inventory mode is the one
+        // that keeps just those.
+        if self.crafting_open() {
+            return Some(HUD_CRAFTING_MODE);
+        }
+        // Ahead of the dialogue's: bartering comes out of a conversation.
+        match self.open_item_menu() {
+            Some(ItemMenuKind::Barter) => return Some(HUD_BARTER_MODE),
+            Some(ItemMenuKind::Favorites) | None => {}
+            Some(_) => return Some(HUD_INVENTORY_MODE),
+        }
+        if self.book_open() {
+            Some(HUD_BOOK_MODE)
+        } else if self.tween_open() {
+            Some(HUD_TWEEN_MODE)
+        } else if self.map_open() {
+            Some(HUD_MAP_MODE)
+        } else if self.dialogue_open() {
+            Some(HUD_DIALOGUE_MODE)
+        } else {
+            None
+        }
+    }
+
     /// Advances the menus by `dt` with the game's `state`.
     pub fn update(&mut self, dt: Duration, state: &HudState) {
         let t = Instant::now();
         let front = self.wheel_menu();
         self.wheel.frame(front);
-        // Under the crafting menu the HUD shows only its notifications
-        // (what crafting tells the player, the skill increases); the
-        // movie has no crafting mode, and its inventory mode is the one
-        // that keeps just those.
-        let mode = if self.crafting_open() {
-            Some(HUD_CRAFTING_MODE)
-        } else if self.dialogue_open() {
-            Some(HUD_DIALOGUE_MODE)
-        } else {
-            state.mode
-        };
+        let mode = self.menu_hud_mode().or(state.mode);
         if let Some(h) = self.hud() {
             h.set_mode(mode);
             h.update(state);

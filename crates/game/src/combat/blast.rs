@@ -44,7 +44,7 @@ use sky_runtime::Explosion;
 use sky_runtime::Runtime;
 use sky_runtime::magic::{Cast, MagicItem};
 
-use super::Combat;
+use super::{Combat, hull};
 use sky_ai::Ai;
 
 /// Explosions waiting at once: more are not set off.
@@ -184,7 +184,7 @@ impl Combat {
             }
             for (id, feet, radius, height) in Self::bodies(ai, rt, player) {
                 // A NaN anywhere reaches nobody.
-                let near = e.radius > 0.0 && feet.distance(b.at) <= e.radius;
+                let near = e.radius > 0.0 && hull::within(ai, id, feet, b.at, e.radius);
                 if !near || Some(id) == b.spare {
                     continue;
                 }

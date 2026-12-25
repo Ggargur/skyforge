@@ -55,12 +55,13 @@
 //! strafing).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{
-    CollisionWorld, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP, Speeds,
+    CollisionWorld, Hull, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP, Speeds,
 };
 
 use crate::flight::{FlightSpeeds, Wish};
@@ -345,6 +346,9 @@ pub struct AiActor {
     pub editor_cell: Option<GlobalFormId>,
     pub cell: Option<GlobalFormId>,
     capsule: PlayerConfig,
+    /// What others meet of it, as the collision world has it after the
+    /// last tick (not saved: made again with its capsule).
+    hull: Option<Arc<Hull>>,
     modes: MovementModes,
     stance: Stance,
     current: Option<usize>,
@@ -522,6 +526,11 @@ impl AiActor {
             && self
                 .centre
                 .is_some_and(|c| within(feet, c, arrival_tolerance(radius)))
+    }
+
+    /// The hull others meet in place of its capsule ([`sky_physics::Hull`]).
+    pub fn hull(&self) -> Option<&Arc<Hull>> {
+        self.hull.as_ref()
     }
 
     /// Its character controller (scaled to its size).
@@ -790,6 +799,7 @@ impl Ai {
             editor_cell: spec.editor_cell,
             cell: spec.cell,
             capsule: spec.capsule,
+            hull: None,
             modes: spec.modes,
             stance: Stance::Standing,
             current: None,
@@ -1381,8 +1391,18 @@ impl Ai {
             .actors
             .iter()
             .filter(|a| !a.mounted && a.feet().distance(f.player) <= self.config.full_radius)
+            .filter(|a| a.hull.is_none())
             .map(|a| (a.reference, a.feet().truncate(), a.capsule.radius))
             .collect();
+        for a in &self.actors {
+            if let Some(h) = &a.hull
+                && !a.mounted
+                && a.feet().distance(f.player) <= self.config.full_radius
+            {
+                let discs = h.discs(a.feet(), a.yaw());
+                crowd.extend(discs.map(|(at, r)| (a.reference, at, r)));
+            }
+        }
         // The player, when it walks in the collision world.
         if let Some(w) = f.collision.as_deref()
             && let (Some(at), Some(r)) = (w.actor_feet(PLAYER), w.actor_radius(PLAYER))
@@ -1494,6 +1514,13 @@ impl Ai {
                     actor: a.reference,
                     package,
                 });
+            }
+        }
+        if let Some(w) = f.collision.as_deref_mut() {
+            for a in &mut self.actors {
+                let key = a.reference.0;
+                w.turn_actor(key, a.yaw());
+                a.hull = w.actor_hull(key).cloned();
             }
         }
         self.falls.clear();
