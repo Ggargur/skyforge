@@ -26,6 +26,7 @@ fn kind(w: &mut Writer<'_>, k: &ProcedureKind) {
         ProcedureKind::Wait => 11,
         ProcedureKind::Follow => 12,
         ProcedureKind::Other(_) => 13,
+        ProcedureKind::Activate => 14,
     };
     w.u8(tag);
     if let ProcedureKind::Other(name) = k {
@@ -49,6 +50,7 @@ fn read_kind(r: &mut Reader<'_>) -> Result<ProcedureKind> {
         11 => ProcedureKind::Wait,
         12 => ProcedureKind::Follow,
         13 => ProcedureKind::Other(r.string()?),
+        14 => ProcedureKind::Activate,
         k => return Err(Error::Corrupt(format!("procedure kind {k}"))),
     })
 }
@@ -338,6 +340,17 @@ mod tests {
     use super::*;
     use crate::codec::{Slot, Strings};
     use sky_loadorder::GlobalFormId;
+
+    #[test]
+    fn an_activate_and_whether_it_was_done_round_trip() {
+        let mut p = Procedure::new(ProcedureKind::Activate);
+        p.tries = 1;
+        let mut strings = Strings::default();
+        let mut w = Writer::new(&mut strings);
+        procedure(&mut w, &p);
+        let back = read_procedure(&mut Reader::new(&w.buf, &[], &[]));
+        assert_eq!(back.expect("reads"), Some(p));
+    }
 
     #[test]
     fn a_version_2_record_reads_with_no_script_s_move() {

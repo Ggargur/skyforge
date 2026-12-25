@@ -1699,7 +1699,10 @@ fn hostile_scenes_are_refused() {
         timers: vec![(2, 3.0)],
         after: Vec::new(),
     };
-    let one = |p: PlayingSnapshot| SceneSnapshot { playing: vec![p] };
+    let one = |p: PlayingSnapshot| SceneSnapshot {
+        playing: vec![p],
+        ..Default::default()
+    };
     let back = with(one(fine.clone())).expect("fine").0.runtime;
     assert_eq!(back.scenes, one(fine.clone()));
     let bad = [
@@ -1773,9 +1776,15 @@ fn hostile_scenes_are_refused() {
         assert!(matches!(with(s), Err(Error::Corrupt(_))), "{what}");
     }
     let twice = SceneSnapshot {
-        playing: vec![fine.clone(), fine],
+        playing: vec![fine.clone(), fine.clone()],
+        ..Default::default()
     };
     assert!(matches!(with(twice), Err(Error::Corrupt(_))));
+    let waiting = SceneSnapshot {
+        starting: vec![fine.scene, fine.scene],
+        ..Default::default()
+    };
+    assert!(matches!(with(waiting), Err(Error::Corrupt(_))));
 }
 
 /// A hostile `STMG`: entries twice or out of order, a start time that is

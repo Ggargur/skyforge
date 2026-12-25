@@ -1580,6 +1580,7 @@ fn playing_scenes_round_trip() {
     };
     save.runtime.scenes = SceneSnapshot {
         playing: vec![playing(a.min(b)), playing(a.max(b))],
+        starting: vec![a.max(b), a.min(b)],
     };
     let bytes = sky_save::write(&save, world.load_order());
     let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
@@ -1659,6 +1660,7 @@ fn playing_scenes_of_reordered_plugins_load_sorted() {
             playing(GlobalFormId::new(0, 0x800)),
             playing(GlobalFormId::new(1, 0x800)),
         ],
+        ..Default::default()
     };
     let bytes = sky_save::write_with_plugins(&save, &["A.esm", "B.esm"]);
     let swapped = world_of(vec![

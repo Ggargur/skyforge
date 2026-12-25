@@ -314,7 +314,8 @@ pub struct Procedure {
     /// The marker it last held (a sandboxing actor moves on to another).
     pub last: Option<Seat>,
     /// Walks that failed in a row (to markers, along a patrol); it stops
-    /// trying after [`SEAT_TRIES`].
+    /// trying after [`SEAT_TRIES`]. Of an `Activate`: 1 once it
+    /// activated its target.
     pub tries: u8,
     /// A walk to a seat failed: look for one again after the wait.
     pub seek_again: bool,
@@ -324,6 +325,15 @@ pub struct Procedure {
     /// was looked for (not saved).
     pub unread: bool,
 }
+
+/// How near its target an `Activate` procedure walks.
+/// TODO(unverified).
+const ACTIVATE_WALK: f32 = 64.0;
+
+/// From how far an actor activates: the distance of its feet to the target
+/// over the floor, and the height between them. TODO(unverified): an
+/// actor's reach; what stands behind bars farther than this stays shut.
+pub const ACTIVATE_REACH: f32 = 180.0;
 
 /// Failed walks to a marker before a procedure does without.
 pub const SEAT_TRIES: u8 = 3;
@@ -386,7 +396,7 @@ impl Procedure {
     pub fn finished(&self, repeat: bool) -> Option<bool> {
         let there = matches!(self.phase, Phase::Standing | Phase::Facing(_));
         match self.kind {
-            ProcedureKind::Travel => Some(there),
+            ProcedureKind::Travel | ProcedureKind::Activate => Some(there),
             ProcedureKind::Patrol if !repeat => Some(self.patrol_over()),
             _ => None,
         }
@@ -459,6 +469,7 @@ impl Procedure {
             ProcedureKind::Flee => self.flee(i),
             ProcedureKind::UseItemAt => self.use_item_at(i),
             ProcedureKind::Dialogue => self.dialogue(i),
+            ProcedureKind::Activate => self.activate(i),
             _ => self.reach(i, Then::Stand, false),
         }
     }
@@ -474,6 +485,7 @@ impl Procedure {
     pub fn end_walk(&mut self, i: &mut ProcInput<'_>) -> Option<Order> {
         let own = match self.kind {
             ProcedureKind::Follow | ProcedureKind::Escort | ProcedureKind::UseItemAt => true,
+            ProcedureKind::Activate => i.target.is_some(),
             // With nobody to talk to, it only goes to its place.
             ProcedureKind::Dialogue => i.target.is_some(),
             ProcedureKind::Flee => i.centre.is_none(),
@@ -1059,6 +1071,17 @@ impl Procedure {
             return self.reach(i, Then::Stand, false);
         };
         self.go_and_face(i, other, TALK_DISTANCE, Gait::Walk)
+    }
+
+    /// Walks up to the target (CK wiki "Activate (Procedure)": to the
+    /// object's pivot, a door's too). The activation itself is the
+    /// host's, on [`crate::AiEvent::Activate`]. Without a target that can
+    /// be told, it goes to its place.
+    fn activate(&mut self, i: &mut ProcInput<'_>) -> Order {
+        match i.target {
+            Some(at) => self.go_and_face(i, at, ACTIVATE_WALK, i.gait),
+            None => self.reach(i, Then::Stand, false),
+        }
     }
 
     /// Go within `near` of `spot`, then face it.

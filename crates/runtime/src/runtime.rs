@@ -1157,6 +1157,8 @@ impl Runtime {
                 }
             }
         }
+        // What scripts asked for, with their variables now to hand.
+        lock(&self.shared).start_waiting_scenes(&self.vm);
         total
     }
 
@@ -1171,7 +1173,11 @@ impl Runtime {
     /// same clocks.
     pub fn advance_time(&mut self, real: Duration, menu_mode: bool, game_hours: f64) {
         self.vm.advance_time(real, menu_mode, game_hours);
-        lock(&self.shared).advance(real.as_secs_f64(), menu_mode, game_hours);
+        let mut st = lock(&self.shared);
+        st.advance(real.as_secs_f64(), menu_mode, game_hours);
+        if !menu_mode {
+            st.update_scenes(real.as_secs_f32().min(60.0), &self.vm);
+        }
     }
 
     // ------------------------------------------------------------- queries

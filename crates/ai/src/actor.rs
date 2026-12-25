@@ -67,7 +67,8 @@ use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward, within}
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
 use crate::package::{Choice, Location, Package, ProcedureKind, Target, select};
 use crate::procedure::{
-    Activity, Allow, Links, MoveStatus, Order, Phase, ProcInput, Procedure, arrival_tolerance,
+    ACTIVATE_REACH, Activity, Allow, Links, MoveStatus, Order, Phase, ProcInput, Procedure,
+    arrival_tolerance,
 };
 use crate::rng::Rng;
 use crate::time::GameTime;
@@ -199,9 +200,15 @@ fn is_here(host: &mut dyn AiHost, actor: GlobalFormId, reference: GlobalFormId) 
     at.is_some() && host.way_to(actor, reference) == at
 }
 
-/// A package change.
+/// A package change, or what a package has its actor do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiEvent {
+    /// An `Activate` procedure reached its target: the actor activates it
+    /// (told before the package's `End`).
+    Activate {
+        actor: GlobalFormId,
+        target: GlobalFormId,
+    },
     /// `OnPackageEnd(old)`: the procedure got done, or, for one whose end
     /// is not told apart, the package is taken away.
     End {
@@ -484,6 +491,19 @@ impl AiActor {
         self.finished_now() == Some(true)
             && self.combat.is_none()
             && (!self.procedure.as_ref().is_some_and(travel) || self.at_own_place())
+            && (!self.activates() || self.at_target())
+    }
+
+    fn activates(&self) -> bool {
+        (self.procedure.as_ref()).is_some_and(|p| p.kind == ProcedureKind::Activate)
+    }
+
+    fn at_target(&self) -> bool {
+        let feet = self.feet();
+        self.target.is_some_and(|t| {
+            feet.truncate().distance(t.truncate()) <= ACTIVATE_REACH
+                && (t.z - feet.z).abs() <= ACTIVATE_REACH
+        })
     }
 
     fn at_own_place(&self) -> bool {
@@ -1441,6 +1461,17 @@ impl Ai {
                 && let Some(package) = a.package().map(|p| p.id)
             {
                 a.finished = true;
+                if a.activates()
+                    && let Some(target) = a.target_ref
+                {
+                    events.push(AiEvent::Activate {
+                        actor: a.reference,
+                        target,
+                    });
+                    if let Some(p) = a.procedure.as_mut() {
+                        p.tries = 1;
+                    }
+                }
                 events.push(AiEvent::End {
                     actor: a.reference,
                     package,
@@ -1722,7 +1753,13 @@ fn evaluate_package(
                 };
                 a.choice = Some(choice);
                 // One resumed from a save where it was done told it then.
-                a.finished = a.done_now();
+                // An activation says so itself ([`Procedure::tries`]): he
+                // also stands where he found no way, and one moved off
+                // his target does not activate it again.
+                a.finished = match &a.procedure {
+                    Some(p) if p.kind == ProcedureKind::Activate => p.tries > 0,
+                    _ => a.done_now(),
+                };
             }
         }
     }

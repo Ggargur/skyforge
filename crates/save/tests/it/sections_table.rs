@@ -433,6 +433,7 @@ fn full_save() -> SaveGame {
     };
     // `SCNE`
     rt.scenes = sky_runtime::scenes::SceneSnapshot {
+        starting: Vec::new(),
         playing: vec![sky_runtime::scenes::PlayingSnapshot {
             scene: f(50),
             began: true,
