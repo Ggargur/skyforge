@@ -7,22 +7,19 @@
 //!     --test it chair_entry_real:: -- --ignored --nocapture
 //! ```
 
-use std::path::PathBuf;
-
 use glam::Vec3;
 use sky_ai::furniture::{Marker, Seat, Side};
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::GameLog;
 use sky_game::keys::KeyAction;
 use sky_game::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
-use sky_game::session::{Input, Session, SessionConfig};
-use sky_game::sink::RecordingScene;
+use sky_game::session::{Input, Session};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
+use crate::common::real::{Place, start};
 
 /// `CommonChair02F`, by the fire: entered from the front only.
 const CHAIR: GlobalFormId = GlobalFormId(0x000C_8FC0);
@@ -32,37 +29,12 @@ const SIDE_CHAIR: GlobalFormId = GlobalFormId(0x000C_8FC3);
 const SPIT: GlobalFormId = GlobalFormId(0x0010_C201);
 
 fn in_the_mare() -> Option<Headless> {
-    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
-        eprintln!("SKYRIM_DATA not set; skipping");
-        return None;
-    };
-    let dir = tempfile::tempdir().expect("temp dir");
-    let cell =
-        sky_game::setup::load_cell(&data, None, None, "WhiterunBanneredMare").expect("the Mare");
-    let mut c = SessionConfig::<FakeAudio>::default();
-    c.saves.dir = dir.path().to_path_buf();
-    c.saves.autosave = false;
-    c.scripts = Some(GameLog::new(None).expect("log"));
-    c.audio = Some(Box::new(|_| FakeAudio::default()));
-    c.ui.on = false;
-    c.lod = false;
-    let mut r = Headless {
-        session: Session::interior(cell, c),
-        scene: RecordingScene::default(),
-        dir,
-    };
+    let mut r = start(Place::Cell("WhiterunBanneredMare"), |_| {})?;
     r.until("the player's graphs and the chairs", 180, |s, scene| {
         scene.motions.contains_key(VIEW_MODEL_KEY) && marker(s, CHAIR).is_some()
     });
-    run(&mut r, 200);
+    r.wait(200);
     Some(r)
-}
-
-fn run(r: &mut Headless, frames: usize) {
-    for _ in 0..frames {
-        r.step(&Input::default());
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
 }
 
 fn marker(s: &Session<FakeAudio>, furniture: GlobalFormId) -> Option<Marker> {
@@ -95,8 +67,8 @@ fn stand_at(r: &mut Headless, by: GlobalFormId, feet: Vec3) {
     args.push(Value::Bool(false));
     let me = object(rt.player());
     rt.vm_mut().call_method(me, "MoveTo", args);
-    run(r, 90);
-    let now = self::feet(r);
+    r.wait(90);
+    let now = r.feet();
     assert!(now.distance(feet) < 40.0, "moved to {now}, not {feet}");
 }
 
@@ -185,16 +157,12 @@ fn smooth(path: &[(Vec3, f32)], from: Vec3) {
     }
 }
 
-fn feet(r: &Headless) -> Vec3 {
-    r.session.camera().position - Vec3::Z * EYE_HEIGHT
-}
-
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_body_starts_in_front_of_the_chair_and_the_clip_carries_it_in() {
     let Some(mut r) = in_the_mare() else { return };
     let m = stand_by(&mut r, CHAIR, Side::Front, 120.0);
-    let from = feet(&r);
+    let from = r.feet();
     let (path, _) = sit(&mut r, CHAIR, 8.0);
     let off = |p: Vec3| p.truncate().distance(m.at.truncate());
     eprintln!(
@@ -223,7 +191,7 @@ fn a_side_chair_is_entered_from_the_side_the_player_is_on() {
     for (side, clip) in [(Side::Left, "left"), (Side::Right, "right")] {
         let Some(mut r) = in_the_mare() else { return };
         let m = stand_by(&mut r, SIDE_CHAIR, side, 110.0);
-        let from = feet(&r);
+        let from = r.feet();
         let way = (m.entry_for(side) - m.at).truncate().normalize();
         let (path, playing) = sit(&mut r, SIDE_CHAIR, 6.0);
         for (i, &(at, _)) in path.iter().enumerate() {
@@ -247,8 +215,8 @@ fn a_weapon_is_put_away_before_the_body_leaves_where_it_stood() {
     let m = stand_by(&mut r, CHAIR, Side::Front, 120.0);
     r.step(&Input::press(KeyCode::KeyR));
     r.step(&Input::release(KeyCode::KeyR));
-    run(&mut r, 180);
-    let from = feet(&r);
+    r.wait(180);
+    let from = r.feet();
     let (path, _) = sit(&mut r, CHAIR, 10.0);
     let stayed = path
         .iter()
@@ -283,8 +251,8 @@ fn a_move_key_still_held_gets_up_only_once_seated() {
     eprintln!("seated {on} frames with W held");
     assert!(took, "never sat");
     assert!((150..400).contains(&on), "seated {on} frames");
-    run(&mut r, 400);
-    assert!(feet(&r).distance(m.at) > 20.0, "up, off the chair");
+    r.wait(400);
+    assert!(r.feet().distance(m.at) > 20.0, "up, off the chair");
 }
 
 /// The key pressed again while the exit clip plays: the seat is taken as
@@ -299,7 +267,7 @@ fn a_seat_taken_again_while_getting_up_is_entered_from_beside_it() {
         sit(&mut r, chair, 6.0);
         r.step(&Input::press(KeyCode::KeyE));
         r.step(&Input::release(KeyCode::KeyE));
-        run(&mut r, 10);
+        r.wait(10);
         assert!(!seated(&r, chair), "getting up");
         let (path, _) = sit(&mut r, chair, 6.0);
         for (i, w) in path.windows(2).enumerate() {
@@ -319,7 +287,7 @@ fn a_seat_taken_again_while_getting_up_is_entered_from_beside_it() {
 fn half_way(r: &mut Headless) -> Marker {
     let m = stand_by(r, CHAIR, Side::Front, 120.0);
     r.session.sit(CHAIR);
-    run(r, 30);
+    r.wait(30);
     assert!(seated(r, CHAIR));
     m
 }
@@ -332,7 +300,7 @@ fn activating_and_jumping_do_not_break_the_enter_off() {
     for key in [KeyCode::KeyE, KeyCode::Space] {
         r.step(&Input::press(key));
         r.step(&Input::release(key));
-        run(&mut r, 10);
+        r.wait(10);
         assert!(seated(&r, CHAIR), "up by {key:?}");
     }
 }
@@ -345,28 +313,28 @@ fn a_save_or_a_scripted_move_half_way_leaves_the_player_standing_and_free() {
         let m = half_way(&mut r);
         if load {
             r.step(&Input::action(KeyAction::QuickSave));
-            run(&mut r, 120);
+            r.wait(120);
             r.step(&Input::action(KeyAction::QuickLoad));
-            run(&mut r, 300);
+            r.wait(300);
         } else {
-            let to = feet(&r) - (m.at - feet(&r)).truncate().normalize().extend(0.0) * 60.0;
+            let to = r.feet() - (m.at - r.feet()).truncate().normalize().extend(0.0) * 60.0;
             stand_at(&mut r, CHAIR, to);
         }
         assert!(!seated(&r, CHAIR), "load {load}");
-        let before = feet(&r);
+        let before = r.feet();
         assert!(
             before.truncate().distance(m.at.truncate()) > 30.0,
             "{before}"
         );
-        run(&mut r, 30);
+        r.wait(30);
         assert!(
-            feet(&r).distance(before) < 2.0,
+            r.feet().distance(before) < 2.0,
             "load {load}: still carried"
         );
         r.step(&Input::press(KeyCode::KeyS));
-        run(&mut r, 60);
+        r.wait(60);
         r.step(&Input::release(KeyCode::KeyS));
-        assert!(feet(&r).distance(before) > 20.0, "load {load}: held");
+        assert!(r.feet().distance(before) > 20.0, "load {load}: held");
     }
 }
 
@@ -376,7 +344,7 @@ fn a_save_or_a_scripted_move_half_way_leaves_the_player_standing_and_free() {
 fn a_seat_taken_from_far_off_is_not_slid_to() {
     let Some(mut r) = in_the_mare() else { return };
     let m = marker(&r.session, SPIT).expect("the spit");
-    assert!(feet(&r).distance(m.at) > 400.0);
+    assert!(r.feet().distance(m.at) > 400.0);
     let (path, _) = sit(&mut r, SPIT, 1.0);
     assert!(path[0].0.distance(m.at) < 1.0, "{}", path[0].0);
 }
@@ -388,7 +356,7 @@ fn a_crafting_station_is_not_jumped_onto() {
     let m = marker(&r.session, SPIT).expect("the spit");
     let way = Vec3::new(m.yaw.cos(), m.yaw.sin(), 0.0);
     stand_at(&mut r, SPIT, m.at - way * 100.0);
-    let from = feet(&r);
+    let from = r.feet();
     let (path, _) = sit(&mut r, SPIT, 4.0);
     let off = |p: Vec3| p.truncate().distance(m.at.truncate());
     eprintln!("from {} off, frame 0 {} off", off(from), off(path[0].0));

@@ -141,7 +141,11 @@ fn the_player_faces_a_point_and_walks_to_it() {
     r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
     let way = r.session.camera().forward();
     let aside = way.cross(glam::Vec3::Z).normalize();
-    for off in [way * 200.0, aside * 200.0, way * 200.0 + glam::Vec3::Z * 150.0] {
+    for off in [
+        way * 200.0,
+        aside * 200.0,
+        way * 200.0 + glam::Vec3::Z * 150.0,
+    ] {
         let eye = r.session.camera().position;
         r.face(eye + off);
         let cos = r.session.camera().forward().dot(off.normalize());
