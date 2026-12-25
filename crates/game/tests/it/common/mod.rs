@@ -1,18 +1,34 @@
 //! A headless session: [`sky_game::session::Session`] over a synthetic
-//! cell, a [`RecordingScene`], no renderer and the audio fake.
+//! cell, a [`RecordingScene`], no renderer and the audio fake, and the acts
+//! a player does with it. [`real`] starts one over the game's files.
 
+pub mod real;
+
+use std::f32::consts::{PI, TAU};
+use std::fs::File;
+use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
+use glam::Vec3;
+use sky_game::adapt::EYE_HEIGHT;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
+use sky_game::controls::ControlSettings;
 use sky_game::saves;
-use sky_game::session::{FrameView, Input, Session, SessionConfig};
+use sky_game::session::{FrameView, Input, Pointer, Session, SessionConfig};
 use sky_game::setup::{CellSetup, assemble_interior};
 use sky_game::sink::{NoRender, RecordingScene, SceneSink};
 use sky_game::water::WaterOptions;
+use sky_loadorder::GlobalFormId;
 use sky_vfs::Vfs;
 use sky_world::testutil::{self as fx, doors_world, gid};
+use winit::keyboard::KeyCode;
+
+/// `RadiantTownDebug`, a global no record of the game's masters names, so
+/// nothing writes it during play: [`Headless::quickload`] marks it to know
+/// when the saved game is in.
+const MARK: GlobalFormId = GlobalFormId(0x0002_1512);
 
 pub const DT: f32 = 1.0 / 60.0;
 
@@ -45,13 +61,7 @@ pub fn boot_in(
     let vfs = Arc::new(Vfs::builder().build().expect("empty vfs"));
     let interior = assemble_interior(&world, cell, WaterOptions::default()).expect("cell");
     let setup = CellSetup::from_interior(world, vfs, interior, Duration::ZERO);
-    let mut config = SessionConfig::<FakeAudio>::default();
-    config.saves.dir = dir.path().to_path_buf();
-    config.saves.autosave = false;
-    config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
-    config.ui.on = false;
-    config.lod = false;
+    let mut config = headless_config(dir.path());
     config.threads = 1;
     config.start_frame = start_frame;
     tune(&mut config);
@@ -60,6 +70,19 @@ pub fn boot_in(
         scene: RecordingScene::default(),
         dir,
     }
+}
+
+/// The config every headless session starts from: saves in `dir` with no
+/// autosave, scripts, the audio fake, no menus and no LOD.
+fn headless_config(dir: &Path) -> SessionConfig<FakeAudio> {
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    config
 }
 
 #[allow(dead_code)]
@@ -92,5 +115,123 @@ impl Headless {
 
     pub fn save_path(&self) -> std::path::PathBuf {
         saves::quicksave_path(self.dir.path())
+    }
+
+    /// One frame of an act: a step, then a moment for the loader threads.
+    fn frame(&mut self, input: &Input) {
+        self.step(input);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    /// `frames` with no new input.
+    pub fn wait(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.frame(&Input::default());
+        }
+    }
+
+    /// `key` down for a frame, then up for one.
+    pub fn tap(&mut self, key: KeyCode) {
+        self.hold(key, 0);
+    }
+
+    /// `key` down, held for `frames` more, then up.
+    pub fn hold(&mut self, key: KeyCode, frames: usize) {
+        self.frame(&Input::press(key));
+        self.wait(frames);
+        self.frame(&Input::release(key));
+    }
+
+    /// The player's feet: the camera less the eye's height.
+    pub fn feet(&self) -> Vec3 {
+        self.session.camera().position - Vec3::Z * EYE_HEIGHT
+    }
+
+    /// The yaw and pitch still to turn for the eye to look at `point`.
+    fn off(&self, point: Vec3) -> (f32, f32) {
+        let eye = self.session.camera();
+        let to = point - eye.position;
+        let turn = (to.y.atan2(to.x) - eye.yaw + PI).rem_euclid(TAU) - PI;
+        let tilt = to.z.atan2(to.truncate().length()) - eye.pitch;
+        (turn, tilt)
+    }
+
+    /// The mouse motion that turns the eye to `point` in one frame.
+    fn mouse_to(&self, point: Vec3) -> Input {
+        let rate = ControlSettings::default().turn(0.0, 0.0).2;
+        let (turn, tilt) = self.off(point);
+        Input {
+            pointer: vec![Pointer::Motion {
+                dx: -turn / rate,
+                dy: -tilt / rate,
+            }],
+            ..Input::default()
+        }
+    }
+
+    /// Turns the player's eye to `point` with the mouse. Fails if it does
+    /// not get there, as when a menu is up or looking is disabled: the
+    /// session then drops the mouse.
+    pub fn face(&mut self, point: Vec3) {
+        for _ in 0..8 {
+            self.frame(&self.mouse_to(point));
+            let (turn, tilt) = self.off(point);
+            if turn.abs() < 0.01 && tilt.abs() < 0.01 {
+                return;
+            }
+        }
+        let (turn, tilt) = self.off(point);
+        panic!("not facing {point}: {turn} of yaw and {tilt} of pitch off");
+    }
+
+    /// Holds W, turning toward `to`, until within `near` of it, flat. In a
+    /// straight line: it finds no way round things.
+    pub fn walk_to(&mut self, to: Vec3, near: f32) {
+        let left = |r: &Headless| {
+            let at = r.session.camera().position;
+            at.truncate().distance(to.truncate())
+        };
+        self.frame(&Input::press(KeyCode::KeyW));
+        for _ in 0..3600 {
+            if left(self) < near {
+                break;
+            }
+            let eye = self.session.camera().position.z;
+            self.frame(&self.mouse_to(to.truncate().extend(eye)));
+        }
+        self.frame(&Input::release(KeyCode::KeyW));
+        let at = self.session.camera().position;
+        assert!(left(self) < near, "stopped at {at}, short of {to}");
+    }
+
+    /// Quicksaves with F5 and returns once this save is written, over the
+    /// older one if there is one.
+    pub fn quicksave(&mut self) {
+        let path = self.save_path();
+        // Dated back, the older save is told from the one asked for.
+        if path.exists() {
+            let old = File::options().write(true).open(&path);
+            old.and_then(|f| f.set_modified(SystemTime::UNIX_EPOCH))
+                .expect("the older save");
+        }
+        self.tap(KeyCode::F5);
+        self.until("the quicksave", 60, |_, _| {
+            let written = std::fs::metadata(&path).and_then(|m| m.modified());
+            written.is_ok_and(|t| t > SystemTime::UNIX_EPOCH)
+        });
+    }
+
+    /// Quickloads with F9 and returns once the saved game is in and the
+    /// player stands (so not for one who flies). Over the game's files
+    /// only: the mark it waits by is a global of Skyrim.esm.
+    pub fn quickload(&mut self) {
+        assert!(self.save_path().exists(), "no quicksave");
+        let rt = self.session.runtime_mut().expect("runtime");
+        let saved = rt.global(MARK);
+        assert!(rt.set_global(MARK, 12_345.0), "no mark");
+        self.tap(KeyCode::F9);
+        self.until("the load", 180, |s, _| {
+            s.runtime().is_some_and(|rt| rt.global(MARK) == saved) && s.stands()
+        });
     }
 }
