@@ -8,7 +8,7 @@
 //! end fragment, show the topic list, close the menu).
 //!
 //! A response is one or more spoken lines. A line lasts as long as its
-//! voice file plays plus [`LINE_PAUSE`]; a line without a voice file (or
+//! voice file plays plus a pause ([`line_pause`]); a line without a voice file (or
 //! whose file is missing) lasts by the length of its text
 //! ([`text_seconds`]). The player may skip a line. After the last line of
 //! a response its end fragment runs; when nothing is left to say the
@@ -29,8 +29,21 @@ use sky_ui::DialogueTopic;
 
 use crate::names::Names;
 
-/// Silence after a voiced line, seconds.
-pub const LINE_PAUSE: f32 = 0.35;
+/// Silence after a voiced line, seconds, when the load order sets none:
+/// `Skyrim.esm`'s `fGameplayVoiceFilePadding` (the CK wiki's list of
+/// settings, "Category:Settings", gives 0.25; the game's own data wins).
+pub const LINE_PAUSE: f32 = 0.5;
+/// The longest pause taken from a load order.
+const MAX_LINE_PAUSE: f32 = 10.0;
+
+/// The pause after a voiced line: the game setting
+/// `fGameplayVoiceFilePadding` as read, [`LINE_PAUSE`] for one that is
+/// missing or no pause at all.
+pub fn line_pause(setting: Option<f32>) -> f32 {
+    setting
+        .filter(|s| (0.0..=MAX_LINE_PAUSE).contains(s))
+        .unwrap_or(LINE_PAUSE)
+}
 /// A voiced line whose end was never reported is given up on after this
 /// many seconds.
 pub const VOICE_TIMEOUT: f32 = 60.0;
@@ -68,6 +81,8 @@ pub enum Step {
         text: String,
         voice: Option<String>,
         emotion: Option<(u32, u32)>,
+        /// The response's subtitle shows at any distance.
+        forced: bool,
     },
     /// Stop the voice playing and hide the subtitle.
     Silence,
@@ -109,6 +124,8 @@ pub struct Conversation {
     closed: bool,
     /// The end fragments were handed out ([`Conversation::settle`]).
     settled: bool,
+    /// Silence after a voiced line, seconds.
+    pause: f32,
 }
 
 impl Conversation {
@@ -123,6 +140,7 @@ impl Conversation {
             leaving: false,
             closed: false,
             settled: false,
+            pause: LINE_PAUSE,
         };
         c.say(lines);
         c
@@ -134,6 +152,12 @@ impl Conversation {
         let mut c = Conversation::new(speaker, lines);
         c.leaving = true;
         c
+    }
+
+    /// The same with `pause` seconds after each voiced line ([`line_pause`]).
+    pub fn with_pause(mut self, pause: f32) -> Conversation {
+        self.pause = pause;
+        self
     }
 
     pub fn speaker(&self) -> GlobalFormId {
@@ -199,7 +223,7 @@ impl Conversation {
         if let Some(c) = self.current.as_mut()
             && matches!(c.wait, Wait::Voice(_))
         {
-            c.wait = Wait::Timer(LINE_PAUSE);
+            c.wait = Wait::Timer(self.pause);
         }
     }
 
@@ -255,6 +279,7 @@ impl Conversation {
                         text: s.text,
                         voice: s.voice,
                         emotion: s.emotion,
+                        forced: c.line.force_subtitle,
                     });
                     self.current = Some(c);
                     return steps;
@@ -379,6 +404,7 @@ mod tests {
             speaker: gid(0x14),
             responses: Vec::<SpokenResponse>::new(),
             goodbye,
+            force_subtitle: false,
         }
     }
 
@@ -402,7 +428,30 @@ mod tests {
             text: text.to_owned(),
             voice: voice.map(str::to_owned),
             emotion: None,
+            forced: false,
         }
+    }
+
+    #[test]
+    fn the_pause_after_a_voice_is_the_load_order_s_own() {
+        assert_eq!(line_pause(Some(1.25)), 1.25);
+        assert_eq!(line_pause(Some(0.0)), 0.0);
+        let bad = [
+            None,
+            Some(-1.0),
+            Some(1e30),
+            Some(f32::NAN),
+            Some(f32::INFINITY),
+        ];
+        for bad in bad {
+            assert_eq!(line_pause(bad), LINE_PAUSE, "{bad:?}");
+        }
+        let lines = vec![spoken(1, false, &[("Hm.", Some("a.fuz"))])];
+        let mut c = Conversation::new(gid(0x14), lines).with_pause(2.0);
+        c.update(0.0);
+        c.voice_ended();
+        assert_eq!(c.update(1.9), vec![]);
+        assert_eq!(c.update(0.2).first(), Some(&Step::Silence));
     }
 
     #[test]

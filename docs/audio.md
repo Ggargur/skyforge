@@ -21,6 +21,9 @@ under 1e-9 relative error on the sampled files.
 - **Mixer:** resampling, pitch, equal-power pan, 3D attenuation on a
   five-point curve, fades, and categories with volume and pause. A voice
   can start part way into its file and replay a loop region (`MUST` `LNAM`).
+  A paused category's voices keep their place and their clock
+  (`played_seconds`); one stopped meanwhile goes at once. The game pauses
+  the spoken lines this way under menus ([Dialogue](dialogue.md)).
 - **Reverb:** one send bus. Each voice sends its output model's share
   (`SOPM` reverb send) to it. The reverb has early reflections, then eight
   damped comb filters per side and four allpasses (a Schroeder/Freeverb

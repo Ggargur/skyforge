@@ -58,7 +58,27 @@ pub fn write_character(c: &CharacterData) -> Vec<u8> {
     w.string(strings + 160, &c.name);
     w.string(strings + 168, &c.rig);
     w.string(strings + 184, &c.behavior);
+    let n = c.bone_weights.len();
+    let names: Vec<String> = c.bone_weights.iter().map(|(n, _)| n.clone()).collect();
+    string_array(&mut w, strings + 80, &names);
+    let infos: Vec<u8> = (0..n).flat_map(|_| [0, 0, 0, 0, 5, 0]).collect();
+    w.array(at + 96, &infos, n);
+    let values = w.object("hkbVariableValueSet", 64);
+    w.pointer(at + 128, values);
+    let words: Vec<u8> = (0..n as u32).flat_map(u32::to_le_bytes).collect();
+    w.array(values + 16, &words, n);
+    let lists: Vec<u32> = (c.bone_weights.iter())
+        .map(|(_, weights)| write_bone_weights(&mut w, weights))
+        .collect();
+    w.pointer_array(values + 48, &lists);
     packfile(&w)
+}
+
+fn write_bone_weights(w: &mut DataWriter, weights: &[f32]) -> u32 {
+    let at = w.object("hkbBoneWeightArray", 64);
+    let bytes: Vec<u8> = weights.iter().flat_map(|v| v.to_le_bytes()).collect();
+    w.array(at + 48, &bytes, weights.len());
+    at
 }
 
 fn write_bindings(w: &mut DataWriter, at: u32, b: &[VariableBinding]) {
@@ -247,6 +267,7 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
     string_array(&mut w, strings + 16, &g.events);
     let names: Vec<String> = g.variables.iter().map(|v| v.name.clone()).collect();
     string_array(&mut w, strings + 48, &names);
+    string_array(&mut w, strings + 64, &g.character_properties);
     // Generators: every object first, then their members.
     let offsets: Vec<u32> = g.nodes.iter().map(|n| w.object(&n.class, 176)).collect();
     let node = |id: Option<NodeId>| id.and_then(|i| offsets.get(i as usize).copied());
@@ -331,10 +352,7 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                         w.set_f32(ch + 64, c.weight);
                         w.set_f32(ch + 68, c.world_from_model_weight);
                         if let Some(weights) = &c.bone_weights {
-                            let bw = w.object("hkbBoneWeightArray", 64);
-                            let bytes: Vec<u8> =
-                                weights.iter().flat_map(|v| v.to_le_bytes()).collect();
-                            w.array(bw + 48, &bytes, weights.len());
+                            let bw = write_bone_weights(&mut w, weights);
                             w.pointer(ch + 56, bw);
                         }
                         write_bindings(&mut w, ch, &c.bindings);
@@ -357,6 +375,30 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                 if let Some(target) = node(*generator) {
                     w.pointer(at + 80, target);
                 }
+            }
+            NodeKind::BoneSwitch {
+                generator,
+                children,
+            } => {
+                if let Some(target) = node(*generator) {
+                    w.pointer(at + 80, target);
+                }
+                let children: Vec<u32> = children
+                    .iter()
+                    .map(|c| {
+                        let ch = w.object("BSBoneSwitchGeneratorBoneData", 64);
+                        if let Some(target) = node(c.generator) {
+                            w.pointer(ch + 48, target);
+                        }
+                        if let Some(weights) = &c.bone_weights {
+                            let bw = write_bone_weights(&mut w, weights);
+                            w.pointer(ch + 56, bw);
+                        }
+                        write_bindings(&mut w, ch, &c.bindings);
+                        ch
+                    })
+                    .collect();
+                w.pointer_array(at + 88, &children);
             }
             NodeKind::ModifierGenerator {
                 modifier,

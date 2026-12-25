@@ -42,6 +42,14 @@ for each.
   `DialogueMode`: the compass, the notifications and quest updates show;
   the crosshair and its prompt, which would stand over the speaker's name,
   do not.
+- Under the menus that stop the world the subtitle is put away, so that it
+  comes back with its line, which [waits](dialogue.md) with its voice. The
+  HUD takes the movie's `InventoryMode`, `BarterMode`, `BookMode`,
+  `TweenMode` or `WorldMapMode`, none of which shows the subtitle (read
+  from the running movie). The container and magic menus take the
+  inventory's mode (`TODO(unverified)`: the movie has none for them). Under
+  the message box and the favourites the HUD stays as it was
+  (`TODO(unverified)`), and under the other menus it is not drawn.
 
 **Texts**
 
@@ -173,7 +181,8 @@ close it. The movie is loaded at each opening and dropped as it closes.
   turns (dragged sideways) and tilts (up and down), the wheel zooms and the
   movement keys pan. The window holds no pointer under a menu, so the turn
   is the cursor's movement, 0.25 degrees a pixel (unverified).
-- The blood on the player's screen is not drawn over the world map.
+- The blood on the player's screen is not drawn over the world map
+  (TODO(unverified): no source says what the game does).
 - **Markers:** found ones with their icon, those only visible as their
   outline, the name of the one under the cursor at its icon, and the player's
   arrow. The movie is drawn in the frame its icons or the name moved, so they

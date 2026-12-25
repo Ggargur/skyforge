@@ -31,12 +31,17 @@
 //! `ObjectReference.Say` lines are voiced where the speaker stands, move its
 //! lips, and show their subtitle at the bottom of the HUD for the nearest
 //! speaker in range ([`SUBTITLE_RANGE`], or any distance for a scene that
-//! shows all text). A scene's line also says who the speaker talks to: its
+//! shows all text and for a response that forces its subtitle). A scene's line also says who the speaker talks to: its
 //! head turns that way, and with the action's "Face Target" flag its body
 //! too ([`turns_to_target`]). The script that called `Say` waits
 //! until the line ends ([`sky_runtime::Runtime::say_finished`]); when it
 //! ends, is cut off (a load, the speaker leaving) or the host is over its
 //! limit ([`MAX_SCRIPTED`]), the script goes on at once.
+//!
+//! # Under menus
+//!
+//! A menu that stops the world holds the lines of both kinds: this is not
+//! run, and the voices wait ([`GameAudio::hold_voices`]).
 
 use std::collections::HashSet;
 
@@ -62,12 +67,15 @@ use crate::travel::SpaceKey;
 /// TODO(unverified): the original's distance is not documented.
 pub const TALK_RANGE: f32 = 400.0;
 /// Subtitles of scripted lines show for speakers within this distance of
-/// the player. TODO(unverified): the original's distance.
+/// the player. TODO(unverified): the original's distance. No game setting
+/// holds one, and the number passed round for the 2011 game's INI, another
+/// one, was not checked against Special Edition: ours stays.
 pub const SUBTITLE_RANGE: f32 = 1500.0;
 /// Whether the subtitle of a scripted line shows for a speaker `distance`
-/// away: near enough, or the scene shows all text.
-pub fn subtitle_shows(distance: f32, show_all_text: bool) -> bool {
-    show_all_text || distance <= SUBTITLE_RANGE
+/// away: near enough, or the line shows `anywhere` (its scene shows all
+/// text, or the response forces its subtitle).
+pub fn subtitle_shows(distance: f32, anywhere: bool) -> bool {
+    anywhere || distance <= SUBTITLE_RANGE
 }
 
 /// Whether a scripted line turns its speaker's body to its target: the
@@ -119,6 +127,8 @@ pub(super) struct Scripted {
     speech: Option<Speech>,
     /// The text being said, for the HUD's subtitle.
     subtitle: Option<String>,
+    /// The response being said forces its subtitle.
+    forced: bool,
     /// How a scene stages the line.
     stage: SayStage,
     /// The speaker's body was turned to the target ([`Ai::talk`]).
@@ -136,20 +146,38 @@ impl Scripted {
         name: String,
         lines: Vec<dialogue::Spoken>,
         stage: SayStage,
+        pause: f32,
     ) -> Scripted {
         Scripted {
             id,
             speaker,
             name,
-            conversation: Conversation::lines(speaker, lines),
+            conversation: Conversation::lines(speaker, lines).with_pause(pause),
             voice: None,
             speech: None,
             subtitle: None,
+            forced: false,
             stage,
             facing: false,
             warmed: false,
             free: None,
         }
+    }
+}
+
+impl Scripted {
+    /// The line `text` is being said.
+    fn show(&mut self, text: &str, forced: bool) {
+        self.subtitle = (!text.is_empty()).then(|| subtitle_text(&self.name, text));
+        self.forced = forced;
+    }
+
+    /// The subtitle of the line being said, for a speaker `distance` away.
+    fn subtitle_at(&self, distance: f32) -> Option<&str> {
+        let anywhere = self.stage.show_all_text || self.forced;
+        self.subtitle
+            .as_deref()
+            .filter(|_| subtitle_shows(distance, anywhere))
     }
 }
 
@@ -253,14 +281,14 @@ impl<A: AudioOut> Session<A> {
                 rt.say_finished(id);
                 return;
             }
-            let mut said = Scripted::new(id, speaker, name, lines, stage);
+            let mut said = Scripted::new(id, speaker, name, lines, stage, self.line_pause);
             said.free = Some(self.travel.current());
             self.scripted.push(said);
             return;
         }
         menu.open(&name);
         self.talk = Some(Talk {
-            conversation: Conversation::new(speaker, lines),
+            conversation: Conversation::new(speaker, lines).with_pause(self.line_pause),
             choices: Vec::new(),
             voice: None,
             speech: None,
@@ -414,8 +442,14 @@ impl<A: AudioOut> Session<A> {
                 _ => None,
             }
             .unwrap_or_default();
-            self.scripted
-                .push(Scripted::new(id, speaker, name, lines, stage));
+            self.scripted.push(Scripted::new(
+                id,
+                speaker,
+                name,
+                lines,
+                stage,
+                self.line_pause,
+            ));
         }
         let player = self.camera.position;
         let space = self.travel.current();
@@ -453,10 +487,11 @@ impl<A: AudioOut> Session<A> {
                         text,
                         voice,
                         emotion,
+                        forced,
                         ..
                     } => {
                         eprintln!("say {:08x}: {text:?}", s.speaker.local_id());
-                        s.subtitle = (!text.is_empty()).then(|| subtitle_text(&s.name, &text));
+                        s.show(&text, forced);
                         s.voice = match (self.audio.as_mut(), &voice, mouth) {
                             (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at)),
                             _ => None,
@@ -556,13 +591,11 @@ impl<A: AudioOut> Session<A> {
             .scripted
             .iter()
             .filter_map(|s| {
-                let text = s.subtitle.as_ref()?;
-                let at = rt.position(s.speaker)?;
-                let d = Vec3::from(at).distance(player);
-                subtitle_shows(d, s.stage.show_all_text).then_some((d, text))
+                let d = Vec3::from(rt.position(s.speaker)?).distance(player);
+                Some((d, s.subtitle_at(d)?))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, t)| t.as_str())
+            .map(|(_, t)| t)
             .filter(|_| self.talk.is_none() && self.settings.on(GENERAL_SUBTITLES));
         if let Some(ui) = self.ui.as_mut() {
             ui.subtitle(nearest);
@@ -662,6 +695,7 @@ impl<A: AudioOut> Session<A> {
                     text,
                     voice,
                     emotion,
+                    ..
                 } => {
                     eprintln!(
                         "dialogue: {text:?} ({})",
@@ -763,6 +797,24 @@ impl<A: AudioOut> Session<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forced_subtitle_shows_however_far_its_speaker_is() {
+        let said = |forced: bool| {
+            let mut s = Scripted::new(
+                1,
+                GlobalFormId::new(0, 1),
+                "Ulfric".into(),
+                Vec::new(),
+                SayStage::default(),
+                dialogue::LINE_PAUSE,
+            );
+            s.show("Fus.", forced);
+            s.subtitle_at(SUBTITLE_RANGE * 10.0).map(str::to_owned)
+        };
+        assert_eq!(said(false), None);
+        assert_eq!(said(true).as_deref(), Some("Ulfric: Fus."));
+    }
 
     #[test]
     fn a_scene_that_shows_all_text_shows_it_at_any_distance() {

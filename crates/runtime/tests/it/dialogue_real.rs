@@ -387,6 +387,7 @@ fn a_vanilla_end_fragment_sets_its_quests_stage() {
         speaker: g.actor("Hulda"),
         responses: Vec::new(),
         goodbye: false,
+        force_subtitle: false,
     };
     g.rt.dialogue_line_ended(&line);
     g.rt.run_ops(1_000_000);

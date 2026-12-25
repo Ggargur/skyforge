@@ -508,6 +508,10 @@ impl Mixer {
                 .get(&v.params.category)
                 .is_some_and(|c| c.paused)
             {
+                // Its fade out cannot run either: one cut off goes now.
+                if v.stopping {
+                    finished.push(v.id);
+                }
                 continue;
             }
             if !v.started {
@@ -876,6 +880,31 @@ mod tests {
         })
         .unwrap();
         assert_eq!(render(&mut m, 1), vec![1.0, -1.0], "paused, not advanced");
+    }
+
+    #[test]
+    fn a_voice_stopped_while_its_category_is_paused_goes_at_once() {
+        let (mut m, tx, ev) = mixer(100);
+        tx.send(Command::Play {
+            id: 1,
+            source: clip(100, 1, vec![1.0; 100]),
+            params: PlayParams {
+                category: 9,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+        tx.send(Command::SetCategory {
+            category: 9,
+            volume: 1.0,
+            paused: true,
+        })
+        .unwrap();
+        render(&mut m, 4);
+        assert!(ev.try_recv().is_err(), "held, not ended");
+        tx.send(Command::Stop { id: 1, fade: 0.05 }).unwrap();
+        assert!(render(&mut m, 4).iter().all(|&s| s == 0.0));
+        assert_eq!(ev.try_recv(), Ok(MixEvent::Finished(1)));
     }
 
     #[test]

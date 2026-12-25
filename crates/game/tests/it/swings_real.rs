@@ -10,7 +10,7 @@ use sky_game::animation::{Animator, vfs_projects};
 use sky_game::combat::{Gear, Swing};
 use sky_game::player_body::hands;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
-use sky_hkx::graph::Project;
+use sky_hkx::graph::{Project, bone_weight};
 use sky_world::actors::{EquippedWeapon, FIRST_PERSON_BEHAVIOR, WeaponInfo};
 
 const DT: f32 = 1.0 / 30.0;
@@ -131,12 +131,15 @@ fn a_swing_on_the_run_plays_the_running_clip() {
     assert!(lunged < 0.5, "moved {lunged} by its clips");
 }
 
-/// The heaviest clip's file name, lower case.
-fn heaviest(g: &PlayerGraph, p: &Project) -> String {
-    let path = g
-        .clips()
-        .first()
-        .and_then(|c| p.animation_path(c.animation));
+/// The arms' clip: the heaviest that leaves the root to another (a bone
+/// switch's child), else the heaviest.
+fn arms(g: &PlayerGraph, p: &Project) -> String {
+    let off_root = |c: &&sky_hkx::graph::ClipSample| {
+        c.mask
+            .is_some_and(|m| bone_weight(p.bone_weights(m), 0) == 0.0)
+    };
+    let c = g.clips().iter().find(off_root).or(g.clips().first());
+    let path = c.and_then(|c| p.animation_path(c.animation));
     let path = path.unwrap_or_default().to_ascii_lowercase();
     path.rsplit('/').next().unwrap_or_default().to_owned()
 }
@@ -184,19 +187,12 @@ fn a_weapon_in_both_hands_blocks_and_stands_with_its_own_clips() {
                 ..PlayerFrame::default()
             };
             go(&mut g, &mut f, 0.0, 6.0);
-            if third_person {
-                assert_eq!(heaviest(&g, p), idle, "type {kind}");
-            }
+            let name = arms(&g, p);
+            assert_eq!(name, idle, "type {kind}, third {third_person}");
+
             g.act(PlayerAct::Block(true));
             go(&mut g, &mut f, 0.0, 1.0);
-            // The first person arms are a bone switch's child, not run
-            // yet: a bow stands there in the lower body's clip.
-            let want = if third_person || !ranged {
-                block
-            } else {
-                "1hm_idle.hkx"
-            };
-            assert_eq!(heaviest(&g, p), want, "type {kind}, third {third_person}");
+            assert_eq!(arms(&g, p), block, "type {kind}, third {third_person}");
         }
     }
 }

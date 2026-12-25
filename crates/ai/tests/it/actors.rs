@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use sky_ai::furniture::Seat;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld};
 use sky_ai::{
@@ -12,7 +12,7 @@ use sky_ai::{
     Package, PackageLocation, ProcedureKind, package::Target,
 };
 use sky_loadorder::GlobalFormId;
-use sky_physics::{CollisionWorld, Gait, LayerMask, PlayerConfig};
+use sky_physics::{CollisionWorld, Gait, LayerMask, MoveInput, Player, PlayerConfig};
 use sky_records::package::PackageSchedule;
 
 pub(crate) fn gid(n: u32) -> GlobalFormId {
@@ -2933,6 +2933,86 @@ fn a_kept_heading_does_not_pin_an_actor_to_what_its_path_goes_round() {
             );
         }
     }
+}
+
+/// A walker goes round the hind part of a long animal that lies across
+/// its way, well past the animal's own capsule; the hull turns with it.
+#[test]
+fn actors_walk_round_a_long_animals_hull_which_turns_with_it() {
+    let nav = floor_nav();
+    let mut world = physics_floor();
+    let player = Vec3::new(1500.0, 1000.0, 0.0);
+    let mut ai = Ai::new(AiConfig::default());
+    let mut a = spec(Vec3::new(1000.0, 2400.0, 0.0));
+    a.packages = travel_to(BAR);
+    // Facing +y, its rump 150 behind, onto the walker's line.
+    let mut cow = spec(Vec3::new(1700.0, 2550.0, 0.0));
+    cow.reference = gid(0x51);
+    cow.yaw = std::f32::consts::FRAC_PI_2;
+    cow.packages = Vec::new();
+    for s in [&a, &cow] {
+        world.set_actor(s.reference.0, s.feet, 22.0, 100.0);
+    }
+    let (centre, half) = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(26.0, 150.0, 50.0));
+    let hull = sky_physics::Hull::lying(centre, half).map(Arc::new);
+    world.set_actor_hull(cow.reference.0, hull, cow.yaw);
+    ai.add(a);
+    ai.add(cow);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), Vec3::new(2400.0, 2400.0, 0.0))]),
+    };
+    let ready = |_: Vec3| true;
+    let mut tick = |ai: &mut Ai, world: &mut CollisionWorld| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: GameTime::from_days_since_start(0.5),
+                nav: &nav,
+                collision: Some(world),
+                player,
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    let (mut near, mut south) = (f32::MAX, f32::MAX);
+    for _ in 0..60 * 20 {
+        tick(&mut ai, &mut world);
+        let feet = ai.actors()[0].feet();
+        south = south.min(feet.y);
+        let rump = Vec3::new(1700.0, feet.y.clamp(2426.0, 2674.0), 0.0);
+        near = near.min((feet - rump).truncate().length());
+    }
+    assert!(near > 26.0 + 22.0 - 3.0, "into its rump: {near}");
+    // Steered round it, not merely slid along it (which gets to 2377).
+    assert!(south < 2370.0, "did not steer: {south}");
+    let feet = ai.actors()[0].feet();
+    assert!(feet.x > 2300.0, "did not get there: {feet}");
+    let cow = ai.actor(gid(0x51)).expect("cow");
+    let extent = |ai: &Ai, world: &CollisionWorld| {
+        let at = ai.actor(gid(0x51)).expect("cow").feet();
+        let hull = world.actor_hull(0x51).expect("hull");
+        hull.extent(at, ai.actor(gid(0x51)).expect("cow").yaw(), at + Vec3::X)
+    };
+    assert!(cow.hull().is_some());
+    assert!((extent(&ai, &world) - 26.0).abs() < 1.0);
+    // Turned, its length lies east and the way north of it is free.
+    ai.set_yaw(gid(0x51), 0.0);
+    tick(&mut ai, &mut world);
+    let at = ai.actor(gid(0x51)).expect("cow").feet();
+    let mut p = Player::new(PlayerConfig::default(), at + Vec3::new(100.0, -200.0, 1.0));
+    let north = MoveInput {
+        wish: Vec2::Y,
+        ..Default::default()
+    };
+    for _ in 0..120 {
+        p.step(&mut world, &north, 1.0 / 60.0);
+    }
+    assert!(
+        p.feet().y < at.y,
+        "walked through its turned body: {}",
+        p.feet()
+    );
 }
 
 /// A walk from a default list waits while the player is beyond the full

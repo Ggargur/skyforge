@@ -749,6 +749,7 @@ pub(crate) mod tests {
         // A selector on i1stPerson: first person (1, its initial value)
         // plays "First", third person "Idle".
         let graph = BehaviorGraph {
+            character_properties: Vec::new(),
             name: "g".into(),
             root: Some(0),
             variables: vec![Variable {

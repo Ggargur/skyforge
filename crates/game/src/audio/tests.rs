@@ -1470,6 +1470,21 @@ fn the_players_volumes_reach_categories_music_and_speech_at_once() {
 }
 
 #[test]
+fn held_voices_stay_held_when_the_volumes_change() {
+    let mut a = audio();
+    let heard = |a: &GameAudio<Fake>| a.out.categories[&VOICE_CATEGORY];
+    let sliders = [(gid(0x901), ("AudioCategoryVOCGeneral", 0.5))];
+    a.set_user_volumes(1.0, &sliders.into_iter().collect());
+    a.hold_voices(true);
+    assert_eq!(heard(&a), (0.5, true));
+    // The settings are changed in the menu that holds them.
+    a.set_user_volumes(0.5, &sliders.into_iter().collect());
+    assert_eq!(heard(&a), (0.25, true));
+    a.hold_voices(false);
+    assert_eq!(heard(&a), (0.25, false));
+}
+
+#[test]
 fn speech_plays_at_the_speaker_and_reports_how_it_ended() {
     let mut a = audio();
     let said = a.speak(

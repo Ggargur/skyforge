@@ -259,6 +259,9 @@ pub struct GameAudio<O: AudioOut> {
     /// could not be played) and were not taken yet.
     speech: HashSet<VoiceId>,
     speech_ended: Vec<(VoiceId, bool)>,
+    /// Spoken lines wait ([`GameAudio::hold_voices`]), and their volume.
+    voices_held: bool,
+    voice_volume: f32,
     rng: Rng,
     interior: bool,
     /// The reverb given to the output.
@@ -304,6 +307,8 @@ impl<O: AudioOut> GameAudio<O> {
             deferred_volume: HashMap::new(),
             speech: HashSet::new(),
             speech_ended: Vec::new(),
+            voices_held: false,
+            voice_volume: 1.0,
             rng: Rng::new(0x5EED_A0D1_0000_0001),
             interior: false,
             reverb: None,
@@ -554,12 +559,25 @@ impl<O: AudioOut> GameAudio<O> {
         self.out.set_category(0, master, false);
         self.out
             .set_category(bank::MUSIC_CATEGORY, of("AudioCategoryMUS"), false);
+        self.voice_volume = of("AudioCategoryVOCGeneral");
         self.out
-            .set_category(bank::VOICE_CATEGORY, of("AudioCategoryVOCGeneral"), false);
+            .set_category(bank::VOICE_CATEGORY, self.voice_volume, self.voices_held);
         let by_id = categories.iter().map(|(&id, c)| (id, c.1)).collect();
         self.bank.set_user_volumes(master, by_id);
         for (key, volume, paused) in self.bank.take_category_changes() {
             self.out.set_category(key, volume, paused);
+        }
+    }
+
+    /// Has the spoken lines wait where they are, or go on. In the data
+    /// their category, `AudioCategoryVOCGeneral`, lies under
+    /// `AudioCategoryPausedDuringMenu`: a menu that stops the world holds
+    /// them.
+    pub fn hold_voices(&mut self, held: bool) {
+        if self.voices_held != held {
+            self.voices_held = held;
+            self.out
+                .set_category(bank::VOICE_CATEGORY, self.voice_volume, held);
         }
     }
 
@@ -867,6 +885,9 @@ impl<O: AudioOut> GameAudio<O> {
             // Lines are cut by whoever spoke them.
             speech: _,
             speech_ended: _,
+            // The menus' and the settings', not the game's.
+            voices_held: _,
+            voice_volume: _,
             rng: _,
             interior: _,
             reverb: _,

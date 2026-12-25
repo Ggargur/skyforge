@@ -861,6 +861,12 @@ fn acts_show_while_sneaking_and_sprinting_in_both_views() {
                         g.send_event("staggerStart");
                     }
                 }
+                // A charged spell starts, as the caster tells it: on the
+                // move, first person charges in its walking arms.
+                if clip == "mrh_" {
+                    go(&mut g, &mut f, speed, 0.5);
+                    g.send_event("MRh_SpellAimedStart");
+                }
                 let shown = heaviest(&mut g, &mut f, speed, 1.5, clip);
                 let during = playing(&g);
                 if let Some(e) = end {
@@ -955,12 +961,19 @@ fn a_sneaking_npc_s_graph_crouches() {
 
 /// How much of the clips playing walk, run or sprint.
 fn gait(g: &PlayerGraph) -> f32 {
-    g.clips()
-        .iter()
-        .zip(playing(g))
+    // By what each clip holds of the root: under a bone switch one half
+    // has the legs and the root, the other none.
+    let p = g.animator().project();
+    let root = |c: &sky_hkx::graph::ClipSample| {
+        c.mask
+            .map_or(1.0, |m| sky_hkx::graph::bone_weight(p.bone_weights(m), 0))
+    };
+    let all: f32 = g.clips().iter().map(|c| c.weight * root(c)).sum();
+    let legs: f32 = (g.clips().iter().zip(playing(g)))
         .filter(|(_, n)| ["walk", "run", "sprint"].iter().any(|w| n.contains(w)))
-        .map(|(c, _)| c.weight)
-        .sum()
+        .map(|(c, _)| c.weight * root(c))
+        .sum();
+    legs / all.max(1e-6)
 }
 
 /// The hands, the act (none: the weapons put away) and what ends it
@@ -1500,7 +1513,7 @@ impl Poser {
                 time: c.time,
                 weight: c.weight,
                 raw_weight: c.raw_weight,
-                bones: None,
+                bones: c.mask.map(|m| project.bone_weights(m)),
             })
             .collect();
         let mut world = Vec::new();
