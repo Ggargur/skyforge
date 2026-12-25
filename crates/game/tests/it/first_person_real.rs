@@ -534,3 +534,77 @@ fn hands_in_view(
         }
     }
 }
+
+/// The morphed shapes of the model at `path` (a `_0` or `_1` file) moved
+/// all the way to its sibling: each shape's indices, its places and the
+/// angle of each normal from the file's own, as cosines.
+fn morphed_whole(v: &Vfs, path: &str) -> Vec<(Vec<u32>, Vec<glam::Vec3>, Vec<f32>)> {
+    let load = |p: &str| {
+        let bytes = v.read(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+        sky_render::Model::from_nif_bytes(&bytes).unwrap_or_else(|e| panic!("{p}: {e}"))
+    };
+    let (other, heavy) = sky_render::skin::weight_sibling(path).expect("a weighted path");
+    let mut model = load(path);
+    assert!(model.set_weight_sibling(&load(&other), heavy) > 0, "{path}");
+    model
+        .shapes
+        .iter()
+        .filter_map(|s| Some((s, s.skin.as_ref()?)))
+        .map(|(s, skin)| {
+            let indices = match &s.mesh.indices {
+                sky_render::mesh::Indices::U16(i) => i.iter().map(|&i| u32::from(i)).collect(),
+                sky_render::mesh::Indices::U32(i) => i.clone(),
+            };
+            let (mut places, mut turns) = (Vec::new(), Vec::new());
+            for (v, m) in s.mesh.vertices.iter().zip(&skin.vertices) {
+                places.push(glam::Vec3::from(v.position) + glam::Vec3::from(m.morph));
+                let n = glam::Vec3::from(v.normal);
+                turns.push((n + m.morph_directions().0).normalize_or_zero().dot(n));
+            }
+            (indices, places, turns)
+        })
+        .collect()
+}
+
+/// The first person torsos whose two weight files hold their vertices in
+/// different orders are whole at the far end of the morph: no triangle
+/// edge longer than 15 units. The files' own longest are 4.46 and 10.36;
+/// paired by number the morphed ones reach 39.5 and 37.0.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn reordered_first_person_torsos_morph_whole() {
+    let Some(dir) = data() else { return };
+    let v = vfs(&dir);
+    for path in [
+        "meshes/clothes/beggarclothes/1stpersontorsom_0.nif",
+        "meshes/clothes/thalmor/1stpersonthalmorrobesm_1.nif",
+    ] {
+        let longest = morphed_whole(&v, path)
+            .iter()
+            .flat_map(|(indices, places, _)| {
+                indices.as_chunks::<3>().0.iter().flat_map(|t| {
+                    [(0, 1), (1, 2), (2, 0)]
+                        .map(|(a, b)| places[t[a] as usize].distance(places[t[b] as usize]))
+                })
+            })
+            .fold(0.0, f32::max);
+        println!("{path}: longest edge {longest}");
+        assert!(longest < 15.0, "{path}: an edge of {longest}");
+    }
+}
+
+/// Doubled cloth (the steel cuirass) keeps each side to itself: no normal
+/// turns by more than 90 degrees over the morph.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_reordered_cuirass_keeps_its_two_sides_apart() {
+    let Some(dir) = data() else { return };
+    let v = vfs(&dir);
+    let path = "meshes/armor/steel/1stpersoncuirass_1.nif";
+    let turned = morphed_whole(&v, path)
+        .iter()
+        .flat_map(|(_, _, turns)| turns)
+        .filter(|&&c| c < 0.0)
+        .count();
+    assert_eq!(turned, 0, "{path}: normals turned over");
+}
