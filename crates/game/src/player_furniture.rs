@@ -4,10 +4,12 @@
 //! (the same clips the NPCs play: the idle tree's `ActionActivate` picks,
 //! [`crate::idles`], else the table of [`crate::animation`]).
 //!
-//! The marker taken is the free one whose entry point is nearest the
-//! player ([`choose_marker`]); it is reserved for the player so no NPC
-//! takes it. The player's feet go onto the marker and it faces the
-//! marker's heading; moving, jumping or activating again gets it up
+//! The marker taken is the free one with the allowed side whose entry
+//! point is nearest the player ([`choose_marker`], [`entry_side`]); it is
+//! reserved for the player so no NPC takes it, and that side's clips play.
+//! The body goes to where the enter clip's root motion has it, beside the
+//! furniture, and follows the clip onto the marker ([`GettingOn`]). Once
+//! the enter is over, moving, jumping or activating again gets it up
 //! ([`wants_up`]): the exit clip's root motion takes it off, held until
 //! the clip ends ([`PlayerFurniture::rise`]), and it ends on a free spot
 //! ([`crate::player_exit`]). The scripts hear what the graph raises while it is
@@ -23,13 +25,17 @@
 //! says `sNoSleepInOwnedBed` and the player does not lie down. No crime
 //! is added; a chair someone owns is sat on freely.
 //!
-//! Unverified: the game walks the player to the entry point first and
-//! plays the enter from there; here it goes onto the marker at once and
-//! the enter clip plays in place. The game also turns to third person on
-//! some furniture only; here the body is shown on all of it.
+//! TODO(unverified): no public source says whether the game walks, slides
+//! or tweens the player to the start of the enter clip, how it picks a
+//! side, or whether moving breaks the clip off. Ours: a short slide
+//! ([`SLIDE_TIME`]), the nearest allowed side, and no getting up until the
+//! enter is over. The game also turns to third person on some furniture
+//! only; here the body is shown on all of it.
+
+use std::f32::consts::{PI, TAU};
 
 use glam::Vec3;
-use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat};
+use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat, Side};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 
@@ -72,11 +78,77 @@ pub fn choose_marker(f: &Furniture, from: Vec3, free: impl Fn(u8) -> bool) -> Op
         .filter_map(|(i, m)| Some((u8::try_from(i).ok()?, m)))
         .filter(|(i, _)| free(*i))
         .min_by(|a, b| {
-            a.1.entry
+            a.1.approach(from, |_| true)
+                .1
                 .distance_squared(from)
-                .total_cmp(&b.1.entry.distance_squared(from))
+                .total_cmp(&b.1.approach(from, |_| true).1.distance_squared(from))
         })
         .map(|(i, _)| i)
+}
+
+/// The side a user at `from` enters `marker` from: the allowed one whose
+/// entry point is nearest.
+pub fn entry_side(marker: &Marker, from: Vec3) -> Side {
+    marker.approach(from, |_| true).0
+}
+
+/// Seconds the body takes from where the player stood to where the enter
+/// clip has it. TODO(unverified): our own choice (see the module docs).
+pub const SLIDE_TIME: f32 = 0.35;
+
+/// The longest slide: a start farther off (`--sit` across the room) is
+/// taken at once. An activation's reach and an entry point fit well
+/// inside. TODO(unverified): our own limit.
+pub const SLIDE_REACH: f32 = 320.0;
+
+/// Seconds after which getting on counts as over whatever the graph says:
+/// an enter event no state takes must not hold the player for good.
+const GETTING_ON_LIMIT: f32 = crate::animation::ENTER_TIMEOUT;
+
+/// The player between taking a marker and the end of the enter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GettingOn {
+    /// Feet and yaw before sitting.
+    from: (Vec3, f32),
+    /// Feet and yaw of the body now.
+    pub at: (Vec3, f32),
+    /// Seconds slid, and seconds since the marker was taken.
+    slid: f32,
+    age: f32,
+}
+
+impl GettingOn {
+    pub fn new(feet: Vec3, yaw: f32) -> GettingOn {
+        GettingOn {
+            from: (feet, yaw),
+            at: (feet, yaw),
+            slid: 0.0,
+            age: 0.0,
+        }
+    }
+
+    /// A frame of it: `target` is where the enter clip has the body (the
+    /// marker with no clip), `entering` that the enter event is still
+    /// owed (a weapon being put away: the body stays), `busy` that the
+    /// clip still moves it. False once it is over.
+    pub fn advance(&mut self, target: (Vec3, f32), entering: bool, busy: bool, dt: f32) -> bool {
+        self.age += dt;
+        if entering && self.age < GETTING_ON_LIMIT {
+            return true;
+        }
+        if self.slid == 0.0 && self.from.0.distance(target.0) > SLIDE_REACH {
+            self.slid = SLIDE_TIME;
+        }
+        self.slid += dt;
+        let t = (self.slid / SLIDE_TIME).min(1.0);
+        let turn = (target.1 - self.from.1 + PI).rem_euclid(TAU) - PI;
+        self.at = if t < 1.0 {
+            (self.from.0.lerp(target.0, t), self.from.1 + turn * t)
+        } else {
+            target
+        };
+        (t < 1.0 || busy) && self.age < GETTING_ON_LIMIT
+    }
 }
 
 /// How far from the player's feet a marker may be to be taken: the
@@ -102,6 +174,8 @@ pub struct PlayerFurniture {
     pub sit_request: Option<(GlobalFormId, u32)>,
     /// The marker the player is on.
     pub seated: Option<PlayerSeat>,
+    /// Still getting onto it. Not saved: a load finds the player standing.
+    pub getting_on: Option<GettingOn>,
     /// Getting up: the marker it gets up from. The player is held until
     /// the exit clip ends ([`PlayerFurniture::rise`]).
     pub getting_up: Option<Marker>,
@@ -141,10 +215,14 @@ impl PlayerFurniture {
     }
 
     /// The player gets up: returns the seat it was on, to release.
-    pub fn stand_up(&mut self) -> Option<PlayerSeat> {
+    /// `entering`: the graph has not taken the enter event yet. Told to
+    /// then (a station's menu closed while a weapon is put away), there is
+    /// nothing to get out of, and it stays where it is.
+    pub fn stand_up(&mut self, entering: bool) -> Option<PlayerSeat> {
         let seat = self.seated.take()?;
         self.by_package = None;
-        self.getting_up = Some(seat.marker);
+        let never_on = self.getting_on.take().is_some() && entering;
+        self.getting_up = (!never_on).then_some(seat.marker);
         Some(seat)
     }
 
@@ -230,9 +308,8 @@ pub fn allowed_on_furniture(act: Act) -> bool {
 }
 
 /// Whether the player gets up: it moves, jumps or activates again.
-/// `settled`: it was already seated when the frame began; the frame that
-/// seats it (a key still held from the walk to the chair) does not get
-/// it up.
+/// `settled`: the enter was over when the frame began; a key still held
+/// from the walk to the chair does not get it up before that.
 pub fn wants_up(settled: bool, moving: bool, jump: bool, activate: bool) -> bool {
     settled && (moving || jump || activate)
 }
@@ -327,7 +404,7 @@ mod tests {
         assert_eq!(state.package_seat(), None);
         state.by_package = Some(on);
         assert_eq!(state.package_seat(), Some(on));
-        state.stand_up();
+        state.stand_up(false);
         assert_eq!((state.package_seat(), state.by_package), (None, None));
     }
 
@@ -339,6 +416,7 @@ mod tests {
             by_package: None,
             sit_request: Some((GlobalFormId(0x600), 30)),
             seated: Some(seat),
+            getting_on: Some(GettingOn::new(Vec3::ZERO, 0.0)),
             getting_up: None,
         };
         assert!(state.busy());
@@ -358,6 +436,59 @@ mod tests {
         assert!(up.busy());
         assert_eq!(up.forget(), None);
         assert!(up.getting_up.is_none());
+    }
+
+    #[test]
+    fn the_nearest_allowed_side_is_entered() {
+        let both = Marker::new(Vec3::ZERO, 0.0, MarkerUse::Sit, Side::Front)
+            .with_sides(Side::Front.bit() | Side::Left.bit());
+        let left = both.entry_for(Side::Left);
+        assert_eq!(entry_side(&both, left * 2.0), Side::Left);
+        let front = both.entry_for(Side::Front);
+        assert_eq!(entry_side(&both, front * 2.0), Side::Front);
+        // A side the marker does not allow is never chosen.
+        let right = both.entry_for(Side::Right);
+        assert!(both.allows(entry_side(&both, right * 2.0)));
+    }
+
+    #[test]
+    fn getting_on_waits_for_the_enter_then_slides_and_follows_the_clip() {
+        let from = Vec3::new(100.0, 0.0, 0.0);
+        let start = (Vec3::new(60.0, 0.0, 0.0), 3.0);
+        let mut g = GettingOn::new(from, -3.0);
+        assert!(g.advance((Vec3::ZERO, 0.0), true, false, 1.0));
+        assert_eq!(g.at, (from, -3.0), "the weapon is still being put away");
+        assert!(g.advance(start, false, true, SLIDE_TIME / 2.0));
+        assert!(g.at.0.abs_diff_eq(Vec3::new(80.0, 0.0, 0.0), 1e-3), "{}", g.at.0);
+        // The short way round, through pi.
+        assert!((g.at.1 + PI).abs() < 1e-3, "{}", g.at.1);
+        assert!(g.advance(start, false, true, SLIDE_TIME), "the clip still plays");
+        assert_eq!(g.at, start);
+        assert!(!g.advance((Vec3::ZERO, 0.0), false, false, 0.01));
+        assert_eq!(g.at, (Vec3::ZERO, 0.0));
+        // Too far to slide.
+        let mut far = GettingOn::new(Vec3::X * 2000.0, 0.0);
+        assert!(!far.advance((Vec3::ZERO, 1.0), false, false, 0.01));
+        assert_eq!(far.at, (Vec3::ZERO, 1.0));
+        // An enter no state ever takes does not hold the player for good.
+        let mut stuck = GettingOn::new(from, 0.0);
+        let frames = (0..2000).take_while(|_| stuck.advance(start, true, false, 0.1));
+        assert!(frames.count() < 200);
+    }
+
+    #[test]
+    fn standing_up_before_the_graph_got_on_leaves_the_player_where_it_is() {
+        let seat = PlayerSeat::of(&bench(), 0).expect("seat");
+        for (entering, on, up) in [(true, true, false), (false, true, true), (true, false, true)] {
+            let mut state = PlayerFurniture {
+                seated: Some(seat),
+                getting_on: on.then(|| GettingOn::new(Vec3::X, 0.0)),
+                ..PlayerFurniture::default()
+            };
+            assert_eq!(state.stand_up(entering), Some(seat));
+            assert_eq!(state.getting_up.is_some(), up, "{entering} {on}");
+            assert!(state.getting_on.is_none() && state.seated.is_none());
+        }
     }
 
     #[test]

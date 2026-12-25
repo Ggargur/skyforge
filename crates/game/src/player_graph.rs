@@ -623,6 +623,12 @@ impl PlayerGraph {
         self.animator.set_variable("leftWeaponSpeedMult", left);
     }
 
+    /// Whether no state has taken the furniture's enter event yet
+    /// ([`Animator::entering`]).
+    pub fn entering(&self) -> bool {
+        self.animator.entering()
+    }
+
     /// Where the body is drawn while the root motion of a furniture clip
     /// places it ([`Animator::placement`]).
     pub fn placement(&self) -> Option<(Vec3, f32)> {

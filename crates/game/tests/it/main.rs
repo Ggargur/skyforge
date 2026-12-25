@@ -18,6 +18,7 @@ mod books_real;
 mod bow_ammo_real;
 mod calendar_real;
 mod carts_real;
+mod chair_entry_real;
 mod cells;
 mod claw_doors_real;
 mod collision_vs_render;

@@ -411,8 +411,15 @@ impl<A: AudioOut> Session<A> {
         if !paused || creating {
             self.animate_player_body(dt, gear.as_ref(), feet, yaw);
         }
-        // Only now that the graphs heard the frame: whether the player
-        // still gets up, and where its clip has it.
+        // Only now that the graphs heard the frame: where getting onto
+        // furniture has the body (a rider's vehicle has it), whether the
+        // player still gets up, and where its clip has it.
+        if ride.is_some() {
+            self.furniture.getting_on = None;
+        }
+        let (feet, yaw) = self
+            .get_on(dt, !paused || creating)
+            .map_or((feet, yaw), |(at, yaw)| (at, yaw + self.race_menu_turn()));
         let (feet, yaw) = self.rise().unwrap_or((feet, yaw));
         let Some(ai) = self.ai.as_mut() else {
             return;

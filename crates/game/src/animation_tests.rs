@@ -1317,7 +1317,7 @@ fn the_player_is_held_until_its_exit_clip_ends() {
     };
     play(&mut g, &mut f, 0.0, 3.0);
     assert_eq!(on.rise(Some(&mut g)), None, "seated, not getting up");
-    assert_eq!(on.stand_up(), Some(seat));
+    assert_eq!(on.stand_up(false), Some(seat));
     assert!(!g.busy(), "the graph has not heard yet");
     assert!(on.busy(), "held all the same");
     f.pose = None;
