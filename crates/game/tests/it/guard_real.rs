@@ -119,5 +119,18 @@ fn the_legs_walk_under_a_raised_guard_in_both_views() {
                 assert!(legs && !arm, "{case}, let go: legs {l:?} arm {a:?}");
             }
         }
+        // Sneaking and sprinting with the guard up.
+        for (sneaking, sprinting, speed) in [(true, false, 80.0), (false, true, 500.0)] {
+            let (mut g, mut f) = armed();
+            g.act(PlayerAct::Block(true));
+            go(&mut g, &mut f, 80.0, 1.0);
+            (f.sneaking, f.sprinting) = (sneaking, sprinting);
+            go(&mut g, &mut f, speed, 1.5);
+            let (l, a) = (on_bone(&g, &p, lower), on_bone(&g, &p, forearm));
+            let case = format!("third {third_person}, sneak {sneaking}: {l:?} {a:?}");
+            let gait = if sneaking { "sneak" } else { "run" };
+            assert!(l.first().is_some_and(|c| c.contains(gait)), "{case}");
+            assert!(a.first().is_some_and(|c| c == "shd_blockidle.hkx"), "{case}");
+        }
     }
 }
