@@ -148,6 +148,9 @@ pub struct MapMenu {
     drawn: Option<std::time::Instant>,
     /// The clips or the name were moved since the last draw.
     moved: bool,
+    /// The movie's refreshes so far.
+    #[cfg(test)]
+    refreshes: u32,
 }
 
 impl MapMenu {
@@ -164,6 +167,8 @@ impl MapMenu {
             icons: Vec::new(),
             date: String::new(),
             spots: Vec::new(),
+            #[cfg(test)]
+            refreshes: 0,
             selected: None,
             local: false,
             extents: None,
@@ -341,6 +346,27 @@ impl MapMenu {
             .set(&format!("{list}.MarkerData"), Value::List(data));
         self.call_list("RefreshMarkers", &[]);
         self.moved = true;
+        #[cfg(test)]
+        {
+            self.refreshes += 1;
+        }
+    }
+
+    /// [`place`](Self::place) and [`select`](Self::select) for a camera
+    /// that moved another marker under the cursor, in one refresh of the
+    /// movie where it can: the movie rolls over only a marker whose clip is
+    /// shown, so one that just came into view is placed first.
+    pub fn place_under(&mut self, spots: &[MapSpot], index: Option<usize>) {
+        if self.selected == index {
+            self.place(spots);
+            return;
+        }
+        if index.is_some_and(|i| !self.spots.get(i).is_some_and(|s| s.shown)) {
+            self.place(spots);
+        }
+        // The selection's refresh places the clips.
+        self.spots = spots.to_vec();
+        self.select(index);
     }
 
     /// The marker under the cursor: rolled over, with its name shown.
@@ -617,6 +643,23 @@ mod tests {
         m.select(Some(0));
         assert!(m.render(), "the name's box");
         assert!(!m.render());
+        // A camera moved under the cursor does both with one refresh: the
+        // same marker, none, and one whose clip was shown; one that just
+        // came into view is placed first.
+        let shown = MapSpot {
+            shown: true,
+            ..MapSpot::default()
+        };
+        for (under, refreshes) in [(Some(0), 1), (None, 1), (Some(0), 1)] {
+            let before = m.refreshes;
+            m.place_under(&[shown], under);
+            assert_eq!((m.refreshes - before, m.selected()), (refreshes, under));
+        }
+        m.select(None);
+        m.place(&[MapSpot::default()]);
+        let before = m.refreshes;
+        m.place_under(&[shown], Some(0));
+        assert_eq!(m.refreshes - before, 2);
     }
 
     #[test]
