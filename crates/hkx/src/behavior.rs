@@ -16,9 +16,9 @@
 //! and the wrappers that hand on one generator (modifier generators and
 //! the Bethesda generators below). A modifier generator also keeps its
 //! modifier, and the modifiers the runtime runs are read ([`Modifier`]):
-//! lists, expression evaluators, event-driven ones, dampers, interpolators
-//! and the `BSIsActiveModifier`; every other modifier class is a
-//! [`NodeKind::Other`] node.
+//! lists, expression evaluators, event-driven ones, dampers, interpolators,
+//! the `BSIsActiveModifier` and the `BSEventOnDeactivateModifier`; every
+//! other modifier class is a [`NodeKind::Other`] node.
 //!
 //! # Layouts (64-bit, Havok 2010.2)
 //!

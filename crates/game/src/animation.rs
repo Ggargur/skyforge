@@ -122,9 +122,11 @@
 //! turn rate as `TurnDelta`, [`INSTANT_REACH`], and placing only the
 //! first clip of an enter or exit sequence by its root motion (the
 //! original moves the actor by every clip's), and taking an attack's
-//! window from its event to `attackStop` for its root motion (the
-//! original's graphs say when the animation drives the actor,
-//! `bAnimationDriven`, through modifiers that are not run).
+//! window from its event to `attackStop` for its root motion, and leaving
+//! out the clips placed by the actor's speed. TODO(unverified): how the
+//! original tells that a clip drives the actor (the Creation Kit wiki's
+//! List of Animation Variables names `bAnimationDriven`, which the graphs'
+//! modifiers set and nothing here reads).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
