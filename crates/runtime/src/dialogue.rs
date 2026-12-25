@@ -1384,6 +1384,7 @@ impl crate::Runtime {
         st.dialogue.say_speakers.insert(id, speaker);
         st.dialogue.say_targets.insert(id, player);
         st.ambient.speaking.insert(speaker);
+        st.ambient.greeted(speaker);
         id
     }
 

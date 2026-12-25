@@ -1165,3 +1165,26 @@ fn a_free_line_is_no_conversation_and_keeps_the_speaker_busy() {
     assert_eq!(rt.ambient_speaking(), [own(LONE_TOPIC)]);
     assert!(rt.favor_line(own(LONE), *b"HELO"));
 }
+
+#[test]
+fn an_activation_counts_as_the_approach_hello() {
+    use sky_runtime::ambient::{Mood, Nearby};
+    let mut rt = alone();
+    let near = |distance| {
+        [Nearby {
+            actor: own(LONE),
+            distance,
+            sees_player: true,
+            mood: Mood::Calm,
+            at: [0.0; 3],
+            overrides: Default::default(),
+        }]
+    };
+    // Listed but out of earshot: it has not greeted.
+    rt.ambient_update(0.1, &near(2000.0));
+    rt.dialogue_start(own(LONE));
+    let id = rt.dialogue_say_free(own(LONE));
+    rt.say_finished(id);
+    rt.ambient_update(0.1, &near(50.0));
+    assert!(rt.take_say_requests().is_empty());
+}

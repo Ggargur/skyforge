@@ -25,7 +25,8 @@ The menu opens only when there is something to discuss
 flagged goodbye and has links, is a blocking branch's starting topic with a prompt, or
 there are topics. Otherwise the greeting is said as a line of the actor's own, turned to
 the player: the player keeps movement and look, no goodbye line follows, and activating
-the actor again does nothing until the line ends (an arrest cuts it). Leaving the space
+the actor again does nothing until the line ends (an arrest cuts it). The activation counts
+as the approach hello. Leaving the space
 cuts it; a save runs its end fragment first. A blocking greeting with a prompt, no links
 and no goodbye lists that one topic (CK wiki "Dialogue Branch"). That a plain hello opens
 no menu is from players' reports matched to the records (the UESP pages are named in

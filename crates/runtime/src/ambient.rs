@@ -260,6 +260,14 @@ pub(crate) struct Ambient {
 }
 
 impl Ambient {
+    /// `actor` has greeted the player (it answered an activation): no
+    /// approach hello until the player has been away.
+    pub(crate) fn greeted(&mut self, actor: GlobalFormId) {
+        if let Some(own) = self.actors.get_mut(&actor) {
+            own.greeted = true;
+        }
+    }
+
     /// What a load starts over from.
     pub fn clear(&mut self) {
         self.actors.clear();
