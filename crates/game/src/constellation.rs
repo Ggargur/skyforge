@@ -47,6 +47,7 @@
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use sky_render::FlyCamera;
+use sky_render::scene::MAX_EFFECTS;
 
 /// The sky, one perk star and one beam between two stars.
 pub const SKY_MODEL: &str = "meshes/interface/intperkskydome.nif";
@@ -291,7 +292,9 @@ impl Constellation {
     }
 
     /// What the sky draws now: the dome with the faced skill's picture,
-    /// and every tree's stars and the beams between them.
+    /// and every tree's stars and the beams between them. A scene plays
+    /// [`MAX_EFFECTS`] at most; the game's trees need 352, but a mod's may
+    /// need more: then the trees farthest round the ring are left out.
     pub fn frame(&self, skill: usize, trees: &[Tree], shown: Option<Shown>) -> Frame {
         let dome = vec![Placed {
             id: SKY_ID,
@@ -304,13 +307,30 @@ impl Constellation {
                 .collect(),
         }];
         let mut models = Vec::new();
-        for (slot, tree) in trees.iter().take(SLOTS).enumerate() {
+        let mut near_first: Vec<_> = trees.iter().take(SLOTS).enumerate().collect();
+        near_first.sort_by_key(|&(slot, _)| {
+            let steps = slot.abs_diff(skill % SLOTS);
+            steps.min(SLOTS - steps)
+        });
+        for (slot, tree) in near_first {
             let stars = &tree.stars[..tree.stars.len().min(MAX_TREE_STARS)];
             let at: Vec<Vec3> = stars
                 .iter()
                 .map(|s| star_position(slot, tree.columns, s.grid))
                 .collect();
             let base = (slot * MAX_TREE_STARS) as u64;
+            // The stars first: too many models cost beams before stars.
+            for (i, s) in stars.iter().enumerate() {
+                let chosen = shown.is_some_and(|v| v.skill == slot && v.selected == i);
+                models.push(Placed {
+                    id: STAR_ID + base + i as u64,
+                    model: STAR_MODEL,
+                    transform: Mat4::from_translation(at[i])
+                        * Mat4::from_scale(Vec3::splat(STAR_SCALE)),
+                    sequence: Some(star_sequence(s, chosen)),
+                    hidden: Vec::new(),
+                });
+            }
             for (i, s) in stars.iter().enumerate() {
                 for (k, &parent) in s.parents.iter().take(MAX_BEAMS).enumerate() {
                     let Some(&from) = at.get(parent) else {
@@ -326,17 +346,9 @@ impl Constellation {
                         hidden: Vec::new(),
                     });
                 }
-                let chosen = shown.is_some_and(|v| v.skill == slot && v.selected == i);
-                models.push(Placed {
-                    id: STAR_ID + base + i as u64,
-                    model: STAR_MODEL,
-                    transform: Mat4::from_translation(at[i])
-                        * Mat4::from_scale(Vec3::splat(STAR_SCALE)),
-                    sequence: Some(star_sequence(s, chosen)),
-                    hidden: Vec::new(),
-                });
             }
         }
+        models.truncate(MAX_EFFECTS);
         Frame {
             camera: self.camera(),
             dome,
@@ -588,6 +600,33 @@ mod tests {
     }
 
     #[test]
+    fn a_modded_skys_far_trees_give_way_to_the_faced_one() {
+        let c = Constellation::new();
+        // Thirty perks a skill, each with a beam or two: more than a scene
+        // draws. The faced tree is whole wherever it is on the ring.
+        let one: Vec<Star> = (0..30)
+            .map(|i| star((i as f32, 1.0), vec![i / 2, i / 3]))
+            .collect();
+        for skill in 0..SLOTS {
+            let f = c.frame(skill, &tree(one.clone()), None);
+            assert!(f.tree.len() <= MAX_EFFECTS, "{}", f.tree.len());
+            let stars = |slot: usize| {
+                let first = STAR_ID + (slot * MAX_TREE_STARS) as u64;
+                let ids = first..first + MAX_TREE_STARS as u64;
+                f.tree.iter().filter(|p| ids.contains(&p.id)).count()
+            };
+            for near in [skill, (skill + 1) % SLOTS, (skill + SLOTS - 1) % SLOTS] {
+                assert_eq!(stars(near), 30, "slot {near} from {skill}");
+            }
+        }
+        // One tree with too many beams keeps every star.
+        let full = vec![star((1.0, 1.0), (0..MAX_BEAMS).collect()); MAX_TREE_STARS];
+        let f = c.frame(17, &tree(full), None);
+        let stars = f.tree.iter().filter(|p| p.model == STAR_MODEL).count();
+        assert_eq!((stars, f.tree.len()), (MAX_TREE_STARS, MAX_EFFECTS));
+    }
+
+    #[test]
     fn a_hostile_tree_is_bounded() {
         let c = Constellation::new();
         let bad = star((f32::NAN, 1.0e30), vec![999, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -599,7 +638,7 @@ mod tests {
             SLOTS + 3
         ];
         let f = c.frame(99, &trees, None);
-        assert!(f.tree.len() <= SLOTS * MAX_TREE_STARS * (1 + MAX_BEAMS));
+        assert_eq!(f.tree.len(), MAX_EFFECTS);
         assert!(f.tree.iter().all(|p| p.transform.is_finite()));
         let mut ids: Vec<_> = f.tree.iter().map(|p| p.id).collect();
         ids.sort_unstable();

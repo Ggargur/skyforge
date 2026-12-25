@@ -88,9 +88,9 @@ directly with **K** ("Quick Stats").
   neighbour's or the faced skill's stars (the same page: one goes through
   the skills by clicking with the mouse; the areas are ours, unverified).
   In a tree the pointer over a star selects it without moving the camera,
-  a click on a star moves it there and asks to take its perk and a click on the skill's name leaves
-  the tree. A click is a press and a release in the
-  same place. The movie itself answers the mouse with nothing to the game
+  a click on a star moves it there and asks to take its perk and a click
+  on the skill's name leaves the tree. A click is a press and a release in
+  the same place. The movie itself answers the mouse with nothing to the game
   (tried over the whole ring), so these rules are the menu's own
   (`sky_ui::stats_menu`; the names' places are the movie's layout, 67%
   down the window and 230, then 140, of 1280 stage pixels apart).
@@ -140,7 +140,9 @@ beams `fStatsLineScale` (0.1175) wide, each playing one of its model's own
 sequences: `Owned` for a taken perk, `Unlocked` for one that may be taken,
 `Locked` otherwise, `Selected` for the one marked in a tree; a beam is
 `Unlocked` between two taken perks. The menu is told where the stars show,
-so that the perk names sit on them and the mouse reads them. Without the
+so that the perk names sit on them and the mouse reads them. A scene plays
+512 effects at most and the game's trees need 352; when a mod's need more,
+the trees farthest round the ring from the faced one are not drawn. Without the
 models in the data the movie draws the open tree flat.
 `TODO(unverified)`: the view inside a tree (no picture of it was measured),
 the easing, and which sequence the game plays for which state.
