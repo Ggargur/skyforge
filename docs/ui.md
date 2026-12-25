@@ -804,7 +804,7 @@ sub-page first).
   and F9; a refused save or load says why. A load replaces the game, the
   menu included. A save's row is what it is or where it was made (the movie
   cuts it at 20 characters), and the card of the selected one gives the
-  game's day and hour; saves hold no picture. X or the bar's button
+  game's day and hour under its [picture](saves.md#the-header-what-a-list-shows). X or the bar's button
   deletes. Saving over the autosave's or the quicksave's row makes a new
   file. [Settings](#settings) is below; [controls](#controls) and
   [help](#help) too; installed content is greyed out. Quit, then "Main Menu", puts the game
@@ -927,8 +927,7 @@ Started with no `--cell`, `--worldspace`, `--new-game`, `--mesh` or
 `--instances`, the viewer opens `startmenu.swf` over the logo
 (`meshes/interface/logo/logo.nif`) with the main theme. Continue loads the
 newest save, New starts the opening as `--new-game` does, Load lists the
-saves (the card gives the place, level, day and hour; saves hold no
-picture) and Quit asks, then leaves. With no save Continue is not listed
+saves (the card gives the save's picture, place, level, day and hour) and Quit asks, then leaves. With no save Continue is not listed
 and Load is greyed. Credits is taken off the list, and the movie's sounds
 are not played.
 

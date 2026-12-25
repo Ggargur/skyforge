@@ -1,7 +1,8 @@
 //! The running game ([`sky_game::session::Session`]) driven the way the
 //! viewer drives it, without a window: a synthetic cell
 //! ([`sky_world::testutil::doors_world`]), a [`RecordingScene`], no
-//! renderer and the audio fake. No game data, no GPU.
+//! renderer and the audio fake. No game data, no GPU, but for the one
+//! ignored test of the harness's quickload.
 
 use crate::common;
 
@@ -213,6 +214,92 @@ fn a_save_still_waiting_for_its_picture_is_written_when_a_load_is_asked() {
     r.step(&key(KeyCode::F9));
     assert_eq!(saved_info(&mut r, &path).screenshot, None);
     assert!(asked.elapsed() < Duration::from_secs(8), "it waited out");
+}
+
+/// The harness's acts over the mouse and the movement keys. The player
+/// flies, the fixture's inn having no floor.
+#[test]
+fn the_player_faces_a_point_and_walks_to_it() {
+    let mut r = boot_from(0, |c| c.fly = true);
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let way = r.session.camera().forward();
+    let aside = way.cross(glam::Vec3::Z).normalize();
+    for off in [
+        way * 200.0,
+        aside * 200.0,
+        way * 200.0 + glam::Vec3::Z * 150.0,
+    ] {
+        let eye = r.session.camera().position;
+        r.face(eye + off);
+        let cos = r.session.camera().forward().dot(off.normalize());
+        assert!(cos > 0.9999, "{cos} facing {off}");
+    }
+    let to = r.session.camera().position + glam::Vec3::new(300.0, -200.0, 0.0);
+    let left = |r: &common::Headless| {
+        let at = r.session.camera().position;
+        at.truncate().distance(to.truncate())
+    };
+    r.walk_to(to, 40.0);
+    let near = left(&r);
+    assert!(near < 40.0, "{near} short");
+    r.wait(10);
+    assert_eq!(left(&r), near, "W is let go");
+    r.hold(KeyCode::KeyS, 30);
+    let back = left(&r);
+    assert!(back > near + 40.0, "{near} then {back}");
+    r.wait(10);
+    assert_eq!(left(&r), back, "S is let go");
+}
+
+/// A quicksave over an older one returns once the new one is written.
+#[test]
+fn a_second_quicksave_is_the_one_waited_for() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let health = |r: &mut common::Headless, value: f32| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_actor_value(me, "Health", value);
+    };
+    health(&mut r, 321.0);
+    r.quicksave();
+    let first = std::fs::read(r.save_path()).expect("the first save");
+    health(&mut r, 222.0);
+    r.quicksave();
+    let second = std::fs::read(r.save_path()).expect("the second save");
+    assert_ne!(first, second, "the older save was waited for");
+    health(&mut r, 55.0);
+    r.tap(KeyCode::F9);
+    r.until("the second save back", 60, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.actor_value(me, "Health"))
+            .is_some_and(|h| (h - 222.0).abs() < 1e-3)
+    });
+}
+
+/// Saved in the Bannered Mare and loaded from another place: the runtime
+/// is in while the way back is still a fade, and `quickload` outlasts it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_quickload_from_another_place_returns_there() {
+    let inn = common::real::Place::Cell("WhiterunBanneredMare");
+    let Some(mut r) = common::real::start(inn, |_| {}) else {
+        return;
+    };
+    let (inn, at) = (r.session.space(), r.feet());
+    r.quicksave();
+    // Beside Adrianne, who is elsewhere, as a script's `MoveTo`.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let object = |id| sky_papyrus::ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+    let mut args = vec![sky_papyrus::Value::Object(object(GlobalFormId(0x1A67C)))];
+    args.extend([60.0, 0.0, 0.0].map(sky_papyrus::Value::Float));
+    args.push(sky_papyrus::Value::Bool(true));
+    let me = object(rt.player());
+    rt.vm_mut().call_method(me, "MoveTo", args);
+    r.until("away", 120, |s, _| s.space() != inn && s.stands());
+    r.quickload();
+    assert_eq!(r.session.space(), inn);
+    assert!(r.feet().distance(at) < 16.0, "{} for {at}", r.feet());
 }
 
 /// A script sends the player off and asks for a save in one go.
