@@ -15,7 +15,9 @@ use sky_game::combat::Gear;
 use sky_game::session::{Input, Session, SessionConfig};
 use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
 use sky_render::ActorRecipe;
+use sky_runtime::form_handle;
 use sky_world::World;
 use sky_world::actors::AppearanceOptions;
 use winit::keyboard::KeyCode;
@@ -69,6 +71,14 @@ fn models_of(
     let mut own = look(None);
     own.retain(|m| !bare.contains(m));
     own
+}
+
+/// Whether the skin under slot 32 is drawn (a male's or female's body
+/// model has that slot hidden by what covers it).
+fn chest_shows(r: &ActorRecipe) -> bool {
+    r.parts
+        .iter()
+        .any(|p| p.model.to_ascii_lowercase().contains("body_") && p.hidden_slots & CUIRASS == 0)
 }
 
 fn press(r: &mut Headless, key: KeyCode) {
@@ -165,8 +175,11 @@ fn strip_one(name: &str, pick: impl Fn(&World<'_>, GlobalFormId) -> bool) {
     }
     assert!(!gone.is_empty(), "nothing showed");
     let bare = drawn(&r.scene, who).expect("drawn");
-    let skin = |parts: &[String]| parts.iter().any(|m| m.contains("body"));
-    assert!(skin(&models(&bare)), "{:?}", models(&bare));
+    assert!(
+        !chest_shows(&dressed) && chest_shows(&bare),
+        "{:?}",
+        models(&bare)
+    );
     assert!(bare.dead);
     assert_eq!(bare.placed_pose.is_some(), dressed.placed_pose.is_some());
     assert_eq!(
@@ -250,5 +263,98 @@ fn a_bandits_body_loses_what_is_taken() {
 fn a_corpse_placed_dead_loses_what_is_taken() {
     strip_one("BleakFallsBarrow01", |w, a| {
         w.placed_actor(a).is_some_and(|a| a.flags.starts_dead)
+    });
+}
+
+/// Balgruuf in an outfit a script set: stripped as a body, he puts on no
+/// other armor he carries. Stripped alive, a bandit dies bare; brought
+/// back, he is drawn as before.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_outfit_a_spare_and_a_living_one() {
+    /// `ArmorBalgruufSteelPlateNoHelmetOutfit`, `ArmorIronCuirass`.
+    const OUTFIT: GlobalFormId = GlobalFormId(0x101D9F);
+    const SPARE: GlobalFormId = GlobalFormId(0x12E49);
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let cell = sky_game::setup::load_cell(&PathBuf::from(data), None, None, "WhiterunDragonsreach")
+        .expect("Dragonsreach");
+    let world = cell.world.clone();
+    let named = |part: &str| {
+        cell.refs
+            .iter()
+            .find(|r| base_named(&world, r.id, part))
+            .unwrap_or_else(|| panic!("{part}"))
+            .id
+    };
+    let (jarl, other) = (named("balgruufthegreater"), named("hrongar"));
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.ui.on = false;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::interior(cell, config),
+        scene: RecordingScene::default(),
+        dir,
+    };
+    r.until("them", 120, |s, scene| {
+        s.stands() && drawn(scene, jarl).is_some() && drawn(scene, other).is_some()
+    });
+    let at_first = models(&drawn(&r.scene, other).expect("drawn"));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let who = ObjRef::new(form_handle(jarl), "Actor");
+    let outfit = Value::Object(ObjRef::new(form_handle(OUTFIT), "Outfit"));
+    rt.vm_mut()
+        .call_method(who, "SetOutfit", vec![outfit, Value::Bool(false)]);
+    steps(&mut r);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let pieces = rt.outfit_pieces(jarl).expect("set");
+    rt.add_item(jarl, SPARE, 1);
+    // The other one is stripped by a script while he lives.
+    rt.fill_inventory(other);
+    let me = rt.player();
+    for (form, n) in rt.inventory(other).items {
+        rt.transfer(other, me, form, n);
+    }
+    assert!(rt.kill_outright(jarl, None));
+    steps(&mut r);
+    let dressed = drawn(&r.scene, jarl).expect("drawn");
+    assert_eq!(models(&drawn(&r.scene, other).expect("drawn")), at_first);
+    let rt = r.session.runtime_mut().expect("runtime");
+    for (form, _) in &pieces {
+        rt.transfer(jarl, me, *form, u32::MAX);
+    }
+    assert!(rt.kill_outright(other, None));
+    steps(&mut r);
+    let bare = models(&drawn(&r.scene, jarl).expect("drawn"));
+    let spare = world
+        .actor_appearance_with(
+            world.placed_actor(jarl).expect("placed").base,
+            jarl,
+            &AppearanceOptions {
+                worn: Some(vec![SPARE]),
+                ..AppearanceOptions::default()
+            },
+        )
+        .expect("look");
+    let spare = models(&sky_game::adapt::actor_recipe(&spare));
+    assert!(!chest_shows(&dressed));
+    assert!(
+        chest_shows(&drawn(&r.scene, jarl).expect("drawn")),
+        "{bare:?}"
+    );
+    assert_ne!(bare, spare, "the spare is not put on");
+    let fallen = models(&drawn(&r.scene, other).expect("drawn"));
+    assert_ne!(fallen, at_first, "he died as the script left him");
+    let who = ObjRef::new(form_handle(other), "Actor");
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.vm_mut().call_method(who, "Resurrect", vec![]);
+    r.until("up again", 120, |_, scene| {
+        drawn(scene, other).is_some_and(|a| !a.dead && models(&a) == at_first)
     });
 }
