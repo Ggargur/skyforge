@@ -459,10 +459,17 @@ mod tests {
         assert!(g.advance((Vec3::ZERO, 0.0), true, false, 1.0));
         assert_eq!(g.at, (from, -3.0), "the weapon is still being put away");
         assert!(g.advance(start, false, true, SLIDE_TIME / 2.0));
-        assert!(g.at.0.abs_diff_eq(Vec3::new(80.0, 0.0, 0.0), 1e-3), "{}", g.at.0);
+        assert!(
+            g.at.0.abs_diff_eq(Vec3::new(80.0, 0.0, 0.0), 1e-3),
+            "{}",
+            g.at.0
+        );
         // The short way round, through pi.
         assert!((g.at.1 + PI).abs() < 1e-3, "{}", g.at.1);
-        assert!(g.advance(start, false, true, SLIDE_TIME), "the clip still plays");
+        assert!(
+            g.advance(start, false, true, SLIDE_TIME),
+            "the clip still plays"
+        );
         assert_eq!(g.at, start);
         assert!(!g.advance((Vec3::ZERO, 0.0), false, false, 0.01));
         assert_eq!(g.at, (Vec3::ZERO, 0.0));
@@ -479,7 +486,11 @@ mod tests {
     #[test]
     fn standing_up_before_the_graph_got_on_leaves_the_player_where_it_is() {
         let seat = PlayerSeat::of(&bench(), 0).expect("seat");
-        for (entering, on, up) in [(true, true, false), (false, true, true), (true, false, true)] {
+        for (entering, on, up) in [
+            (true, true, false),
+            (false, true, true),
+            (true, false, true),
+        ] {
             let mut state = PlayerFurniture {
                 seated: Some(seat),
                 getting_on: on.then(|| GettingOn::new(Vec3::X, 0.0)),

@@ -103,7 +103,10 @@ fn stand_at(r: &mut Headless, by: GlobalFormId, feet: Vec3) {
 /// In front of `side` of the marker of `furniture`, `far` units from it.
 fn stand_by(r: &mut Headless, furniture: GlobalFormId, side: Side, far: f32) -> Marker {
     let m = marker(&r.session, furniture).expect("marker");
-    let way = (m.entry_for(side) - m.at).truncate().normalize().extend(0.0);
+    let way = (m.entry_for(side) - m.at)
+        .truncate()
+        .normalize()
+        .extend(0.0);
     stand_at(r, furniture, m.at + way * far);
     m
 }
@@ -201,7 +204,11 @@ fn the_body_starts_in_front_of_the_chair_and_the_clip_carries_it_in() {
         off(path[30].0)
     );
     assert!(off(path[0].0) > 40.0, "in the chair at once");
-    assert!((55.0..70.0).contains(&off(path[25].0)), "{}", off(path[25].0));
+    assert!(
+        (55.0..70.0).contains(&off(path[25].0)),
+        "{}",
+        off(path[25].0)
+    );
     // Facing the chair as the clip starts.
     assert!(turned(path[25].1, m.yaw + std::f32::consts::PI) < 0.3);
     smooth(&path, from);
@@ -319,9 +326,15 @@ fn a_save_or_a_scripted_move_half_way_leaves_the_player_standing_and_free() {
         }
         assert!(!seated(&r, CHAIR), "load {load}");
         let before = feet(&r);
-        assert!(before.truncate().distance(m.at.truncate()) > 30.0, "{before}");
+        assert!(
+            before.truncate().distance(m.at.truncate()) > 30.0,
+            "{before}"
+        );
         run(&mut r, 30);
-        assert!(feet(&r).distance(before) < 2.0, "load {load}: still carried");
+        assert!(
+            feet(&r).distance(before) < 2.0,
+            "load {load}: still carried"
+        );
         r.step(&Input::press(KeyCode::KeyS));
         run(&mut r, 60);
         r.step(&Input::release(KeyCode::KeyS));

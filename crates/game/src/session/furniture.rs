@@ -105,8 +105,7 @@ impl<A: AudioOut> Session<A> {
                             target.0, seat.seat.marker, seat.pose
                         );
                         self.furniture.seated = Some(seat);
-                        self.furniture.getting_on =
-                            Some(GettingOn::new(feet, self.camera.yaw));
+                        self.furniture.getting_on = Some(GettingOn::new(feet, self.camera.yaw));
                         // TODO(unverified): the view starts along the
                         // marker; looking is as the scripts left it.
                         if self.furniture.by_package == Some(target) {
