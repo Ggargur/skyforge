@@ -89,6 +89,8 @@ pub(super) struct EffectInst {
     fade: f32,
     /// The actor and node it hangs from ([`Scene::hang_effect`]).
     hung: Option<Hung>,
+    /// Shapes not drawn, by node name ([`Scene::set_effect_hidden`]).
+    hidden: Vec<String>,
 }
 
 impl EffectInst {
@@ -358,8 +360,19 @@ impl Scene {
                 faded: false,
                 hung: None,
                 fade: 1.0,
+                hidden: Vec::new(),
             },
         );
+    }
+
+    /// Leaves out the shapes of the effect `id` named in `names` (nodes of
+    /// its model, case as written); an empty list draws all again.
+    pub fn set_effect_hidden(&mut self, id: u64, names: &[String]) {
+        if let Some(e) = self.fx.effects.get_mut(&id)
+            && e.hidden != names
+        {
+            e.hidden = names.to_vec();
+        }
     }
 
     /// Chooses which placed references and actors' parts play their
@@ -865,6 +878,14 @@ impl Scene {
                     }
                     let own = e.materials.get(i).and_then(|m| m.as_ref());
                     let node = graph.as_ref().and_then(|g| g.node_of(s.block));
+                    if let (Some(g), Some(n)) = (&graph, node)
+                        && g.nodes[n]
+                            .name
+                            .as_ref()
+                            .is_some_and(|n| e.hidden.contains(n))
+                    {
+                        continue;
+                    }
                     let fade = e.fade_of();
                     let (transform, material) = match (&graph, &pose, node, own) {
                         (Some(g), Some(p), Some(n), Some((mat, _))) => {

@@ -21,7 +21,7 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
-use sky_runtime::perk_tree::{PerkTree, skill_requirement};
+use sky_runtime::perk_tree::{PerkTree, TreeNode, skill_requirement};
 use sky_runtime::progression::Attribute;
 use sky_runtime::training::{LegendaryRefusal, TrainingRefusal};
 use sky_ui::{
@@ -29,6 +29,8 @@ use sky_ui::{
     TrainingInfo, TweenEvent, TweenInfo, TweenSection, UiLayer,
 };
 use sky_world::World;
+
+use crate::constellation as sky;
 
 use crate::names::Names;
 
@@ -157,6 +159,9 @@ pub struct ProgressionMenus {
     start: Option<crate::calendar::StartDate>,
     /// The tree shown in the skills menu.
     tree: Option<std::sync::Arc<PerkTree>>,
+    /// Every skill's tree as the skills menu's sky shows them, in the
+    /// ring's order; read as the menu opens and after a change.
+    sky: Vec<sky::Tree>,
     /// The trainer whose menu is open.
     trainer: Option<GlobalFormId>,
     /// The confirmation waiting for an answer.
@@ -239,6 +244,7 @@ impl ProgressionMenus {
             return false;
         };
         menu.open(player, skills);
+        self.sky = sky_trees(cx.rt);
         self.tree = None;
         self.prompt = None;
         if cx.rt.level_up_ready()
@@ -327,6 +333,7 @@ impl ProgressionMenus {
         let player = player_info(cx);
         let skills = self.skills(cx);
         let perks = self.tree.is_some().then(|| self.perks(cx));
+        self.sky = sky_trees(cx.rt);
         if let Some(m) = ui.stats() {
             m.set_player(player);
             m.set_skills(skills);
@@ -567,10 +574,16 @@ impl ProgressionMenus {
         open
     }
 
+    /// The trees of the skills menu's sky.
+    pub fn sky(&self) -> &[sky::Tree] {
+        &self.sky
+    }
+
     /// A load or a new world: nothing stays open that points at the old
     /// one.
     pub fn reset(&mut self, ui: Option<&mut UiLayer>) {
         self.tree = None;
+        self.sky.clear();
         self.trainer = None;
         self.prompt = None;
         self.tween_wait = None;
@@ -647,11 +660,7 @@ impl ProgressionMenus {
                     Some(l) => format!("{requirements}: {l} {skill_name}"),
                     None => String::new(),
                 };
-                let parents = n
-                    .parents
-                    .iter()
-                    .filter_map(|p| nodes.iter().position(|q| q.index == *p))
-                    .collect();
+                let parents = parent_places(&nodes, &n.parents);
                 StatsPerk {
                     node: n.index,
                     name,
@@ -665,6 +674,45 @@ impl ProgressionMenus {
             })
             .collect()
     }
+}
+
+/// Every skill's tree with where the player stands in it, in the ring's
+/// order; a star's parents are places in the same list.
+fn sky_trees(rt: &mut Runtime) -> Vec<sky::Tree> {
+    sky_ui::stats_menu::RING
+        .iter()
+        .map(|skill| {
+            let Some(tree) = rt.perk_tree(skill) else {
+                return sky::Tree::default();
+            };
+            let nodes: Vec<_> = tree.perk_nodes().collect();
+            let stars = nodes
+                .iter()
+                .map(|n| {
+                    let state = rt.node_state(&tree, n.index);
+                    sky::Star {
+                        grid: n.position,
+                        ranks: state.as_ref().map_or((0, 1), |s| s.ranks),
+                        open: state.is_some_and(|s| s.open),
+                        parents: parent_places(&nodes, &n.parents),
+                    }
+                })
+                .collect();
+            sky::Tree {
+                columns: tree.columns,
+                stars,
+            }
+        })
+        .collect()
+}
+
+/// `parents` (node indices) as places in `nodes`; the root, which is no
+/// perk, is in none.
+fn parent_places(nodes: &[&TreeNode], parents: &[u32]) -> Vec<usize> {
+    parents
+        .iter()
+        .filter_map(|p| nodes.iter().position(|q| q.index == *p))
+        .collect()
 }
 
 /// The bottom bar.

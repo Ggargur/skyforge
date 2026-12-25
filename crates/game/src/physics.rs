@@ -34,7 +34,7 @@ use sky_physics::{
     Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
-use sky_render::{Aabb, BonePose, Instance, NodePoses, WaterPlane};
+use sky_render::{Aabb, BonePose, CloseUp, Instance, NodePoses, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -516,6 +516,10 @@ impl SceneSink for PhysicsSink<'_> {
 
     fn set_moving_sequence(&mut self, key: u64, name: &'static str, seconds: f32) {
         self.scene.set_moving_sequence(key, name, seconds);
+    }
+
+    fn set_moving_close_up(&mut self, key: u64, view: CloseUp) {
+        self.scene.set_moving_close_up(key, view);
     }
 
     fn remove_moving(&mut self, key: u64) {

@@ -663,8 +663,9 @@ skills menu through its `GameDelegate` callbacks (`SetStatsMode`,
 `SetDirection`, `SetDescriptionCard`) and the perk names through
 `PerkNamesA` and `UpdatePerkText`, called each frame. The constellation is
 a 3D scene the viewer draws behind the movie with the world left out
-([Progression](progression.md#the-3d-constellation)); without its meshes
-the stars are drawn into the movie with the drawing API. The movie does
+([Progression](progression.md#the-3d-constellation)), and it tells the
+menu where the stars show; without its meshes
+the open tree is drawn into the movie with the drawing API. The movie does
 nothing with the mouse, so the menu reads it itself (names on the ring,
 stars in a tree). The level-up menu's buttons
 call `addHealth`, `addMagicka` or `addStamina`; the arrows move the focus

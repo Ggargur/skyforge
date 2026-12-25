@@ -257,10 +257,10 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    /// The skills menu's 3D sky: the camera follows the skill faced and
-    /// whether a tree is shown, the tree's stars are where the menu puts
-    /// the perks' names. Without the sky's models in the data the movie
-    /// draws its flat stars instead.
+    /// The skills menu's 3D sky: the camera follows the skill faced and,
+    /// in a tree, the star chosen; the menu is told where the stars show.
+    /// Without the sky's models in the data the movie draws the open tree
+    /// flat instead.
     fn update_constellation(&mut self, dt: f32) {
         let have = *self.sky_models.get_or_insert_with(|| {
             crate::constellation::MODELS
@@ -290,24 +290,28 @@ impl<A: AudioOut> Session<A> {
             self.constellation.open(skill);
         }
         self.sky_menu_was_open = true;
-        self.constellation.set_in_tree(menu.tree().is_some());
-        self.constellation.update(dt);
-        let selected = menu.selected_index();
-        let stars: Option<Vec<crate::constellation::Star>> = menu.tree().map(|perks| {
-            perks
-                .iter()
-                .enumerate()
-                .map(|(i, p)| crate::constellation::Star {
-                    at: p.position,
-                    ranks: p.ranks,
-                    open: p.open,
-                    selected: selected == Some(i),
-                    parents: p.parents.clone(),
-                })
-                .collect()
+        let trees = self.progression.sky();
+        let shown = menu
+            .focus_index()
+            .zip(menu.selected_index())
+            .map(|(focus, selected)| crate::constellation::Shown {
+                skill,
+                focus,
+                selected,
+            });
+        let chosen = shown.and_then(|v| {
+            let tree = trees.get(v.skill)?;
+            let star = tree.stars.get(v.focus)?;
+            Some(crate::constellation::star_position(
+                v.skill,
+                tree.columns,
+                star.grid,
+            ))
         });
-        let aspect = w as f32 / h.max(1) as f32;
-        self.sky_menu = Some(self.constellation.frame(aspect, stars.as_deref()));
+        self.constellation.aim(chosen);
+        self.constellation.update(dt);
+        menu.set_sky_places(self.constellation.places(w as f32 / h.max(1) as f32, trees));
+        self.sky_menu = Some(self.constellation.frame(skill, trees, shown));
     }
 
     /// The sneaking player's eye and word, from what the actors detect;

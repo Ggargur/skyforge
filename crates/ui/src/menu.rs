@@ -854,6 +854,11 @@ impl Menu {
         self.size
     }
 
+    /// The window's area in stage coordinates: x, y, width, height.
+    pub fn visible(&self) -> (f64, f64, f64, f64) {
+        self.visible
+    }
+
     fn player(&self) -> MutexGuard<'_, Player> {
         lock(&self.player)
     }

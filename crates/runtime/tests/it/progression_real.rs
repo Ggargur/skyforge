@@ -116,6 +116,9 @@ fn the_skills_learn_and_level_as_the_masters_say() {
             .unwrap_or_else(|| panic!("{} tree", k.av));
         assert!(tree.perk_nodes().count() >= 6, "{}", k.av);
     }
+    // The tree is as wide as its perks reach: the root's cell is no place.
+    let columns = |av| rt.perk_tree(av).expect(av).columns;
+    assert_eq!((columns("destruction"), columns("smithing")), (5, 11));
     // UESP's example: a lockpick that opens a lock of 50 base experience
     // gives 45 × 50 + 10 = 2260 Lockpicking experience.
     let lock = rt.skill_learning("lockpicking").unwrap();
