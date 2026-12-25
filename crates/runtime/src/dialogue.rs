@@ -83,9 +83,9 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, NativeResult, ObjRef, StackId, Value, Vm};
 use sky_records::dialogue::{
-    BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, CATEGORY_PLAYER, INFO_GOODBYE,
-    INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, SUBTYPE_FORCE_GREET,
-    SUBTYPE_GOODBYE, SUBTYPE_HELLO, SUBTYPE_RUMORS,
+    BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, CATEGORY_PLAYER, INFO_FORCE_SUBTITLE,
+    INFO_GOODBYE, INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE,
+    SUBTYPE_FORCE_GREET, SUBTYPE_GOODBYE, SUBTYPE_HELLO, SUBTYPE_RUMORS,
 };
 use sky_records::vmad::Fragments;
 use sky_records::{Dial, Dlbr, Info, LString, RecordView, StringTable};
@@ -434,6 +434,9 @@ pub struct DialogueLine {
     /// Who it is said to (`Actor.GetDialogueTarget` in its fragments):
     /// the player in a conversation, a scene line's target.
     pub to: Option<GlobalFormId>,
+    /// Its subtitle shows however far the speaker is (the response flag
+    /// "Force Subtitle", CK wiki "Topic Info").
+    pub force_subtitle: bool,
 }
 
 /// One line of a [`DialogueLine`].
@@ -1100,6 +1103,7 @@ impl State {
             speaker,
             responses,
             goodbye: def.has(INFO_GOODBYE),
+            force_subtitle: def.has(INFO_FORCE_SUBTITLE),
         })
     }
 
