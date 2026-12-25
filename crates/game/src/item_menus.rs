@@ -66,7 +66,10 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use std::sync::Arc;
+
 use sky_loadorder::GlobalFormId;
+use sky_render::AlternateTextures;
 use sky_runtime::barter::Vendor;
 use sky_runtime::books::ReadFrom;
 use sky_runtime::magic::{Cast, MagicKind};
@@ -136,6 +139,13 @@ pub struct ItemsStep {
     pub caught: Option<(GlobalFormId, Option<(GlobalFormId, u32)>)>,
 }
 
+/// What the item view draws of an item ([`ItemsView::model`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItemModel {
+    pub model: String,
+    pub alternate: Option<Arc<AlternateTextures>>,
+}
+
 /// The player's items as the viewer shows them.
 #[derive(Debug, Default)]
 pub struct ItemsView {
@@ -159,6 +169,8 @@ pub struct ItemsView {
     pub last_open: Option<std::time::Duration>,
     /// Books asked to be read, for the game to open.
     books: Vec<BookRequest>,
+    /// The record whose model was last asked for, and that model.
+    model: Option<(GlobalFormId, Option<ItemModel>)>,
 }
 
 /// The game settings' texts barter shows.
@@ -178,6 +190,24 @@ impl ItemsView {
     /// Whether the player carries too much to run.
     pub fn over_encumbered(&self) -> bool {
         self.encumbrance.is_over()
+    }
+
+    /// The world model of the item record `base` (a made item's base), as
+    /// lying on the ground: armour's is its `MOD2`. Read once while the
+    /// same one is asked for. None without a model, as for a potion made
+    /// at play, which has no record.
+    pub fn model(&mut self, world: &World<'_>, base: GlobalFormId) -> Option<&ItemModel> {
+        if self.model.as_ref().is_none_or(|(b, _)| *b != base) {
+            let model = world.world_model_of(base).map(|model| {
+                let textures = world.instance_alternates(base);
+                ItemModel {
+                    model,
+                    alternate: crate::adapt::alternate_with(textures.as_deref(), None),
+                }
+            });
+            self.model = Some((base, model));
+        }
+        self.model.as_ref()?.1.as_ref()
     }
 
     /// The container whose menu is open.

@@ -514,6 +514,10 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.set_moving(key, model, transform);
     }
 
+    fn set_item_view(&mut self, item: Option<&crate::item_menus::ItemModel>) {
+        self.scene.set_item_view(item);
+    }
+
     fn set_moving_sequence(&mut self, key: u64, name: &'static str, seconds: f32) {
         self.scene.set_moving_sequence(key, name, seconds);
     }

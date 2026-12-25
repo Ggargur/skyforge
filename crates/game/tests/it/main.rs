@@ -64,6 +64,7 @@ mod hulls_real;
 mod interaction_real;
 mod interrupt_flags_real;
 mod item_menus_real;
+mod item_view_real;
 mod jail;
 mod jail_real;
 mod journal;
