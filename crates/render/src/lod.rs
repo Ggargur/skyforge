@@ -453,8 +453,9 @@ fn regroup_by_cell(
             .sum::<Vec2>()
             / 3.0;
         let g = (c / CELL_SIZE).floor().as_ivec2();
-        let dx = (g.x - block.x).clamp(0, l - 1);
-        let dy = (g.y - block.y).clamp(0, l - 1);
+        // Saturating: a broken file's position casts to the ends of i32.
+        let dx = g.x.saturating_sub(block.x).clamp(0, l - 1);
+        let dy = g.y.saturating_sub(block.y).clamp(0, l - 1);
         dx * l + dy
     };
     let mut order: Vec<(i32, usize)> = tris

@@ -236,6 +236,23 @@ fn coarse_objects_are_hidden_per_cell() {
     }
 }
 
+/// A broken or modded file's positions do not overflow the cell of a
+/// triangle.
+#[test]
+fn absurd_positions_are_regrouped_without_overflowing() {
+    let b = LodBlock::new(16, -96, -96);
+    for at in [1e30, -1e30, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut mesh = quad_mesh(10.0, 0.0, Transform::IDENTITY);
+        mesh.positions.iter_mut().for_each(|p| *p = [at, at, 0.0]);
+        let Ok(m) = build_lod(vec![shape(mesh, false)], LodKind::Objects, b) else {
+            continue;
+        };
+        for s in &m.shapes {
+            assert!(s.cells.iter().all(|(c, _)| b.contains_cell(*c)), "{at}");
+        }
+    }
+}
+
 #[test]
 fn segments_past_the_end_do_not_overflow() {
     let b = LodBlock::new(4, 0, 0);
