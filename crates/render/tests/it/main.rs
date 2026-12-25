@@ -5,6 +5,7 @@
 mod ambient_gpu;
 mod billboards_real;
 mod effects_real;
+mod frame_copy;
 mod headless;
 mod materials_gpu;
 mod particle_textures_real;
