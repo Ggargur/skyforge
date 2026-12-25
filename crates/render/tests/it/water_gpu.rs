@@ -12,8 +12,8 @@ use sky_render::material::{AlphaBlend, AlphaState, BlendFactor, Material};
 use sky_render::skin::SkinVertex;
 use sky_render::{
     ColorGrade, FlyCamera, Gpu, GradeChange, Indices, Lighting, Offscreen, PackedMesh,
-    PrecipitationFrame, RelatedWaters, Renderer, ScreenBloodFrame, ScreenSplat, ShadingSpace, SkyFrame, UnderFog, Vertex,
-    WaterPlane, WaterStyle,
+    PrecipitationFrame, RelatedWaters, Renderer, ScreenBloodFrame, ScreenSplat, ShadingSpace,
+    SkyFrame, UnderFog, Vertex, WaterPlane, WaterStyle,
 };
 
 const SIZE: u32 = 64;

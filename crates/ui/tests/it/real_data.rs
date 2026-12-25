@@ -417,9 +417,8 @@ fn a_message_box_lights_one_choice_for_mouse_and_keys() {
         run(mb);
         (0..3)
             .filter(|i| {
-                let path = format!(
-                    "_root.MessageMenu.Buttons.Button{i}.SelectionIndicatorHolder._alpha"
-                );
+                let path =
+                    format!("_root.MessageMenu.Buttons.Button{i}.SelectionIndicatorHolder._alpha");
                 matches!(mb.menu_mut().get(&path), Value::Number(a) if a > 0.0)
             })
             .collect()
