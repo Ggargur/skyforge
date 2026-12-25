@@ -66,7 +66,11 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
   At most 16 lines are played at a time; the others are skipped.
 - **Subtitles.** The conversation's lines show in the dialogue menu; a scripted line shows
   on the HUD's subtitle field (`ShowSubtitle`, "Name: text") for the nearest speaker in
-  range.
+  range. A response flagged "Force Subtitle" (`ENAM` 0x0200, CK wiki "Topic Info"; 328
+  lines of the masters) shows however far its speaker is, as the lines of a scene that
+  shows all text do.
+- **Length of a line.** A line lasts as long as its voice, then the pause of the game
+  setting `fGameplayVoiceFilePadding` (0.5 s in `Skyrim.esm`).
 - **Menus.** Under a menu that stops the world, and under the loading screen, a line waits:
   its voice pauses where it is (in the data `AudioCategoryVOCGeneral` lies under
   `AudioCategoryPausedDuringMenu`), the lips' clock and the line's own timing stand, and

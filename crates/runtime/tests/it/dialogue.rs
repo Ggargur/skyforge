@@ -8,8 +8,8 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::Script;
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_records::dialogue::{
-    BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, INFO_GOODBYE, INFO_INVISIBLE_CONTINUE,
-    INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE,
+    BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, INFO_FORCE_SUBTITLE, INFO_GOODBYE,
+    INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE,
 };
 use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use std::time::Duration;
@@ -323,7 +323,7 @@ fn talk_plugin() -> Vec<u8> {
             Q_GUARDS,
             b"HELO",
             50.0,
-            &[info(0x0100_2104, "Move along.")],
+            &[info(0x0100_2104, "Move along.").flags(INFO_FORCE_SUBTITLE)],
         ),
         topic(
             T_HELLO_STAFF,
@@ -547,7 +547,10 @@ fn the_greeting_comes_from_the_running_quest_of_highest_priority_that_has_one() 
     assert_eq!(rt.dialogue_with(), Some(own(KEEPER)));
     rt.dialogue_end(own(KEEPER));
     assert_eq!(rt.dialogue_with(), None);
-    assert_eq!(texts(&rt.dialogue_start(own(GUARD))), ["Move along."]);
+    let halt = rt.dialogue_start(own(GUARD));
+    assert_eq!(texts(&halt), ["Move along."]);
+    // The response's own flag comes with its line.
+    assert!(halt[0].force_subtitle && !hello[0].force_subtitle);
 }
 
 #[test]

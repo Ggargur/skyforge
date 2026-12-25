@@ -433,6 +433,8 @@ pub struct Session<A: AudioOut> {
     menu_clock: f64,
     /// [`Session::pause_world`].
     paused_by_host: bool,
+    /// Silence after a voiced line ([`crate::dialogue::line_pause`]).
+    line_pause: f32,
     /// The last [`TICK_TIMES`] frames' game-side time.
     tick_times: VecDeque<Duration>,
     quit: bool,
@@ -879,7 +881,9 @@ impl<A: AudioOut> Session<A> {
         turn.set_power_delay(config.controls.power_attack_delay);
         let scripted = config.scripts.is_some();
         let started = config.started;
+        let padding = sky_world::settings::float_settings(&world, &["fGameplayVoiceFilePadding"]);
         Session {
+            line_pause: crate::dialogue::line_pause(padding[0]),
             world,
             book_art: crate::books::BookArt::read(Arc::clone(&vfs)),
             vfs,
