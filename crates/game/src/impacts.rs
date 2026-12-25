@@ -31,6 +31,11 @@
 //! `DecalBloodBladeHit`, `WPNImpactBladeVsFleshSD`; on a light shield
 //! `WPNBlade1HandVsShieldLightImpact`.
 //!
+//! What the world is made of is met too ([`Impacts::on_material`]): a
+//! collision shape names its material by the Havok id of its name
+//! ([`Impacts::havok_material`]), the land by its texture
+//! ([`Impacts::land_material`]).
+//!
 //! An actor whose base has the "doesn't bleed" flag (`ACBS` 0x10000:
 //! the vanilla ghosts) leaves no blood decal ([`Impact::decal`] is not
 //! used for it). TODO(unverified): what else the flag stops.
@@ -41,17 +46,27 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_records::items::{Armo, Txst, Weap};
 use sky_records::sound::{DecalData, ImpactData, Ipct, Ipds, Matt};
 use sky_records::{FormRef, Race, RecordBody, RecordView};
 use sky_world::World;
 
+use crate::audio::bank::{Materials, read_defaults, read_materials};
+use crate::audio::read::{LandMaterials, read_land_materials};
+
 /// `ACBS` flag: the actor does not bleed.
 pub const ACBS_DOESNT_BLEED: u32 = 0x0001_0000;
 
 /// How deep a material's parent chain is followed.
 const MAX_PARENTS: usize = 8;
+
+/// Land cells whose materials are kept.
+const MAX_LAND: usize = 32;
+
+/// A cell's side, game units.
+const CELL_SIZE: f32 = 4096.0;
 
 /// What a blow struck with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +177,9 @@ pub struct Impacts {
     races: HashMap<GlobalFormId, RaceImpacts>,
     /// Addon nodes (`ADDN`): their index (`DATA`) and model (`MODL`).
     addons: Option<Arc<HashMap<i32, String>>>,
+    materials: Option<Materials>,
+    land: HashMap<(GlobalFormId, i32, i32), LandMaterials>,
+    default_land: Option<Option<GlobalFormId>>,
 }
 
 /// Decodes the winning record `id` as `V` and maps it with a resolver of
@@ -198,6 +216,9 @@ impl Impacts {
             items: HashMap::new(),
             races: HashMap::new(),
             addons: None,
+            materials: None,
+            land: HashMap::new(),
+            default_land: None,
         }
     }
 
@@ -374,6 +395,32 @@ impl Impacts {
         let target = target_race.map(|r| self.race(r)).unwrap_or_default();
         let block = blocked_with.map(|b| self.item(b));
         let material = struck_material(block.as_ref(), &target)?;
+        self.of_set(&set, material)
+    }
+
+    /// The impact of `striker` on `material`: a blow or an arrow that
+    /// meets the world.
+    pub fn on_material(
+        &mut self,
+        striker: Striker,
+        attacker_race: Option<GlobalFormId>,
+        material: GlobalFormId,
+    ) -> Option<Arc<Impact>> {
+        let item = match striker {
+            Striker::Weapon(w) | Striker::Bash(w) => Some(self.item(w)),
+            Striker::Unarmed => None,
+        };
+        let attacker = attacker_race.map(|r| self.race(r)).unwrap_or_default();
+        let set = self.set(impact_set(striker, item.as_ref(), &attacker)?)?;
+        self.of_set(&set, material)
+    }
+
+    /// The impact `set` gives `material` or its nearest ancestor.
+    fn of_set(
+        &mut self,
+        set: &HashMap<GlobalFormId, GlobalFormId>,
+        material: GlobalFormId,
+    ) -> Option<Arc<Impact>> {
         // The parents are read as the walk needs them.
         let mut chain = vec![material];
         while chain.len() <= MAX_PARENTS {
@@ -388,8 +435,38 @@ impl Impacts {
         }
         let parents: HashMap<GlobalFormId, GlobalFormId> =
             chain.windows(2).map(|w| (w[0], w[1])).collect();
-        let id = pick(&set, material, &|m| parents.get(&m).copied())?;
+        let id = pick(set, material, &|m| parents.get(&m).copied())?;
         self.impact(id)
+    }
+
+    /// The material (`MATT`) of the Havok material id a collision shape
+    /// carries. All of them are read once, at the first call.
+    pub fn havok_material(&mut self, id: u32) -> Option<GlobalFormId> {
+        let world = &self.world;
+        let all = self.materials.get_or_insert_with(|| read_materials(world));
+        all.by_havok.get(&id).copied()
+    }
+
+    /// The material of the land of `worldspace` at `at`: that of the
+    /// texture showing most there, else the default land material
+    /// (`DOBJ` `DLMT`). A cell is read once; [`MAX_LAND`] are kept.
+    pub fn land_material(&mut self, worldspace: GlobalFormId, at: Vec3) -> Option<GlobalFormId> {
+        let (gx, gy) = ((at.x / CELL_SIZE).floor(), (at.y / CELL_SIZE).floor());
+        let key = (worldspace, gx as i32, gy as i32);
+        if self.land.len() >= MAX_LAND && !self.land.contains_key(&key) {
+            self.land.clear();
+        }
+        let world = &self.world;
+        let land = self
+            .land
+            .entry(key)
+            .or_insert_with(|| read_land_materials(world, worldspace, key.1, key.2));
+        land.at(at.x - gx * CELL_SIZE, at.y - gy * CELL_SIZE)
+            .or_else(|| {
+                *self
+                    .default_land
+                    .get_or_insert_with(|| read_defaults(world).land_material)
+            })
     }
 }
 

@@ -34,6 +34,7 @@ use crate::adapt::EYE_HEIGHT;
 use crate::ai::AiDriver;
 use crate::buttons::{Buttons, Held};
 use crate::combat::swing::Press;
+use crate::combat::world_blow::WorldBlow;
 use crate::combat::{Blow, BlowKind, Swing, death_push};
 use crate::controls::ControlSettings;
 use crate::crime::{Law, LawEvent, Notice};
@@ -199,6 +200,8 @@ pub struct PlayerTurnOutcome {
     pub died: bool,
     /// The blows that landed since the last turn (the AI's).
     pub landed: Vec<Landed>,
+    /// The swings and arrows that met the world since the last turn.
+    pub world_blows: Vec<WorldBlow>,
     /// The velocity each killing blow gives the corpse it makes, by
     /// victim.
     pub kill_pushes: Vec<(GlobalFormId, Vec3)>,
@@ -409,6 +412,7 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
         f.turn.stealth_shown = None;
     }
     law(f, &mut out);
+    out.world_blows = f.driver.combat.take_world_blows();
     out
 }
 

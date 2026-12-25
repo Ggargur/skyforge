@@ -164,6 +164,7 @@ pub mod style;
 pub mod summon;
 pub mod swing;
 mod traps;
+pub mod world_blow;
 
 pub use attacks::Swing;
 use attacks::angle_between;
@@ -1593,6 +1594,8 @@ pub struct Combat {
     /// weapon now in its hand (0 melee, 1 ranged).
     weapon_changes: Vec<(GlobalFormId, Option<u8>)>,
     blows: Vec<Blow>,
+    /// Swings and arrows that met the world ([`world_blow`]).
+    world_blows: Vec<world_blow::WorldBlow>,
     arrows: Arrows,
     /// Who casts what ([`magic`]).
     spells: magic::Spells,
@@ -1666,6 +1669,7 @@ impl Combat {
             fighters: HashMap::new(),
             weapon_changes: Vec::new(),
             blows: Vec::new(),
+            world_blows: Vec::new(),
             spell_hits: Vec::new(),
             impacts: Vec::new(),
             arrows: Arrows::default(),
@@ -2086,6 +2090,8 @@ impl Combat {
         for a in std::mem::take(&mut self.arrows.list) {
             self.arrows.drop_id(a.id);
         }
+        // What the world was just met by is left there.
+        self.world_blows.clear();
         // What was about to go off stays where it was.
         self.spells.blasts.clear();
     }
@@ -2103,6 +2109,7 @@ impl Combat {
         self.player_paired.clear();
         self.decapitated.clear();
         self.blows.clear();
+        self.world_blows.clear();
         self.player.blocking = false;
         self.player.draw = None;
         self.player_end_swing();
@@ -3863,10 +3870,23 @@ impl Combat {
                 (_, Some(w)) => {
                     a.position = from + seg * w;
                     a.stuck = Some(0.0);
+                    if let Some(c) = collision {
+                        let who = (a.shooter, a.weapon);
+                        self.arrow_meets_world(c, who, (from, a.position), a.velocity, true);
+                    }
                     keep.push(a);
                 }
                 _ if a.spent() => self.arrows.drop_id(a.id),
-                _ => keep.push(a),
+                _ => {
+                    // A splash on the way.
+                    if let Some(c) = collision
+                        && a.spell.is_none()
+                    {
+                        let who = (a.shooter, a.weapon);
+                        self.arrow_meets_world(c, who, (from, to), a.velocity, false);
+                    }
+                    keep.push(a)
+                }
             }
         }
         // Arrows loosed meanwhile (none today) stay.

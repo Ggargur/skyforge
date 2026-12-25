@@ -124,6 +124,7 @@ mod traps_casting_real;
 mod traps_firing_real;
 mod traps_moving_real;
 mod traps_real;
+mod world_blows_real;
 mod triggers;
 mod unvisited_real;
 mod viewer_saves_real;

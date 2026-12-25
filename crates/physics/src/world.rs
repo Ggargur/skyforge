@@ -105,6 +105,7 @@ use rapier3d::prelude::{
 mod cart;
 mod ragdoll;
 mod saved;
+mod strike;
 mod traps;
 pub use cart::{CartRig, CartWheel};
 pub use ragdoll::{
@@ -112,6 +113,7 @@ pub use ragdoll::{
     placed_pose,
 };
 pub use saved::{BodyState, MAX_RESTORED, RESTORE_GRACE_STEPS, RagdollBodyState, RagdollState};
+pub use strike::Struck;
 pub use traps::TrapContact;
 
 use crate::build::{BodyShape, JointShape, ModelShapes, Surface};
@@ -3130,10 +3132,23 @@ impl CollisionWorld {
         }
         let key = u64::try_from(c.user_data).ok()?;
         let e = self.entries.get(*self.by_key.get(&key)?)?;
-        let at = e.handles.iter().position(|h| *h == handle)?;
         let Some(ModelState::Ready(shapes)) = self.models.get(&e.mk) else {
             return None;
         };
+        // A simulated body's pieces.
+        if let Some(body) = c.parent() {
+            let part = e.bodies.iter().position(|h| *h == body)?;
+            // Those without a mass got no body.
+            let mut inserted = (shapes.bodies.iter())
+                .filter(|b| body_mass(&b.shape, b.mass).is_some());
+            let materials = &inserted.nth(part)?.materials;
+            let m = match materials.len() {
+                1 => materials[0],
+                _ => *materials.get(subshape as usize)?,
+            };
+            return (m != 0).then_some(m);
+        }
+        let at = e.handles.iter().position(|h| *h == handle)?;
         // Past the fixed colliders come the ones that can move.
         let moving = at.checked_sub(shapes.shapes().count());
         if let Some(moving) = moving {

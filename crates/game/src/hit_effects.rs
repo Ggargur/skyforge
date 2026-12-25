@@ -48,6 +48,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+use sky_loadorder::GlobalFormId;
 use glam::{Mat4, Quat, Vec3};
 use sky_nif::{Block, Nif, PSysKind};
 use sky_physics::CollisionWorld;
@@ -470,17 +471,26 @@ pub fn blood_surfaces(
     let past = wound - out * (2.0 * WOUND_DEPTH + BLOOD_REACH);
     [(Vec3::NEG_Z, 2.0 * WOUND_HEIGHT), (-out, WALL_REACH)]
         .into_iter()
-        .filter_map(|(dir, max)| {
-            let dir = dir.try_normalize()?;
-            let hit = collision.fixed_hit(past, dir, max)?;
-            let (t, normal) = match hit.instance {
-                // The landscape is drawn as it collides.
-                None => (hit.distance, hit.normal),
-                Some((model, xf)) => drawn.surface_hit(&model, &xf, past, dir)?,
-            };
-            (t <= max).then(|| (past + dir * t, normal))
-        })
+        .filter_map(|(dir, max)| drawn_surface(past, dir.try_normalize()?, max, collision, drawn))
         .collect()
+}
+
+/// Where the ray along the unit `dir` from `from` meets something that is
+/// drawn and does not move, within `max`: the point and the normal there.
+pub(crate) fn drawn_surface(
+    from: Vec3,
+    dir: Vec3,
+    max: f32,
+    collision: &CollisionWorld,
+    drawn: &dyn SceneSink,
+) -> Option<(Vec3, Vec3)> {
+    let hit = collision.fixed_hit(from, dir, max)?;
+    let (t, normal) = match hit.instance {
+        // The landscape is drawn as it collides.
+        None => (hit.distance, hit.normal),
+        Some((model, xf)) => drawn.surface_hit(&model, &xf, from, dir)?,
+    };
+    (t <= max).then(|| (from + dir * t, normal))
 }
 
 /// Where a blow from one standing at `from` lands on one standing at
@@ -591,6 +601,8 @@ pub struct HitEffects {
     bodies: Vec<SkinDecal>,
     /// Draw keys to take out of the scene.
     gone: Vec<u64>,
+    /// The impact of the last blow or arrow on the world. Not saved.
+    last_world: Option<GlobalFormId>,
     next: u64,
     rng: u64,
     /// Effect models' systems, by model path.
@@ -665,6 +677,7 @@ impl Default for HitEffects {
             decals: Vec::new(),
             bodies: Vec::new(),
             gone: Vec::new(),
+            last_world: None,
             next: 0,
             rng: 0x9E37_79B9_7F4A_7C15,
             sprays: HashMap::new(),
@@ -1076,10 +1089,22 @@ impl HitEffects {
     /// Ends every effect (a load, a trip to another space): all draw
     /// keys go.
     pub fn clear(&mut self) {
+        self.last_world = None;
         self.emissions.clear();
         self.gone.extend(self.particles.drain(..).map(|p| p.key));
         self.gone.extend(self.decals.drain(..).map(|d| d.key));
         self.gone.extend(self.bodies.drain(..).map(|d| d.key));
+    }
+
+    /// The impact of the last blow or arrow on the world since the last
+    /// load or change of space.
+    pub fn last_world(&self) -> Option<GlobalFormId> {
+        self.last_world
+    }
+
+    /// A blow or an arrow on the world gave `impact`.
+    pub fn met_world(&mut self, impact: GlobalFormId) {
+        self.last_world = Some(impact);
     }
 
     /// The player arrived through a load door: in another space

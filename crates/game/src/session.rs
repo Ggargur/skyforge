@@ -63,6 +63,7 @@ pub use talk::TALK_RANGE;
 mod travelling;
 pub(crate) mod ui;
 mod water;
+mod world_blows;
 mod world_map;
 
 use std::collections::{HashMap, VecDeque};
@@ -1339,6 +1340,16 @@ impl<A: AudioOut> Session<A> {
 
     pub fn runtime(&self) -> Option<&Runtime> {
         self.scripts.as_ref().and_then(|s| s.host.runtime())
+    }
+
+    /// The impact of the last swing or arrow that met the world.
+    pub fn last_world_impact(&self) -> Option<GlobalFormId> {
+        self.hit_effects.last_world()
+    }
+
+    /// The collision world the player moves in.
+    pub fn collision(&self) -> &sky_physics::CollisionWorld {
+        &self.rig.world
     }
 
     pub fn runtime_mut(&mut self) -> Option<&mut Runtime> {

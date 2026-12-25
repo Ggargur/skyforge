@@ -163,7 +163,7 @@ pub enum Ground {
 }
 
 /// `MATT` `MaterialWater` of `Skyrim.esm`.
-const MATERIAL_WATER: GlobalFormId = GlobalFormId(0x0001_2F40);
+pub(crate) const MATERIAL_WATER: GlobalFormId = GlobalFormId(0x0001_2F40);
 
 /// Exterior cells whose ground materials are kept at most.
 const MAX_LAND_CELLS: usize = 32;

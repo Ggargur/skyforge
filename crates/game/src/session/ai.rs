@@ -820,6 +820,25 @@ impl<A: AudioOut> Session<A> {
                 self.audio.as_mut(),
             );
         }
+        if !o.world_blows.is_empty() {
+            let impacts = self
+                .impacts
+                .get_or_insert_with(|| crate::impacts::Impacts::new(Arc::clone(world)));
+            let worldspace = match self.travel.current() {
+                SpaceKey::Exterior(ws) => Some(ws),
+                SpaceKey::Interior(_) => None,
+            };
+            super::world_blows::world_blow_effects(
+                &o.world_blows,
+                rt,
+                impacts,
+                &mut self.hit_effects,
+                scene,
+                &mut self.rig.world,
+                worldspace,
+                self.audio.as_mut(),
+            );
+        }
         for &(victim, push) in &o.kill_pushes {
             self.rig.push_corpse(victim, push);
         }
