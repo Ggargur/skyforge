@@ -142,18 +142,15 @@ fn the_bow_the_guard_a_swing_and_sneaking_set_the_player_s_pace() {
 
     // Sneaking with the bow drawn, and with the guard up.
     for (hands, act, want) in [
-        (bow, PlayerAct::BowDraw { crossbow: false }, None),
-        (shield, PlayerAct::Block(true), Some(81.0)),
+        (bow, PlayerAct::BowDraw { crossbow: false }, 135.0),
+        (shield, PlayerAct::Block(true), 81.0),
     ] {
         let (mut g, mut f) = graph(hands);
         f.sneaking = true;
         run(&mut g, &mut f, 2.0);
         g.act(act);
         let seen = run(&mut g, &mut f, 2.0);
-        println!("sneaking {hands:?} {act:?}: {seen:?} {:?}", g.states());
-        if let Some(w) = want {
-            assert_eq!(pace(&g), w);
-        }
+        assert_eq!(pace(&g), want, "sneaking {hands:?}: {seen:?}");
     }
 }
 
@@ -212,6 +209,10 @@ fn the_session_moves_the_player_at_its_body_s_pace() {
     // Backwards a crouch is 150, standing 205.25.
     paced(&mut r, &Input::act(Act::Sneak), back, 150.0);
     paced(&mut r, &idle, on, 222.0);
+    // A sneaker does not sprint: the key leaves it at its run.
+    r.step(&Input::press(KeyCode::AltLeft));
+    paced(&mut r, &idle, on, 222.0);
+    r.step(&Input::release(KeyCode::AltLeft));
     paced(&mut r, &Input::act(Act::Sneak), back, 205.25);
     // IronSword 00012EB7 in hand and out (the attack key takes it out),
     // then the guard.

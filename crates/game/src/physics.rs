@@ -754,13 +754,13 @@ impl Rig {
         self.mode == Mode::Walk && self.player.swimming()
     }
 
-    /// Whether deep water makes the player swim: not a dead one's body,
-    /// nor one on furniture.
     /// [`Player::set_gait_speeds`].
     pub fn set_gait_speeds(&mut self, speeds: Option<(sky_physics::Speeds, sky_physics::Speeds)>) {
         self.player.set_gait_speeds(speeds);
     }
 
+    /// Whether deep water makes the player swim: not a dead one's body,
+    /// nor one on furniture.
     pub fn set_can_swim(&mut self, on: bool) {
         self.player.set_can_swim(on);
     }

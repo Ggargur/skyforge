@@ -539,6 +539,11 @@ impl<A: AudioOut> Session<A> {
         let mut jump = std::mem::take(&mut self.jump);
         let mut held = self.input;
         held.forward |= self.auto_move;
+        // A sneaker does not sprint (its graph does not either): the key
+        // only rolls it, with the perk Silent Roll (UESP "Skyrim:Sneak"),
+        // which is not done. TODO(unverified): that without the perk the
+        // key does nothing at all.
+        held.fast &= !self.sneaking;
         let controls = self.player_controls();
         if !controls.movement || controls.ai_driven {
             held = MoveInput::default();
@@ -546,7 +551,7 @@ impl<A: AudioOut> Session<A> {
         }
         let mut input = move_input(&held, self.camera.yaw, jump);
         // Run is the other gait while held.
-        if self.walk_toggle != self.binds.holds(Event::Run) && !self.input.fast {
+        if self.walk_toggle != self.binds.holds(Event::Run) && !held.fast {
             input.gait = sky_physics::Gait::Walk;
         }
         input.pitch = self.camera.pitch;

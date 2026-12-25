@@ -180,9 +180,9 @@ impl RaceSpeeds {
     }
 
     /// The speeds of each state `project` names a movement type for, on
-    /// top of `base` (a direction a type has no speed for keeps its). A type that does not move or whose
-    /// speeds are not numbers is left out, as is the sprint's, which the
-    /// sprint gait has.
+    /// top of `base` (a direction a type has no speed for keeps its). A
+    /// type that does not move or whose speeds are not numbers is left
+    /// out, as is the sprint's, which the sprint gait has.
     pub fn states(&self, project: &Project, base: Movement) -> StateSpeeds {
         let sprint = self.by_id.get(&GlobalFormId::new(0, SPRINTING_MT));
         let finite = |s: &Speeds| {

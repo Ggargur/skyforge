@@ -48,7 +48,7 @@ sneaking 47 / 222, a drawn bow 120 / 135, a raised guard 81 / 81, a swing
 80 / 288, a two-handed one 76 / 180 (`NPC_Sneaking_MT` 0003580B,
 `NPC_BowDrawn_MT` 0003580C, `NPC_Blocking_MT` 00035B4C, `NPC_Attacking_MT`
 000A0BC2, `NPC_Attacking2H_MT` 000CEDFC). Without a graph a sneaking player
-walks.
+walks. A sneaking player does not sprint: the sprint key leaves it at its run.
 
 Movement is interpolated between steps for drawing.
 
