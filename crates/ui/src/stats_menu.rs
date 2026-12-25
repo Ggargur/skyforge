@@ -21,10 +21,11 @@
 //!   `StatsMenu.PerkNamesA`, three values per perk (name, x and y from 0
 //!   to 1 across a 1280 by 720 stage); called every frame, as it animates.
 //!
-//! The constellation itself (stars and the lines between them) is a 3D
-//! scene the game draws behind the movie; here it is drawn into the
-//! movie with the drawing API (`createEmptyMovieClip`, `lineTo`), flat.
-//! TODO(unverified): the 3D sky, its camera and the star textures.
+//! The constellations (stars and the lines between them) are a 3D scene
+//! the game draws behind the movie (`sky_game::constellation`); it tells
+//! the menu where each star shows ([`StatsMenu::set_sky_places`]), for the
+//! perk names and the mouse. Without the sky's models the open tree is
+//! drawn into the movie with the drawing API, flat.
 //!
 //! The root timeline starts at `FadedOut`; opening plays `FadeIn`.
 //!
@@ -44,8 +45,8 @@
 //! - On the ring, a click on another skill's name turns to it; a click on
 //!   the faced skill's name opens its tree. So does the sky above the
 //!   names (UESP, "Skyrim:Leveling": one goes through the skills "by
-//!   clicking with your mouse"): a click where a neighbour's constellation
-//!   stands turns to it, one on the faced constellation opens its tree.
+//!   clicking with your mouse"): a click among a neighbour's stars turns
+//!   to it, one among the faced skill's opens its tree.
 //!   TODO(unverified): the areas the original takes for each.
 //! - In a tree, the pointer over a star selects it (as the arrows do, and
 //!   the card shows it), a click on a star asks to take its perk (as Enter
@@ -53,8 +54,12 @@
 //!   page) and a click on the skill's name leaves the tree (as Escape
 //!   does).
 //!
-//! A click is a press and a release on the same place. `TODO(unverified)`:
-//! whether the original selects a star by hover or by a click.
+//! A click is a press and a release on the same place. The camera goes
+//! before the star a key or a click chose; a star the pointer only passes
+//! over is selected without it, or the sky would move under the pointer.
+//! The arrows step over the tree seen from the front, so they also reach
+//! the stars behind the camera. `TODO(unverified)`: whether the original
+//! selects a star by hover or by a click, and when its camera follows.
 //!
 //! # Sources
 //!
@@ -90,12 +95,12 @@ const RING_ROW_HEIGHT: f32 = 0.05;
 /// rest this far from each other (140), as shares of the window's width.
 const RING_FIRST: f32 = 230.0 / 1280.0;
 const RING_STEP: f32 = 140.0 / 1280.0;
-/// The vertical field of view the 3D sky is drawn with behind the movie
-/// (`sky_game::constellation`): a click on the sky is read against it.
-pub const SKY_FOV_DEGREES: f32 = 50.0;
 /// The sky a click can turn or open: from under the top bar (a share of
 /// the window's height) down to the row of names.
 const SKY_TOP: f32 = 0.12;
+/// Where the stars of one tree show: a share of the window, `None` for
+/// one out of it.
+pub type Places = Vec<Option<(f32, f32)>>;
 /// Names to a side that fit the window.
 const RING_REACH: i32 = 4;
 /// How far a star's pointer reach is, as a share of the window's height.
@@ -211,6 +216,11 @@ pub struct StatsMenu {
     /// The tree shown, and the perk selected in it.
     tree: Option<Vec<StatsPerk>>,
     selected: usize,
+    /// The perk the camera stands before.
+    focus: usize,
+    /// Where the open tree's stars show, and every tree's by ring slot.
+    places: Places,
+    sky: Vec<Places>,
     events: Vec<StatsEvent>,
     drawn: Option<std::time::Instant>,
     /// Draw the stars and lines into the movie (without a 3D sky).
@@ -231,6 +241,9 @@ impl StatsMenu {
             skill: 0,
             tree: None,
             selected: 0,
+            focus: 0,
+            places: Vec::new(),
+            sky: Vec::new(),
             events: Vec::new(),
             drawn: None,
             flat_sky: true,
@@ -286,6 +299,48 @@ impl StatsMenu {
         self.tree.as_ref().and(Some(self.selected))
     }
 
+    /// The place of the perk the camera stands before.
+    pub fn focus_index(&self) -> Option<usize> {
+        self.tree.as_ref().and(Some(self.focus))
+    }
+
+    /// Where the 3D sky shows the stars of every tree, by ring slot (the
+    /// open tree's in the order of its perks); called every frame.
+    pub fn set_sky_places(&mut self, mut sky: Vec<Places>) {
+        let Some(n) = self.tree.as_ref().map(Vec::len) else {
+            self.sky = sky;
+            return;
+        };
+        let mut places = std::mem::take(sky.get_mut(self.skill).unwrap_or(&mut Vec::new()));
+        places.resize(n, None);
+        if places != self.places {
+            self.places = places;
+            self.send_names();
+        }
+    }
+
+    /// Puts the perk names where their stars show, off the stage for one
+    /// that does not.
+    fn send_names(&mut self) {
+        let Some(perks) = &self.tree else {
+            return;
+        };
+        // The sky's places are of the window, the flat stars' of the stage
+        // already.
+        let visible = (!self.flat_sky).then(|| self.menu.visible());
+        let mut names = Vec::with_capacity(perks.len() * 3);
+        for (p, at) in perks.iter().zip(&self.places) {
+            let (x, y) = at.map_or((-1.0, -1.0), |at| stage_share(visible, at));
+            names.extend([
+                Value::String(p.name.clone()),
+                Value::Number(x),
+                Value::Number(y),
+            ]);
+        }
+        self.menu
+            .set("_global.StatsMenu.PerkNamesA", Value::List(names));
+    }
+
     /// The tree shown, if one is.
     pub fn tree(&self) -> Option<&[StatsPerk]> {
         self.tree.as_deref()
@@ -308,6 +363,7 @@ impl StatsMenu {
         self.open = true;
         self.drawn = None;
         self.tree = None;
+        self.sky.clear();
         self.pressed = None;
         self.menu.set(&format!("{ROOT}._visible"), true.into());
         // The root timeline starts faded out; its `FadeIn` plays the menu
@@ -325,6 +381,7 @@ impl StatsMenu {
         }
         self.open = false;
         self.tree = None;
+        self.sky.clear();
         self.pressed = None;
         self.clear_sky();
         self.menu
@@ -392,6 +449,10 @@ impl StatsMenu {
     /// again after a perk is taken). The selection stays on the same node.
     pub fn set_perks(&mut self, perks: Vec<StatsPerk>) {
         let node = self.selected().map(|p| p.node);
+        let focus = self
+            .tree
+            .as_ref()
+            .and_then(|t| Some(t.get(self.focus)?.node));
         let mut perks = perks;
         perks.truncate(MAX_PERKS);
         layout(&mut perks);
@@ -399,17 +460,14 @@ impl StatsMenu {
             .and_then(|n| perks.iter().position(|p| p.node == n))
             .or_else(|| perks.iter().position(|p| p.parents.is_empty()))
             .unwrap_or(0);
-        let mut names = Vec::with_capacity(perks.len() * 3);
-        for p in &perks {
-            names.extend([
-                Value::String(p.name.clone()),
-                Value::Number(f64::from(p.position.0)),
-                Value::Number(f64::from(p.position.1)),
-            ]);
-        }
-        self.menu
-            .set("_global.StatsMenu.PerkNamesA", Value::List(names));
+        self.focus = focus
+            .and_then(|n| perks.iter().position(|p| p.node == n))
+            .unwrap_or(self.selected);
+        // The 3D sky says where its stars are on the next frame.
+        let flat = self.flat_sky;
+        self.places = perks.iter().map(|p| flat.then_some(p.position)).collect();
         self.tree = Some(perks);
+        self.send_names();
         self.draw_sky();
         self.describe_perk();
     }
@@ -528,9 +586,11 @@ impl StatsMenu {
         if self.tree.is_none() {
             let offset = if on_names {
                 ring_offset(at.0)
-            } else if at.1 > SKY_TOP && at.1 < RING_ROW {
-                let (w, h) = self.menu.size();
-                sky_offset(at.0, w.max(1) as f32 / h.max(1) as f32)
+            } else if at.1 > SKY_TOP
+                && at.1 < RING_ROW
+                && let Some(skill) = self.constellation_at(at)
+            {
+                skill as i32 - self.skill as i32
             } else {
                 return;
             };
@@ -543,6 +603,7 @@ impl StatsMenu {
             }
         } else if let Some(i) = self.star_at(at) {
             self.select(i);
+            self.focus = i;
             self.take_selected();
         } else if on_names && ring_offset(at.0) == 0 {
             self.leave_tree();
@@ -552,19 +613,36 @@ impl StatsMenu {
     /// The star the pointer is on: the nearest within [`STAR_REACH`] (a
     /// share of the window's height).
     fn star_at(&self, at: (f32, f32)) -> Option<usize> {
-        let perks = self.tree.as_ref()?;
-        let (w, h) = self.menu.size();
-        let aspect = w.max(1) as f32 / h.max(1) as f32;
-        perks
+        self.tree.as_ref()?;
+        let (i, d) = nearest_shown(&self.places, at, self.aspect())?;
+        (d <= STAR_REACH).then_some(i)
+    }
+
+    /// The skill whose constellation is at `at`: one whose stars are around
+    /// it, the one with the nearest star when several are.
+    fn constellation_at(&self, at: (f32, f32)) -> Option<usize> {
+        let aspect = self.aspect();
+        let (rx, ry) = (STAR_REACH / aspect, STAR_REACH);
+        self.sky
             .iter()
             .enumerate()
-            .map(|(i, p)| {
-                let d = ((p.position.0 - at.0) * aspect, p.position.1 - at.1);
-                (i, d.0.hypot(d.1))
+            .take(RING.len())
+            .filter(|(_, places)| {
+                let around =
+                    |f: &dyn Fn((f32, f32)) -> bool| places.iter().flatten().any(|&p| f(p));
+                around(&|p| p.0 - rx <= at.0)
+                    && around(&|p| p.0 + rx >= at.0)
+                    && around(&|p| p.1 - ry <= at.1)
+                    && around(&|p| p.1 + ry >= at.1)
             })
-            .filter(|(_, d)| *d <= STAR_REACH)
+            .filter_map(|(skill, places)| Some((skill, nearest_shown(places, at, aspect)?.1)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
+            .map(|(skill, _)| skill)
+    }
+
+    fn aspect(&self) -> f32 {
+        let (w, h) = self.menu.size();
+        w.max(1) as f32 / h.max(1) as f32
     }
 
     /// Selects the perk `i` of the tree shown.
@@ -680,6 +758,7 @@ impl StatsMenu {
         match best {
             Some(i) => {
                 self.selected = i;
+                self.focus = i;
                 self.draw_sky();
                 self.describe_perk();
                 true
@@ -792,13 +871,31 @@ fn ring_offset(x: f32) -> i32 {
     side * n.min(RING_REACH)
 }
 
-/// How many slots of the ring from the faced one the sky shows at `x` (a
-/// share of the width of a window `aspect` wide): the constellations stand
-/// [`SKILL_ANGLE`] apart before a camera [`SKY_FOV_DEGREES`] high.
-fn sky_offset(x: f32, aspect: f32) -> i32 {
-    let half = (SKY_FOV_DEGREES.to_radians() / 2.0).tan() * aspect;
-    let angle = ((x - 0.5) * 2.0 * half).atan().to_degrees();
-    ((angle / SKILL_ANGLE as f32).round() as i32).clamp(-RING_REACH, RING_REACH)
+/// `at`, a share of the window, as a share of the stage the movie places
+/// perk names on, when the window shows `visible` of the stage.
+fn stage_share(visible: Option<(f64, f64, f64, f64)>, at: (f32, f32)) -> (f64, f64) {
+    let (x, y) = (f64::from(at.0), f64::from(at.1));
+    match visible {
+        Some((vx, vy, vw, vh)) => ((vx + x * vw) / STAGE.0, (vy + y * vh) / STAGE.1),
+        None => (x, y),
+    }
+}
+
+/// The place of `places` nearest `at`, and how far in shares of the
+/// height of a window `aspect` wide.
+fn nearest_shown(
+    places: &[Option<(f32, f32)>],
+    at: (f32, f32),
+    aspect: f32,
+) -> Option<(usize, f32)> {
+    places
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let p = (*p)?;
+            Some((i, ((p.0 - at.0) * aspect).hypot(p.1 - at.1)))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// `v` (0 to 1) as the movie's percent.
@@ -812,7 +909,7 @@ fn percent(v: f32) -> f32 {
 
 /// Fits the tree into the part of the stage above the card: x from 0.3
 /// to 0.7, the root's end at the bottom (y 0.62) and the tips at the top
-/// (y 0.12), keeping its shape.
+/// (y 0.12), keeping its shape and, as the sky does, with x to the left.
 fn layout(perks: &mut [StatsPerk]) {
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
     let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
@@ -830,7 +927,7 @@ fn layout(perks: &mut [StatsPerk]) {
     let mid = (lo.0 + hi.0) / 2.0;
     for p in perks.iter_mut() {
         let (x, y) = (finite(p.position.0), finite(p.position.1));
-        p.position = (0.5 + (x - mid) / span * w, 0.62 - (y - lo.1) / span * h);
+        p.position = (0.5 - (x - mid) / span * w, 0.62 - (y - lo.1) / span * h);
     }
 }
 
@@ -874,26 +971,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sky_is_read_by_the_slots_its_camera_shows() {
-        let wide = 16.0 / 9.0;
-        // The faced slot, then one and two slots off: 20 degrees is 0.22
-        // of a 16:9 window.
-        for (x, at) in [
-            (0.5, 0),
-            (0.41, 0),
-            (0.59, 0),
-            (0.28, -1),
-            (0.72, 1),
-            (0.0, -2),
-            (1.0, 2),
-        ] {
-            assert_eq!(sky_offset(x, wide), at, "{x}");
-        }
-        assert_eq!(sky_offset(f32::NAN, wide), 0);
-        assert!(sky_offset(1.0e30, wide) <= RING_REACH);
-    }
-
-    #[test]
     fn a_tree_is_laid_out_root_down_on_the_stage() {
         let mut perks = vec![
             perk(1, 0.0, 0.0, vec![]),
@@ -903,7 +980,8 @@ mod tests {
         layout(&mut perks);
         assert!((perks[0].position.1 - 0.62).abs() < 1e-5);
         assert!((perks[2].position.1 - 0.12).abs() < 1e-5);
-        assert!(perks[1].position.0 < 0.5 && perks[2].position.0 > 0.5);
+        // X grows to the left, as in the sky.
+        assert!(perks[1].position.0 > 0.5 && perks[2].position.0 < 0.5);
         for p in &perks {
             assert!((0.0..=1.0).contains(&p.position.0));
             assert!((0.0..=1.0).contains(&p.position.1));
@@ -922,7 +1000,7 @@ mod tests {
         let at = perks[0].position;
         assert_eq!(nearest(&perks, at, (0.0, 1.0)), Some(3));
         assert_eq!(nearest(&perks, at, (0.0, -1.0)), None);
-        assert_eq!(nearest(&perks, perks[3].position, (1.0, 0.0)), Some(2));
+        assert_eq!(nearest(&perks, perks[3].position, (1.0, 0.0)), Some(1));
     }
 
     /// A menu over a movie with nothing in it: what the keys decide does
@@ -1006,12 +1084,26 @@ mod tests {
         click(&mut m, 0.5, 0.05);
         click(&mut m, 0.9, 0.9);
         assert_eq!((m.skill(), m.take_events().len()), ("enchanting", 0));
-        // The sky: a neighbour's part of it, then the faced constellation.
-        click(&mut m, 0.75, 0.2);
-        assert_eq!(m.skill(), "smithing");
-        click(&mut m, 0.25, 0.2);
+        // The sky: among a neighbour's stars, then the faced skill's.
+        let mut sky = vec![Vec::new(); RING.len()];
+        sky[17] = vec![Some((0.2, 0.2)), Some((0.3, 0.4))];
+        sky[0] = vec![Some((0.45, 0.2)), Some((0.55, 0.4))];
+        sky[1] = vec![Some((0.7, 0.2)), None, Some((0.8, 0.4))];
+        m.set_sky_places(sky.clone());
+        // Empty sky is nobody's.
+        click(&mut m, 0.625, 0.3);
         assert_eq!(m.skill(), "enchanting");
-        click(&mut m, 0.5, 0.2);
+        click(&mut m, 0.75, 0.3);
+        assert_eq!(m.skill(), "smithing");
+        // The sky turned: the faced skill's stars are in the middle now.
+        let mut turned = sky.clone();
+        turned[0] = sky[17].clone();
+        turned[1] = sky[0].clone();
+        m.set_sky_places(turned);
+        click(&mut m, 0.25, 0.3);
+        assert_eq!(m.skill(), "enchanting");
+        m.set_sky_places(sky);
+        click(&mut m, 0.5, 0.3);
         assert_eq!(m.take_events(), [StatsEvent::ShowTree("enchanting")]);
         // The next name to the right, two along, and the first one back
         // round the end of the ring.
@@ -1112,6 +1204,63 @@ mod tests {
         // Back on the ring, the same click opens the tree again.
         click(&mut m, 0.5, RING_ROW + 0.03);
         assert_eq!(m.take_events(), [StatsEvent::ShowTree("enchanting")]);
+    }
+
+    #[test]
+    fn the_camera_goes_before_a_key_or_a_click_but_not_a_passing_pointer() {
+        let mut m = tree_menu();
+        assert_eq!(m.focus_index(), Some(0));
+        let (x, y) = star(&m, 2);
+        m.mouse(UiMouse::Move {
+            x: f64::from(x * 640.0),
+            y: f64::from(y * 480.0),
+        });
+        assert_eq!((m.selected_index(), m.focus_index()), (Some(2), Some(0)));
+        click(&mut m, x, y);
+        assert_eq!(m.focus_index(), Some(2));
+        // Right of the root is the perk drawn on the right.
+        m.key(UiKey::Down, true);
+        m.key(UiKey::Right, true);
+        let at = |i: usize| m.tree().unwrap()[i].position.0;
+        assert!(at(m.focus_index().unwrap()) > at(0));
+    }
+
+    #[test]
+    fn the_names_and_the_mouse_follow_the_skys_stars() {
+        let mut m = tree_menu();
+        m.set_flat_sky(false);
+        m.set_perks(vec![perk(1, 0.0, 0.0, vec![]), perk(2, -1.0, 2.0, vec![0])]);
+        // Until the sky says where they are, no star is anywhere.
+        assert_eq!(m.places, [None, None]);
+        let mut sky = vec![Vec::new(); RING.len()];
+        sky[0] = vec![None, Some((0.9, 0.2))];
+        m.set_sky_places(sky);
+        click(&mut m, 0.9, 0.2);
+        assert_eq!(
+            m.take_events(),
+            [StatsEvent::TakePerk {
+                skill: "enchanting",
+                node: 2
+            }]
+        );
+        // A sky with fewer trees than the ring leaves no star behind.
+        m.set_sky_places(Vec::new());
+        assert_eq!(m.places, [None, None]);
+        m.close();
+        assert!(m.sky.is_empty());
+    }
+
+    #[test]
+    fn a_name_over_a_star_is_placed_on_the_stage_not_the_window() {
+        let view = crate::menu::visible_rect("showAll", STAGE, (2560, 1080));
+        // A window wider than the stage: its edges are beyond the stage's.
+        let (x, y) = stage_share(Some(view), (0.0, 0.25));
+        assert!(
+            (x + 1.0 / 6.0).abs() < 1e-6 && (y - 0.25).abs() < 1e-6,
+            "{x} {y}"
+        );
+        assert_eq!(stage_share(Some(view), (0.5, 0.5)), (0.5, 0.5));
+        assert_eq!(stage_share(None, (0.25, 0.75)), (0.25, 0.75));
     }
 
     #[test]

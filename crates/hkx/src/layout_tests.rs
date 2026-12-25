@@ -274,6 +274,7 @@ impl Walk<'_, '_> {
                 }
             }
             "hkbBehaviorReferenceGenerator" => self.string("reference.behaviorName", at, 72),
+            "BGSGamebryoSequenceGenerator" => self.string("sequence.pSequence", at, 72),
             "hkbModifierGenerator" => {
                 self.child("modifierGenerator.modifier", at, 72, modifier);
                 self.child("modifierGenerator.generator", at, 80, generator);
@@ -559,7 +560,7 @@ fn every_pointer_member_lands_and_the_numbers_stay_in_range() {
 }
 
 /// The pointer members named above.
-const MEMBERS: usize = 59;
+const MEMBERS: usize = 60;
 
 /// The values the vanilla files hold.
 fn values_are_the_files(n: &Numbers) {

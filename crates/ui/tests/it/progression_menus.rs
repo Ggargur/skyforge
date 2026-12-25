@@ -221,8 +221,8 @@ fn a_skill_at_100_offers_to_become_legendary() {
     assert!(m.take_events().is_empty());
 }
 
-/// A click on the sky: on a neighbour's part it turns to it, on the faced
-/// constellation it opens the tree; a drag and the bars do nothing.
+/// A click on the sky: among a neighbour's stars it turns to it, among the
+/// faced skill's it opens the tree; a drag and the bars do nothing.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_click_on_the_sky_faces_or_opens_a_skill() {
@@ -237,12 +237,26 @@ fn a_click_on_the_sky_faces_or_opens_a_skill() {
         m.mouse(sky_ui::UiMouse::Down { x, y });
         m.mouse(sky_ui::UiMouse::Up { x, y });
     };
-    click(&mut m, 0.72, 0.4);
-    assert_eq!(m.skill(), "smithing");
-    click(&mut m, 0.28, 0.4);
-    assert_eq!(m.skill(), "enchanting");
-    click(&mut m, 0.28, 0.4);
-    assert_eq!(m.skill(), "alteration");
+    // What the game's sky tells the menu with `faced` in the middle: the
+    // stars of it and of its neighbours.
+    let sky = |m: &mut StatsMenu| {
+        let ring = sky_ui::stats_menu::RING.len();
+        let mut places = vec![Vec::new(); ring];
+        for (slot, x) in [(ring - 1, 0.28), (0, 0.5), (1, 0.72)] {
+            places[(m.skill_index() + slot) % ring] = vec![Some((x, 0.4))];
+        }
+        m.set_sky_places(places);
+    };
+    for (x, skill) in [
+        (0.72, "smithing"),
+        (0.28, "enchanting"),
+        (0.28, "alteration"),
+    ] {
+        sky(&mut m);
+        click(&mut m, x, 0.4);
+        assert_eq!(m.skill(), skill);
+    }
+    sky(&mut m);
     // Above the sky and under the names: nothing.
     click(&mut m, 0.72, 0.05);
     click(&mut m, 0.72, 0.85);

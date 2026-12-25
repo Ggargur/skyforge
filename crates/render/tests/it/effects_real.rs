@@ -13,7 +13,10 @@ use std::time::Duration;
 use glam::{Mat4, Vec3};
 use sky_render::effect_model::EffectGraph;
 use sky_render::particles::emit_direction;
-use sky_render::{FlyCamera, Gpu, Lighting, Offscreen, Renderer, Scene, ShadingSpace};
+use sky_render::{
+    FlyCamera, Gpu, Instance, Lighting, ModelLoader, ModelOptions, Offscreen, Renderer, Scene,
+    ShadingSpace,
+};
 use sky_vfs::Vfs;
 
 const CLEAR: wgpu::Color = wgpu::Color {
@@ -162,6 +165,87 @@ fn spell_art_plays() {
         200.0,
     );
     assert!(impact > 0.005, "the impact covers {:.2}%", impact * 100.0);
+}
+
+/// A placed reference rests as its model's behavior graph starts: the
+/// sequences the graph names, none for the sharpening wheel.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn placed_models_rest_as_their_graphs_start() {
+    let loader = ModelLoader::new(vanilla_vfs(), ModelOptions::default());
+    let rest = |model: &str| -> Vec<String> {
+        let loaded = loader.load(&format!("meshes/{model}.nif")).expect(model);
+        let graph = loaded.effects.expect(model);
+        let (playing, _) = graph.at_rest(0.0).expect(model);
+        playing
+            .iter()
+            .map(|&s| graph.sequences[s].name.clone())
+            .collect()
+    };
+    let wheel = "furniture/clutter/blacksmithsharpeningwheelanimating";
+    assert_eq!(rest(wheel), [""; 0]);
+    assert_eq!(rest("furniture/blacksmithforgemarker"), ["Wait"]);
+    assert_eq!(
+        rest("architecture/winterhold/winterholdsymbol02"),
+        ["AnimIdle"]
+    );
+    assert_eq!(rest("dlc01/effects/powerwordgaan"), ["Waiting", "UVanim"]);
+    assert_eq!(rest("clutter/beehive/beehive01"), ["AmIdle"]);
+    // An intro that leads on by itself: the hand's loop follows it.
+    let hand = loader.load("meshes/magic/healfxhand01.nif").expect("hand");
+    let hand = hand.effects.expect("hand");
+    let (first, _) = hand.at_rest(0.0).expect("graph");
+    let (then, _) = hand.at_rest(60.0).expect("graph");
+    assert_eq!(first, [hand.sequence("mIntro").expect("mIntro")]);
+    assert_eq!(then, [hand.sequence("mIdle").expect("mIdle")]);
+    // The waves' intro is a thirtieth of a second, beside a shader loop
+    // of eight: the intro's end leads on.
+    let waves = loader.load("meshes/water/dlc2oceanwavesstraight.nif");
+    let waves = waves.expect("waves").effects.expect("waves");
+    let (then, _) = waves.at_rest(1.0).expect("graph");
+    let named = |n: &str| waves.sequence(n).expect("sequence");
+    assert_eq!(then, [named("ShaderLoopIdle"), named("mLoop")]);
+}
+
+/// Placed, the sharpening wheel throws no sparks; played as an effect of
+/// its own it sprays.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn an_idle_wheel_throws_no_sparks() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let wheel = "meshes/furniture/clutter/blacksmithsharpeningwheelanimating.nif";
+    // The most particles drawn in a frame between 20 s and 24 s.
+    let drawn = |model: &str, placed: bool| {
+        let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+        let mut scene = Scene::new(vanilla_vfs(), 4);
+        let eye = Vec3::new(0.0, -200.0, 0.0);
+        scene.set_animation_view(Some(eye));
+        if placed {
+            scene.add_instances([Instance::new(model, Mat4::IDENTITY)]);
+        } else {
+            scene.set_effect(1, model, Mat4::IDENTITY, None);
+        }
+        for _ in 0..600 {
+            scene.update(&mut renderer, 64);
+            if scene.wait_idle(&mut renderer, Duration::from_millis(50)) && scene.effect_count() > 0
+            {
+                break;
+            }
+        }
+        assert!(scene.effect_count() > 0, "{model} plays");
+        let mut most = 0;
+        for f in 0..=24 * 30 {
+            scene.set_animation_time(f64::from(f) / 30.0);
+            scene.update(&mut renderer, 64);
+            scene.wait_idle(&mut renderer, Duration::from_millis(5));
+            if f >= 20 * 30 {
+                most = most.max(scene.frame_plan(eye).particles.vertices.len() / 4);
+            }
+        }
+        most
+    };
+    assert!(drawn(wheel, false) > 0, "the control sprays");
+    assert_eq!(drawn(wheel, true), 0);
 }
 
 /// Where each emitter of the add-on model `addon` sends its particles when

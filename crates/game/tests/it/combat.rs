@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use glam::Vec3;
-use sky_ai::{ActorSpec, AiConfig, GameTime};
+use sky_ai::{ActorSpec, AiConfig, Edge, GameTime, NavMeshData, NavTri};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
@@ -949,6 +949,127 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
     });
     let hands = a.driver.combat.take_weapon_changes();
     assert_eq!(hands, [(a.npc, None), (a.npc, Some(1))]);
+}
+
+/// A fighter runs at its foe and walks the last stretch of the way
+/// (`fCombatApproachTargetSlowdownDistance`).
+#[test]
+fn a_fighter_walks_the_last_stretch_of_its_way_to_the_player() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut a = arena(gear, Vec3::new(500.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 10_000.0);
+    a.driver.combat.start(a.npc, player);
+    let off = |a: &Arena| a.driver.ai.actor(a.npc).expect("actor").feet().length();
+    // How far off it was at each step it took, and how fast it went.
+    let mut steps = Vec::new();
+    let mut was = off(&a);
+    a.run(12.0, |a, _| {
+        let at = off(a);
+        if was - at > 0.1 {
+            steps.push((at, (was - at) / DT));
+        }
+        was = at;
+        false
+    });
+    let end = off(&a);
+    assert!(end < 200.0, "it closed in: {end}");
+    let top = |lo: f32, hi: f32| {
+        let at = steps.iter().filter(|(at, _)| *at > lo && *at < hi);
+        at.map(|(_, speed)| *speed).fold(0.0f32, f32::max)
+    };
+    assert!(top(250.0, 500.0) > 300.0, "{}", top(250.0, 500.0));
+    // Within 90 units of where it stops, at a walk.
+    let last = top(end, end + 90.0);
+    assert!(last > 0.0 && last < 100.0, "{last} ending {end}");
+}
+
+/// A 2000 by 2000 floor of 100-unit cells around the arena's player, cut
+/// from the near end to the far one by a wall 50 to 150 units in front of
+/// it: the way round is about 2000 units.
+fn walled_floor() -> NavMeshData {
+    const N: u32 = 20;
+    let origin = Vec3::new(-350.0, -1000.0, 0.0);
+    let open = |x: u32, y: u32| x != 4 || y == N - 1;
+    let vertices = (0..=N)
+        .flat_map(|y| (0..=N).map(move |x| (x, y)))
+        .map(|(x, y)| origin + Vec3::new(x as f32, y as f32, 0.0) * 100.0)
+        .collect();
+    let v = |x: u32, y: u32| y * (N + 1) + x;
+    let edge = |x: u32, y: u32, k: u32, there: bool| {
+        if there && open(x, y) {
+            Edge::Local((y * N + x) * 2 + k)
+        } else {
+            Edge::None
+        }
+    };
+    let mut triangles = Vec::new();
+    for y in 0..N {
+        for x in 0..N {
+            // South, east and the diagonal; then the diagonal, north and
+            // west.
+            let halves = [
+                (
+                    [v(x, y), v(x + 1, y), v(x + 1, y + 1)],
+                    [
+                        edge(x, y.wrapping_sub(1), 1, y > 0),
+                        edge(x + 1, y, 1, x + 1 < N),
+                        edge(x, y, 1, true),
+                    ],
+                ),
+                (
+                    [v(x, y), v(x + 1, y + 1), v(x, y + 1)],
+                    [
+                        edge(x, y, 0, true),
+                        edge(x, y + 1, 0, y + 1 < N),
+                        edge(x.wrapping_sub(1), y, 0, x > 0),
+                    ],
+                ),
+            ];
+            for (vertices, edges) in halves {
+                // A wall's cells are degenerate and nothing links to them.
+                triangles.push(NavTri {
+                    vertices: if open(x, y) { vertices } else { [0; 3] },
+                    edges: if open(x, y) { edges } else { [Edge::None; 3] },
+                    flags: 0,
+                });
+            }
+        }
+    }
+    NavMeshData {
+        id: fx::gid(0x930),
+        vertices,
+        triangles,
+        doors: Vec::new(),
+    }
+}
+
+/// The last stretch is of the way left, not of the straight line: a foe
+/// close by behind a wall is run to.
+#[test]
+fn a_fighter_runs_the_long_way_round_to_a_foe_close_behind_a_wall() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut a = arena(gear, Vec3::new(170.0, 0.0, 0.0));
+    a.driver.nav.add(Arc::new(walled_floor()));
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    let feet = |a: &Arena| a.driver.ai.actor(a.npc).expect("actor").feet();
+    let start = feet(&a);
+    a.run(5.0, |a, _| feet(a).distance(start) > 0.1);
+    // Half a second after it sets off.
+    a.run(0.5, |_, _| false);
+    let was = feet(&a);
+    a.tick();
+    let speed = feet(&a).distance(was) / DT;
+    assert!(speed > 200.0, "{speed}");
 }
 
 #[test]
@@ -2612,14 +2733,14 @@ fn a_summon_keeps_its_foe_when_its_caster_strikes_it() {
 
 /// The innkeeper a sword's length from the player, fighting it by moves:
 /// circling or falling back after each swing.
-fn moving_fighter(circle: f32, fallback: f32, speeds: impl Fn(&mut sky_physics::Speeds)) -> Arena {
+fn moving_fighter(circle: f32, fallback: f32, body: impl Fn(&mut sky_physics::Movement)) -> Arena {
     let w = world();
     let gear = Gear {
         weapon: Some(weapon(&w, SWORD)),
         ..Gear::default()
     };
     let mut capsule = PlayerConfig::default();
-    speeds(&mut capsule.movement.run);
+    body(&mut capsule.movement);
     let mut a = arena_of(gear, Vec3::new(100.0, 0.0, 0.0), Vec::new(), capsule);
     let mut t = Tactics::of(Some(&Default::default()));
     (t.circle, t.fallback, t.flank, t.stalk_time) = (circle, fallback, None, 0.0);
@@ -2687,7 +2808,7 @@ fn a_fighter_circles_and_backs_off_facing_its_foe() {
 /// where another would circle.
 #[test]
 fn a_fighter_without_a_side_speed_stands_where_it_would_circle() {
-    let mut a = moving_fighter(1.0, 0.0, |s| (s.left, s.right) = (0.0, 0.0));
+    let mut a = moving_fighter(1.0, 0.0, |m| (m.run.left, m.run.right) = (0.0, 0.0));
     let (frames, worst, went) = watch_moves(&mut a);
     assert!(frames > 100, "{frames}");
     assert!(went < 2.0, "{went}");
@@ -2698,7 +2819,7 @@ fn a_fighter_without_a_side_speed_stands_where_it_would_circle() {
 /// ends after half a second.
 #[test]
 fn a_blocked_move_ends_after_half_a_second() {
-    let mut a = moving_fighter(0.0, 1.0, |s| s.back = 0.0);
+    let mut a = moving_fighter(0.0, 1.0, |m| m.run.back = 0.0);
     let mut held = 0;
     let mut longest = 0;
     a.run(30.0, |a, _| {
@@ -2719,7 +2840,7 @@ fn a_fighter_flanks_facing_its_foe() {
     let mut t = Tactics::of(Some(&Default::default()));
     (t.circle, t.fallback, t.flank) = (0.0, 0.0, Some(1.5));
     (t.stalk_time, t.block_chance, t.avoid_threat) = (0.0, 0.0, 0.0);
-    t.attack_pause = (2.0, 2.0);
+    (t.attack_pause, t.group_pause) = ((2.0, 2.0), (2.0, 2.0));
     a.driver.combat.set_tactics(a.npc, t);
     let ally = fx::gid(fx::INN_PATRON);
     a.driver.add_actor(
@@ -2741,7 +2862,35 @@ fn a_fighter_flanks_facing_its_foe() {
     a.driver.combat.start(ally, a.rt.player());
     let (frames, worst, went) = watch_moves(&mut a);
     assert!(frames > 30 && went > 50.0, "{frames} {went}");
-    assert!(worst < 30f32.to_radians(), "{}", worst.to_degrees());
+    // At NPC_Default_MT's 180 degrees a second it lags a little behind a
+    // foe it runs close past.
+    assert!(worst < 60f32.to_radians(), "{}", worst.to_degrees());
+}
+
+/// Turning about to set off on a move is no stall: a slow turner keeps
+/// it, though the turn takes longer than the half second.
+#[test]
+fn a_slow_turner_keeps_its_move_while_it_turns_to_it() {
+    let mut a = moving_fighter(1.0, 0.0, |m| {
+        let rate = 30f32.to_radians();
+        m.turn = sky_physics::TurnRates {
+            standing_walk: rate,
+            standing_run: rate,
+            moving_run: rate,
+        };
+    });
+    let moving = |a: &Arena| {
+        let f = a.driver.combat.fighter(a.npc).expect("fighter");
+        f.maneuver().is_some() && f.phase == Phase::Ready
+    };
+    a.run(20.0, |a, _| moving(a));
+    assert!(moving(&a));
+    // The foe far off behind it, where it faces the way it goes: the way
+    // round it lies behind too.
+    let at = a.driver.ai.actor(a.npc).expect("actor").feet();
+    a.player = at + Vec3::new(700.0, 0.0, 0.0);
+    a.run(1.0, |_, _| false);
+    assert!(moving(&a));
 }
 
 /// [`arena`] with the other as long as an animal: a hull reaching 150

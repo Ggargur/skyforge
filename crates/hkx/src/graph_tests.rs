@@ -3083,3 +3083,84 @@ fn the_tag_of_greatest_priority_playing_is_the_state() {
     a.update(&gone, 0.1);
     assert_eq!(a.state(), 0);
 }
+
+/// A graph at rest: the start states' model sequences, what follows their
+/// `end`, and nothing from a state playing only a clip.
+#[test]
+fn a_graph_at_rest_names_the_sequences_of_its_start_states() {
+    let seq = |name: &str| {
+        let kind = NodeKind::Sequence {
+            sequence: name.into(),
+        };
+        node("BGSGamebryoSequenceGenerator", name, kind)
+    };
+    let machine = |states| {
+        let kind = NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states,
+            wildcard: Vec::new(),
+            self_transition: 0,
+            sync_variable: None,
+        });
+        node("hkbStateMachine", "Root", kind)
+    };
+    let graph = |nodes| BehaviorGraph {
+        name: "g".into(),
+        root: Some(0),
+        events: vec!["end".into(), "Spin".into()],
+        nodes,
+        ..BehaviorGraph::default()
+    };
+    let rest = |g: BehaviorGraph| {
+        let g = BehaviorGraph::parse(&write_behavior(&g)).unwrap();
+        Project::new(character("Male"), vec![("Behaviors\\Root.hkx".into(), g)]).rest_sequences()
+    };
+    // Waiting for `Spin`, in a state that plays a clip: nothing.
+    let wheel = graph(vec![
+        machine(vec![
+            state(0, "Idle", 1, vec![on(1, 1)]),
+            state(1, "Spinning", 2, Vec::new()),
+        ]),
+        clip(
+            "Still",
+            "Animations\\Idle.hkx",
+            ClipMode::Looping,
+            Vec::new(),
+        ),
+        seq("Sparks"),
+    ]);
+    assert_eq!(rest(wheel), [Vec::<String>::new()]);
+    // An intro that ends in a blend of two: both play, after the intro.
+    let intro = graph(vec![
+        machine(vec![
+            state(
+                0,
+                "Intro",
+                1,
+                vec![Transition {
+                    blend: Some(0.5),
+                    ..on(0, 1)
+                }],
+            ),
+            state(1, "Loop", 2, vec![on(1, 0)]),
+        ]),
+        seq("mIntro"),
+        node(
+            "hkbBlenderGenerator",
+            "Both",
+            NodeKind::Blender(Blender {
+                blend_parameter: 0.0,
+                min_cyclic: 0.0,
+                max_cyclic: 1.0,
+                sync_master: -1,
+                flags: 0,
+                children: vec![child(3, 1.0), child(4, 1.0), child(5, 0.0)],
+            }),
+        ),
+        seq("Waiting"),
+        seq("UVanim"),
+        seq("Silent"),
+    ]);
+    let stages = rest(intro);
+    assert_eq!(stages, [vec!["mIntro"], vec!["Waiting", "UVanim"]]);
+}
