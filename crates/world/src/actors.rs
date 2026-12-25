@@ -261,6 +261,11 @@ pub struct RaceAttack {
     pub stamina_mult: f32,
     /// `ATKD` attack chance (0..=1).
     pub chance: f32,
+    /// `ATKD` attack angle and strike angle, degrees: where the attack
+    /// goes, off the attacker's front (positive to its right), and how far
+    /// to either side of that it hits.
+    pub attack_angle: f32,
+    pub strike_angle: f32,
 }
 
 /// An `ARMO`, reduced.
@@ -2047,6 +2052,8 @@ impl World<'_> {
                                 attack_type: a.attack_type.and_then(resolve),
                                 stamina_mult: a.stamina_mult,
                                 chance: a.chance,
+                                attack_angle: a.attack_angle,
+                                strike_angle: a.strike_angle,
                             })
                             .collect(),
                         decapitate_armor: r.decapitate_armors.map(|a| a.and_then(resolve)),
