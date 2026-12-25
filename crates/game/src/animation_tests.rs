@@ -18,7 +18,7 @@ const EXIT: u32 = 4;
 const ENTER: u32 = 5;
 const GET_UP: u32 = 6;
 
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 22] = [
     "moveStart",
     "moveStop",
     "turnLeft",
@@ -33,6 +33,8 @@ const EVENTS: [&str; 21] = [
     "IdleChairEnterInstant",
     "SitDown",
     "attackStart",
+    // No state takes it.
+    "bashStart",
     "RagdollInstant",
     "GetUpStart",
     "GetUpExit",
@@ -963,6 +965,49 @@ fn an_attack_s_clips_move_the_actor_by_their_root_motion() {
     assert!(!is_attack_event("attackRelease") && !is_attack_event("bowAttackStart"));
     assert!(is_attack_event("attackPowerStartForward") && is_attack_event("bashStart"));
     assert!(is_attack_event("attackStart_Bite") && !is_attack_event("attackStop"));
+}
+
+#[test]
+fn a_refused_attack_moves_nobody_and_leaves_one_under_way_be() {
+    let p = project_with_root_motion();
+    let mut a = Animator::new(Arc::clone(&p), 0.0);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    let moved = |a: &mut Animator, n: usize| {
+        let mut y = 0.0;
+        for _ in 0..n {
+            a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+            y += a.take_root_motion().at.y;
+        }
+        y
+    };
+    // Refused from standing: a clip that starts later is not its own.
+    assert!(a.send_event("bashStart"));
+    assert_eq!(moved(&mut a, 1), 0.0);
+    assert!(a.attack_refused());
+    assert!(a.send_event("IdleChairFrontEnter"));
+    assert_eq!(moved(&mut a, 30), 0.0);
+    // Refused during a lunge: the lunge goes on.
+    let mut b = Animator::new(p, 0.0);
+    assert!(b.send_event("attackStart"));
+    let first = moved(&mut b, 5);
+    assert!(b.send_event("bashStart"));
+    let y = first + moved(&mut b, 30);
+    assert!((y + 60.0).abs() < 1.0, "{y}");
+}
+
+#[test]
+fn a_load_ends_a_lunge() {
+    let mut a = Animator::new(project_with_root_motion(), 0.0);
+    a.send_event("attackStart");
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    // What a load calls on every graph.
+    a.stop_lunge();
+    assert_eq!(a.take_root_motion(), Offset::ZERO);
+    for _ in 0..30 {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        assert_eq!(a.take_root_motion(), Offset::ZERO);
+    }
 }
 
 #[test]

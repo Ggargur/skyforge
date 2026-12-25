@@ -202,10 +202,16 @@ moves, sneaks or sprints (unverified against the engine). The land states
 go back to the weapon or magic ones by `bAttached` and `currentDefaultState`,
 which the player's graphs are told while off the ground.
 
-Attacks use it too. From an attack event (`attackStart`, the power attacks,
-`bashStart`, a creature's `attackStart_Bite`...) until the graph raises
-`attackStop`, the clips that started after the event move the actor by
-their root motion, the heaviest each frame. A power attack lunges this way,
+Attacks use it too. From an attack event the graph takes (`attackStart`, the
+power attacks, `bashStart`, a creature's `attackStart_Bite`...) until the
+graph raises `attackStop` (`bashStop` for a bash), the clips that started
+after the event move the actor by their root motion, the heaviest each frame.
+An event the graph refuses moves nobody. Clips under a blend by the actor's
+own speed (`Speed`, `SpeedSampled`, `SpeedDamped`, `SampledSpeed`,
+`HorseSpeedSampled`) add nothing: the input moves the actor, and their speed
+follows it. In the human graphs those are the walking and running swings,
+no power attack and no bash; the werewolf's and the vampire lord's running
+swings are under one too. A power attack lunges this way,
 the NPC's through the AI's capsule and the player's through the collision.
 The lunge is the clip's whole root motion: the one-handed forward power
 attack (`1hm_attackpowerfwd.hkx`) carries the player 485 units over its
@@ -346,9 +352,10 @@ dampers from the graphs' roots, and runs those):
 | `hkbEventDrivenModifier` | 154 | yes: between its two events |
 | `BSLookAtModifier` | 119 | no (head tracking) |
 | `hkbPoweredRagdollControlsModifier`, `hkbRigidBodyRagdollControlsModifier`, `hkbKeyframeBonesModifier`, `BSRagdollContactListenerModifier`, `hkbGetUpModifier` | 91, 54, 89, 48, 45 | no (ragdolls are the engine's) |
-| `BSEventEveryNEventsModifier`, `BSEventOnDeactivateModifier`, `BSEventOnFalseToTrueModifier`, `BSModifyOnceModifier`, `hkbTimerModifier` | 82, 50, 23, 26, 58 | no |
+| `BSEventOnDeactivateModifier` | 50 | yes: its event once it no longer runs, unless one with the same event still does |
+| `BSEventEveryNEventsModifier`, `BSEventOnFalseToTrueModifier`, `BSModifyOnceModifier`, `hkbTimerModifier` | 82, 23, 26, 58 | no |
 | `BSSpeedSamplerModifier` | 41 | no: the AI sets `SpeedSampled` |
-| `BSInterpValueModifier` | 36 | yes |
+| `BSInterpValueModifier` | 36 | yes: `gain` of the way per update at 60 a second, whatever the frame rate (unverified: whether the original's is per update) |
 | `hkbDampingModifier` | 30 | yes (scalar) |
 | `hkbFootIkControlsModifier`, `BSDirectAtModifier`, `hkbTwistModifier` | 24, 23, 18 | no |
 
@@ -382,6 +389,13 @@ where the camera faces. The rest comes from what the player does:
 | Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
 | Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`) |
+
+A weapon that takes both hands (greatsword, battleaxe or warhammer, bow,
+crossbow) is the left hand type too, for the player and the NPCs: the block,
+bash and readied selectors pick by the left type, and their entries 5, 6, 7
+(and the bashes' 12) are those weapons' own clips. In first person a bow,
+crossbow or greatsword still stands in the lower body's `1hm_idle`: the
+arms' own idle is a child of a bone switch, which is not run yet.
 
 NPCs' graphs are told the same hand variables as they draw and put away.
 `iRightHandEquipped` / `iLeftHandEquipped` take the hand types' numbers

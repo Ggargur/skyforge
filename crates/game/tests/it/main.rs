@@ -111,6 +111,7 @@ mod skin_blood_real;
 mod sleep_real;
 mod spell_art_real;
 mod stealth;
+mod swings_real;
 mod talk_real;
 mod test_layout;
 mod textures_real;

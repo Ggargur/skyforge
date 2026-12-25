@@ -1625,9 +1625,11 @@ impl AiDriver {
         }
         for a in self.animators.values_mut() {
             a.stop_pair();
+            a.stop_lunge();
         }
         for g in self.player_graphs() {
             g.stop_pair();
+            g.stop_lunge();
         }
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));

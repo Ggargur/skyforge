@@ -268,6 +268,7 @@ mod tests {
             weight,
             raw_weight: weight,
             mask: None,
+            paced: false,
         }
     }
 
