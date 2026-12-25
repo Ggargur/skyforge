@@ -1180,11 +1180,17 @@ fn an_activation_counts_as_the_approach_hello() {
             overrides: Default::default(),
         }]
     };
-    // Listed but out of earshot: it has not greeted.
-    rt.ambient_update(0.1, &near(2000.0));
-    rt.dialogue_start(own(LONE));
-    let id = rt.dialogue_say_free(own(LONE));
-    rt.say_finished(id);
-    rt.ambient_update(0.1, &near(50.0));
-    assert!(rt.take_say_requests().is_empty());
+    // Activated while listed out of earshot, or before it was listed.
+    for listed in [true, false] {
+        rt.ambient_update(0.1, &[]);
+        if listed {
+            rt.ambient_update(0.1, &near(2000.0));
+        }
+        rt.dialogue_start(own(LONE));
+        let id = rt.dialogue_say_free(own(LONE));
+        rt.ambient_update(0.1, &near(50.0));
+        rt.say_finished(id);
+        rt.ambient_update(0.1, &near(50.0));
+        assert!(rt.take_say_requests().is_empty(), "listed {listed}");
+    }
 }

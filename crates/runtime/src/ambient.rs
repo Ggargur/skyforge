@@ -465,7 +465,9 @@ impl State {
                     // Seen first in a fight, it is going into it.
                     Own {
                         mood: Mood::Calm,
-                        greeted: false,
+                        // Seen first while it says a line of its
+                        // own: an activation's, or a cry at the player.
+                        greeted: self.ambient.speaking.contains(&n.actor),
                         away: 0.0,
                         idle: between(timers.idle, r),
                         attack: between(timers.attack, r.rotate_left(21)),
