@@ -268,7 +268,10 @@ fn what_a_branch_asks_about_an_input_is_put_in_its_place() {
     };
     assert_eq!(linked.run_on, RunOn::Subject);
     assert_eq!(linked.params[0], Param::Linked(None));
-    assert_eq!((actor.run_on, actor.link_keyword), (RunOn::LinkedReference, None));
+    assert_eq!(
+        (actor.run_on, actor.link_keyword),
+        (RunOn::LinkedReference, None)
+    );
     assert_eq!((dead.run_on, dead.param3), (RunOn::QuestAlias, 7));
     assert_eq!(number.params[0], Param::Value(3.0));
     assert_eq!(other.run_on, RunOn::PackageData);

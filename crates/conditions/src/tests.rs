@@ -1657,7 +1657,10 @@ fn the_functions_of_package_branches_are_evaluated() {
     };
     assert!(run(&mut m, linked_to(Param::Form(Some(g(0xB00))), None)));
     assert!(!run(&mut m, linked_to(Param::Form(Some(g(0xB01))), None)));
-    assert!(!run(&mut m, linked_to(Param::Form(Some(g(0xB00))), Some(kw))));
+    assert!(!run(
+        &mut m,
+        linked_to(Param::Form(Some(g(0xB00))), Some(kw))
+    ));
     assert!(run(&mut m, linked_to(Param::Linked(None), None)));
     assert!(!run(&mut m, linked_to(Param::Linked(Some(g(kw))), None)));
     // Nothing linked is linked to nothing.

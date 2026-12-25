@@ -1132,13 +1132,21 @@ fn fort_greymoor_bandits_stand_at_their_patrol_markers() {
     assert_eq!(cell, Some(gid(0x0003_52C7)), "not inside FortGreymoor02");
     let mut sandboxing = 0;
     for a in town.ai.driver.ai.actors() {
-        let master = a.package().is_some_and(|p| p.edid == "DefaultMasterPackage");
-        let linked = town.host.runtime().and_then(|rt| {
-            rt.linked_reference(a.reference, None)
-        });
+        let master = a
+            .package()
+            .is_some_and(|p| p.edid == "DefaultMasterPackage");
+        let linked = town
+            .host
+            .runtime()
+            .and_then(|rt| rt.linked_reference(a.reference, None));
         if master && linked.is_none() {
             let choice = a.choice().map(|c| c.procedure.clone());
-            assert_eq!(choice, Some(sky_ai::ProcedureKind::Sandbox), "{:?}", a.reference);
+            assert_eq!(
+                choice,
+                Some(sky_ai::ProcedureKind::Sandbox),
+                "{:?}",
+                a.reference
+            );
             sandboxing += 1;
         }
     }

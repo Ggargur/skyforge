@@ -742,7 +742,11 @@ fn place_of(
     if let Some(a) = known.aliased.iter().find(|a| a.package.id == package.id) {
         return a.places.at(package, location);
     }
-    let i = known.spec.packages.iter().position(|q| q.id == package.id)?;
+    let i = known
+        .spec
+        .packages
+        .iter()
+        .position(|q| q.id == package.id)?;
     known.places.get(i)?.at(package, location)
 }
 

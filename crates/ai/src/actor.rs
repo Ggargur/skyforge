@@ -2024,12 +2024,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
     // walked for, a rider's for its horse) waits until there is.
     let loose = !near || (f.collision.is_some() && !(f.ground_ready)(feet));
     let order = match order {
-        Order::Go { .. }
-            if loose
-                && a.combat.is_none()
-                && a.detour.is_none()
-                && listed =>
-        {
+        Order::Go { .. } if loose && a.combat.is_none() && a.detour.is_none() && listed => {
             Order::Stand
         }
         order => order,
