@@ -285,10 +285,15 @@ impl Follower {
         step(r, &input);
     }
 
-    /// Which of the first `count` points of the trail is nearest to `here`.
+    /// Which of the first `count` points of the trail is nearest to `here`,
+    /// one on its level before one a turn of the stairs above or below.
     fn nearest_of(&self, here: glam::Vec3, count: usize) -> usize {
+        let off = |p: &glam::Vec3| ((p.z - here.z).abs() >= 100.0, p.distance(here));
         let trail = self.trail.iter().take(count).enumerate();
-        let near = trail.min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)));
+        let near = trail.min_by(|a, b| {
+            let (a, b) = (off(a.1), off(b.1));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        });
         near.map_or(0, |(i, _)| i)
     }
 
