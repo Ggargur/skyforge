@@ -23,7 +23,7 @@
 //! chances. Bashes are left out.
 //!
 //! An attack goes where its `ATKD` attack angle says and hits within its
-//! strike angle of that (CK wiki "Race", https://ck.uesp.net/wiki/Race:
+//! strike angle of that (CK wiki "Race", <https://ck.uesp.net/wiki/Race>:
 //! an attack behind has angle 180; a strike angle of 35 hits within 35
 //! degrees either side). Positive angles are to the right: the vanilla
 //! `AttackRight1`s have +90, and their clips turn the root left for -90
