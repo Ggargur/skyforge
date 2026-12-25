@@ -133,6 +133,59 @@ fn a_quicksave_and_a_quickload_put_the_game_back() {
     });
 }
 
+/// The header of the save at `path`, once it is written.
+fn saved_info(r: &mut common::Headless, path: &std::path::Path) -> sky_save::SaveInfo {
+    r.until("the save to be written", 30, |_, _| path.exists());
+    sky_save::read_info(&std::fs::read(path).expect("read")).expect("info")
+}
+
+/// The window takes a save's picture from the frame it is handed with, and
+/// the save waits for it.
+#[test]
+fn a_save_holds_the_picture_taken_and_the_time_played() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    // Four seconds of play and more.
+    for _ in 0..(4.0 / DT) as u32 {
+        r.step(&Input::default());
+    }
+    let shutters = r.step(&key(KeyCode::F5)).shutters;
+    r.step(&Input::release(KeyCode::F5));
+    let [shutter] = shutters.as_slice() else {
+        panic!("one save waits for a picture: {shutters:?}");
+    };
+    let path = r.save_path();
+    assert!(!path.exists(), "written without waiting for its picture");
+    let (w, h) = sky_game::saves::PICTURE_SIZE;
+    let rgb = vec![7; (w * h * 3) as usize];
+    shutter.take(rgb.clone());
+    let info = saved_info(&mut r, &path);
+    assert_eq!(info.screenshot.expect("a picture").rgb, rgb);
+    let played = info.play_seconds;
+    assert!(played >= 3, "{played}");
+
+    // Play on, load: the time is the save's, and goes on from it.
+    for _ in 0..200 {
+        r.step(&Input::default());
+    }
+    r.step(&key(KeyCode::F9));
+    r.until("the load", 60, |s, _| s.runtime().is_some());
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(5));
+        r.step(&Input::default());
+    }
+    std::fs::remove_file(&path).expect("remove");
+    drop(r.step(&key(KeyCode::F5)));
+    let again = saved_info(&mut r, &path);
+    assert!(
+        (played..played + 3).contains(&again.play_seconds),
+        "{played} then {}",
+        again.play_seconds
+    );
+    // A shutter dropped leaves the save without a picture.
+    assert_eq!(again.screenshot, None);
+}
+
 /// A script sends the player off and asks for a save in one go.
 #[test]
 fn a_save_asked_for_on_the_way_holds_the_place_arrived_at() {
@@ -144,6 +197,18 @@ fn a_save_asked_for_on_the_way_holds_the_place_arrived_at() {
     rt.request_save(SaveRequest::Save);
     r.session.use_nearest_door();
     let path = r.dir.path().join("save-1.skysave");
+    // Its picture is asked for only where it was made, once that is seen.
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        assert!(Instant::now() < end, "no picture is asked for");
+        let view = r.step(&Input::default());
+        if !view.shutters.is_empty() {
+            assert_eq!(view.fade, 0.0);
+            assert!(matches!(r.session.space(), SpaceKey::Exterior(_)));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
     r.until("the save", 60, |_, _| path.exists());
     let bytes = std::fs::read(&path).expect("save");
     let order = r.session.world().load_order().clone();

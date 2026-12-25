@@ -246,6 +246,10 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
     tap(&mut m, UiKey::Down);
     // The card of the selected save.
     // The movie asks for the card a moment after the selection.
+    // It fills the card once the picture is answered for.
+    assert_eq!(m.take_events().last(), Some(&JournalEvent::Screenshot(1)));
+    m.show_screenshot(None);
+    settle(&mut m);
     let card = format!("{SYSTEM}.SaveLoadListHolder.PlayerInfoText.textField.text");
     assert_eq!(text(&mut m, &card), "save 1");
     tap(&mut m, UiKey::Enter);
@@ -342,7 +346,10 @@ fn quit_is_on_screen_and_lit_and_x_deletes_a_save() {
     tap(&mut m, UiKey::Down);
     tap(&mut m, UiKey::Letter('x'));
     tap(&mut m, UiKey::Enter);
-    assert_eq!(m.take_events(), [JournalEvent::Delete(1)]);
+    // The pictures of the rows passed are asked for on the way.
+    let mut events = m.take_events();
+    events.retain(|e| !matches!(e, JournalEvent::Screenshot(_)));
+    assert_eq!(events, [JournalEvent::Delete(1)]);
 }
 
 #[test]
@@ -425,6 +432,62 @@ fn the_longest_lists_stay_well_under_the_script_budget() {
         assert!(peaks.actions * 3 < ScriptBudget::GAME.actions, "{peaks:?}");
         assert!(peaks.heap * 4 < ScriptBudget::GAME.heap as i64, "{peaks:?}");
     }
+}
+
+/// A plain PNG of the size a save's picture has.
+fn picture() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, 320, 192);
+    e.set_color(png::ColorType::Rgb);
+    let mut w = e.write_header().expect("header");
+    w.write_image_data(&[90; 320 * 192 * 3]).expect("data");
+    w.finish().expect("png");
+    out
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_card_of_a_save_shows_its_picture() {
+    let mut m = open(JournalPage::System, data());
+    tap(&mut m, UiKey::Down);
+    tap(&mut m, UiKey::Down);
+    tap(&mut m, UiKey::Enter);
+    let rows: Vec<_> = (0..3)
+        .map(|n| SaveRow {
+            text: format!("save {n}"),
+            ..Default::default()
+        })
+        .collect();
+    m.take_events();
+    m.set_saves(&rows);
+    let holder = format!("{SYSTEM}.SaveLoadListHolder.ScreenshotHolder");
+    let loaded = format!("{holder}.ScreenshotRect._width");
+    // With a picture, without one, and with one again.
+    let steps = [
+        (None, 0, Some(picture())),
+        (Some(UiKey::Down), 1, None),
+        (Some(UiKey::Down), 2, Some(picture())),
+        (Some(UiKey::Up), 1, Some(picture())),
+    ];
+    for (key, row, shot) in steps {
+        if let Some(key) = key {
+            tap(&mut m, key);
+        }
+        settle(&mut m);
+        let events = m.take_events();
+        assert_eq!(events.last(), Some(&JournalEvent::Screenshot(row)), "{events:?}");
+        let there = shot.is_some();
+        m.show_screenshot(shot);
+        settle(&mut m);
+        let width = get(&mut m, &loaded);
+        eprintln!("row {row}: {width:?}");
+        assert_eq!(matches!(width, Value::Number(w) if w > 1.0), there, "{width:?}");
+    }
+    for side in ["_width", "_height"] {
+        eprintln!("card {side}: {:?}", get(&mut m, &format!("{holder}.sizer.{side}")));
+        eprintln!("picture {side}: {:?}", get(&mut m, &format!("{holder}.{side}")));
+    }
+    assert_eq!(m.menu_mut().stopped(), None);
 }
 
 #[test]
