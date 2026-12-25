@@ -339,6 +339,20 @@ here; what the engine does with one is not known.
    Confidence.
 5. **After.** The weapon is sheathed.
 
+Within 512 units of a foe that the world does not hide, a fighter keeps its
+face to it while it closes in and moves about it (circles, falls back,
+flanks, sidesteps, stalks): it walks its way sideways and backwards, at its
+movement type's side and back speeds (CK wiki "Movement Type"), and the
+graph picks those clips by `Direction`. A movement type with no side speed
+(the wolf's, the bear's, the deer's, the mammoth's) stands facing the foe
+where a move would take a step aside, and turns to its way unless it backs
+off. Whatever the side speed, the body goes the way its path leads (round a
+low wall the foe is seen over, too). A move that gets no further for half a
+second is over. Farther off, or round a wall that hides the foe, and while
+fleeing, it faces the way it goes. An archer makes none of these moves: it
+stands to shoot.
+TODO(unverified): the 512 units and the half second.
+
 While an actor fights, a combat order (approach, face or flee) replaces its
 package procedure. A package flagged "Ignore Combat" (CK wiki "Package
 Flags") is the exception: its actor keeps its foe and counts as in combat,

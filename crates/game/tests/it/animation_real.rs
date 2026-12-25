@@ -247,3 +247,46 @@ fn a_graph_rides_and_walks_again() {
         assert!(stood.contains("idle"), "{stood}");
     }
 }
+
+/// Issue #525: a body that walks back or to the side while it faces +x
+/// plays that way's clip, and the pace of the clip moves it (the human
+/// graph and the giant's read `Direction` and `Speed`).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_step_back_or_to_the_side_plays_its_clip_and_moves_at_its_pace() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let vfs = Vfs::builder()
+        .archive(data.join("Skyrim - Meshes0.bsa"))
+        .archive(data.join("Skyrim - Meshes1.bsa"))
+        .archive(data.join("Skyrim - Animations.bsa"))
+        .build()
+        .expect("vfs");
+    let get = vfs_projects(Arc::new(vfs));
+    // Walking speeds: the movement types' of each, about.
+    for (path, speed) in [
+        ("meshes/actors/character/defaultmale.hkx", 75.0),
+        ("meshes/actors/giant/giantproject.hkx", 60.0),
+    ] {
+        let project = get(path).expect("the project");
+        for (way, clip) in [
+            (Vec3::NEG_X, "back"),
+            (Vec3::Y, "left"),
+            (Vec3::NEG_Y, "right"),
+        ] {
+            let mut a = Animator::new(Arc::clone(&project), 0.0);
+            let mut at = Vec3::ZERO;
+            for i in 0..120 {
+                if i >= 30 {
+                    at += way * speed * DT;
+                }
+                a.update(at, 0.0, if i >= 30 { speed } else { 0.0 }, None, DT);
+            }
+            let top = top(&a).to_ascii_lowercase();
+            assert!(top.contains(clip), "{path} {clip}: {top}");
+            let pace = a.pace().expect("a pace");
+            assert!((pace - speed).abs() < 0.2 * speed, "{path} {clip}: {pace}");
+        }
+    }
+}

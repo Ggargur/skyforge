@@ -252,6 +252,7 @@ impl Combat {
                         goal: lead.feet,
                         gait: Gait::Run,
                         tolerance: FOLLOW_MIN * 0.8,
+                        face: None,
                     }),
                 );
             } else {
