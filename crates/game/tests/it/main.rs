@@ -24,6 +24,7 @@ mod claw_doors_real;
 mod collision_vs_render;
 mod combat;
 mod combat_real;
+mod comer_real;
 mod common;
 mod constellation_real;
 mod controls;

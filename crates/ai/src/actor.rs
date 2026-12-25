@@ -955,6 +955,13 @@ impl Ai {
         self.actor(reference).and_then(|a| a.combat)
     }
 
+    /// Whether the walk its combat order asks has stopped: at the goal,
+    /// or with no way there ([`Ai::set_combat`]).
+    pub fn combat_stopped(&self, reference: GlobalFormId) -> bool {
+        self.actor(reference)
+            .is_some_and(|a| a.combat.is_some() && a.status == MoveStatus::Arrived)
+    }
+
     /// Whether an actor is on a walk asked by [`Ai::detour`].
     pub fn on_detour(&self, reference: GlobalFormId) -> bool {
         self.actor(reference).is_some_and(|a| a.detour.is_some())
