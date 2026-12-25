@@ -51,10 +51,7 @@ fn a_swing_cut_by_a_block_moves_nobody_and_a_power_attack_still_lunges() {
         let mut f = PlayerFrame {
             grounded: true,
             yaw: std::f32::consts::FRAC_PI_2,
-            drawn: Some(Hands {
-                right: 1,
-                left: 10,
-            }),
+            drawn: Some(Hands { right: 1, left: 10 }),
             ..PlayerFrame::default()
         };
         go(&mut g, &mut f, 0.0, 2.0);
@@ -122,15 +119,24 @@ fn a_swing_on_the_run_plays_the_running_clip() {
         power: false,
     });
     let lunged = go(&mut g, &mut f, RUN, 0.4);
-    let heaviest = g.clips().first().and_then(|c| p.animation_path(c.animation));
+    let heaviest = g
+        .clips()
+        .first()
+        .and_then(|c| p.animation_path(c.animation));
     let heaviest = heaviest.unwrap_or_default().to_ascii_lowercase();
-    assert!(heaviest.ends_with("1hm_runfwdattackright.hkx"), "{heaviest}");
+    assert!(
+        heaviest.ends_with("1hm_runfwdattackright.hkx"),
+        "{heaviest}"
+    );
     assert!(lunged < 0.5, "moved {lunged} by its clips");
 }
 
 /// The heaviest clip's file name, lower case.
 fn heaviest(g: &PlayerGraph, p: &Project) -> String {
-    let path = g.clips().first().and_then(|c| p.animation_path(c.animation));
+    let path = g
+        .clips()
+        .first()
+        .and_then(|c| p.animation_path(c.animation));
     let path = path.unwrap_or_default().to_ascii_lowercase();
     path.rsplit('/').next().unwrap_or_default().to_owned()
 }

@@ -2345,7 +2345,16 @@ impl Instance {
                 let param = self.bound(p, graph, node, "fBlendParameter").or(ctx.param);
                 let paced = inner.paced || Self::by_own_speed(p, graph, node, "fBlendParameter");
                 if let Some(c) = generator {
-                    self.walk(p, graph, *c, Ctx { param, paced, ..inner });
+                    self.walk(
+                        p,
+                        graph,
+                        *c,
+                        Ctx {
+                            param,
+                            paced,
+                            ..inner
+                        },
+                    );
                 }
             }
             NodeKind::ModifierGenerator {

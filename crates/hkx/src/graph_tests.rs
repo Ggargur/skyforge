@@ -1842,14 +1842,7 @@ fn an_interpolating_modifier_moves_toward_its_target() {
 /// stop, and `C` nothing.
 #[test]
 fn a_deactivate_modifier_raises_its_event_once_its_state_is_left() {
-    let clip = |n: &str| {
-        clip(
-            n,
-            "Animations\\male\\Idle.hkx",
-            ClipMode::Looping,
-            vec![],
-        )
-    };
+    let clip = |n: &str| clip(n, "Animations\\male\\Idle.hkx", ClipMode::Looping, vec![]);
     let mg = || {
         node(
             "hkbModifierGenerator",
