@@ -57,6 +57,7 @@ mod furniture_motion_real;
 mod gate_real;
 mod grass_real;
 mod guard_real;
+mod heads_real;
 mod holes_real;
 mod hulls_real;
 mod interaction_real;

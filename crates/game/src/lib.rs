@@ -27,6 +27,7 @@ pub mod favorites;
 pub mod flight;
 pub mod follower_trade;
 pub mod furniture;
+pub mod head_track;
 pub mod help;
 pub mod hit_effects;
 pub mod idles;

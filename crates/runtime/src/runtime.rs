@@ -2648,6 +2648,11 @@ impl Runtime {
         lock(&self.shared).actor_opens_doors(actor)
     }
 
+    /// Whether `actor` is a person whose head turns to who is near.
+    pub fn actor_turns_head(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).actor_turns_head(actor)
+    }
+
     /// Whether `actor` may be knocked down (its race's "No Knockdowns").
     pub fn actor_can_be_knocked_down(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).actor_can_be_knocked_down(actor)

@@ -38,6 +38,7 @@ mod crafting;
 mod fast_travel;
 mod favor;
 mod furniture;
+mod heads;
 mod input;
 mod items;
 mod jail;
@@ -435,6 +436,8 @@ pub struct Session<A: AudioOut> {
     paused_by_host: bool,
     /// Silence after a voiced line ([`crate::dialogue::line_pause`]).
     line_pause: f32,
+    /// Who looks at whom.
+    heads: crate::head_track::HeadTracking,
     /// The last [`TICK_TIMES`] frames' game-side time.
     tick_times: VecDeque<Duration>,
     quit: bool,
@@ -884,6 +887,7 @@ impl<A: AudioOut> Session<A> {
         let padding = sky_world::settings::float_settings(&world, &["fGameplayVoiceFilePadding"]);
         Session {
             line_pause: crate::dialogue::line_pause(padding[0]),
+            heads: crate::head_track::HeadTracking::new(crate::head_track::Settings::read(&world)),
             world,
             book_art: crate::books::BookArt::read(Arc::clone(&vfs)),
             vfs,
@@ -1257,6 +1261,7 @@ impl<A: AudioOut> Session<A> {
             self.update_dialogue(dt, scene);
             self.update_favor(dt);
             self.update_ai(dt, scene);
+            self.update_heads(dt, scene);
             self.update_traps(world_dt);
             self.update_scene_host(dt);
         }

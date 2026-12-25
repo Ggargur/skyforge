@@ -380,6 +380,7 @@ impl<A: AudioOut> Session<A> {
         // The conversation, the arrows in the air and the player's block
         // and draw belong to the game left behind.
         self.end_talk(scene);
+        self.heads.clear(scene);
         self.talk_request = None;
         self.prepared_talk = None;
         self.acts.clear();

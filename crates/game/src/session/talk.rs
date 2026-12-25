@@ -6,7 +6,7 @@
 //!
 //! While the player talks to an actor it stands, turns to the player and
 //! its package waits ([`sky_ai::Ai::talk`]); its head turns to the
-//! player ([`crate::speech_face::head_look`]) and its face moves with the
+//! player ([`crate::head_track`]) and its face moves with the
 //! voice file's lip data and the response's emotion
 //! ([`crate::speech_face::expression`]). Walking away, or leaving the space
 //! the conversation began in, ends it without a goodbye ([`TALK_RANGE`]).
@@ -335,7 +335,6 @@ impl<A: AudioOut> Session<A> {
         }
         for k in std::mem::take(&mut self.face_keys) {
             scene.set_actor_face(&k, None);
-            scene.set_actor_look(&k, None);
         }
     }
 
@@ -400,6 +399,7 @@ impl<A: AudioOut> Session<A> {
             scene.warm_actor_face(&actor_key(t.conversation.speaker()));
         }
         let mut active: HashSet<String> = HashSet::new();
+        self.heads.begin();
         let ended = self
             .audio
             .as_mut()
@@ -407,10 +407,9 @@ impl<A: AudioOut> Session<A> {
             .unwrap_or_default();
         self.update_scripted(dt, &ended, scene, &mut active);
         self.update_conversation(dt, &ended, scene, &mut active);
-        // What had a face or a turned head and has none now is let go.
+        // What had a face and has none now is let go.
         for k in self.face_keys.difference(&active) {
             scene.set_actor_face(k, None);
-            scene.set_actor_look(k, None);
         }
         self.face_keys = active;
     }
@@ -540,6 +539,7 @@ impl<A: AudioOut> Session<A> {
             };
             let key = actor_key(s.speaker);
             scene.set_actor_face(&key, Some(face));
+            self.heads.speaks(s.speaker);
             // Who it talks to (a scene's line): the head turns that way
             // and, with "Face Target", the body.
             let target_at = s.stage.target.and_then(|t| {
@@ -554,8 +554,8 @@ impl<A: AudioOut> Session<A> {
                     .driver
                     .ai
                     .actor(s.speaker)
-                    .map(|b| (b.feet(), b.yaw(), ai.driver.scale(s.speaker).unwrap_or(1.0)));
-                if let Some((at, yaw, scale)) = body {
+                    .map(sky_ai::AiActor::feet);
+                if let Some(at) = body {
                     let with_player = self
                         .talk
                         .as_ref()
@@ -572,8 +572,7 @@ impl<A: AudioOut> Session<A> {
                         ai.driver.ai.talk(s.speaker, None);
                     }
                     s.facing = turn;
-                    let head = at + Vec3::Z * (EYE_HEIGHT * scale);
-                    scene.set_actor_look(&key, Some(speech_face::head_look(head, yaw, eye, None)));
+                    self.heads.direct(s.speaker, eye, None);
                 }
             }
             active.insert(key);
@@ -764,23 +763,19 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         let key = actor_key(speaker);
-        let body = self.ai.as_ref().and_then(|a| {
-            let b = a.driver.ai.actor(speaker)?;
-            Some((b.feet(), b.yaw(), a.driver.scale(speaker).unwrap_or(1.0)))
-        });
-        if let Some((at, yaw, scale)) = body {
+        let body = self.ai.as_ref().and_then(|a| a.driver.ai.actor(speaker));
+        if let Some(at) = body.map(sky_ai::AiActor::feet) {
             if let Some(ai) = self.ai.as_mut() {
                 ai.driver
                     .ai
                     .talk(speaker, Some(speech_face::heading(at, feet)));
             }
-            let head = at + Vec3::Z * (EYE_HEIGHT * scale);
             let lip_head = talk.speech.as_ref().and_then(|sp| {
                 let seconds = self.audio.as_ref()?.speech_seconds(sp.voice)?;
                 Some(sp.lip.as_ref()?.sample(seconds).head)
             });
-            let look = speech_face::head_look(head, yaw, self.camera.position, lip_head);
-            scene.set_actor_look(&key, Some(look));
+            self.heads.speaks(speaker);
+            self.heads.direct(speaker, self.camera.position, lip_head);
         }
         let face = match &talk.speech {
             Some(sp) => {
