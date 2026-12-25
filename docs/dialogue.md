@@ -254,11 +254,17 @@ conditions, and actions inside them: an actor says a topic, an actor runs a pack
 runs. A scene starts with its quest when its flags say so, or with `Scene.Start` and
 `ForceStart` (which skips the scene's conditions), and stops with `Scene.Stop`, with its quest,
 or when its last phase ends (stopping its quest too if its flags say so, once the end fragment
-has run). A phase whose start
+has run). With "Repeat Conditions While True" (flag `0x8`, 17 scenes) one that ran to its end
+starts again if its conditions hold, a turn an update at the fastest. The conditions read the scripts' variables (`GetVMQuestVariable`,
+`GetVMScriptVariable`: 80 scenes' phases wait on them, 5 scenes' own conditions). A script's
+`Start` of one of those 5 is answered after that call, when the VM is to hand. A phase whose start
 conditions fail is skipped, and they are read only once the completion fragment of the phase
-before has finished, also across a save. A phase ends when
-every action that ends in it is done and its completion conditions pass; a dialogue action is
-done when the line was said (the host's `say_finished`, or after 120 s), a timer when its
+before has finished, also across a save. A phase ends when every action that ends in it is
+complete, or, if it has completion conditions, when those are true whatever its actions do (CK
+wiki "Scenes Tab"; `IsSceneActionComplete` is how most of them name an action). Where one of the
+conditions cannot be answered, the actions are waited for as well: also where it names an
+action the scene does not have, as four phases of the masters do (TODO(unverified)). A
+dialogue action is complete when the line was said (the host's `say_finished`, or after 120 s), a timer when its
 seconds ran out, a package action when the actor arrived (or after 60 s). The packages are put
 first in the actor's list and taken away when the scene lets go of them
 ([`scene_host.rs`](../crates/game/src/session/scene_host.rs)). Scripts on the scene get
@@ -275,7 +281,7 @@ does with the flag and the distance it otherwise uses.
 
 The player-dialogue and combat action types (3 and 4) are not played, and the masters have none
 (of 16276 actions, 11894 are dialogue, 3496 package and 886 timer). Not done: repeating
-conditions (flag `0x8`), a scene that starts later when its conditions become true, and which
+lines (action flag "Looping"), a scene that starts later when its conditions become true, and which
 scene wins when two give one actor a package.
 
 ## Story manager

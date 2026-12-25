@@ -179,13 +179,12 @@ impl<A: AudioOut> Session<A> {
         let Some(rt) = sc.host.runtime_mut() else {
             return;
         };
-        let Some(eye) = rt.placement(rt.player()) else {
+        let Some(player) = rt.placement(rt.player()) else {
             return;
         };
-        // The player is placed at his eye.
-        let under = Vec3::from(eye.position) - Vec3::Z * crate::adapt::EYE_HEIGHT;
-        let at = drop_point(&self.rig.world, under, eye.angle[2]);
-        rt.set_reference_placement(r, at.into(), eye.angle);
+        let under = Vec3::from(player.position);
+        let at = drop_point(&self.rig.world, under, player.angle[2]);
+        rt.set_reference_placement(r, at.into(), player.angle);
         let sound = rt
             .base_of(r)
             .and_then(|base| self.world.put_down_sound(rt.base_item(base)));

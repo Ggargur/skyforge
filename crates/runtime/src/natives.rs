@@ -177,8 +177,8 @@ fn set_enabled(st: &mut State, c: &NativeCall<'_>, enable: bool) -> Result<Value
     Ok(Value::None)
 }
 
-/// How far above his feet the player's position is, as the host gives it
-/// ([`crate::Runtime::set_player_placement`]).
+/// How far above his feet the player's eye is. His position, as the host
+/// gives it ([`crate::Runtime::set_player_placement`]), is his feet.
 pub const PLAYER_EYE_HEIGHT: f32 = 120.0;
 
 fn enable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -269,7 +269,7 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
         Some(r) => r.angle,
         None => return Err(format!("{t:?} is not a reference")),
     };
-    let tp = st.standing_position(t).unwrap_or_default();
+    let tp = st.reference(t).map(|r| r.position).unwrap_or_default();
     // Into the target's cell (another interior or worldspace too).
     let cell = st.parent_cell(t);
     let off = [float(c, 1, 0.0), float(c, 2, 0.0), float(c, 3, 0.0)];
@@ -287,15 +287,6 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 }
 
 impl State {
-    /// Where `id` stands: its position; for the player, whose position is
-    /// his eye, his feet.
-    pub(crate) fn standing_position(&mut self, id: GlobalFormId) -> Option<[f32; 3]> {
-        let player = id == self.player;
-        let [x, y, z] = self.reference(id)?.position;
-        let up = if player { PLAYER_EYE_HEIGHT } else { 0.0 };
-        Some([x, y, z - up])
-    }
-
     /// Puts reference `id` at a place (`cell` None keeps its cell). The
     /// player's move is the host's to carry out: it loads `destination`.
     pub(crate) fn put(

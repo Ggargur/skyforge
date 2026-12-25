@@ -501,7 +501,7 @@ impl State {
         let refs = if item { 1 } else { count.clamp(1, MAX_PLACED) };
         let cell = self.parent_cell(at);
         let angle = self.reference(at).map_or([0.0; 3], |s| s.angle);
-        let position = self.standing_position(at);
+        let position = self.reference(at).map(|s| s.position);
         let blast = self.form_type(form) == "Explosion";
         let mut last = None;
         for _ in 0..refs {

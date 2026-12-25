@@ -600,13 +600,13 @@ fn a_dropped_item_lies_loose_until_it_is_taken() {
 }
 
 /// Anything but an actor made at play lies loose too, at the feet of a
-/// player it was placed at or moved to (his position is his eye).
+/// player it was placed at or moved to (his position is his feet).
 #[test]
 fn what_is_placed_or_moved_to_the_player_stands_at_his_feet() {
     let (mut rt, _) = booted();
     rt.set_player_cell(Some(iid(ROOM)));
-    rt.set_player_placement([500.0, 0.0, 200.0], [0.0, 0.0, 1.0]);
-    let feet = [500.0, 0.0, 200.0 - sky_runtime::PLAYER_EYE_HEIGHT];
+    let feet = [500.0, 0.0, 80.0];
+    rt.set_player_placement(feet, [0.0, 0.0, 1.0]);
     let player = rt.player();
     let made = rt.place_at(iid(CHEST), player, 1).expect("made");
     assert_eq!(rt.placement(made).expect("there").position, feet);

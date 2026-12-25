@@ -6,12 +6,15 @@ use crate::travel::SpaceKey;
 use sky_runtime::Approach;
 use std::time::{Duration, Instant};
 
+use glam::Vec3;
+
 use sky_runtime::DefaultAction;
 use sky_world::door_open_sound;
 
 use super::favor;
 use super::furniture::SIT_WAIT;
 use super::{ScriptState, Session};
+use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::boot::spawn_boot;
 use crate::physics::{Mode, PhysicsSink};
@@ -119,7 +122,9 @@ impl<A: AudioOut> Session<A> {
         let input = FrameInput {
             dt: Duration::from_secs_f32(dt),
             clock,
-            player: self.camera.position,
+            // His feet, as every actor's position is: the camera is his
+            // eye (the free camera's too, as saves take it).
+            player: self.camera.position - Vec3::Z * EYE_HEIGHT,
             yaw: self.camera.yaw,
         };
         let reshowing = sc.host.reshow_pending() > 0;

@@ -60,6 +60,6 @@ pub use flight::{
 pub use locomotion::{ClipBlend, GaitBlend, Mover, Steer};
 pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimits, TriRef};
 pub use package::{Location, Package, PackageLocation, ProcedureKind, Target, select};
-pub use procedure::{Activity, MoveStatus, Order, Procedure};
+pub use procedure::{ACTIVATE_REACH, Activity, MoveStatus, Order, Procedure};
 pub use rng::Rng;
 pub use time::{GameTime, schedule_allows};

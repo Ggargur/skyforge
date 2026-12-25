@@ -94,6 +94,9 @@ fn the_keep_scenes_wait_for_the_player_and_the_guide_in_the_keep() {
         put(&mut rt, PLAYER, HELGEN_KEEP);
         assert_eq!(walk(&mut rt, scene, 90), Some(0), "side {path}: no guide");
         put(&mut rt, guide, HELGEN_KEEP);
+        // Ralof's scene also waits for his 3D, which a host's shown cell
+        // gives.
+        rt.cell_shown(HELGEN_KEEP);
         assert!(walk(&mut rt, scene, 90) > Some(0), "side {path}: both in");
         eprintln!("side {path}: phase {:?}", rt.scene_phase(scene));
     }

@@ -184,8 +184,10 @@ impl State {
             if !self.same_space(source, me) {
                 return;
             }
-            let (Some(a), Some(b)) = (self.standing_position(source), self.standing_position(me))
-            else {
+            let (Some(a), Some(b)) = (
+                self.reference(source).map(|r| r.position),
+                self.reference(me).map(|r| r.position),
+            ) else {
                 return;
             };
             let far = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();

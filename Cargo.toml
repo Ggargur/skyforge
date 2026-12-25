@@ -29,6 +29,28 @@ opt-level = 1
 # of every test binary.
 debug = "line-tables-only"
 
+# Most of the engine below the game is optimised fully too: the tests that play
+# the game spend much of their time there, above all in sky-world, sky-esp and
+# sky-records and in the standard library's generic code, which is compiled into
+# the crate that uses it. Left out are sky-runtime and sky-save, because most
+# changes touch one of them and would wait longer for the build, and sky-audio,
+# sky-dds, sky-render, sky-tri and sky-ui, where those tests spend next to no
+# time.
+[profile.dev.package]
+sky-ai = { opt-level = 3 }
+sky-bsa = { opt-level = 3 }
+sky-conditions = { opt-level = 3 }
+sky-esp = { opt-level = 3 }
+sky-hkx = { opt-level = 3 }
+sky-loadorder = { opt-level = 3 }
+sky-nif = { opt-level = 3 }
+sky-papyrus = { opt-level = 3 }
+sky-pex = { opt-level = 3 }
+sky-physics = { opt-level = 3 }
+sky-records = { opt-level = 3 }
+sky-vfs = { opt-level = 3 }
+sky-world = { opt-level = 3 }
+
 [profile.dev.package."*"]
 opt-level = 3
 debug = false

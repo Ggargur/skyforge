@@ -121,7 +121,7 @@ dropped and reported.
   it has none read; see [Items](items.md#books);
 - scenes: the scenes playing, each with its phase, which phases began,
   which actions are done, the seconds its timers have left and the
-  completion fragment it waits for (section `SCNE`); a save without it plays none; see
+  completion fragment it waits for, and the scenes not yet asked whether they start (section `SCNE`); a save without it plays none; see
   [Dialogue](dialogue.md#scenes);
 - what the journal shows of a quest's finished run after the quest was
   reset, and whether it was counted (section `QRUN`);
