@@ -386,8 +386,8 @@ pub struct ProcTree {
 }
 
 /// Whether the tree can evaluate a branch condition: not one run on
-/// package or event data (not modelled), nor one naming a package data
-/// input.
+/// event data (not modelled), nor one run on or naming a package data
+/// input the loader did not put anything in the place of.
 pub fn evaluable(c: &Cond) -> bool {
     use sky_records::condition::RunOn;
     !matches!(c.run_on, RunOn::PackageData | RunOn::EventData)
