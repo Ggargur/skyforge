@@ -1005,7 +1005,7 @@ impl Project {
     /// The model sequences a graph that was sent nothing plays, stage by
     /// stage: those its start states name (none for a state that plays
     /// only clips), then, while the state it is in takes the event `end`,
-    /// those that follow once the stage's have played. Never empty; at
+    /// those that follow once a stage's have played. Never empty; at
     /// most [`MAX_REST_STAGES`].
     ///
     /// TODO(unverified): that a sequence's `end` text key sends the graph
@@ -1015,7 +1015,10 @@ impl Project {
         i.hold_user_controlled();
         i.update(self, 0.0);
         let mut stages = vec![i.sequences(self)];
-        while stages.len() < MAX_REST_STAGES && i.would_take(self, "end") {
+        while stages.len() < MAX_REST_STAGES
+            && stages.last().is_some_and(|s| !s.is_empty())
+            && i.would_take(self, "end")
+        {
             i.send_named(self, "end");
             i.update(self, 0.0);
             // Past any blend between the two states.
