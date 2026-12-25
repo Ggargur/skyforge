@@ -89,8 +89,8 @@ use std::sync::Arc;
 use crate::animdata::Motion;
 use crate::behavior::{
     BehaviorGraph, Blender, CharacterData, Clip, ClipMode, ModifierKind, Node, NodeId, NodeKind,
-    ProjectData, StateMachine, Transition, VariableType, blender_flags, effect_self_transition,
-    machine_self_transition, transition_flags,
+    ProjectData, StateMachine, Transition, VariableType, blender_flags, clip_flags,
+    effect_self_transition, machine_self_transition, transition_flags,
 };
 use crate::classes::AnimationContainer;
 use crate::error::{HkxError, Result};
@@ -181,6 +181,9 @@ pub struct ClipSample {
     /// ([`OWN_SPEED_VARIABLES`]): the clip's speed follows the actor's, so
     /// its root motion must not move the actor.
     pub paced: bool,
+    /// Played mirrored ([`clip_flags::MIRROR`]): its root motion goes the
+    /// other way sideways.
+    pub mirrored: bool,
 }
 
 /// The variables that hold the actor's own horizontal speed, that movement
@@ -2758,6 +2761,7 @@ impl Instance {
                     raw_weight: ctx.weight * ctx.scale,
                     mask: ctx.mask,
                     paced: ctx.paced,
+                    mirrored: c.flags & clip_flags::MIRROR != 0,
                 });
             }
             return;
@@ -2868,6 +2872,7 @@ impl Instance {
                 raw_weight: ctx.weight * ctx.scale,
                 mask: ctx.mask,
                 paced: ctx.paced,
+                mirrored: c.flags & clip_flags::MIRROR != 0,
             });
         }
     }
