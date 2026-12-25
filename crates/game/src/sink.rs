@@ -861,6 +861,8 @@ pub struct RecordingScene {
     pub skin_addons: HashMap<(String, u32), sky_render::SkinAddons>,
     /// Actor nodes the scene reports (actor, lowercase node).
     pub nodes: HashMap<(String, String), Mat4>,
+    /// The same in the actor's own space ([`SceneSink::actor_node`]).
+    pub model_nodes: HashMap<(String, String), Mat4>,
     /// The faces set and not cleared ([`SceneSink::set_actor_face`]).
     pub faces: HashMap<String, FaceExpression>,
     /// The heads turned ([`SceneSink::set_actor_look`]).
@@ -1048,6 +1050,11 @@ impl SceneSink for RecordingScene {
         if self.effects.remove(&key).is_some() {
             self.effects_removed.push((key, linger));
         }
+    }
+
+    fn actor_node(&self, key: &str, name: &str) -> Option<Mat4> {
+        let at = (key.to_owned(), name.to_owned());
+        self.model_nodes.get(&at).copied()
     }
 
     fn actor_node_world(&self, key: &str, node: &str) -> Option<Mat4> {

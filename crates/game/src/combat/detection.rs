@@ -383,13 +383,21 @@ pub fn mood(s: &Stance, would_fight: impl FnOnce() -> bool) -> Mood {
     if s.detects { Mood::Combat } else { Mood::Alert }
 }
 
-/// The stealth meter of a detection level: 0 hidden, 1 detected.
-pub fn meter(set: &DetectionSettings, level: f32) -> f32 {
+/// The stealth meter of a detector at `level` whose rest level
+/// ([`rest_level`]) is `rest`: 0 while there is nothing to notice, 1 once
+/// detected, and the share of the way between. One whose rest level is
+/// detection already has no way between.
+///
+/// TODO(unverified): that the original's meter rises evenly from the rest
+/// level.
+pub fn meter(rest: f32, level: f32) -> f32 {
     if level > 0.0 {
         return 1.0;
     }
-    let span = set.base.abs().max(1.0) * 2.0;
-    (1.0 + level / span).clamp(0.0, 1.0)
+    if !(rest < 0.0 && rest.is_finite() && level.is_finite()) {
+        return 0.0;
+    }
+    ((level - rest) / -rest).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -668,13 +676,23 @@ mod tests {
     }
 
     #[test]
-    fn the_meter_opens_with_the_level() {
-        let set = DetectionSettings::default();
-        assert_eq!(meter(&set, 3.0), 1.0);
-        assert_eq!(meter(&set, f32::NEG_INFINITY), 0.0);
-        assert_eq!(meter(&set, -30.0), 0.0);
-        assert!((meter(&set, -15.0) - 0.5).abs() < 1e-6);
-        assert!(meter(&set, -1.0) > meter(&set, -10.0));
+    fn the_meter_opens_from_the_rest_level_to_detection() {
+        assert_eq!(meter(-15.0, 3.0), 1.0);
+        assert_eq!(meter(-15.0, f32::INFINITY), 1.0);
+        assert_eq!(meter(-15.0, f32::NEG_INFINITY), 0.0);
+        assert_eq!(meter(-15.0, -30.0), 0.0);
+        assert_eq!(meter(-15.0, -15.0), 0.0);
+        assert!((meter(-20.0, -5.0) - 0.75).abs() < 1e-6);
+        // Detecting at rest: hidden or detected, nothing between.
+        for rest in [0.0, 5.0] {
+            assert_eq!(meter(rest, -1.0), 0.0);
+            assert_eq!(meter(rest, 0.0), 0.0);
+            assert_eq!(meter(rest, rest + 1.0), 1.0);
+        }
+        for bad in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY] {
+            assert_eq!(meter(bad, -1.0), 0.0, "{bad}");
+        }
+        assert_eq!(meter(-15.0, f32::NAN), 0.0);
     }
 
     #[test]

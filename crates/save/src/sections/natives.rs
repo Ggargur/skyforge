@@ -10,7 +10,8 @@ use crate::error::Result;
 
 /// Ghosts (by reference), invulnerable bases, who may or may not talk to
 /// the player (by reference), cleared locations and who may fly (by
-/// reference), each a form and what was last said of it.
+/// reference), each a form and what was last said of it; then those
+/// `SetNotShowOnStealthMeter` keeps off the stealth meter.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     let s = &save.runtime;
     for list in [
@@ -24,6 +25,10 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
             w.form(id);
             w.bool(on);
         });
+    }
+    // Appended, and only when there is one: a build before it skips it.
+    if !s.off_stealth_meter.is_empty() {
+        w.list(&s.off_stealth_meter, |w, &id| w.form(id));
     }
 }
 
@@ -49,6 +54,14 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             return Err(corrupt("a form twice in NATV"));
         }
     }
+    if !r.at_end() {
+        let list = &mut s.off_stealth_meter;
+        *list = r.list_some(|r| r.form())?;
+        list.sort_unstable();
+        if list.windows(2).any(|w| w[0] == w[1]) {
+            return Err(corrupt("a form twice in NATV"));
+        }
+    }
     Ok(())
 }
 
@@ -56,6 +69,35 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
 mod tests {
     use super::*;
     use crate::codec::{Slot, Strings};
+
+    #[test]
+    fn the_actors_off_the_stealth_meter_come_back_and_older_saves_load() {
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let id = GlobalFormId::new(0, 0x900);
+        let bytes = |off: Vec<GlobalFormId>| {
+            let mut strings = Strings::default();
+            let mut w = Writer::new(&mut strings);
+            let mut save = SaveGame::default();
+            save.runtime.off_stealth_meter = off;
+            write(&mut w, &save);
+            w.buf
+        };
+        let load = |bytes: &[u8]| {
+            let mut save = SaveGame::default();
+            read(&mut Reader::new(bytes, &[], &plugins), &mut save)
+                .map(|()| save.runtime.off_stealth_meter)
+        };
+        assert_eq!(load(&bytes(vec![id])).expect("reads"), [id]);
+        assert!(load(&bytes(vec![id, id])).is_err());
+        // With none it is the five lists an older build wrote.
+        let old = bytes(Vec::new());
+        // Five empty lists, a byte each.
+        assert_eq!(old.len(), 5);
+        assert_eq!(load(&old).expect("reads"), []);
+    }
 
     #[test]
     fn a_form_listed_twice_is_refused() {

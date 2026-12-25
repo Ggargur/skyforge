@@ -92,7 +92,7 @@ impl<A: AudioOut> Session<A> {
         // The ray through the crosshair ([`crate::view::crosshair_origin`]).
         let origin = crate::view::crosshair_origin(
             self.view_camera().position,
-            self.camera.position,
+            self.drawn_eye(),
             self.camera.forward(),
         );
         let Some(sc) = self.scripts.as_mut() else {

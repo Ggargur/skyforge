@@ -291,7 +291,7 @@ impl<A: AudioOut> Session<A> {
         if self.reading.is_some() {
             lighting
                 .points
-                .push(crate::books::reading_light(self.camera.position));
+                .push(crate::books::reading_light(self.drawn_eye()));
         }
         if self.torch {
             lighting
@@ -355,7 +355,7 @@ impl<A: AudioOut> Session<A> {
                 &wall,
             )
         } else {
-            let position = self.ride_eye.unwrap_or(self.camera.position);
+            let position = self.ride_eye.unwrap_or_else(|| self.drawn_eye());
             FlyCamera {
                 position,
                 ..self.camera
