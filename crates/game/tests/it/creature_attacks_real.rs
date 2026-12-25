@@ -143,6 +143,15 @@ fn a_giant_swings_back_at_the_foe_behind_and_turns_about() {
     }
 }
 
+/// Only the stomp (all round, a power attack) covers a foe just off the
+/// giant's side: it turns to it instead of stomping each time.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_giant_does_not_stomp_each_time_its_foe_is_off_its_side() {
+    let all = swings(GIANT, 30.0, Some(100.0));
+    assert!(all.is_empty(), "{all:?}");
+}
+
 /// A foe at its side gets a bear's side attack, which turns it that way.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]

@@ -975,12 +975,12 @@ impl Fighter {
         false
     }
 
-    /// Seconds before it next picks an attack (or tries to).
     /// The race's attack a creature last started.
     pub fn attack_event(&self) -> Option<&str> {
         self.attack_event.as_deref()
     }
 
+    /// Seconds before it next picks an attack (or tries to).
     pub fn pause(&self) -> f32 {
         self.pause
     }
@@ -3127,22 +3127,13 @@ impl Combat {
                 .as_deref()
                 .filter(|a| a.project().event(Swing::Right.event(false)).is_none());
             let list = creature.map(|_| self.race_attack_list(rt, id));
-            let covered = match (creature, &list) {
-                (Some(a), Some(list)) => {
-                    let p = a.project();
-                    let any = |bearing: Option<f32>| {
-                        list.iter().any(|x| {
-                            x.flags & sky_records::actors::attack_flags::BASH == 0
-                                && !x.event.is_empty()
-                                && p.event(&x.event).is_some()
-                                && bearing.is_none_or(|b| attacks::AttackArc::of(x).covers(b))
-                        })
-                    };
-                    // One with no attack at all is timed out as before.
-                    if any(None) { any(Some(bearing)) } else { ahead }
-                }
-                _ => ahead,
-            };
+            let cover = creature.zip(list.as_deref()).map(|(a, list)| {
+                let p = a.project();
+                attacks::Cover::of(list, |e| p.event(e).is_some(), bearing)
+            });
+            // One with no attack at all is timed out as before.
+            let cover = cover.filter(|c| !c.none());
+            let covered = cover.map_or(ahead, |c| c.starts(ahead));
             let Some(fighter) = self.fighters.get_mut(&id) else {
                 continue;
             };
@@ -3189,6 +3180,7 @@ impl Combat {
             let power_chance =
                 tactics.power_chance(staggered.contains(&target), guarding.contains(&target));
             let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < power_chance;
+            let power = cover.map_or(power, |c| c.kind(power));
             let swing = attacks::pick_swing(dual, power, self.rng.range(0.0, 1.0));
             let cost = if power {
                 self.swing_cost(rt, id, swing).min(stamina)

@@ -28,7 +28,8 @@
 //! degrees either side). Positive angles are to the right: the vanilla
 //! `AttackRight1`s have +90, and their clips turn the root left for -90
 //! and right for +90. A creature picks only among the attacks that cover
-//! its foe ([`AttackArc::covers`]).
+//! its foe ([`AttackArc::covers`]), and starts a swing off its front only
+//! when a normal attack covers the foe there ([`Cover`]).
 //!
 //! An attack that goes aside or behind (the Rotating Attack flag, or an
 //! angle of at least its strike angle, so that facing the foe would take
@@ -180,6 +181,58 @@ pub fn pick_swing(dual: bool, power: bool, roll: f32) -> Swing {
         r if r < 0.4 => Swing::Right,
         r if r < 0.8 => Swing::Left,
         _ => Swing::Dual,
+    }
+}
+
+/// What a creature has against a foe at some bearing, by kind (normal at
+/// index 0, power at 1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cover {
+    /// An attack of the kind that its graph has.
+    has: [bool; 2],
+    /// One of those covers the foe.
+    covers: [bool; 2],
+}
+
+impl Cover {
+    /// Over the race's `attacks` whose event the graph has (`has`), bashes
+    /// left out.
+    pub fn of(attacks: &[RaceAttack], has: impl Fn(&str) -> bool, bearing: f32) -> Cover {
+        use sky_records::actors::attack_flags::{BASH, POWER};
+        let mut cover = Cover::default();
+        for a in attacks {
+            if a.flags & BASH == 0 && !a.event.is_empty() && has(&a.event) {
+                let kind = usize::from(a.flags & POWER != 0);
+                cover.has[kind] = true;
+                cover.covers[kind] |= AttackArc::of(a).covers(bearing);
+            }
+        }
+        cover
+    }
+
+    /// Whether it has no attack at all.
+    pub fn none(self) -> bool {
+        !self.has[0] && !self.has[1]
+    }
+
+    /// Whether a swing may start: with the foe `ahead`, when any attack
+    /// covers it; else a normal one has to, or the giant would stomp (all
+    /// round, a power attack) each time its foe is off its side. One with
+    /// power attacks only swings those.
+    pub fn starts(self, ahead: bool) -> bool {
+        self.covers[0] || (self.covers[1] && (ahead || !self.has[0]))
+    }
+
+    /// The kind to swing when `power` was rolled: the other, when it has
+    /// attacks of this kind and none covers the foe (a bear's side swipe
+    /// is no power attack and costs no stamina).
+    pub fn kind(self, power: bool) -> bool {
+        let want = usize::from(power);
+        if self.has[want] && !self.covers[want] {
+            !power
+        } else {
+            power
+        }
     }
 }
 
@@ -358,6 +411,41 @@ mod tests {
             let a = AttackArc::of(&attack("Huge", 0, huge, 35.0));
             assert!(a.toward.is_finite(), "{huge}");
         }
+    }
+
+    #[test]
+    fn a_power_attack_alone_starts_no_swing_off_the_front() {
+        let attack = |event: &str, flags: u32, attack_angle: f32, strike_angle: f32| RaceAttack {
+            event: event.into(),
+            flags,
+            attack_angle,
+            strike_angle,
+            ..RaceAttack::default()
+        };
+        let giant = [
+            attack("Club", 0, 0.0, 65.0),
+            attack("Back", 0, 180.0, 65.0),
+            attack("Lunge", 4, 0.0, 65.0),
+            attack("Stomp", 4, 0.0, 180.0),
+        ];
+        let at = |bearing: f32| Cover::of(&giant, |_| true, bearing.to_radians());
+        assert!(at(0.0).starts(true) && at(180.0).starts(false));
+        assert!(!at(100.0).starts(false));
+        // Behind, the stomp stays one of the two kinds to roll.
+        assert!(at(180.0).kind(true) && !at(180.0).kind(false));
+        // A side swipe is normal whatever was rolled.
+        let bear = [
+            attack("Side", 16, 90.0, 45.0),
+            attack("Lunge", 4, 0.0, 35.0),
+        ];
+        let side = Cover::of(&bear, |_| true, -90f32.to_radians());
+        assert!(side.starts(false) && !side.kind(true));
+        // Only one kind: it is swung, and a roll for the other stands.
+        let normal = Cover::of(&giant[..2], |_| true, 0.0);
+        assert!(normal.kind(true) && !normal.kind(false));
+        let power = Cover::of(&giant[2..], |_| true, 2.0);
+        assert!(power.starts(false) && !power.none());
+        assert!(Cover::of(&giant, |_| false, 0.0).none());
     }
 
     #[test]

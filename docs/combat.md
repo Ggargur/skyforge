@@ -239,11 +239,17 @@ have +90). A creature:
 
 - picks only among the attacks whose arc covers its foe, and swings as soon
   as one does (the giant's back attack at a foe behind it, a bear's side
-  swipe at one beside it), instead of waiting until the foe is ahead;
+  swipe at one beside it), instead of waiting until the foe is ahead. Off
+  its front it takes a normal attack to start a swing: the giant's stomp, a
+  power attack that hits all round, would otherwise go off each time its foe
+  stood off its side. A rolled power attack that does not cover the foe
+  gives way to a normal one (TODO(unverified): both);
 - hits the foe within that arc, in place of the cone in front;
 - swings an attack aside or behind (the Rotating Attack flag, or an angle of
   at least the strike angle) without turning to the foe, judged from where
   it faced as the swing began, and takes the turn of the clips' root motion.
+  The same page says the Rotating Attack flag "indicates the attack rotates
+  the actor's character controller".
   A mirrored clip (bit 4 of the clip generator's flags) turns and steps the
   other way.
 
