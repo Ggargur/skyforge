@@ -138,7 +138,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let pose = r.clip().map(|c| sky_render::ClipMix::new(&[c]));
-        let at = book_transform(self.camera.position, self.camera.forward(), r.view.note);
+        let at = book_transform(self.drawn_eye(), self.camera.forward(), r.view.note);
         scene.set_actor_motion(BOOK_KEY, at, pose);
     }
 
@@ -203,7 +203,7 @@ impl<A: AudioOut> Session<A> {
         let clips = self.book_art.get(view.note).clips.clone();
         let reading = Reading::new(request, view, clips);
         let at = book_transform(
-            self.camera.position,
+            self.drawn_eye(),
             self.camera.forward(),
             reading.view.note,
         );

@@ -1468,9 +1468,11 @@ struct Poser {
 
 impl Poser {
     fn new(v: Arc<Vfs>) -> Poser {
-        let nif = v
-            .read("meshes/actors/character/character assets/skeleton.nif")
-            .expect("nif");
+        Poser::of(v, "meshes/actors/character/character assets/skeleton.nif")
+    }
+
+    fn of(v: Arc<Vfs>, skeleton: &str) -> Poser {
+        let nif = v.read(skeleton).expect("nif");
         Poser {
             nif: sky_render::skin::Skeleton::from_nif_bytes(&nif).expect("skeleton"),
             v,
@@ -1481,6 +1483,11 @@ impl Poser {
     }
 
     fn head(&mut self, g: &sky_game::animation::Animator) -> f32 {
+        self.height(g, "npc head [head]")
+    }
+
+    /// How high the posed node `node` stands over the feet.
+    fn height(&mut self, g: &sky_game::animation::Animator, node: &str) -> f32 {
         let v = Arc::clone(&self.v);
         let read = |p: &str| {
             let bytes = v.read(p).unwrap_or_else(|_| panic!("{p}"));
@@ -1519,7 +1526,7 @@ impl Poser {
         let mut world = Vec::new();
         let rig = self.rig.as_ref().expect("rig");
         rig.blend(&self.nif, &layers, &mut self.scratch, &mut world);
-        world[self.nif.index["npc head [head]"]]
+        world[self.nif.index[node]]
             .transform_point3(Vec3::ZERO)
             .z
     }
@@ -1714,4 +1721,63 @@ fn a_jump_into_the_water_swims_whenever_it_ends() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Issue #525, point 16: the first person graph takes its camera node
+/// down with the crouch, which the view follows, and brings it back up
+/// standing. Under a raised guard it poses the standing node, which is why
+/// a sneaker's eye is held down ([`sky_game::player_body::sneaking_eye_drop`]).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_first_person_camera_node_goes_down_in_a_crouch() {
+    let Some((_, v)) = male() else { return };
+    let p = vfs_projects(Arc::clone(&v))(sky_world::actors::FIRST_PERSON_BEHAVIOR)
+        .expect("the first person project");
+    let mut poser = Poser::of(v, sky_world::actors::FIRST_PERSON_SKELETON);
+    let mut height =
+        |g: &PlayerGraph| poser.height(g.animator(), sky_game::player_body::CAMERA_NODE);
+    for (what, hands) in [
+        ("away", None),
+        ("fists", Some(Hands { right: 0, left: 0 })),
+        ("sword and shield", Some(Hands { right: 1, left: 10 })),
+        ("bow", Some(Hands { right: 7, left: 7 })),
+        ("spell", Some(Hands { right: 9, left: 0 })),
+    ] {
+        let mut g = PlayerGraph::first_person(Arc::clone(&p));
+        let mut f = PlayerFrame {
+            grounded: true,
+            drawn: hands,
+            ..PlayerFrame::default()
+        };
+        go(&mut g, &mut f, 0.0, 3.0);
+        let standing = height(&g);
+        f.sneaking = true;
+        go(&mut g, &mut f, 0.0, 1.5);
+        let crouched = height(&g);
+        go(&mut g, &mut f, 100.0, 1.0);
+        let walking = height(&g);
+        go(&mut g, &mut f, 0.0, 1.0);
+        f.sneaking = false;
+        go(&mut g, &mut f, 0.0, 2.0);
+        let up = height(&g);
+        println!("{what}: {standing} {crouched} {walking} {up}");
+        // The drawn bow's idle holds it at 124.
+        assert!((119.0..125.0).contains(&standing), "{what}: {standing}");
+        for low in [crouched, walking] {
+            assert!((low - 86.4).abs() < 2.0, "{what}: {low}");
+        }
+        assert!((up - standing).abs() < 1.0, "{what}: {up}");
+    }
+    let mut g = PlayerGraph::first_person(p);
+    let mut f = PlayerFrame {
+        grounded: true,
+        sneaking: true,
+        drawn: Some(Hands { right: 1, left: 10 }),
+        ..PlayerFrame::default()
+    };
+    go(&mut g, &mut f, 0.0, 3.0);
+    g.act(PlayerAct::Block(true));
+    go(&mut g, &mut f, 0.0, 1.0);
+    let guarding = height(&g);
+    assert!(guarding > 119.0, "{guarding}: {:?}", g.states());
 }

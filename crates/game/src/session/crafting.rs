@@ -309,7 +309,8 @@ impl<A: AudioOut> Session<A> {
                     let (lock_model, pick_model) = self
                         .lock_models
                         .get_or_insert_with(|| crate::lockpicking::models(&world));
-                    let (lock, pick) = l.transforms(self.camera.position, self.camera.forward());
+                    let eye = self.camera.position + Vec3::Z * self.player_body.eye_drop;
+                    let (lock, pick) = l.transforms(eye, self.camera.forward());
                     scene.set_moving(LOCK_DRAW_KEY, lock_model, lock);
                     scene.set_moving(PICK_DRAW_KEY, pick_model, pick);
                     let [(a, at), (b, bt)] = l.poses();

@@ -535,7 +535,17 @@ initial state and catches up with what each frame says (a weapon drawn),
 but a one-shot act sent before it exists (a shout, a swing under way) is
 not played on it. The view model is placed with the skeleton's
 `Camera1st [Cam1]` node (as posed) on the eye, turned with the camera's
-yaw and pitch. The renderer draws it after the world in its own pass over
+yaw and pitch. The eye goes with that node: it stands at z 120.5 in the
+standing clips (124 with a bow drawn) and at 86.4 in the sneaking ones, so
+a crouched player sees from 34 units lower (UESP "Skyrim:Sneak": the first
+person view "will be lower as if sneaking"), and it dips with the landing
+and the swings. The view, the arms, the aim, the activation ray, a book
+and a lock being picked are all from that drawn eye; the feet are still
+taken from the eye at its standing height, and so is everything else.
+Sneaking, the eye does not rise over the crouched height: under a raised
+guard the first person graph poses the standing node (and near it in a
+punch). Without a posed view model (third person, furniture, arms hidden
+by a script) the eye is at its standing height. The renderer draws it after the world in its own pass over
 a cleared depth buffer, with its own field of view,
 `fDefault1stPersonFOV` (80 by default, read as the horizontal angle at
 4:3; unverified: `Skyrim.esm` does not set it, and the vanilla idles
@@ -546,8 +556,7 @@ The pitch is the first person graph's own: `0_master.hkx` runs, while
 that turns the `NPC LookNode [Look]` bone about model X by the
 `PitchOffset` variable (enabled by `m_bEnablePitchTwistModifier`, 1). In
 the vanilla skeleton every bone hangs from the look node, and the look
-node and the camera node are both at (0, 0, 120.5); no clip animates
-either. Turning the whole skeleton about the camera node is that twist,
+node and the camera node are both at (0, 0, 120.5) standing. Turning the whole skeleton about the camera node is that twist,
 so the arms stay where the clips put them on the screen whatever the
 pitch. Looking level, the clips put the fists (`h2h_idle`) and the spell
 hands (`mlh_idle`, `mrh_idle`) 20 to 28 degrees under the view, in the
@@ -572,15 +581,18 @@ sits behind it by the zoom, between `fVanityModeMinDist` and
 settings). A ray from the pivot to that spot stops it 12 units in front
 of a wall (what never moves: the landscape, walls, fixed props; clutter
 and characters do not stop it). The player's eye (what it aims, activates and hears from) does
-not move with the view camera. Both graphs run whatever the view.
+not move with the view camera, and in third person it is not lowered in a
+crouch. Both graphs run whatever the view.
 
 Unverified: which slots fall back to the third-person model in first
 person; the settings' defaults when the load order sets none (the
 community's `Skyrim.ini` values); the pivot height; a ray where the game
 may sweep a sphere; that the game sets `PitchOffset` to the whole
 camera pitch (no graph expression sets it); that the game places the view
-model by the camera node as posed (the vanilla clips leave it at rest, so
-the two agree); `i1stPerson` stays 0 on the third-person graph.
+model and its camera by the camera node as posed, one to one; that the
+view stays down under a crouched player's guard, and the 120 units a second
+at which the eye comes down when no clip takes it; `i1stPerson` stays 0 on
+the third-person graph.
 
 ### The player's furniture
 

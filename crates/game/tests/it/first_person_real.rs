@@ -8,7 +8,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sky_game::animation::vfs_projects;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
+use sky_game::exterior::open_worldspace;
+use sky_game::player::Act;
+use sky_game::player_body::{CAMERA_NODE, VIEW_MODEL_KEY};
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
+use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::sink::RecordingScene;
 use sky_loadorder::GlobalFormId;
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -16,6 +23,8 @@ use sky_world::actors::{
     ActorRecords, AppearanceOptions, FIRST_PERSON_BEHAVIOR, FIRST_PERSON_SKELETON, Form, NpcInfo,
     PartKind, resolve_appearance_with,
 };
+
+use crate::common::Headless;
 
 fn data() -> Option<PathBuf> {
     let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
@@ -607,4 +616,90 @@ fn a_reordered_cuirass_keeps_its_two_sides_apart() {
         .filter(|&&c| c < 0.0)
         .count();
     assert_eq!(turned, 0, "{path}: normals turned over");
+}
+
+/// Issue #525, point 16: the first person view goes down with the view
+/// model's camera node (which the sneaking clips hold low), the arms
+/// keeping their place before it; `camera()`, which the feet are taken
+/// from, stays, and third person is as before.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_session_s_eye_follows_the_view_model_s_camera_node() {
+    let Some(dir) = data() else { return };
+    let setup = open_worldspace(&dir, None, None, "Tamriel", (1, 1)).expect("Tamriel");
+    let saves = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = saves.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::exterior(setup, config),
+        scene: RecordingScene::default(),
+        dir: saves,
+    };
+    r.until("the view model", 120, |s, scene| {
+        // The scripts up, or an act is dropped.
+        s.runtime().is_some()
+            && s.player_grounded()
+            && !s.world_paused()
+            && scene.has_actor(VIEW_MODEL_KEY)
+    });
+    use sky_game::sink::SceneSink;
+    let drop = |r: &mut Headless| {
+        let view = r.step(&Input::default());
+        view.camera.position.z - r.session.camera().position.z
+    };
+    // Not posed yet: at rest.
+    assert_eq!(drop(&mut r), 0.0);
+    let at = (VIEW_MODEL_KEY.to_owned(), CAMERA_NODE.to_owned());
+    let node = glam::Vec3::new(0.0, 0.0, 86.4);
+    r.scene
+        .model_nodes
+        .insert(at.clone(), glam::Mat4::from_translation(node));
+    r.step(&Input::default());
+    assert!((drop(&mut r) + 34.1).abs() < 0.2, "{}", drop(&mut r));
+    let view = r.step(&Input::default());
+    let model = r.scene.motions[VIEW_MODEL_KEY].0;
+    let on = model.transform_point3(node);
+    assert!(on.distance(view.camera.position) < 0.1, "{on} {view:?}");
+    // A node no skeleton can have leaves the eye alone or above the feet.
+    for (z, least) in [(f32::NAN, 0.0), (-1e30, -128.0), (f32::INFINITY, 0.0)] {
+        let bad = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, z));
+        r.scene.model_nodes.insert(at.clone(), bad);
+        r.step(&Input::default());
+        let got = drop(&mut r);
+        assert!((least..=0.0).contains(&got), "{z}: {got}");
+    }
+    // Sneaking, the eye comes down and stays down whatever is posed (a
+    // raised guard has the standing node); standing again it goes by the
+    // node alone.
+    let standing = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 120.5));
+    r.scene.model_nodes.insert(at.clone(), standing);
+    r.step(&Input::default());
+    assert_eq!(drop(&mut r), 0.0);
+    r.step(&Input::act(Act::Sneak));
+    for _ in 0..30 {
+        r.step(&Input::default());
+    }
+    assert!((drop(&mut r) + 34.1).abs() < 0.2, "{}", drop(&mut r));
+    r.step(&Input::act(Act::Sneak));
+    r.step(&Input::default());
+    r.step(&Input::default());
+    assert!(drop(&mut r).abs() < 0.2, "{}", drop(&mut r));
+    r.scene
+        .model_nodes
+        .insert(at, glam::Mat4::from_translation(node));
+    r.step(&Input::act(Act::View));
+    r.step(&Input::default());
+    assert!(!r.scene.has_actor(VIEW_MODEL_KEY), "third person");
+    // Behind and above, as far as the third person camera goes: the
+    // crouched node does not move it.
+    let third = r.step(&Input::default()).camera.position;
+    r.scene.model_nodes.clear();
+    r.step(&Input::default());
+    let plain = r.step(&Input::default()).camera.position;
+    assert!(third.distance(plain) < 0.1, "{third} {plain}");
 }
