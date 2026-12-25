@@ -123,9 +123,10 @@ impl PelvisHeights {
     /// additive clips left out. `None` when no clip weighs it.
     ///
     /// The clips' own translation counts, though the human skeleton locks
-    /// the bone's: from its reference place the view would be inside the
-    /// head, and the clips' place matches the enchanter's view in UESP's
-    /// picture (File:SR-activity-Enchanting.jpg).
+    /// the bone's: from its reference place every bench would be seen the
+    /// same way, and the clips' place puts the enchanter within 3 units
+    /// and half a degree of the view measured in UESP's picture
+    /// File:SR-activity-Enchanting.jpg.
     pub fn camera_bone(
         &self,
         project: &Project,

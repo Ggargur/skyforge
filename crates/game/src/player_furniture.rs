@@ -31,6 +31,13 @@
 //! ([`SLIDE_TIME`]), the nearest allowed side, and no getting up until the
 //! enter is over. The game also turns to third person on some furniture
 //! only; here the body is shown on all of it.
+//!
+//! The benches' states raise `StartAnimatedCamera`: the view is then the
+//! actor's camera bone until the player is up ([`PlayerFurniture::hear`]).
+//! TODO(unverified): what furniture that raises nothing shows (chairs, the
+//! armor workbench), and the keyword `FurnitureForce3rdPerson`, which is
+//! not read: there the ordinary third-person view is kept, as no public
+//! source says more.
 
 use std::f32::consts::{PI, TAU};
 
