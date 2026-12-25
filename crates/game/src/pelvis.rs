@@ -174,9 +174,7 @@ impl PelvisHeights {
         let t = time.clamp(0.0, anim.duration.max(0.0));
         hk.pose(anim, binding, t, &mut tracks, &mut pose);
         // `tracks` holds what was sampled, locked or not.
-        if unlocked
-            && let Some(q) = (0..tracks.len()).find(|&i| binding.bone(i) == Some(bone))
-        {
+        if unlocked && let Some(q) = (0..tracks.len()).find(|&i| binding.bone(i) == Some(bone)) {
             pose.get_mut(bone)?.translation = tracks[q].translation;
         }
         bone_at(&hk.bones, &pose, bone)
