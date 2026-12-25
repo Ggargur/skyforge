@@ -24,8 +24,28 @@ the corners they wrap.
 
 ## Packages
 
-An actor runs the first package of its `PKID` list (or its template's) whose
-`PSDT` schedule allows the game time and whose conditions pass.
+An actor runs the first package whose `PSDT` schedule allows the game time and
+whose conditions pass, from this stack (CK wiki,
+[Package Stack](https://ck.uesp.net/wiki/Package_Stack); scene and alias
+packages lie above it):
+
+1. its own `PKID` list, or its template's with "use AI packages";
+2. the form list of its `DPLT` ("Default Package List"), or its template's
+   with "use default package list";
+3. the form list of the default object `PLST` ("Default Pack List",
+   `DefaultMasterPackageList`).
+
+Lists 2 and 3 are left out for an actor without a record (summoned or placed
+at play: where its editor location is, is not known) and for one without a
+`PKID` of its own whose scripts have "ambush" in their name, which waits where
+it was put (16 of 1528 placed actors with such a script).
+TODO(unverified): what the original does with both.
+
+`HasLinkedRef` chooses between the branches of the default packages. Branches
+that ask about the package's own inputs do not run yet, so the default master
+package comes to its sandbox. TODO(unverified): whether an animal takes a
+chair or an idle marker where its sandbox package allows them; no rule by race
+is applied here.
 
 Packages are re-evaluated every real second, staggered, and on
 `EvaluatePackage`.
