@@ -31,7 +31,8 @@
 //!   (`attackStop` for a draw called off);
 //! * casting: `bWantCastRight` with `BeginCastRight`, then
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
-//!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
+//!   `BeginCastLeft`, `MLh_SpellRelease_Event`); with no hand casting,
+//!   `CastStop`.
 //!
 //! `moveStart` is told when the movement starts, and again whenever a
 //! state the graph is in would take it while the player moves (not during
@@ -57,8 +58,9 @@
 //! their root motion ([`PlayerGraph::take_root_motion`]).
 //!
 //! Unverified: the cast release event (the graph raises
-//! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when the hands
-//! change while drawn; `JumpFall` for a fall without a jump, after
+//! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when a weapon
+//! changes while drawn, and which force equip when a spell does
+//! ([`equip_event`]); `JumpFall` for a fall without a jump, after
 //! [`AIRBORNE_LAND`] in the air (a step down stays on the ground); telling
 //! the stance again for [`LAND_SETTLE`] after a landing. TODO(unverified):
 //! how the engine gets a moving player out of a standing state is not known;

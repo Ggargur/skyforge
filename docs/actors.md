@@ -454,12 +454,26 @@ where the camera faces. The rest comes from what the player does:
 |---|---|
 | Sneaks / stops | `iIsInSneak` and `SneakStart` (every frame while it sneaks, but not during a block) / `SneakStop` |
 | Sprints while moving | `SprintStart` (the same) / `SprintStop` |
-| Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `iRightHandEquipped`, `iLeftHandEquipped`, `bEquipOK`, `WeapEquip` / `iRightHandEquipped` and `iLeftHandEquipped` 0, `Unequip` |
+| Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `iRightHandEquipped`, `iLeftHandEquipped`, `bEquipOK`, `WeapEquip` or for spells and staves the magic events (below) / `iRightHandEquipped` and `iLeftHandEquipped` 0, `Unequip` |
 | Jumps standing / moving | `JumpStandingStart` / `JumpDirectionalStart`; landing `JumpLand` / `JumpLandDirectional`; off a ledge `JumpFall` |
 | Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`, `attackPowerStart_Sprint`) |
 | Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
-| Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`) |
+| Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`); with no hand casting any more, `CastStop` |
+
+**Spells and staves** are readied by the root behaviour's magic states, not
+by the weapon's draw, whose selector gives a spell the sword's clip. That is
+so with a spell or a staff (hand types 9 and 8) in the right hand, or in the
+left beside an empty right; beside a weapon the left hand's spell goes with
+the weapon's states. With the hands down the graph is told `Magic_Equip`.
+With them up it takes, from anywhere, `MagicForceEquipRight`,
+`...Left` or `MagicForceEquip` (the hand that changed, or both) and, back to
+a weapon, `MagicWeap_ForceEquip`. TODO(unverified): which of these the
+original sends when what is held changes is not known. A raise or a
+lowering no state takes at once (the hands put away while they still come
+up) is told again until one does, for 3 s at most. Without `CastStop` the
+casting states stay, and with them the casting walk and run. NPCs still
+draw everything with `WeapEquip` (issue #329).
 
 A weapon that takes both hands (greatsword, battleaxe or warhammer, bow,
 crossbow) is the left hand type too, for the player and the NPCs: the block,
