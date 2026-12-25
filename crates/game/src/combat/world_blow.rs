@@ -56,7 +56,11 @@ pub struct WorldBlow {
 
 /// What the segment from `from` to `to` meets first: the water's surface
 /// where it goes down through it, else the solid world.
-fn meet(world: &CollisionWorld, from: Vec3, to: Vec3) -> Option<(Vec3, Vec3, Ground, Option<Struck>)> {
+fn meet(
+    world: &CollisionWorld,
+    from: Vec3,
+    to: Vec3,
+) -> Option<(Vec3, Vec3, Ground, Option<Struck>)> {
     let len = from.distance(to);
     let solid = world.strike_ray(from, to - from, len);
     let end = solid.map_or(to, |s| s.point);
@@ -105,7 +109,11 @@ impl Combat {
         };
         let eye = self.player.eye.unwrap_or(feet + Vec3::Z * EYE_HEIGHT);
         let ahead = Vec3::new(yaw.cos(), yaw.sin(), 0.0);
-        let dir = self.player.aim.and_then(Vec3::try_normalize).unwrap_or(ahead);
+        let dir = self
+            .player
+            .aim
+            .and_then(Vec3::try_normalize)
+            .unwrap_or(ahead);
         let Some((at, normal, ground, hit)) = meet(world, eye, eye + dir * reach) else {
             return false;
         };
@@ -168,5 +176,31 @@ impl Combat {
             speed: velocity.length().min(ARROW_SPEED),
             mass: ARROW_MASS,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use glam::Vec2;
+    use sky_physics::{LayerMask, ModelSource};
+
+    use super::*;
+
+    #[test]
+    fn water_is_met_on_the_way_down_into_it() {
+        let source: ModelSource = Arc::new(|_: &str| Err("none".into()));
+        let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+        world.set_water(1, Vec2::splat(-100.0), Vec2::splat(100.0), 0.0);
+        let (above, under) = (Vec3::new(10.0, 0.0, 30.0), Vec3::new(30.0, 0.0, -10.0));
+        let (at, _, ground, hit) = meet(&world, above, under).expect("water");
+        assert!(at.distance(Vec3::new(25.0, 0.0, 0.0)) < 0.01, "{at}");
+        assert_eq!((ground, hit), (Ground::Water, None));
+        // Not from under it, not short of it, not beside it.
+        assert_eq!(water_crossed(&world, under, above), None);
+        assert_eq!(water_crossed(&world, above, above - Vec3::Z), None);
+        let aside = Vec3::X * 500.0;
+        assert_eq!(water_crossed(&world, above + aside, under + aside), None);
     }
 }

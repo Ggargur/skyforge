@@ -3139,8 +3139,8 @@ impl CollisionWorld {
         if let Some(body) = c.parent() {
             let part = e.bodies.iter().position(|h| *h == body)?;
             // Those without a mass got no body.
-            let mut inserted = (shapes.bodies.iter())
-                .filter(|b| body_mass(&b.shape, b.mass).is_some());
+            let mut inserted =
+                (shapes.bodies.iter()).filter(|b| body_mass(&b.shape, b.mass).is_some());
             let materials = &inserted.nth(part)?.materials;
             let m = match materials.len() {
                 1 => materials[0],

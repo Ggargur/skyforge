@@ -48,8 +48,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use sky_loadorder::GlobalFormId;
 use glam::{Mat4, Quat, Vec3};
+use sky_loadorder::GlobalFormId;
 use sky_nif::{Block, Nif, PSysKind};
 use sky_physics::CollisionWorld;
 use sky_records::sound::DecalData;
@@ -471,26 +471,17 @@ pub fn blood_surfaces(
     let past = wound - out * (2.0 * WOUND_DEPTH + BLOOD_REACH);
     [(Vec3::NEG_Z, 2.0 * WOUND_HEIGHT), (-out, WALL_REACH)]
         .into_iter()
-        .filter_map(|(dir, max)| drawn_surface(past, dir.try_normalize()?, max, collision, drawn))
+        .filter_map(|(dir, max)| {
+            let dir = dir.try_normalize()?;
+            let hit = collision.fixed_hit(past, dir, max)?;
+            let (t, normal) = match hit.instance {
+                // The landscape is drawn as it collides.
+                None => (hit.distance, hit.normal),
+                Some((model, xf)) => drawn.surface_hit(&model, &xf, past, dir)?,
+            };
+            (t <= max).then(|| (past + dir * t, normal))
+        })
         .collect()
-}
-
-/// Where the ray along the unit `dir` from `from` meets something that is
-/// drawn and does not move, within `max`: the point and the normal there.
-pub(crate) fn drawn_surface(
-    from: Vec3,
-    dir: Vec3,
-    max: f32,
-    collision: &CollisionWorld,
-    drawn: &dyn SceneSink,
-) -> Option<(Vec3, Vec3)> {
-    let hit = collision.fixed_hit(from, dir, max)?;
-    let (t, normal) = match hit.instance {
-        // The landscape is drawn as it collides.
-        None => (hit.distance, hit.normal),
-        Some((model, xf)) => drawn.surface_hit(&model, &xf, from, dir)?,
-    };
-    (t <= max).then(|| (from + dir * t, normal))
 }
 
 /// Where a blow from one standing at `from` lands on one standing at

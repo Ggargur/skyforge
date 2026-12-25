@@ -113,32 +113,15 @@ fn a_sword_meets_the_ground() {
     assert!(matches!(got, Some(BLADE_DIRT | BLADE_STONE)), "{got:?}");
 }
 
-/// Stands the player by `target` from whichever side its swing meets
-/// `want`.
-fn swing_at(target: u64, up: f32, want: GlobalFormId) -> Option<(Walker, GlobalFormId)> {
-    let mut met = Vec::new();
-    for from in [0.0, 90.0, 180.0, 270.0] {
-        let mut w = inside(MARE, target, from, 75.0, up)?;
-        give(&mut w, &[(IRON_SWORD, 1)]);
-        face(&mut w, target);
-        let before = w.r.session.collision().nearest_point(target, Vec3::ZERO);
-        let got = swing(&mut w);
-        eprintln!(
-            "{target:08X} from {from}: {got:?} {before:?} {:?}",
-            w.r.session.camera().position
-        );
-        if got == Some(want) {
-            return Some((w, want));
-        }
-        met.push(got);
-    }
-    panic!("{target:08X} met as {met:?}, not {want:?}");
-}
-
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_sword_meets_a_barrel() {
-    swing_at(BARREL, 45.0, BLADE_WOOD);
+    let Some(mut w) = inside(MARE, BARREL, 0.0, 75.0, 45.0) else {
+        return;
+    };
+    give(&mut w, &[(IRON_SWORD, 1)]);
+    face(&mut w, BARREL);
+    assert_eq!(swing(&mut w), Some(BLADE_WOOD));
 }
 
 #[test]
@@ -184,7 +167,10 @@ fn shoot(mut w: Walker, at: Option<u64>) -> (Option<GlobalFormId>, usize) {
     give(&mut w, &[(LONG_BOW, 1), (IRON_ARROW, 10)]);
     if let Some(at) = at {
         // The arrow leaves below the eye: aim over the middle of it.
-        let near = w.r.session.collision().nearest_point(at, w.r.session.camera().position);
+        let near =
+            w.r.session
+                .collision()
+                .nearest_point(at, w.r.session.camera().position);
         face_point(&mut w, near.expect("collision") + Vec3::Z * 25.0);
     }
     w.r.step(&Input::act(Act::Draw));
@@ -203,8 +189,16 @@ fn a_sword_meets_stone_in_the_barrow() {
     // Beside the pressure plate of Bleak Falls Barrow's trap hall,
     // where the floor is dirt and what stands behind is stone.
     let start = Vec3::new(8469.0, -5338.0, -2040.0);
-    let mut w = Walker::cell(&data, "BleakFallsBarrow01", start, 0.0, 60, Difficulty::Adept);
+    let mut w = Walker::cell(
+        &data,
+        "BleakFallsBarrow01",
+        start,
+        0.0,
+        60,
+        Difficulty::Adept,
+    );
     give(&mut w, &[(IRON_SWORD, 1)]);
-    w.r.session.look(std::f32::consts::PI, (-35f32).to_radians());
+    w.r.session
+        .look(std::f32::consts::PI, (-35f32).to_radians());
     assert_eq!(swing(&mut w), Some(BLADE_STONE));
 }

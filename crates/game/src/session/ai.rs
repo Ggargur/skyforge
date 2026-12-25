@@ -833,7 +833,6 @@ impl<A: AudioOut> Session<A> {
                 rt,
                 impacts,
                 &mut self.hit_effects,
-                scene,
                 &mut self.rig.world,
                 worldspace,
                 self.audio.as_mut(),

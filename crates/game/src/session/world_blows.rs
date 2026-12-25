@@ -1,8 +1,8 @@
 //! What a swing or an arrow that met the world shows: the impact of the
-//! weapon's set for the material (`crate::impacts`) — its sound, spray and
-//! decal — and the shove a loose thing gets.
+//! weapon's set for the material (`crate::impacts`), its sound and spray,
+//! and the shove a loose thing gets. TODO(unverified): no decal is laid on
+//! what is met. The masters give one only to the flesh impacts.
 
-use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_records::sound::ImpactOrientation;
@@ -11,14 +11,8 @@ use std::sync::Arc;
 
 use crate::audio::{AudioOut, GameAudio, Ground, MATERIAL_WATER};
 use crate::combat::world_blow::WorldBlow;
-use crate::hit_effects::{HitEffects, HitSpot, drawn_surface};
+use crate::hit_effects::{HitEffects, HitSpot};
 use crate::impacts::{Impacts, Striker};
-use crate::sink::SceneSink;
-
-/// How far before a surface its decal's ray starts, and how near the
-/// point met what does not move has to be for the thing met not to be a
-/// loose one.
-const NEAR: f32 = 4.0;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn world_blow_effects<A: AudioOut>(
@@ -26,7 +20,6 @@ pub(super) fn world_blow_effects<A: AudioOut>(
     rt: &Runtime,
     impacts: &mut Impacts,
     fx: &mut HitEffects,
-    drawn: &dyn SceneSink,
     world: &mut CollisionWorld,
     worldspace: Option<GlobalFormId>,
     mut audio: Option<&mut GameAudio<A>>,
@@ -45,8 +38,8 @@ pub(super) fn world_blow_effects<A: AudioOut>(
             Some(w) => Striker::Weapon(w),
             None => Striker::Unarmed,
         };
-        let impact = material
-            .and_then(|m| impacts.on_material(striker, rt.actor_race(b.attacker), m));
+        let impact =
+            material.and_then(|m| impacts.on_material(striker, rt.actor_race(b.attacker), m));
         if let Some(impact) = impact {
             fx.met_world(impact.id);
             if let (Some(a), Some(sound)) = (audio.as_deref_mut(), impact.sound) {
@@ -56,24 +49,8 @@ pub(super) fn world_blow_effects<A: AudioOut>(
                 Some(m) => fx.spray_of(m),
                 None => Arc::from([]),
             };
-            // Only what does not move keeps a mark.
-            let surfaces: Vec<(Vec3, Vec3)> = (impact.decal.iter())
-                .filter_map(|_| {
-                    let from = b.at - b.dir * NEAR;
-                    drawn_surface(from, b.dir, 2.0 * NEAR, world, drawn)
-                })
-                .collect();
-            let decal = impact.decal.as_ref().map(|d| {
-                let key = sky_render::decal::decal_key(&d.diffuse, d.normal.as_deref());
-                (Arc::<str>::from(key), d.data)
-            });
             if b.attacker == rt.player() {
-                eprintln!(
-                    "impact: {} ({} spray systems, {} decals)",
-                    impact.edid,
-                    spray.len(),
-                    surfaces.len()
-                );
+                eprintln!("impact: {} ({} spray systems)", impact.edid, spray.len());
             }
             let normal = match impact.data.orientation {
                 ImpactOrientation::ProjectileVector => -b.dir,
@@ -86,8 +63,8 @@ pub(super) fn world_blow_effects<A: AudioOut>(
                 at: b.at + b.normal,
                 normal,
                 spray,
-                decal,
-                surfaces,
+                decal: None,
+                surfaces: Vec::new(),
                 duration: impact.data.duration,
             });
         }
