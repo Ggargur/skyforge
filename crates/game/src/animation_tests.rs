@@ -197,6 +197,7 @@ fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
         initial,
     };
     let graph = BehaviorGraph {
+        character_properties: Vec::new(),
         name: "Root.hkb".into(),
         root: Some(0),
         variables: vec![
@@ -251,6 +252,7 @@ fn project_walking_at(seated_takes_exit: bool, rate: f32) -> Arc<Project> {
         ],
     };
     let character = CharacterData {
+        bone_weights: Vec::new(),
         name: "Man".into(),
         rig: "Rig\\skeleton.hkx".into(),
         behavior: "Behaviors\\Root.hkx".into(),
@@ -1251,6 +1253,7 @@ fn the_weapon_speed_variables_start_at_one() {
     // `leftWeaponSpeedMult` starts at 0 in some graphs: the clips bound
     // to it would not move.
     let graph = BehaviorGraph {
+        character_properties: Vec::new(),
         name: "Root.hkb".into(),
         root: Some(0),
         variables: vec![
@@ -1269,6 +1272,7 @@ fn the_weapon_speed_variables_start_at_one() {
         nodes: vec![looping("Animations\\male\\Idle.hkx")],
     };
     let character = CharacterData {
+        bone_weights: Vec::new(),
         name: "Man".into(),
         rig: "Rig\\skeleton.hkx".into(),
         behavior: "Behaviors\\Root.hkx".into(),

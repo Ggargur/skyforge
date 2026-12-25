@@ -1,11 +1,11 @@
 //! Behavior files and graph runs on a small synthetic project.
 
 use crate::behavior::{
-    BehaviorGraph, Blender, BlenderChild, CharacterData, Clip, ClipMode, ClipTrigger, EventMode,
+    BehaviorGraph, Blender, BlenderChild, BoneSwitchChild, CharacterData, Clip, ClipMode, ClipTrigger, EventMode,
     Modifier, ModifierKind, Node, NodeKind, ProjectData, State, StateMachine, Transition, Variable,
     VariableBinding, VariableType, blender_flags, transition_flags,
 };
-use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project};
+use crate::graph::{Assignment, ClipSample, Expr, Instance, MAX_CLIPS, Project, bone_weight};
 use crate::writer_behavior::{write_behavior, write_character, write_project};
 
 const IDLE: u32 = 0;
@@ -31,6 +31,7 @@ fn character(sex: &str) -> CharacterData {
             "Animations\\SitExit.hkx".into(),
         ],
         scale: 1.0,
+        bone_weights: Vec::new(),
     }
 }
 
@@ -209,6 +210,7 @@ fn graph() -> BehaviorGraph {
         relative_to_end: true,
     };
     BehaviorGraph {
+        character_properties: Vec::new(),
         name: "Root.hkb".into(),
         root: Some(0),
         variables: vec![
@@ -583,6 +585,7 @@ fn references_play_the_other_graphs_root() {
         root: Some(0),
         variables: vec![],
         events: vec![],
+        character_properties: vec![],
         nodes: vec![clip(
             "Run",
             "Animations\\male\\Run.hkx",
@@ -613,6 +616,7 @@ fn an_additive_clip_takes_no_share_of_the_poses_weight() {
         root: Some(0),
         variables: Vec::new(),
         events: Vec::new(),
+        character_properties: Vec::new(),
         nodes: vec![
             sync_blender(vec![child(1, 1.0), over]),
             clip(
@@ -752,6 +756,7 @@ fn bare(nodes: Vec<Node>, variables: Vec<Variable>, events: Vec<String>) -> Proj
         variables,
         events,
         nodes,
+        ..BehaviorGraph::default()
     };
     let mut p = Project::new(character("male"), vec![("Behaviors\\Root.hkx".into(), g)]);
     for i in 0..7 {
@@ -1117,6 +1122,7 @@ fn a_paired_event_names_its_paired_clip_and_triggers() {
     };
     machine.wildcard[0].flags |= transition_flags::IS_GLOBAL_WILDCARD;
     let g = BehaviorGraph {
+        character_properties: Vec::new(),
         name: "Root".into(),
         root: Some(0),
         variables: Vec::new(),
@@ -2395,6 +2401,7 @@ fn attack_and_outro(machine: u8, effect: u8) -> Project {
         }),
     );
     let g = BehaviorGraph {
+        character_properties: Vec::new(),
         name: "Root".into(),
         root: Some(0),
         variables: Vec::new(),
@@ -2756,4 +2763,163 @@ fn a_held_user_controlled_clip_stands_at_its_time_fraction() {
             assert_eq!(clips[0].time, at, "fraction {fraction}");
         }
     }
+}
+
+/// A bone switch: the child plays on the bones its bound property lists
+/// in the character's file, the default generator on the others. The
+/// graph's own list is a placeholder of one entry.
+#[test]
+fn a_bone_switch_plays_its_child_on_the_character_s_bones() {
+    let looping = |name: &str, animation: &str| clip(name, animation, ClipMode::Looping, vec![]);
+    let bound = |member: &str, variable| VariableBinding {
+        property: true,
+        ..bind(member, variable)
+    };
+    let switch = |member: &str| {
+        node(
+            "BSBoneSwitchGenerator",
+            "Switch",
+            NodeKind::BoneSwitch {
+                generator: Some(1),
+                children: vec![BoneSwitchChild {
+                    generator: Some(2),
+                    bone_weights: Some(vec![1.0]),
+                    bindings: vec![bound(member, 0)],
+                }],
+            },
+        )
+    };
+    let graph = BehaviorGraph {
+        name: "g".into(),
+        root: Some(0),
+        character_properties: vec!["Arms".into()],
+        nodes: vec![
+            switch("spBoneWeight"),
+            looping("Legs", "Animations\\male\\Walk.hkx"),
+            looping("Guard", "Animations\\male\\Idle.hkx"),
+        ],
+        ..BehaviorGraph::default()
+    };
+    let owner = CharacterData {
+        bone_weights: vec![("Arms".into(), vec![0.0, 1.0, 0.0])],
+        ..character("male")
+    };
+    // Both files round trip: the names, the lists and the switch.
+    let read = CharacterData::parse(&write_character(&owner)).unwrap();
+    assert_eq!(read, owner);
+    let g = BehaviorGraph::parse(&write_behavior(&graph)).unwrap();
+    assert_eq!(g.character_properties, graph.character_properties);
+    let p = Project::new(read, vec![("Behaviors\\Root.hkx".into(), g)]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    let bones = |a: &Instance, anim| {
+        let c = a.clips().iter().find(|c| c.animation == anim).expect("plays");
+        p.bone_weights(c.mask.expect("masked")).to_vec()
+    };
+    assert_eq!(bones(&a, IDLE)[..3], [0.0, 1.0, 0.0]);
+    assert_eq!(bones(&a, WALK)[..3], [1.0, 0.0, 1.0]);
+    // A bone past the character's list is the child's, so the default
+    // has none there.
+    assert_eq!(bone_weight(&bones(&a, WALK), 98), 0.0);
+    // A property the character lacks: the default alone, unmasked (the
+    // placeholder would hand the child the whole body).
+    let p = Project::new(
+        character("male"),
+        vec![("Behaviors\\Root.hkx".into(), graph)],
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    assert_eq!(a.clips().len(), 1, "{:?}", a.clips());
+    assert_eq!((a.clips()[0].animation, a.clips()[0].mask), (WALK, None));
+}
+
+/// A blender's child may bind its bone weights the same way: the
+/// character's list, not the graph's, unless that one is empty.
+#[test]
+fn a_blend_s_bound_bone_weights_are_the_character_s() {
+    let graph = BehaviorGraph {
+        name: "g".into(),
+        root: Some(0),
+        character_properties: vec!["Saddle".into(), "Head".into()],
+        nodes: vec![
+            plain_blender(
+                "Blend",
+                vec![
+                    BlenderChild {
+                        bindings: vec![VariableBinding {
+                            property: true,
+                            ..bind("boneWeights", 0)
+                        }],
+                        ..layer(1, vec![1.0; 2])
+                    },
+                    BlenderChild {
+                        bindings: vec![VariableBinding {
+                            property: true,
+                            ..bind("boneWeights", 1)
+                        }],
+                        ..layer(2, vec![0.0, 1.0])
+                    },
+                ],
+            ),
+            clip("A", "Animations\\male\\Idle.hkx", ClipMode::Looping, vec![]),
+            clip("B", "Animations\\male\\Walk.hkx", ClipMode::Looping, vec![]),
+        ],
+        ..BehaviorGraph::default()
+    };
+    let owner = CharacterData {
+        bone_weights: vec![("saddle".into(), vec![0.0; 2]), ("Head".into(), vec![])],
+        ..character("male")
+    };
+    let p = Project::new(owner, vec![("Behaviors\\Root.hkx".into(), graph)]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    let bones = |anim| {
+        let c = a.clips().iter().find(|c| c.animation == anim).expect("plays");
+        p.bone_weights(c.mask.expect("masked")).to_vec()
+    };
+    assert_eq!(bones(IDLE), [0.0, 0.0]);
+    assert_eq!(bones(WALK), [0.0, 1.0]);
+}
+
+/// Both halves of a switch raise their clips' events; one they share
+/// (the footsteps of the same stride) is sent once.
+#[test]
+fn the_halves_of_a_bone_switch_send_a_shared_event_once() {
+    let at = |event| {
+        vec![ClipTrigger {
+            local_time: 0.0,
+            event,
+            relative_to_end: false,
+        }]
+    };
+    let walk = |name: &str, animation: &str, events: [i32; 2]| {
+        let mut triggers = at(events[0]);
+        triggers.extend(at(events[1]));
+        clip(name, animation, ClipMode::Looping, triggers)
+    };
+    let p = bare(
+        vec![
+            node(
+                "BSBoneSwitchGenerator",
+                "Switch",
+                NodeKind::BoneSwitch {
+                    generator: Some(1),
+                    children: vec![BoneSwitchChild {
+                        generator: Some(2),
+                        bone_weights: Some(vec![0.0, 1.0]),
+                        bindings: Vec::new(),
+                    }],
+                },
+            ),
+            walk("Legs", "Animations\\male\\Walk.hkx", [0, 1]),
+            walk("Arms", "Animations\\male\\Run.hkx", [0, 2]),
+        ],
+        Vec::new(),
+        vec!["Foot".into(), "LegsOnly".into(), "ArmsOnly".into()],
+    );
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.1);
+    let mut raised = a.raised().to_vec();
+    raised.sort_unstable();
+    assert_eq!(raised, [0, 1, 2]);
 }
