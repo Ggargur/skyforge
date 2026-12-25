@@ -490,8 +490,9 @@ fn the_wheel_zooms_and_the_right_button_turns_until_the_focus_is_lost() {
     assert_eq!(players_marker(&r), None);
     let released = placed(&mut r, riverwood);
     assert_eq!(drag(&mut r, 40.0, 0.0), released, "let go");
+    // A second drag starts where it is pressed, not where the last ended.
     button(&mut r, PointerButton::Right, true);
-    drag(&mut r, 1.0, 0.0);
+    assert_eq!(drag(&mut r, 1.0, 0.0), released, "no jump");
     pointer(&mut r, Pointer::FocusLost);
     let lost = placed(&mut r, riverwood);
     assert_eq!(drag(&mut r, 40.0, 0.0), lost);

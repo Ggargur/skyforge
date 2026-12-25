@@ -1990,6 +1990,7 @@ impl Renderer {
             self.draw_particle_list(&mut pass, &plan.particles, &plan.particles.view_model_draws);
         }
         // The blood is on the player's lens: the map has none of it.
+        // TODO(unverified): no source says what the game does with it.
         if !plain && !map {
             self.screen_blood.draw(&mut enc, target);
         }
