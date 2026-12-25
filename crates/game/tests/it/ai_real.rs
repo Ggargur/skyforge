@@ -1601,6 +1601,10 @@ fn actors_without_packages_run_their_default_lists() {
         expected.extend(under.into_iter().copied().collect::<Vec<_>>());
         assert_eq!(stack_of(&world, actor), expected, "{actor:?}");
     }
+    // One made at play (a summoned creature) gets no list.
+    let wolf = world.placed_actor(WOLF).expect("placed").base;
+    let made = world.actor_packages(wolf, GlobalFormId(0xFF00_0001));
+    assert_eq!(made.expect("packages"), []);
     let mut runtime = start_runtime(&world, &setup.vfs);
     for actors in [[GRAZER], [GIANT]] {
         let mut driver = read_around(&world, &mut runtime, &actors);
