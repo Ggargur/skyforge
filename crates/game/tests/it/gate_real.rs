@@ -97,7 +97,7 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
     r.quickload();
     at_the_gate(&mut r, false);
     let door = Vec3::new(19312.0, -7424.0, -3470.0);
-    r.walk_to(door, 200.0);
+    r.walk_to(door, 150.0);
     r.face(door);
     for _ in 0..20 {
         r.tap(KeyCode::KeyE);

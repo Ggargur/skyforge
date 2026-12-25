@@ -101,6 +101,24 @@ test that makes its device with `Gpu::headless()`, set
 with a `RecordingScene` and the audio fake: input keys, a quicksave and
 quickload, the player's death and the reload.
 
+A test over the game's data starts with `common::real::start`, which takes a
+`Place` (`Cell`, `Grid` or `Spot`) and a closure over the `SessionConfig`,
+and returns the running game with the player standing (`None` without
+`SKYRIM_DATA`). The closure is the only way to vary a start. The player is
+then driven as the viewer drives it, by `Headless`'s acts: `wait`, `tap`,
+`hold`, `face`, `walk_to` (a straight line), `quicksave`, `quickload` and
+`feet`. A test about the first frames of a place builds its own `Session`.
+
+```rust
+let Some(mut r) = start(Place::Cell("RiftenRaggedFlagon"), |c| c.ui.on = true)
+else {
+    return;
+};
+r.hold(KeyCode::KeyS, 30);
+r.quicksave();
+r.quickload();
+```
+
 The audio fake (`sky_game::audio::fake`) ends no voice on its own. A test
 that waits for spoken lines takes `FakeAudio::timed`: each line then lasts
 its voice file's length, counted in the frames' time, and a line with no
