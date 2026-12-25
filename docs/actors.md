@@ -354,7 +354,7 @@ dampers from the graphs' roots, and runs those):
 | `BSEventOnDeactivateModifier` | 50 | yes: its event once it no longer runs, unless one with the same event still does |
 | `BSEventEveryNEventsModifier`, `BSEventOnFalseToTrueModifier`, `BSModifyOnceModifier`, `hkbTimerModifier` | 82, 23, 26, 58 | no |
 | `BSSpeedSamplerModifier` | 41 | no: the AI sets `SpeedSampled` |
-| `BSInterpValueModifier` | 36 | yes |
+| `BSInterpValueModifier` | 36 | yes: `gain` of the way per update at 60 a second, whatever the frame rate (unverified: whether the original's is per update) |
 | `hkbDampingModifier` | 30 | yes (scalar) |
 | `hkbFootIkControlsModifier`, `BSDirectAtModifier`, `hkbTwistModifier` | 24, 23, 18 | no |
 
@@ -388,6 +388,13 @@ where the camera faces. The rest comes from what the player does:
 | Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
 | Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`) |
+
+A weapon that takes both hands (greatsword, battleaxe or warhammer, bow,
+crossbow) is the left hand type too, for the player and the NPCs: the block,
+bash and readied selectors pick by the left type, and their entries 5, 6, 7
+(and the bashes' 12) are those weapons' own clips. In first person a bow,
+crossbow or greatsword still stands in the lower body's `1hm_idle`: the
+arms' own idle is a child of a bone switch, which is not run yet.
 
 NPCs' graphs are told the same hand variables as they draw and put away.
 `iRightHandEquipped` / `iLeftHandEquipped` take the hand types' numbers

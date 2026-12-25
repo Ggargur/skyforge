@@ -7,9 +7,11 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use sky_game::animation::{Animator, vfs_projects};
-use sky_game::combat::Swing;
+use sky_game::combat::{Gear, Swing};
+use sky_game::player_body::hands;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_hkx::graph::Project;
+use sky_world::actors::{EquippedWeapon, FIRST_PERSON_BEHAVIOR, WeaponInfo};
 
 const DT: f32 = 1.0 / 30.0;
 const RUN: f32 = 370.0;
@@ -124,4 +126,71 @@ fn a_swing_on_the_run_plays_the_running_clip() {
     let heaviest = heaviest.unwrap_or_default().to_ascii_lowercase();
     assert!(heaviest.ends_with("1hm_runfwdattackright.hkx"), "{heaviest}");
     assert!(lunged < 0.5, "moved {lunged} by its clips");
+}
+
+/// The heaviest clip's file name, lower case.
+fn heaviest(g: &PlayerGraph, p: &Project) -> String {
+    let path = g.clips().first().and_then(|c| p.animation_path(c.animation));
+    let path = path.unwrap_or_default().to_ascii_lowercase();
+    path.rsplit('/').next().unwrap_or_default().to_owned()
+}
+
+/// A weapon that takes both hands is the left hand's type too: its block
+/// is its own, a bow raises none, and a crossbow stands with it held.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_weapon_in_both_hands_blocks_and_stands_with_its_own_clips() {
+    let (Some(third), Some(first)) = (
+        project("meshes/actors/character/defaultmale.hkx"),
+        project(FIRST_PERSON_BEHAVIOR),
+    ) else {
+        return;
+    };
+    // The record's types: greatsword, battleaxe, bow, crossbow; then the
+    // readied clip in third person and the clip with the block held.
+    for (kind, ranged, idle, block) in [
+        (5, false, "2hm_idle.hkx", "2hm_blockidle.hkx"),
+        (6, false, "2hw_idle.hkx", "2hw_blockidle.hkx"),
+        (7, true, "bow_idleheld.hkx", "bow_idleheld.hkx"),
+        (9, true, "crossbow_idleheld.hkx", "crossbow_idleheld.hkx"),
+    ] {
+        let weapon = Some(EquippedWeapon {
+            form: sky_loadorder::GlobalFormId(1),
+            info: WeaponInfo {
+                animation_type: kind,
+                ..WeaponInfo::default()
+            },
+        });
+        let gear = Gear {
+            weapon: (!ranged).then(|| weapon.clone()).flatten(),
+            ranged: ranged.then_some(weapon).flatten(),
+            ..Gear::default()
+        };
+        for (p, third_person) in [(&third, true), (&first, false)] {
+            let mut g = if third_person {
+                PlayerGraph::new(Arc::clone(p))
+            } else {
+                PlayerGraph::first_person(Arc::clone(p))
+            };
+            let mut f = PlayerFrame {
+                grounded: true,
+                drawn: Some(hands(Some(&gear), ranged, [false; 2])),
+                ..PlayerFrame::default()
+            };
+            go(&mut g, &mut f, 0.0, 6.0);
+            if third_person {
+                assert_eq!(heaviest(&g, p), idle, "type {kind}");
+            }
+            g.act(PlayerAct::Block(true));
+            go(&mut g, &mut f, 0.0, 1.0);
+            // The first person arms are a bone switch's child, not run
+            // yet: a bow stands there in the lower body's clip.
+            let want = if third_person || !ranged {
+                block
+            } else {
+                "1hm_idle.hkx"
+            };
+            assert_eq!(heaviest(&g, p), want, "type {kind}, third {third_person}");
+        }
+    }
 }

@@ -746,13 +746,13 @@ impl Gear {
     /// bow) in the graph's own numbering
     /// ([`crate::player_body::graph_hand_type`]): the weapon in hand (0
     /// fists), and in the left hand the second weapon when it wields
-    /// two, else the shield it raises.
+    /// two, else the shield it raises, or the weapon in hand again when
+    /// it takes both ([`crate::player_body::takes_both_hands`]).
     pub fn graph_hands(&self, ranged: bool) -> crate::player_graph::Hands {
         let ty = |w: &EquippedWeapon| crate::player_body::graph_hand_type(w.info.animation_type);
         let right = self.in_hand(ranged).map_or(0, ty);
-        // TODO(unverified): the left hand's type beside a bow or a
-        // two-handed weapon.
         let left = match self.left.as_ref().filter(|_| !ranged && self.dual()) {
+            _ if crate::player_body::takes_both_hands(right) => right,
             Some(w) => ty(w),
             None if self.raised_shield(ranged).is_some() => crate::player_graph::HAND_SHIELD,
             None => 0,
@@ -5148,7 +5148,8 @@ mod tests {
             ranged: Some(w(9)),
             ..Default::default()
         };
-        assert_eq!(crossbow.graph_hands(true).right, 12);
+        let h = crossbow.graph_hands(true);
+        assert_eq!((h.right, h.left), (12, 12), "in both hands");
         let shield = Gear {
             weapon: Some(w(4)),
             armor: vec![WornArmor {
