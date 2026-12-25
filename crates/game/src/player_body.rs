@@ -16,8 +16,8 @@
 //! are, without the NPCs' best-per-slot pick.
 
 use glam::{Mat4, Vec3};
-use sky_render::ActorRecipe;
 use sky_loadorder::GlobalFormId;
+use sky_render::ActorRecipe;
 use sky_runtime::character::Look;
 use sky_world::World;
 use sky_world::actors::{Appearance, AppearanceOptions, EquippedAmmo, Features};

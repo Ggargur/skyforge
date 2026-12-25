@@ -9,8 +9,8 @@ use glam::Mat4;
 use sky_game::animation::vfs_projects;
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_render::{
-    ActorPart, ActorRecipe, Ammunition, BonePose, ClipMix, Gpu, Instance, Offscreen, Renderer, Scene,
-    ShadingSpace, WeaponAttach,
+    ActorPart, ActorRecipe, Ammunition, BonePose, ClipMix, Gpu, Instance, Offscreen, Renderer,
+    Scene, ShadingSpace, WeaponAttach,
 };
 use sky_vfs::Vfs;
 
@@ -26,7 +26,12 @@ fn projects() -> Option<[Arc<sky_hkx::graph::Project>; 2]> {
         "Update.bsa",
     ];
     let v = Vfs::builder()
-        .archives(archives.map(|n| data.join(n)).into_iter().filter(|p| p.exists()))
+        .archives(
+            archives
+                .map(|n| data.join(n))
+                .into_iter()
+                .filter(|p| p.exists()),
+        )
         .build()
         .expect("vfs");
     let load = vfs_projects(Arc::new(v));
@@ -59,7 +64,10 @@ fn an_arrow_is_on_the_string_from_the_draw_to_the_shot() {
             ..PlayerFrame::default()
         };
         stand(&mut g, &f, 2.0);
-        assert!(!g.mix().nocked(), "{view}: drawn bow, nothing on the string");
+        assert!(
+            !g.mix().nocked(),
+            "{view}: drawn bow, nothing on the string"
+        );
         g.act(PlayerAct::BowDraw { crossbow: false });
         stand(&mut g, &f, 0.1);
         assert!(!g.mix().nocked(), "{view}: not taken from the quiver yet");
@@ -198,5 +206,54 @@ fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
         assert_eq!(shown(&scene, key).3, 1, "up again");
         scene.set_actor_weapon_drawn(key, Some(0));
         assert_eq!(shown(&scene, key).3, 0, "another weapon in hand");
+    }
+    // Redressed with the arrow on the string: it stays there.
+    scene.set_actor_weapon_drawn("actors/a", Some(1));
+    scene.set_actor_motion("actors/a", Mat4::IDENTITY, mix(true));
+    let again = actor("actors/a", "character/character assets", false);
+    scene.set_actor_recipe("actors/a", &again.actor.unwrap());
+    scene.update(&mut renderer, 0);
+    assert_eq!(shown(&scene, "actors/a").3, 1, "redressed");
+    // A model with no quiver node is all on the back; a skeleton without
+    // the node draws none of it; a missing model is nothing.
+    let odd = |model: &str| ActorPart {
+        ammo: Some(Ammunition::Arrows),
+        ..part(model)
+    };
+    for (key, skel, model) in [
+        (
+            "actors/s",
+            "character/character assets",
+            "meshes/dlc01/weapons/elderscroll/elderscrollback.nif",
+        ),
+        (
+            "actors/w",
+            "canine/character assets wolf",
+            "meshes/weapons/iron/ironarrow.nif",
+        ),
+        ("actors/m", "character/character assets", "meshes/gone.nif"),
+    ] {
+        let mut i = actor(key, skel, false);
+        let body = if key == "actors/w" {
+            part("meshes/actors/canine/character assets wolf/wolf.nif")
+        } else {
+            hands.clone()
+        };
+        i.actor = Some(Arc::new(ActorRecipe {
+            skeleton: skeleton(skel),
+            parts: vec![body, odd(model)],
+            ..ActorRecipe::default()
+        }));
+        scene.add_instances([i]);
+        assert!(scene.wait_idle(&mut renderer, Duration::from_secs(60)));
+        scene.update(&mut renderer, 0);
+        scene.set_actor_weapon_drawn(key, Some(1));
+        scene.set_actor_motion(key, Mat4::IDENTITY, mix(true));
+        let hung = scene.actor_hung(key);
+        match key {
+            "actors/s" => assert_eq!(hung, [Some("quiver".to_owned())]),
+            "actors/w" => assert!(!hung.is_empty() && hung.iter().all(Option::is_none)),
+            _ => assert!(hung.is_empty(), "{hung:?}"),
+        }
     }
 }

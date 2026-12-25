@@ -1371,7 +1371,8 @@ impl Scene {
                     // A weapon is hung whole from its node: a bow's own
                     // bones (its string and limbs) are not the actor's, so
                     // it is drawn at rest, unskinned.
-                    let skin = (s.skin.as_ref()).filter(|_| part.attach.is_none() && part.ammo.is_none());
+                    let skin =
+                        (s.skin.as_ref()).filter(|_| part.attach.is_none() && part.ammo.is_none());
                     let Some(skin) = skin else {
                         // Hung from its skeleton node, at rest until posed;
                         // a weapon from its sheath or hand node.
