@@ -915,7 +915,10 @@ impl<A: AudioOut> Session<A> {
                     self.input.fast = false;
                 }
                 Act::Jump => self.jump = true,
-                Act::View => {
+                // Not under the bench's camera, so that the view from
+                // before it is there again. TODO(unverified): that the
+                // original takes no view key or wheel then.
+                Act::View if self.bone_view().is_none() => {
                     self.view.toggle();
                     self.log_view();
                 }

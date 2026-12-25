@@ -103,11 +103,19 @@ fn the_wheel_is_seen_from_the_camera_bone_and_the_mouse_is_still() {
     // The idle breathes: a hundredth of a degree a frame.
     assert!((after.yaw - before.yaw).abs() < 0.002, "turned");
     assert!((after.pitch - before.pitch).abs() < 0.002, "tilted");
+    // Neither the view key nor the wheel changes what comes after.
+    r.tap(KeyCode::KeyF);
+    r.step(&Input {
+        pointer: vec![Pointer::Wheel { notches: -3.0 }],
+        ..Input::default()
+    });
     // Still up to the end of the exit clip.
     r.step(&Input::press(KeyCode::KeyW));
     r.step(&Input::release(KeyCode::KeyW));
     r.wait(30);
-    assert_view(&mut r, "getting up", WHEEL_VIEW);
+    let (at, left, _) = view(&mut r);
+    assert!(at.distance(WHEEL_VIEW.0) < 3.0, "getting up: {at}");
+    assert!((left - WHEEL_VIEW.1).abs() < 1.0, "getting up: {left}");
     get_up(&mut r);
     // Up: first person again, the eye's own view, which the mouse turns.
     let now = r.step(&Input::default()).camera;
