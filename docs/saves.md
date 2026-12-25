@@ -197,6 +197,11 @@ dropped and reported.
   asked for the idle: without this a save made in them could leave the
   victim kneeling for good.
 
+- What was damaged (section `DSTR`): for each damaged object, the health
+  left and the stages it passed, at most 65,536, and who an object's deeds
+  are blamed on (`SetActorCause`). A broken one comes back broken, with no
+  event. A save without the section has everything whole.
+
 A save without these sections (one written before them) loads as before.
 
 ## The file format

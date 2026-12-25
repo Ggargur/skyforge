@@ -822,6 +822,25 @@ third needs `SKYRIM_DATA`.
 The damage of vanilla actors includes their perks: a bandit's blows are
 halved by `crNerfDamage05`, and a guard's are a quarter harder on the player.
 
+## Things that break
+
+A base with destruction data (`DEST`: a health and stages at shares of it;
+CK wiki "Destructible Objects") takes damage from the player's blows, anyone's
+arrows, the script native `DamageObject` and its own damage per second. The
+player's blow or arrow takes off the weapon's damage. A stage reached may
+change the object's model and its collision, set off an explosion, disable or
+destroy it; its scripts get `OnDestructionStageChanged` once, after `OnHit`.
+A weapon or an arrow meets only a thing's solid collision, so a gas cloud
+or an oil pool without any is met by neither. A new character with an iron
+sword cuts each passage web of Bleak Falls Barrow and Ustengrav, and the web
+that holds Arvel, in three blows (two arrows of a long bow, tried on one).
+
+Which stages ignore outside damage and what a cell reset does:
+`sky_runtime::destruction`. How a swing or an arrow meets a thing:
+`sky_game::combat`, `objects.rs`. Not done: spells, streams and explosions on
+things, `OnMagicEffectApply` on them, blows of anyone but the player, debris,
+the stages' alternate textures.
+
 ## Explosions
 
 An explosion (`EXPL`) goes off where a script places it (`PlaceAtMe`), where

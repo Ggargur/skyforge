@@ -1535,7 +1535,7 @@ impl LiveAi {
         {
             let at = (b.base, Vec3::from(b.position));
             // It hurts whom it reaches in the next frame's combat.
-            self.driver.combat.set_off(at.0, at.1, None);
+            self.driver.combat.set_off(at.0, at.1, b.cause);
             self.spell_fx
                 .blast(world, &mut self.spell_art, at, self.clock, scene);
         }

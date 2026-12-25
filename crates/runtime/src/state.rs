@@ -342,6 +342,8 @@ pub(crate) struct State {
     /// What objects were left in ([`crate::object_state`]).
     pub(crate) object_states:
         std::collections::BTreeMap<GlobalFormId, crate::object_state::MachineStates>,
+    /// Things that break ([`crate::destruction`]).
+    pub(crate) destruction: crate::destruction::Destruction,
     /// Line of sight registrations and calls (`sight.rs`).
     pub(crate) sight: crate::sight::Sights,
     /// Dialogue: what was said, and the definitions read so far.
@@ -554,6 +556,7 @@ impl State {
             temporary: HashSet::new(),
             moved_boxes: BTreeSet::new(),
             blasts: Default::default(),
+            destruction: Default::default(),
             paused: HashSet::new(),
             script_resets: Vec::new(),
             reset_events: BTreeSet::new(),

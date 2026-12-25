@@ -27,6 +27,7 @@ mod common;
 mod conditions;
 mod crafting;
 mod crafting_real;
+mod destruction;
 mod dialogue;
 mod dialogue_real;
 mod doors;

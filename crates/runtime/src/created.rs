@@ -41,6 +41,8 @@ pub struct Blast {
     pub position: [f32; 3],
     /// The cell it goes off in.
     pub cell: GlobalFormId,
+    /// Who is to blame (`SetActorCause` of what set it off).
+    pub cause: Option<GlobalFormId>,
 }
 
 impl Runtime {
@@ -67,9 +69,11 @@ impl Runtime {
                     base,
                     position,
                     cell,
+                    cause: None,
                 });
             }
         }
+        out.append(&mut st.destruction.blasts);
         out
     }
 
@@ -274,6 +278,7 @@ impl State {
         self.followers.outfits.remove(&id);
         crate::script_effects::leave_out(&mut self.script_effects, |&x| x == id);
         self.forget_body_reference(id);
+        self.forget_wreck(id);
         self.forget_level(id);
     }
 }
@@ -288,6 +293,8 @@ impl RuntimeSnapshot {
         let handles: HashSet<_> = gone.iter().map(|&id| form_handle(id)).collect();
         self.attached.retain(|(h, _)| !handles.contains(h));
         self.refs.retain(|r| !out(&r.id));
+        self.wrecks.retain(|w| !out(&w.0));
+        self.causes.retain(|(a, b)| !out(a) && !out(b));
         self.owners.refs.retain(|r| !out(&r.id));
         self.timers.retain(|t| !handles.contains(&t.handle));
         self.actors.retain(|a| !out(&a.id));

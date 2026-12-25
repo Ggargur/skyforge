@@ -108,7 +108,7 @@ use sky_papyrus::DEFAULT_UPDATE_BUDGET;
 use sky_physics::{PLAYER, PoseUpdate, TriggerEvent};
 use sky_render::{Instance, PointLight};
 use sky_runtime::{CREATED_PLUGIN, DefaultAction, Placement, Runtime, Teleport};
-use sky_world::{CellSpace, DoorLink, Transform, World};
+use sky_world::{CellSpace, DoorLink, Transform, World, normalize_model_path};
 
 use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
 use crate::names::Names;
@@ -289,6 +289,9 @@ struct Entry {
     lit: Option<PointLight>,
     /// Shown here although its record is elsewhere ([`ScriptHost::visit`]).
     visitor: bool,
+    /// The model and alternate textures of the whole thing, while damage
+    /// shows it with another.
+    whole: Option<(String, Option<Arc<sky_render::AlternateTextures>>)>,
     /// To be let fall when it next goes into the scene
     /// ([`ScriptHost::drop_in`]).
     falls: bool,
@@ -364,6 +367,7 @@ impl Entry {
             lit: None,
             visitor: false,
             falls: false,
+            whole: None,
         }
     }
 
@@ -582,11 +586,45 @@ impl Table {
         true
     }
 
+    /// Shows `id` with the model damage gave it, or its own again: the
+    /// next [`Table::apply`] adds it anew, with its collision. A graph
+    /// poses the whole model only.
+    fn set_model(&mut self, id: GlobalFormId, damaged: Option<String>) {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return;
+        };
+        let Some(d) = e.draw.as_mut().filter(|d| d.actor.is_none()) else {
+            return;
+        };
+        let damaged = damaged.map(|m| normalize_model_path(&m));
+        let now = (damaged.as_ref()).or(e.whole.as_ref().map(|w| &w.0));
+        if now.is_none_or(|m| *m == d.model) {
+            return;
+        }
+        if let Some(old) = e.shown.take() {
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
+        }
+        match damaged {
+            Some(model) => {
+                e.whole.get_or_insert((d.model.clone(), d.alternate.take()));
+                d.model = model;
+                self.drop_object(id);
+            }
+            None => {
+                if let Some((model, alternate)) = e.whole.take() {
+                    d.model = model;
+                    d.alternate = alternate;
+                }
+            }
+        }
+    }
+
     /// Draws the actor `id` as the runtime has it: lying down (dead, or a
     /// living actor thrown down as a ragdoll, [`Runtime::is_fallen`]) or
     /// standing, and a corpse whose head was cut off (a killmove, in this
     /// or an earlier session) beheaded ([`Runtime::note_beheaded`]).
     fn set_body(&mut self, id: GlobalFormId, rt: &Runtime) {
+        self.set_model(id, rt.damaged_model(id));
         self.set_dead(id, rt.is_fallen(id));
         self.set_decapitated(id, rt.is_beheaded(id));
     }
@@ -603,7 +641,7 @@ impl Table {
         let Some(model) = self.entries.get(&id).and_then(|e| e.object.clone()) else {
             return;
         };
-        if self.objects.contains(id) {
+        if self.objects.contains(id) || self.entries.get(&id).is_some_and(|e| e.whole.is_some()) {
             return;
         }
         let events = Arc::clone(&model.events);
@@ -1174,6 +1212,8 @@ impl ScriptHost {
         }
         if e.visual() {
             self.table.set_body(id, rt);
+            // One whole again has its graph back.
+            self.table.start_object(id, rt);
             self.table.apply(id, rt.is_shown(id), rt.placement(id));
         }
     }
@@ -2050,6 +2090,7 @@ impl ScriptHost {
                 let visible = rt.is_shown(id);
                 let placement = rt.placement(id);
                 self.table.set_body(id, rt);
+                self.table.start_object(id, rt);
                 if self.table.apply(id, visible, placement) {
                     self.stats.script_changes += 1;
                 }

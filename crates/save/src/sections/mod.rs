@@ -53,6 +53,7 @@ mod common;
 mod controls;
 mod crafting;
 mod crime;
+mod destruction;
 mod dialogue;
 mod favorites;
 mod flights;
@@ -144,6 +145,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"CRIM", 1, crime),
     section!(b"CTRL", 1, controls),
     section!(b"DLOG", 1, dialogue),
+    section!(b"DSTR", 1, destruction),
     section!(b"FAVS", 1, favorites),
     // Ranks scripts set and the actors trades dressed.
     section!(b"FLWR", 1, followers),

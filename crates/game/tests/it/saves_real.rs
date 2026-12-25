@@ -433,6 +433,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         sight,
         delayed_activations,
         object_states,
+        wrecks,
+        causes,
         earlier_runs,
     } = a;
     let sky_papyrus::VmSnapshot {
@@ -510,6 +512,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         &mut o,
     );
     list("object_states", object_states, &b.object_states, &mut o);
+    list("wrecks", wrecks, &b.wrecks, &mut o);
+    list("causes", causes, &b.causes, &mut o);
     list("earlier_runs", earlier_runs, &b.earlier_runs, &mut o);
     one("favorites", favorites, &b.favorites, &mut o);
     list("form_lists", form_lists, &b.form_lists, &mut o);

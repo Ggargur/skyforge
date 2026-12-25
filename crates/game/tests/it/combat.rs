@@ -18,7 +18,7 @@ use sky_hkx::behavior::{BehaviorGraph, CharacterData};
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
-use sky_physics::PlayerConfig;
+use sky_physics::{CollisionWorld, PlayerConfig};
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::HitOutcome;
 use sky_runtime::sight::{SightKind, SightRegistration};
@@ -103,6 +103,7 @@ const ARROW_SPEED: f32 = 3600.0;
 const BURSTING: u32 = 0x831;
 const BANG: u32 = 0x832;
 const BURSTING_BOLT: u32 = 0x833;
+const WEB: u32 = 0x834;
 
 fn bursting_bolt() -> Vec<u8> {
     let mut data = BURSTING.to_le_bytes().to_vec();
@@ -184,6 +185,10 @@ fn gear_plugin() -> Vec<u8> {
         0,
         &record(b"MISC", 0, GOLD, &sub(b"EDID", &zstr("Gold001"))),
     ));
+    // Of 10 health. It has no object bounds, as many ore veins.
+    let mut web = sub(b"DEST", &[10, 0, 0, 0, 1, 0, 0, 0]);
+    web.extend(sub(b"DSTD", &[&[0, 0, 1, 0][..], &[0; 16]].concat()));
+    f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, WEB, &web)));
     f
 }
 
@@ -195,6 +200,7 @@ struct Arena {
     player: Vec3,
     npc: GlobalFormId,
     hour: f64,
+    collision: Option<CollisionWorld>,
 }
 
 /// The innkeeper with `gear` at `at`, the player at the origin facing +x.
@@ -261,6 +267,7 @@ fn arena_running(gear: Gear, at: Vec3, packages: Vec<sky_ai::Package>) -> Arena 
         player: Vec3::ZERO,
         npc,
         hour: 12.0,
+        collision: None,
     }
 }
 
@@ -271,7 +278,7 @@ impl Arena {
         self.driver.tick(AiFrame {
             world: &self.world,
             runtime: Some(&mut self.rt),
-            collision: None,
+            collision: self.collision.as_mut(),
             player: self.player,
             dt: DT,
             time: GameTime::from_days_since_start(self.hour / 24.0),
@@ -1234,6 +1241,34 @@ fn a_bursting_bolt_goes_off_where_it_lands() {
     close(lost[1] - lost[0], 40.0);
 }
 
+/// A bolt breaks the web whose collision it meets, whatever its object
+/// bounds, and goes off on this side of it, in sight of who stands there.
+#[test]
+fn a_bursting_bolt_breaks_the_web_it_meets() {
+    let mut a = arena(Gear::default(), Vec3::new(330.0, 60.0, 0.0));
+    let (npc, player) = (a.npc, a.rt.player());
+    let web = a.rt.place_at(gear_id(WEB), player, 1).expect("placed");
+    let mut world = crate::magic::sheet(true, 400.0, false);
+    let at = glam::Mat4::from_translation(Vec3::X * 400.0);
+    world.add_reference(web.0, "meshes/sheet.nif", at);
+    assert!(world.settle(std::time::Duration::from_secs(10)));
+    a.collision = Some(world);
+    a.rt.reference_loaded(web);
+    for item in [CROSSBOW, BURSTING_BOLT] {
+        a.give(item, 1);
+        a.equip(item).expect("carried");
+    }
+    let before = a.av(npc, "Health");
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(5.0, |_, _| false);
+    let combat = &mut a.driver.combat;
+    let shot = combat.player_loose(&mut a.rt, Vec3::Z * 96.0, Vec3::X);
+    shot.expect("a shot");
+    a.run(1.0, |_, _| false);
+    assert_eq!(a.rt.destruction_stage(web), 1);
+    close(before - a.av(npc, "Health"), 40.0);
+}
+
 /// A loaded game has none of the arrows, the block or the draw of the
 /// game left behind.
 #[test]
@@ -1354,7 +1389,8 @@ fn the_player_dual_wields_and_swings_either_hand_or_both() {
         Err(EquipError::NotOneHanded)
     );
     let swing = |a: &mut Arena, s: Swing, power: bool| {
-        a.driver.player_swing(&mut a.rt, (a.player, 0.0), s, power);
+        a.driver
+            .player_swing(&mut a.rt, (a.player, 0.0), s, power, None);
         a.driver.combat.take_blows()
     };
     // Both swing: a blow from each sword (7 × 1.1).

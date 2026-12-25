@@ -2731,6 +2731,24 @@ impl CollisionWorld {
         Some(nearest.map(to_game))
     }
 
+    /// The point of the instance `key`'s solid collision nearest `to`
+    /// (game units); `to` itself from inside it. `None` as
+    /// [`CollisionWorld::ray_hit`] answers it.
+    pub fn nearest_point(&self, key: u64, to: Vec3) -> Option<Vec3> {
+        let e = self.entries.get(*self.by_key.get(&key)?)?;
+        if e.state != EntryState::Inserted {
+            return None;
+        }
+        let at = havok_point(to);
+        e.handles
+            .iter()
+            .chain(&e.body_colliders)
+            .filter_map(|&h| self.physics.colliders.get(h))
+            .map(|c| c.shape().project_point(c.position(), at, true).point)
+            .map(game_point)
+            .min_by(|a, b| a.distance(to).total_cmp(&b.distance(to)))
+    }
+
     /// The scene queries for the world itself: sensors, disabled colliders
     /// and character capsules excluded (the ground under a character is
     /// never another character).

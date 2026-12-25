@@ -528,7 +528,7 @@ fn no_killmove_starts_that_the_killer_s_graph_does_not_play() {
             let at = d.f.driver.ai.actor(bandit).expect("bandit").feet();
             let feet = at - Vec3::X * 90.0;
             d.f.driver
-                .player_swing(&mut d.f.rt, (feet, 0.0), Swing::Right, false);
+                .player_swing(&mut d.f.rt, (feet, 0.0), Swing::Right, false, None);
             started = !d.f.driver.combat.killmoves().is_empty();
             if started {
                 break;
@@ -574,7 +574,7 @@ fn the_player_s_killmove_plays_on_both_sides() {
         let at = d.f.driver.ai.actor(bandit).expect("bandit").feet();
         d.f.player = at - Vec3::X * 90.0;
         d.f.driver
-            .player_swing(&mut d.f.rt, (d.f.player, 0.0), Swing::Right, false);
+            .player_swing(&mut d.f.rt, (d.f.player, 0.0), Swing::Right, false, None);
         if !d.f.driver.combat.killmoves().is_empty() {
             break;
         }

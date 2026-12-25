@@ -2478,3 +2478,27 @@ fn waiting_activations_and_object_states_round_trip_and_hostile_ones_are_refused
     s.runtime.object_states[0].1.push((1 << 32 | 4, 0));
     assert!(read(&s).is_err(), "a machine twice");
 }
+
+#[test]
+fn damaged_objects_round_trip_and_hostile_ones_are_refused() {
+    let world = world();
+    let mut save = save_of(&mut quest_game());
+    let wreck = |health| sky_runtime::destruction::Wreck { health, reached: 1 };
+    save.runtime.wrecks = vec![(gid(LEVER), wreck(9.9))];
+    save.runtime.causes = vec![(gid(LEVER), gid(0x900))];
+    let read = |save: &SaveGame| {
+        let bytes = sky_save::write(save, world.load_order());
+        sky_save::read(&bytes, world.load_order()).map(|(back, _)| back.runtime)
+    };
+    let back = read(&save).expect("read");
+    assert_eq!(back.wrecks, save.runtime.wrecks);
+    assert_eq!(back.causes, save.runtime.causes);
+    for bad in [f32::NAN, f32::INFINITY, -1.0] {
+        let mut s = save.clone();
+        s.runtime.wrecks[0].1 = wreck(bad);
+        assert!(read(&s).is_err(), "{bad}");
+    }
+    let mut s = save.clone();
+    s.runtime.wrecks.push(s.runtime.wrecks[0]);
+    assert!(read(&s).is_err(), "an object twice");
+}

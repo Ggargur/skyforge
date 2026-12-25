@@ -136,6 +136,7 @@ use sky_physics::CollisionWorld;
 use sky_physics::Gait;
 use sky_runtime::Runtime;
 use sky_runtime::actor_values::{Hit, HitOutcome, NAMES};
+use sky_runtime::destruction::ObjectHit;
 use sky_runtime::magic::{Cast, MagicItem};
 pub use sky_runtime::regard::attacks_on_sight;
 use sky_runtime::traps::{ObjectShot, TrapHit};
@@ -154,6 +155,7 @@ pub mod detection;
 pub mod killmove;
 mod magic;
 mod object_magic;
+mod objects;
 pub mod player_turn;
 pub mod shout;
 pub mod style;
@@ -245,6 +247,10 @@ struct Recovery {
     /// The weapon is coming out again ([`Phase::Drawing`]).
     equipping: bool,
 }
+
+/// How much further than the world an arrow may meet a thing's collision
+/// and still meet the thing: the two rays end on the same surface.
+const SAME_HIT: f32 = 1e-3;
 
 /// A staggered actor whose graph has not ended the stagger is waited for
 /// this long at most. TODO(unverified): a safeguard, not a vanilla rule.
@@ -3314,7 +3320,7 @@ impl Combat {
     ) {
         let t0 = Instant::now();
         let player_id = rt.player();
-        self.advance_player_swing(ai, scales, rt, player, player_graph, dt);
+        self.advance_player_swing(ai, scales, rt, player, player_graph, collision, dt);
         let graphed = player_graph.is_some();
         self.player_power_step(ai, scales, rt, player, collision, graphed, dt);
         let ids: Vec<GlobalFormId> = self.fighters.keys().copied().collect();
@@ -3516,6 +3522,11 @@ impl Combat {
         let list = std::mem::take(&mut self.arrows.list);
         let mut keep = Vec::with_capacity(list.len());
         let player_alive = !rt.is_dead(player.0);
+        // Not asked for arrows that only stick in the wall.
+        let things = match list.iter().any(|a| a.stuck.is_none()) {
+            true => objects::Things::of(rt, collision),
+            false => Default::default(),
+        };
         for mut a in list {
             if let Some(stuck) = &mut a.stuck {
                 *stuck += dt;
@@ -3572,6 +3583,26 @@ impl Combat {
             }
             if a.shooter != player.0 && player_alive {
                 consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
+            }
+            // A thing that breaks, met before anyone and before the
+            // wall, which its own collision is part of: hence the slack.
+            if a.spell.is_none()
+                && let Some((t, thing, guarded)) = things.crossed(from, to)
+                && best.is_none_or(|(b, _)| t <= b)
+                && wall.is_none_or(|w| t <= w + SAME_HIT)
+            {
+                let hit = ObjectHit {
+                    attacker: a.trap.is_none().then_some(a.shooter),
+                    source: a.weapon,
+                    damage: a.raw,
+                    ..Default::default()
+                };
+                rt.hit_object(thing, hit);
+                if !guarded {
+                    self.burst(&a, from + seg * t - a.direction() * BACK_OFF);
+                    self.arrows.drop_id(a.id);
+                    continue;
+                }
             }
             match (best, wall) {
                 (Some((t, target)), wall) if wall.is_none_or(|w| t <= w) => {
@@ -3931,7 +3962,8 @@ impl Combat {
     /// fights back. Holding its block, it bashes instead
     /// ([`Combat::player_bash`]). A power attack costs stamina and is a
     /// normal one without any. Nothing with a bow in hand (see
-    /// [`Combat::player_draw`]) or when dead.
+    /// [`Combat::player_draw`]) or when dead. It has no collision world, so
+    /// it meets actors only, no thing that breaks.
     pub fn player_attack(
         &mut self,
         ai: &Ai,
@@ -3941,7 +3973,7 @@ impl Combat {
         yaw: f32,
         power: bool,
     ) -> Option<Blow> {
-        self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, power, None)
+        self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, power, None, None)
     }
 
     /// Like [`Combat::player_attack`], with the hands that swing: a whole
@@ -3957,12 +3989,14 @@ impl Combat {
         swing: Swing,
         power: bool,
         graph: Option<&Animator>,
+        collision: Option<&CollisionWorld>,
     ) -> Option<Blow> {
         self.player_end_swing();
-        if self.player_press(ai, scales, rt, at, swing, power, graph) != swing::Press::Started {
+        let press = self.player_press(ai, scales, rt, at, swing, power, graph, collision);
+        if press != swing::Press::Started {
             return None;
         }
-        let blow = self.land_player_swing(ai, scales, rt, at);
+        let blow = self.land_player_swing(ai, scales, rt, at, collision);
         self.player_end_swing();
         blow
     }
@@ -4414,7 +4448,8 @@ impl Combat {
         yaw: f32,
     ) -> Option<Blow> {
         let blocking = std::mem::replace(&mut self.player.blocking, true);
-        let blow = self.player_swing(ai, scales, rt, (feet, yaw), Swing::Right, false, None);
+        let at = (feet, yaw);
+        let blow = self.player_swing(ai, scales, rt, at, Swing::Right, false, None, None);
         self.player.blocking = blocking;
         blow
     }
