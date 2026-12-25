@@ -80,6 +80,7 @@ mod stage_items;
 mod stage_items_real;
 mod stats;
 mod story;
+mod taken_gear;
 mod template_scripts;
 mod template_scripts_real;
 mod tether;

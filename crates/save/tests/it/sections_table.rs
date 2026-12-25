@@ -351,6 +351,7 @@ fn full_save() -> SaveGame {
         held: vec![(f(11), f(8))],
         stacks: vec![(f(12), 5, 2)],
         dropped: vec![(f(12), vec![copy(3, 40.0), copy(1, 0.0)])],
+        taken: vec![(f(8), f(13))],
     };
     // `MAGI`
     rt.magic = sky_runtime::magic::MagicSnapshot {
@@ -669,7 +670,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
     (*b"FLWR", 1, 38, 0x2ed52774dec0a8a8),
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
-    (*b"INVT", 3, 62, 0x737f32aa3316d803),
+    (*b"INVT", 3, 69, 0x99f110501b2dfc77),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
     (*b"NATV", 1, 25, 0x93fcc5154aa19ee2),

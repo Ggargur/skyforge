@@ -261,6 +261,7 @@ impl State {
         let inv = &mut self.inventories;
         inv.by_holder.remove(&id);
         inv.filled.remove(&id);
+        inv.taken.remove(&id);
         inv.held.retain(|&r, &mut h| r != id && h != id);
         inv.stacks.remove(&id);
         inv.dropped.remove(&id);

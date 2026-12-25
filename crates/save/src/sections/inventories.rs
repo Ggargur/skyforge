@@ -13,6 +13,8 @@ use crate::error::{Error, Result};
 /// hand holds; then (version 2) the holders
 /// filled from their records, the item seed, the picked-up references
 /// with their holders and the references standing for stacks.
+/// Appended later: what dropped references carry, and what actors had
+/// taken from them.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     let s = &save.runtime;
     w.records(&s.inventories, |w, inv| {
@@ -49,6 +51,11 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     w.list(&items.dropped, |w, (r, copies)| {
         w.form(*r);
         write_copies(w, copies);
+    });
+    // Appended: what actors had taken from them.
+    w.list(&items.taken, |w, &(actor, item)| {
+        w.form(actor);
+        w.form(item);
     });
 }
 
@@ -188,14 +195,44 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         return Err(Error::Corrupt("a stack listed twice".into()));
     }
     let dropped = read_dropped(r)?;
+    let taken = read_taken(r)?;
     s.items = sky_runtime::ItemsSnapshot {
         filled,
         seed,
+        taken,
         held,
         stacks,
         dropped,
     };
     Ok(())
+}
+
+/// What actors had taken from them, by actor and item (none in a save
+/// from before it). One whose plugin is gone, the actor's or the item's,
+/// goes.
+fn read_taken(r: &mut Reader<'_>) -> Result<Vec<(GlobalFormId, GlobalFormId)>> {
+    use sky_runtime::inventory::{MAX_TAKEN_ACTORS, MAX_TAKEN_PIECES};
+    if r.at_end() {
+        return Ok(Vec::new());
+    }
+    let listed = r.list(|r| Ok((r.form()?, r.form()?)))?;
+    if listed.len() > MAX_TAKEN_ACTORS * MAX_TAKEN_PIECES {
+        return Err(Error::Corrupt(format!("{} taken pieces", listed.len())));
+    }
+    let mut taken: Vec<_> = listed
+        .into_iter()
+        .filter_map(|(a, f)| Some((a?, f?)))
+        .collect();
+    taken.sort_unstable();
+    if taken.windows(2).any(|w| w[0] == w[1]) {
+        return Err(Error::Corrupt("a taken piece listed twice".into()));
+    }
+    let of_one = |w: &[(GlobalFormId, GlobalFormId)]| w.len() > MAX_TAKEN_PIECES;
+    let actors: Vec<_> = taken.chunk_by(|a, b| a.0 == b.0).collect();
+    if actors.len() > MAX_TAKEN_ACTORS || actors.into_iter().any(of_one) {
+        return Err(Error::Corrupt("too many taken pieces".into()));
+    }
+    Ok(taken)
 }
 
 /// A list of copies, by place.
@@ -312,6 +349,16 @@ mod tests {
         assert!(inv.stolen.is_empty());
         assert_eq!(s.items.seed, 99, "no item state: left as it was");
         assert!(s.items.held.is_empty() && s.items.stacks.is_empty());
+    }
+
+    /// A save from before the taken pieces ends after the dropped ones:
+    /// it reads with none.
+    #[test]
+    fn a_save_from_before_the_taken_pieces_reads() {
+        let mut strings = Strings::default();
+        let buf = Writer::new(&mut strings).buf;
+        let taken = read_taken(&mut Reader::new(&buf, &[], &[])).expect("old");
+        assert!(taken.is_empty());
     }
 
     /// What dropped references carried before the copies, one used charge
