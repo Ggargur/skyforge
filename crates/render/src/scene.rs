@@ -1878,11 +1878,6 @@ impl Scene {
                             .insert(Res::Texture(key.clone()), bytes, self.frame);
                         self.stats.textures_resident += 1;
                         uploaded += 1;
-                        // Every material that binds it, not only those
-                        // that asked: after an eviction the others are on
-                        // the white fallback, and a later `wait_for` finds
-                        // the texture resident. Complete ones are skipped.
-                        touched.extend(self.users.get(&key).into_iter().flatten().copied());
                     }
                     Err(e) => {
                         self.stats.textures_failed += 1;
@@ -1893,7 +1888,12 @@ impl Scene {
                 self.stats.textures_failed += 1;
                 self.failures.push((key.clone(), e.to_string()));
             }
-            touched.extend(self.waiters.take(&key));
+            // Every material that binds it, not only those that asked
+            // (all among them): after an eviction the others are on the
+            // white fallback, and a later `wait_for` finds the texture
+            // resident. Complete ones are skipped.
+            self.waiters.take(&key);
+            touched.extend(self.users.get(&key).into_iter().flatten().copied());
         }
         r.refresh_materials(touched);
         self.update_terrain(r);
