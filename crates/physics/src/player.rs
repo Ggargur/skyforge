@@ -1753,6 +1753,82 @@ mod tests {
         assert!(near < 5.0, "walks through where it stood: {near}");
     }
 
+    /// A cow (half extents 26 x 90 x 50) at x = 300 facing `yaw`, with
+    /// its hull.
+    fn world_with_cow(yaw: f32) -> CollisionWorld {
+        let mut w = empty_world();
+        floor(&mut w, 0.0);
+        let mut w = settled(w);
+        let (center, half) = (Vec3::new(0.0, 0.0, 50.0), Vec3::new(26.0, 90.0, 50.0));
+        w.set_actor(7, Vec3::new(300.0, 0.0, 0.0), 26.0, 100.0);
+        let hull = crate::Hull::lying(center, half).map(std::sync::Arc::new);
+        w.set_actor_hull(7, hull, yaw);
+        w
+    }
+
+    /// How close the player, running east, comes to the cow's middle.
+    fn walks_at_cow(w: &mut CollisionWorld, y: f32) -> (f32, Vec3) {
+        let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, y, 1.0));
+        run(&mut p, w, MoveInput::default(), 0.3);
+        let near = closest(&mut p, w, east(Gait::Walk), 6.0, Vec3::new(300.0, 0.0, 0.0));
+        (near, p.feet())
+    }
+
+    #[test]
+    fn the_player_stops_at_a_creatures_flank_head_and_rump() {
+        // Facing east: the rump is met first, 90 from its middle.
+        for (yaw, side) in [(0.0, "rump"), (std::f32::consts::PI, "head")] {
+            let mut w = world_with_cow(yaw);
+            let (near, _) = walks_at_cow(&mut w, 0.0);
+            assert!((near - (90.0 + 22.0)).abs() < 6.0, "{side}: {near}");
+        }
+        // Across the way: at its flank, 26.
+        let mut w = world_with_cow(std::f32::consts::FRAC_PI_2);
+        let (near, _) = walks_at_cow(&mut w, 0.0);
+        assert!((near - (26.0 + 22.0)).abs() < 6.0, "flank: {near}");
+        // Its hind end, well past the capsule, is in the way too: the
+        // player goes round it (90 from the middle, and its own 22).
+        let (_, at) = walks_at_cow(&mut w, -70.0);
+        assert!(at.y < -100.0, "walked through the rump: {at}");
+        // Turned along the way, that line is free.
+        w.turn_actor(7, 0.0);
+        let (_, at) = walks_at_cow(&mut w, -70.0);
+        assert!(at.x > 400.0 && (at.y + 70.0).abs() < 2.0, "{at}");
+        // Moved, the hull goes along; taken out, it is gone.
+        w.move_actor(7, Vec3::new(300.0, 500.0, 0.0));
+        assert!(walks_at_cow(&mut w, 0.0).1.x > 400.0);
+        w.remove_actor(7);
+        assert!(w.actor_hull(7).is_none());
+    }
+
+    /// A creature that turns its rump into the player pushes it through
+    /// no wall, and the player can still walk off.
+    #[test]
+    fn a_creature_turning_on_the_spot_pushes_nobody_through_a_wall() {
+        let mut w = world_with_cow(std::f32::consts::FRAC_PI_2);
+        // A wall whose face is at x = 225, the player between it and the
+        // cow, whose length reaches 15 past that face.
+        w.insert_shape(
+            SharedShape::cuboid(0.5, 50.0, 5.0),
+            Vec3::new(225.0 - crate::units::to_game(0.5), 0.0, 300.0),
+        );
+        let mut w = settled(w);
+        let start = Vec3::new(225.0 + 25.0, -60.0, 1.0);
+        let mut p = Player::new(PlayerConfig::default(), start);
+        run(&mut p, &mut w, MoveInput::default(), 0.3);
+        for k in 0..=360 {
+            w.turn_actor(7, std::f32::consts::FRAC_PI_2 - k as f32 * 0.0175);
+            p.step(&mut w, &MoveInput::default(), STEP);
+            assert!(p.feet().x > 225.0, "through the wall at {k}: {}", p.feet());
+        }
+        let south = MoveInput {
+            wish: -Vec2::Y,
+            ..east(Gait::Run)
+        };
+        run(&mut p, &mut w, south, 1.0);
+        assert!(p.feet().y < -150.0 && p.feet().x > 225.0, "{}", p.feet());
+    }
+
     #[test]
     fn a_character_is_not_blocked_by_its_own_capsule_and_carries_it() {
         let mut w = world_with_actor();

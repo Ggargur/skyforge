@@ -151,6 +151,7 @@ use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
 pub mod attacks;
 mod blast;
+mod hull;
 pub use blast::WentOff;
 pub mod detection;
 pub mod killmove;
@@ -1853,6 +1854,7 @@ impl Combat {
         else {
             return push;
         };
+        let foe_id = foe;
         let (Some(me), Some(foe)) = (
             Self::spot(ai, scales, actor),
             Self::spot_of(ai, scales, player, foe),
@@ -1863,7 +1865,9 @@ impl Combat {
         if (foe.feet.z - me.feet.z).abs() > me.height {
             return push;
         }
-        let contact = me.radius + foe.radius + CONTACT_GAP;
+        let contact = hull::side(ai, actor, &me, foe.feet)
+            + hull::side(ai, foe_id, &foe, me.feet)
+            + CONTACT_GAP;
         let cut = attacks::stop_at(push.truncate(), (foe.feet - me.feet).truncate(), contact);
         cut.extend(push.z)
     }
@@ -2929,8 +2933,8 @@ impl Combat {
             }
             // A spell, when it knows one that helps now.
             if fighter.pause <= 0.0 {
-                let weapon_reach =
-                    reach_of(&self.gear, &self.config, rt, id, me.scale) + foe.radius;
+                let weapon_reach = reach_of(&self.gear, &self.config, rt, id, me.scale)
+                    + hull::apart(ai, (id, &me), (target, &foe));
                 if self.spells.starts_cast(
                     &self.gear,
                     &mut self.rng,
@@ -3016,7 +3020,8 @@ impl Combat {
                 }
                 continue;
             }
-            let reach = reach_of(&self.gear, &self.config, rt, id, me.scale) + foe.radius;
+            let reach = reach_of(&self.gear, &self.config, rt, id, me.scale)
+                + hull::apart(ai, (id, &me), (target, &foe));
             // The style's moves: it stalks before it first closes in,
             // sidesteps a foe that aims at it, and circles, falls back
             // or flanks between attacks.
@@ -3151,7 +3156,9 @@ impl Combat {
                 } else {
                     tactics.bash_attack
                 };
-                let bash = dist <= self.config.bash.reach * me.scale + foe.radius
+                let bash_reach = self.config.bash.reach * me.scale
+                    + hull::apart(ai, (id, &me), (target, &foe));
+                let bash = dist <= bash_reach
                     && rt.actor_value(id, "stamina").unwrap_or(0.0) >= cost
                     && self.rng.range(0.0, 1.0) < bash_chance;
                 if bash {
@@ -3761,14 +3768,7 @@ impl Combat {
                 )
                 .map(|d| ((skip + d) / len.max(1e-6)).clamp(0.0, 1.0));
             let mut best: Option<(f32, GlobalFormId)> = None;
-            let mut consider = |id: GlobalFormId, feet: Vec3, radius: f32, height: f32| {
-                let t = archery::segment_hits_cylinder(
-                    from,
-                    to,
-                    feet,
-                    radius + a.flight.radius,
-                    height,
-                );
+            let mut consider = |id: GlobalFormId, t: Option<f32>| {
                 // Arrows and missiles fly through a ghost.
                 if let Some(t) = t
                     && best.is_none_or(|(b, _)| t < b)
@@ -3782,11 +3782,12 @@ impl Combat {
                 if id == a.shooter || rt.is_dead(id) || rt.is_disabled(id) {
                     continue;
                 }
-                let c = actor.capsule();
-                consider(id, actor.feet(), c.radius, c.height);
+                consider(id, hull::shot(actor, from, to, a.flight.radius));
             }
             if a.shooter != player.0 && player_alive {
-                consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
+                let radius = PLAYER_RADIUS + a.flight.radius;
+                let t = archery::segment_hits_cylinder(from, to, player.1, radius, PLAYER_HEIGHT);
+                consider(player.0, t);
             }
             // A thing that breaks, met before anyone and before the
             // wall, which its own collision is part of: hence the slack.
@@ -3887,7 +3888,7 @@ impl Combat {
     ) -> Option<Blow> {
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
-        let reach = self.swing_reach(rt, attacker, swing) * me.scale + foe.radius;
+        let reach = self.swing_reach(rt, attacker, swing) * me.scale;
         // A creature's attack hits where its race says; one that turns
         // the body, from the heading it was begun at.
         let arc = self.fighters.get(&attacker).and_then(|f| f.attack_arc);
@@ -3895,7 +3896,7 @@ impl Combat {
             Some((a, begun)) => (if a.turns { begun } else { me.yaw } + a.toward, a.half),
             None => (me.yaw, HIT_CONE),
         };
-        if !in_arc(me.feet, yaw, half, foe.feet, reach) {
+        if !hull::arc_meets(ai, (attacker, &me), (target, &foe), (yaw, half, reach)) {
             return None;
         }
         let blocking = self.blocks(ai, scales, player, target, me.feet);
@@ -4003,8 +4004,9 @@ impl Combat {
     ) -> Option<Blow> {
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
-        let reach = self.config.bash.reach * me.scale + foe.radius;
-        if !in_reach(me.feet, me.yaw, foe.feet, reach) {
+        let reach = self.config.bash.reach * me.scale;
+        let arc = (me.yaw, HIT_CONE, reach);
+        if !hull::arc_meets(ai, (attacker, &me), (target, &foe), arc) {
             return None;
         }
         let (raw, source) = self.bash_raw(rt, attacker);
@@ -4640,7 +4642,7 @@ impl Combat {
         ai.actors()
             .iter()
             .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
-            .filter(|a| in_reach(feet, yaw, a.feet(), reach + a.capsule().radius))
+            .filter(|a| hull::swing_meets(a, feet, yaw, reach))
             .filter(|a| !rt.is_ghost(a.reference))
             .min_by(|a, b| a.feet().distance(feet).total_cmp(&b.feet().distance(feet)))
             .map(|a| a.reference)

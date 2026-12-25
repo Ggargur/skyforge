@@ -33,6 +33,7 @@ use super::{CollisionWorld, body_mass, draw_id, game_point, havok_point, joint, 
 use crate::build::{Role, model_shapes};
 use crate::collision::{Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece};
 use crate::fall::{Tumble, deep_water};
+use crate::hull::{CONTROLLER_LAYER, Hull, HullPart};
 use crate::player::PlayerConfig;
 use crate::units::{HAVOK_SCALE, to_game, to_havok};
 
@@ -63,6 +64,8 @@ pub(super) struct SkeletonRig {
     /// The skeleton's `BBX` bound (`BSBound` extra data): centre and half
     /// extents, game units.
     bound: Option<(Vec3, Vec3)>,
+    /// What others meet of a living actor at scale 1 ([`crate::hull`]).
+    hull: Option<Hull>,
     /// What the crosshair meets on a living actor: each ragdoll body's
     /// node and shape at scale 1, and how far from the model's origin
     /// they reach at rest (game units). Built on first use.
@@ -143,6 +146,17 @@ impl SkeletonRig {
             order.push(v.index);
         }
         let mut model = crate::collision::model_collision(nif);
+        // Before a capsule chain may replace the model.
+        let grounded = |node: &u32| rest.get(node).is_some_and(|m| m.w_axis.z.abs() < 1.0);
+        let hull = Hull::new(
+            model
+                .parts
+                .iter()
+                .filter(|p| p.phantom && !p.no_collision && p.layer == CONTROLLER_LAYER)
+                .filter(|p| grounded(&p.node))
+                .flat_map(|p| p.pieces.iter().filter_map(hull_part)),
+        )
+        .or_else(|| bound.and_then(|(c, h)| Hull::lying(c, h)));
         let dynamic = model
             .parts
             .iter()
@@ -188,6 +202,7 @@ impl SkeletonRig {
             names,
             rest,
             bound,
+            hull,
             pickable: OnceLock::new(),
         }
     }
@@ -208,6 +223,32 @@ impl SkeletonRig {
                 .collect();
             (bodies, far)
         })
+    }
+}
+
+/// A phantom's piece (Havok units) as a part of a hull (game units). The
+/// riekling's convex body becomes an upright capsule over its bounds.
+fn hull_part(piece: &Piece) -> Option<HullPart> {
+    let part = |a: Vec3, b: Vec3, radius: f32| HullPart {
+        a: a * HAVOK_SCALE,
+        b: b * HAVOK_SCALE,
+        radius: radius * HAVOK_SCALE,
+    };
+    let over = |lo: Vec3, hi: Vec3| {
+        let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+        let r = half.x.max(half.y).min(half.z);
+        let up = Vec3::Z * (half.z - r);
+        part(mid - up, mid + up, r)
+    };
+    match piece {
+        Piece::Capsule { a, b, radius } => Some(part(*a, *b, *radius)),
+        Piece::Ball { center, radius } => Some(part(*center, *center, *radius)),
+        Piece::Convex { points, .. } => {
+            let lo = points.iter().copied().reduce(Vec3::min)?;
+            let hi = points.iter().copied().reduce(Vec3::max)?;
+            Some(over(lo, hi))
+        }
+        _ => None,
     }
 }
 
@@ -422,6 +463,12 @@ impl CollisionWorld {
     pub fn skeleton_capsule(&mut self, path: &str, scale: f32) -> Option<(f32, f32)> {
         let (center, half) = self.skeleton_rig(path).bound?;
         capsule_of_bound(center, half, scale)
+    }
+
+    /// The hull ([`crate::hull`]) of an actor with the skeleton `path`
+    /// drawn at `scale`; `None` when its capsule says it all (people).
+    pub fn skeleton_hull(&mut self, path: &str, scale: f32) -> Option<Hull> {
+        self.skeleton_rig(path).hull.as_ref()?.scaled(scale)
     }
 
     /// Says which skeleton the living actor `key` is posed with, so
@@ -1279,6 +1326,7 @@ mod tests {
                 model: chain(),
                 names: names.iter().map(|&(n, s)| (n, s.to_owned())).collect(),
                 rest: [(10, at(60.0)), (11, at(90.0)), (12, at(120.0))].into(),
+                hull: None,
                 bound: Some((Vec3::new(0.0, 0.0, 64.0), Vec3::new(22.0, 14.0, 64.0))),
                 pickable: OnceLock::new(),
             }),

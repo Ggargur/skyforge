@@ -155,6 +155,7 @@
 pub mod build;
 pub mod collision;
 mod fall;
+mod hull;
 pub mod layers;
 pub mod loader;
 pub mod player;
@@ -172,6 +173,7 @@ pub use build::Role;
 pub use collision::{
     BodyParams, Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece, model_collision,
 };
+pub use hull::{Hull, HullPart};
 pub use layers::{LayerMask, Layers};
 pub use loader::{ModelKey, ModelSource};
 pub use player::{Gait, MoveInput, Movement, Player, PlayerConfig, Speeds};

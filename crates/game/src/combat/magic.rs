@@ -1485,9 +1485,8 @@ impl Combat {
         let to = from + dir * reach;
         // Every frame for a stream: nothing is collected.
         let mut best: Option<(f32, GlobalFormId)> = None;
-        let mut consider = |id: GlobalFormId, feet: Vec3, radius: f32, height: f32| {
-            if let Some(t) =
-                archery::segment_hits_cylinder(from, to, feet, radius + STREAM_RADIUS, height)
+        let mut consider = |id: GlobalFormId, t: Option<f32>| {
+            if let Some(t) = t
                 && best.is_none_or(|(b, _)| t < b)
             {
                 best = Some((t, id));
@@ -1498,11 +1497,12 @@ impl Combat {
             if id == except || rt.is_dead(id) || rt.is_disabled(id) {
                 continue;
             }
-            let c = a.capsule();
-            consider(id, a.feet(), c.radius, c.height);
+            consider(id, hull::shot(a, from, to, STREAM_RADIUS));
         }
         if player.0 != except && !rt.is_dead(player.0) {
-            consider(player.0, player.1, PLAYER_RADIUS, PLAYER_HEIGHT);
+            let radius = PLAYER_RADIUS + STREAM_RADIUS;
+            let t = archery::segment_hits_cylinder(from, to, player.1, radius, PLAYER_HEIGHT);
+            consider(player.0, t);
         }
         match best {
             Some((t, id)) => (Some(id), from + (to - from) * t),
@@ -1542,7 +1542,13 @@ impl Combat {
                 let yaw = d.dir.y.atan2(d.dir.x);
                 let target = Self::bodies(ai, rt, player)
                     .into_iter()
-                    .filter(|b| b.0 != d.caster && in_reach(me.feet, yaw, b.1, range + b.2))
+                    .filter(|b| {
+                        b.0 != d.caster
+                            && (in_reach(me.feet, yaw, b.1, range + b.2)
+                                || ai
+                                    .actor(b.0)
+                                    .is_some_and(|a| hull::swing_meets(a, me.feet, yaw, range)))
+                    })
                     .min_by(|a, b| a.1.distance(me.feet).total_cmp(&b.1.distance(me.feet)));
                 if let Some((id, feet, _, height)) = target {
                     self.land(
