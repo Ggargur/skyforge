@@ -152,14 +152,12 @@ fn the_enchanter_is_seen_from_the_camera_bone_and_a_load_gives_the_view_back() {
     rt.vm_mut().call_method(me, "MoveTo", args);
     r.wait(240);
     assert!(r.feet().distance(at) < 400.0, "at {}", r.feet());
-    r.tap(KeyCode::F5);
-    let path = r.save_path();
-    r.until("the save", 60, |_, _| path.exists());
+    r.quicksave();
     sit(&mut r, ENCHANTER);
     assert_view(&mut r, "enchanter", WHEEL_VIEW);
     // Loading over the seated player: standing, seen from its eye.
-    r.tap(KeyCode::F9);
-    r.wait(400);
+    r.quickload();
+    r.wait(30);
     let now = r.step(&Input::default()).camera;
     assert!(
         now.position.distance(r.session.camera().position) < 8.0,
