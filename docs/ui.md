@@ -61,8 +61,12 @@ with a name is left out when there is none.
 **Message box**
 
 - `Debug.MessageBox` and `Message.Show`, with further boxes queued.
-- Answer with the mouse, or with keys: Enter or Space click the focused
-  button, Escape the last one, Tab and the arrows move focus. Escape does
+- Answer with the mouse, or with keys: one choice is lit, moved by both
+  (the mouse moved onto a button, Tab and the arrows), and Enter or Space
+  click it; Escape clicks the last one. A new box lights none, and Enter
+  then answers the first. The movie is told the platform is keyboard and
+  mouse, on which its buttons take no focus. Unverified: what the original
+  lights before the mouse or a key is used. Escape does
   nothing on a `Message.Show` box of several buttons, whose last one may be
   the "Yes" (TODO(unverified): what it does there in the original).
 - **`Message.Show`** (`sky_runtime`'s `message` module has the sources): a

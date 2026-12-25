@@ -399,6 +399,85 @@ fn a_message_box_shows_its_text_and_answers_the_key() {
     assert!(!mb.is_open());
 }
 
+/// The mouse and the keys move one choice, and only it is lit.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_message_box_lights_one_choice_for_mouse_and_keys() {
+    use sky_ui::{UiKey, UiMouse};
+    let size = (1280, 720);
+    let menu =
+        Menu::load(assets(), "interface/messagebox.swf", null(size), size).expect("messagebox");
+    let mut mb = sky_ui::MessageBox::new(menu);
+    let run = |mb: &mut sky_ui::MessageBox| {
+        for _ in 0..10 {
+            mb.update(Duration::from_millis(33));
+        }
+    };
+    let lit = |mb: &mut sky_ui::MessageBox| -> Vec<usize> {
+        run(mb);
+        (0..3)
+            .filter(|i| {
+                let path = format!(
+                    "_root.MessageMenu.Buttons.Button{i}.SelectionIndicatorHolder._alpha"
+                );
+                matches!(mb.menu_mut().get(&path), Value::Number(a) if a > 0.0)
+            })
+            .collect()
+    };
+    let at = |mb: &mut sky_ui::MessageBox, i: usize| {
+        let path = format!("_root.MessageMenu.Buttons.Button{i}.HitArea");
+        mb.menu_mut().clip_center(&path).expect("a button")
+    };
+    let hover = |mb: &mut sky_ui::MessageBox, i: usize| {
+        let (x, y) = at(mb, i);
+        mb.mouse(UiMouse::Move { x, y });
+    };
+    let press = |mb: &mut sky_ui::MessageBox, key| {
+        mb.key(key, true);
+        mb.key(key, false);
+    };
+    let answered = |mb: &mut sky_ui::MessageBox| -> Vec<usize> {
+        run(mb);
+        mb.take_answers().iter().map(|a| a.button).collect()
+    };
+    let three = ["One", "Two", "Three"];
+    for _ in 0..4 {
+        mb.show("Pick.", &three);
+    }
+    assert_eq!(lit(&mut mb), [0usize; 0], "before the mouse or a key");
+    hover(&mut mb, 1);
+    assert_eq!(lit(&mut mb), [1]);
+    press(&mut mb, UiKey::Right);
+    assert_eq!(lit(&mut mb), [2], "the key moves the mouse's choice");
+    press(&mut mb, UiKey::Left);
+    press(&mut mb, UiKey::Left);
+    assert_eq!(lit(&mut mb), [0]);
+    hover(&mut mb, 2);
+    assert_eq!(lit(&mut mb), [2], "the mouse takes it back");
+    // Off the buttons the choice stays, and Enter answers it.
+    mb.mouse(UiMouse::Move { x: 5.0, y: 5.0 });
+    assert_eq!(lit(&mut mb), [2]);
+    press(&mut mb, UiKey::Enter);
+    assert_eq!(answered(&mut mb), [2]);
+    // The next box: nothing is chosen, whatever the last one had.
+    assert_eq!(lit(&mut mb), [0usize; 0]);
+    press(&mut mb, UiKey::Right);
+    assert_eq!(lit(&mut mb), [1]);
+    // A click answers the one clicked, not the one the keys chose.
+    let (x, y) = at(&mut mb, 0);
+    mb.mouse(UiMouse::Move { x, y });
+    mb.mouse(UiMouse::Down { x, y });
+    mb.mouse(UiMouse::Up { x, y });
+    assert_eq!(answered(&mut mb), [0]);
+    hover(&mut mb, 0);
+    assert_eq!(lit(&mut mb), [0]);
+    press(&mut mb, UiKey::Escape);
+    assert_eq!(answered(&mut mb), [2], "Escape is the last button");
+    assert!(mb.is_open());
+    press(&mut mb, UiKey::Enter);
+    assert_eq!(answered(&mut mb), [0], "Enter before any choice");
+}
+
 /// The data's texts have CR LF line ends: the box must be as tall as with
 /// single breaks, and keep its last paragraph.
 #[test]
