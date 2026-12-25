@@ -904,6 +904,35 @@ fn every_weapon_type_draws_and_sheathes_once() {
     }
 }
 
+/// The glow of a weapon hung from a hand is where the update that asked
+/// for it then poses the hand, not where it was when asked.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_hung_glow_is_on_the_weapon_of_the_same_frame() {
+    use sky_render::{Gpu, Offscreen, Renderer, Scene, ShadingSpace};
+    let Some(data) = data_dir() else { return };
+    let f = fight(&data);
+    let gpu = pollster::block_on(Gpu::new(wgpu::Instance::default(), None)).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::Gamma);
+    let mut scene = Scene::new(f.setup.vfs.clone(), 4);
+    let actor = sky_game::adapt::actor_instance(&f.guard);
+    let key = actor.model.clone();
+    let start = actor.transform;
+    scene.add_instances(vec![actor]);
+    assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
+    scene.update(&mut renderer, 0);
+    let before = scene.actor_node_world(&key, "weapon").expect("hand");
+    scene.set_model_membrane(7, "meshes/x.nif", before, false, Default::default());
+    scene.hang_model_membrane(7, &key, "weapon");
+    // The actor steps aside in the same frame.
+    let step = glam::Mat4::from_translation(Vec3::new(40.0, 0.0, 0.0));
+    scene.set_actor_motion(&key, step * start, None);
+    scene.update(&mut renderer, 0);
+    let hand = scene.actor_node_world(&key, "weapon").expect("hand");
+    assert!((hand.w_axis - before.w_axis).length() > 30.0, "moved");
+    assert_eq!(scene.model_membrane_transform(7), Some(hand));
+}
+
 const SIZE: (u32, u32) = (1280, 720);
 
 fn out_dir() -> PathBuf {

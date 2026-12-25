@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
 
-use super::{EffectInst, MembraneInst};
+use super::{EffectInst, Hung, MembraneInst};
 use crate::batch::{DrawItem, MaterialId};
 use crate::gpu::Renderer;
 use crate::material::{AlphaBlend, BlendFactor, Material};
@@ -38,9 +38,18 @@ pub(super) struct ModelMembrane {
     bound: Option<MembraneInst>,
     /// Asked for since the last update.
     fresh: bool,
+    /// The actor and node it hangs from
+    /// ([`Scene::hang_model_membrane`]).
+    hung: Option<Hung>,
 }
 
 impl ModelMembrane {
+    pub(super) fn follow(&mut self, place: impl Fn(&Hung) -> Option<Mat4>) {
+        if let Some(m) = self.hung.as_ref().and_then(place) {
+            self.transform = m;
+        }
+    }
+
     pub(super) fn bound(&self) -> Option<&MembraneInst> {
         self.bound.as_ref()
     }
@@ -133,6 +142,7 @@ impl Scene {
                 m.view_model = view_model;
                 m.source = material;
                 m.fresh = true;
+                m.hung = None;
             }
             None => {
                 self.fx.model_membranes.insert(
@@ -144,10 +154,27 @@ impl Scene {
                         source: material,
                         bound: None,
                         fresh: true,
+                        hung: None,
                     },
                 );
             }
         }
+    }
+
+    /// Hangs the model membrane `id` from the node `node` of the actor
+    /// `key`, as [`Scene::hang_effect`] does an effect.
+    pub fn hang_model_membrane(&mut self, id: u64, key: &str, node: &str) {
+        if let Some(m) = self.fx.model_membranes.get_mut(&id) {
+            m.hung = Some(Hung {
+                key: key.to_owned(),
+                node: node.to_owned(),
+            });
+        }
+    }
+
+    /// Where the model membrane `id` is drawn, model → world.
+    pub fn model_membrane_transform(&self, id: u64) -> Option<Mat4> {
+        self.fx.model_membranes.get(&id).map(|m| m.transform)
     }
 
     /// Ends the model membrane `id` at the next update (its material is

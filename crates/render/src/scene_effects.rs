@@ -87,12 +87,22 @@ pub(super) struct EffectInst {
     faded: bool,
     /// Its opacity, 0 to 1 (when `faded`).
     fade: f32,
+    /// The actor and node it hangs from ([`Scene::hang_effect`]).
+    hung: Option<Hung>,
 }
 
 impl EffectInst {
     pub(super) fn model(&self) -> &String {
         &self.model
     }
+}
+
+/// The node `node` (lowercase) of the actor `key`, where something drawn
+/// is hung: its place is read after the frame's poses.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Hung {
+    key: String,
+    node: String,
 }
 
 /// A membrane over an actor.
@@ -284,6 +294,7 @@ impl Scene {
             e.transform = transform;
             e.stopping = false;
             e.view_model = view_model;
+            e.hung = None;
             if e.sequence.as_deref() != sequence {
                 e.sequence = sequence.map(str::to_owned);
                 e.started = now;
@@ -297,6 +308,7 @@ impl Scene {
             e.transform = transform;
             e.stopping = false;
             e.view_model = view_model;
+            e.hung = None;
             return;
         }
         if !may_spawn(self.fx.effects.len(), self.fx.effects.contains_key(&id)) {
@@ -344,6 +356,7 @@ impl Scene {
                 placed,
                 view_model: false,
                 faded: false,
+            hung: None,
                 fade: 1.0,
             },
         );
@@ -548,7 +561,10 @@ impl Scene {
         let children = if linger {
             match self.fx.effects.get_mut(&id) {
                 Some(e) => {
+                    // What dies out stays where it was, as its
+                    // particles do.
                     e.stopping = true;
+                    e.hung = None;
                     e.children.clone()
                 }
                 None => Vec::new(),
@@ -579,6 +595,38 @@ impl Scene {
     /// The ids of the effects playing.
     pub fn effect_ids(&self) -> Vec<u64> {
         self.fx.effects.keys().copied().collect()
+    }
+
+    /// Hangs the effect `id` from the node `node` of the actor `key`:
+    /// every [`Scene::update`] from now on places it there, as that
+    /// update poses the actor, so it is never a frame behind. Asked after
+    /// each [`Scene::set_effect`], which lets go.
+    pub fn hang_effect(&mut self, id: u64, key: &str, node: &str) {
+        if let Some(e) = self.fx.effects.get_mut(&id) {
+            e.hung = Some(Hung {
+                key: key.to_owned(),
+                node: node.to_owned(),
+            });
+        }
+    }
+
+    /// Places what hangs from actors' nodes where they are now. Without
+    /// the actor or the node it stays where it was put.
+    fn place_hung(&mut self) {
+        let mut effects = std::mem::take(&mut self.fx.effects);
+        for e in effects.values_mut() {
+            if let Some(h) = &e.hung
+                && let Some(m) = self.actor_node_world(&h.key, &h.node)
+            {
+                e.transform = m;
+            }
+        }
+        self.fx.effects = effects;
+        let mut membranes = std::mem::take(&mut self.fx.model_membranes);
+        for m in membranes.values_mut() {
+            m.follow(|h| self.actor_node_world(&h.key, &h.node));
+        }
+        self.fx.model_membranes = membranes;
     }
 
     /// The node `node` (lowercase skeleton name) of the actor `key` as
@@ -712,6 +760,7 @@ impl Scene {
             self.drop_effect(r, e);
         }
         self.apply_membranes(r);
+        self.place_hung();
         self.place_skin_addons();
         let now = self.anim_time;
         let dt = self.fx.clock.map_or(0.0, |c| (now - c).max(0.0)) as f32;
@@ -1394,6 +1443,48 @@ mod tests {
             pose: Vec::new(),
         });
         s.fx.placed.actors_dirty = true;
+    }
+
+    /// What hangs from an actor's node is where the actor was last posed,
+    /// not where it was when asked.
+    #[test]
+    fn hung_effects_and_membranes_are_placed_where_the_node_is_now() {
+        let at = |x: f32| Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+        let mut s = town();
+        actor_at(&mut s, "actors/a", "meshes/a.nif", 100.0);
+        let mut skeleton = crate::skin::Skeleton::default();
+        skeleton.index.insert("weapon".into(), 0);
+        s.posed[0].skeleton = std::sync::Arc::new(skeleton);
+        s.posed[0].pose = vec![at(5.0)];
+        let ask = |s: &mut Scene| {
+            s.set_effect(1, "meshes/fx.nif", at(105.0), None);
+            s.set_model_membrane(2, "meshes/w.nif", at(105.0), false, Default::default());
+        };
+        let places = |s: &Scene| {
+            let m = s.model_membrane_transform(2).expect("membrane");
+            [s.fx.effects[&1].transform.w_axis.x, m.w_axis.x]
+        };
+        ask(&mut s);
+        s.hang_effect(1, "actors/a", "weapon");
+        s.hang_model_membrane(2, "actors/a", "weapon");
+        // The actor is posed elsewhere after the ask.
+        s.posed[0].transform = at(160.0);
+        s.place_hung();
+        assert_eq!(places(&s), [165.0; 2]);
+        // Asked again without hanging: where it is put.
+        ask(&mut s);
+        s.place_hung();
+        assert_eq!(places(&s), [105.0; 2]);
+        // An actor or a node that is not there leaves it where it was put.
+        s.hang_effect(1, "actors/gone", "weapon");
+        s.hang_model_membrane(2, "actors/a", "nowhere");
+        s.place_hung();
+        assert_eq!(places(&s), [105.0; 2]);
+        // Dying out, it no longer follows.
+        s.hang_effect(1, "actors/a", "weapon");
+        s.remove_effect(1, true);
+        s.place_hung();
+        assert_eq!(s.fx.effects[&1].transform.w_axis.x, 105.0);
     }
 
     #[test]
