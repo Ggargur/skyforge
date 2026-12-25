@@ -71,11 +71,16 @@ pub(crate) fn whiterun() -> Headless {
 
 /// [`whiterun`] starting at game hour `hour`.
 fn whiterun_at(hour: f32) -> Headless {
+    whiterun_with(hour, false)
+}
+
+fn whiterun_with(hour: f32, lod: bool) -> Headless {
     let setup =
         open_worldspace(&data(), None, None, "WhiterunWorld", (4, -2)).expect("WhiterunWorld");
     let saves = tempfile::tempdir().expect("temp dir");
     let mut config = config(saves.path());
     config.clock = SkyClock::new(hour, config.clock.time_scale);
+    config.lod = lod;
     let mut r = Headless {
         session: Session::exterior(setup, config),
         scene: RecordingScene::default(),
@@ -205,6 +210,26 @@ fn the_map_in_whiterun_shows_riverwood() {
     r.until("the load", 60, |s, _| {
         s.map_marker_on_screen(riverwood).is_none() && !s.world_paused()
     });
+}
+
+/// The distant land is the map's in the frame it opens (nothing hidden
+/// under it) and the world's again in the frame it closes: else a frame
+/// draws coarse land over the loaded cells.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_distant_land_changes_hands_in_the_frame_the_map_opens_and_closes() {
+    let mut r = whiterun_with(12.0, true);
+    r.until("the hidden cells", 60, |s, _| s.world_paused() || s.stands());
+    r.step(&Input::default());
+    let loaded = r.scene.lod_hidden.clone();
+    assert!(!loaded.is_empty(), "the loaded cells hide their LOD");
+    r.step(&Input::press(KeyCode::KeyM));
+    assert!(r.session.world_paused(), "open");
+    assert!(r.scene.lod_hidden.is_empty(), "{:?}", r.scene.lod_hidden);
+    r.step(&Input::release(KeyCode::KeyM));
+    r.step(&Input::press(KeyCode::Tab));
+    assert!(!r.session.world_paused(), "closed");
+    assert_eq!(r.scene.lod_hidden, loaded);
 }
 
 /// A click on Riverwood asks; no leaves the player where they are, yes

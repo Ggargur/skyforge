@@ -380,7 +380,7 @@ pub fn build_lod(shapes: Vec<SourceShape>, kind: LodKind, block: LodBlock) -> Re
         };
         packed.bounds = Some(bounds);
         let mut cells = segment_cells(&s.segments, block, packed.indices.len() as u32);
-        if cells.is_empty() && kind == LodKind::Objects && block.level <= REGROUP_MAX_LEVEL {
+        if cells.is_empty() && kind == LodKind::Objects {
             cells = regroup_by_cell(&packed.vertices, &mut packed.indices, block);
         }
         let m = &s.material;
@@ -426,14 +426,10 @@ fn segment_cells(
         .collect()
 }
 
-/// Finest level whose object shapes are regrouped by cell when their file
-/// has no per-cell segments (only the finest level lies under loaded
-/// cells).
-const REGROUP_MAX_LEVEL: u32 = 4;
-
 /// Per-cell index ranges for an object shape without per-cell segments
-/// (generated LOD may split or omit them): its triangles reordered by the
-/// block cell under their centre. Vertices are in world space.
+/// (every level above 4, and generated LOD may split or omit them): its
+/// triangles reordered by the block cell under their centre. Vertices are
+/// in world space.
 fn regroup_by_cell(
     vertices: &[crate::mesh::Vertex],
     indices: &mut crate::mesh::Indices,
@@ -662,6 +658,13 @@ impl LodFades {
     /// Starts fading `key` out at `frame` (from where it is, if fading in).
     pub fn fade_out(&mut self, key: u64, frame: u64) {
         self.start(key, frame, false);
+    }
+
+    /// Ends every fade: the next [`finish`](Self::finish) reports each.
+    pub fn end_all(&mut self) {
+        for (_, so_far, _) in self.active.values_mut() {
+            *so_far = 1.0;
+        }
     }
 
     pub fn remove(&mut self, key: u64) {

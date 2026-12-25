@@ -212,16 +212,28 @@ fn level_four_objects_without_segments_are_regrouped_by_cell() {
     };
     assert_eq!(ix, &vec![4, 5, 6, 5, 7, 6, 0, 1, 2, 1, 3, 2]);
     assert_eq!(s.visible_ranges(|c| c == (0, 0)), vec![6..12]);
-    // A coarser block is never under loaded cells: left as it is.
-    let mut mesh = quad_mesh(10.0, 0.0, Transform::IDENTITY);
-    mesh.indices = vec![0, 1, 2, 1, 3, 2];
-    let m = build_lod(
-        vec![shape(mesh, false)],
-        LodKind::Objects,
-        LodBlock::new(8, 0, 0),
-    )
-    .expect("build");
-    assert!(m.shapes[0].cells.is_empty());
+}
+
+/// A coarse block is under loaded cells while the finer ones load (after
+/// the map, a fast travel), so its objects are hidden per cell as well.
+#[test]
+fn coarse_objects_are_hidden_per_cell() {
+    for level in [8, 16, 32] {
+        let b = LodBlock::new(level, 0, 0);
+        let far = level as i32 - 1;
+        let mut mesh = Mesh::default();
+        for at in [far as f32 * CELL_SIZE, 0.0] {
+            let p = at + 10.0;
+            mesh.positions
+                .extend([[p, p, 0.0], [p + 100.0, p, 0.0], [p, p + 100.0, 0.0]]);
+        }
+        mesh.uvs = vec![[0.0, 0.0]; 6];
+        mesh.indices = vec![0, 1, 2, 3, 4, 5];
+        let m = build_lod(vec![shape(mesh, false)], LodKind::Objects, b).expect("build");
+        let s = &m.shapes[0];
+        assert_eq!(s.cells, vec![((0, 0), 0..3), ((far, far), 3..6)]);
+        assert_eq!(s.visible_ranges(|c| c == (0, 0)), vec![3..6]);
+    }
 }
 
 #[test]
@@ -241,7 +253,7 @@ fn segments_past_the_end_do_not_overflow() {
 }
 
 #[test]
-fn a_single_segment_is_not_per_cell() {
+fn a_single_segment_is_replaced_by_cells_from_the_places() {
     let b = LodBlock::new(8, 0, -8);
     let mut s = shape(quad_mesh(10.0, 0.0, Transform::IDENTITY), false);
     s.segments = vec![SegmentData {
@@ -250,8 +262,8 @@ fn a_single_segment_is_not_per_cell() {
         num_triangles: 2,
     }];
     let m = build_lod(vec![s], LodKind::Objects, b).expect("build");
-    assert!(m.shapes[0].cells.is_empty());
-    assert_eq!(m.shapes[0].visible_ranges(|_| true), vec![0..6]);
+    // Outside the block: clamped to its nearest cell.
+    assert_eq!(m.shapes[0].cells, vec![((0, -1), 0..6)]);
 }
 
 #[test]

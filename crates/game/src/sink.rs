@@ -326,6 +326,7 @@ pub trait SceneSink {
     fn add_lod(&mut self, _key: u64, _mesh: LodMesh) {}
     fn remove_lod(&mut self, _key: u64) {}
     fn show_lod(&mut self, _key: u64, _shown: bool) {}
+    fn cut_lod_fades(&mut self) {}
     /// Whether the LOD `key` is uploaded with its textures. Always, by
     /// default.
     fn lod_ready(&self, _key: u64) -> bool {
@@ -349,6 +350,9 @@ impl LodSink for LodVia<'_> {
     }
     fn show_lod(&mut self, key: u64, shown: bool) {
         self.0.show_lod(key, shown);
+    }
+    fn cut_lod_fades(&mut self) {
+        self.0.cut_lod_fades();
     }
     fn lod_ready(&self, key: u64) -> bool {
         self.0.lod_ready(key)
@@ -746,6 +750,9 @@ impl SceneSink for Scene {
         <Scene as LodSink>::show_lod(self, key, shown);
     }
 
+    fn cut_lod_fades(&mut self) {
+        <Scene as LodSink>::cut_lod_fades(self);
+    }
     fn lod_ready(&self, key: u64) -> bool {
         <Scene as LodSink>::lod_ready(self, key)
     }
@@ -842,6 +849,8 @@ pub struct RecordingScene {
     pub looks: HashMap<String, HeadLook>,
     /// The references let fall ([`SceneSink::release`]).
     pub released: Vec<u64>,
+    /// The last [`SceneSink::set_lod_hidden`] call.
+    pub lod_hidden: HashSet<Grid>,
 }
 
 impl RecordingScene {
@@ -852,6 +861,10 @@ impl RecordingScene {
 }
 
 impl SceneSink for RecordingScene {
+    fn set_lod_hidden(&mut self, cells: &HashSet<Grid>) {
+        self.lod_hidden.clone_from(cells);
+    }
+
     fn actor_wound(&self, key: &str, from: Vec3, _stray: (f32, f32)) -> Option<ActorWound> {
         self.wounds.borrow_mut().push((key.to_owned(), from));
         self.wound
