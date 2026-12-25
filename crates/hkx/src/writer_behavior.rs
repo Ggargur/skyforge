@@ -168,6 +168,9 @@ fn write_modifier(
                 w.set(at + 77 + 2 * i as u32, &[u8::from(*v)]);
             }
         }
+        ModifierKind::OnDeactivate { event } => {
+            w.set_u32(at + 80, *event as u32);
+        }
         ModifierKind::Interp {
             source,
             target,

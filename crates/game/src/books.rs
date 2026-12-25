@@ -609,6 +609,7 @@ impl Reading {
             weight: 1.0,
             raw_weight: 1.0,
             mask: None,
+            paced: false,
         })
     }
 

@@ -57,6 +57,7 @@
 //! | `hkbEventDrivenModifier` | `modifier` 80, `activateOnEventId` 88, `deactivateOnEventId` 92, `activeByDefault` 96 |
 //! | `hkbDampingModifier` | `kP` 80, `kI` 84, `kD` 88, `enableScalarDamping` 92 |
 //! | `BSIsActiveModifier` | `bIsActive0` 76, `bInvertActive0` 77, `bIsActive1` 78, ... 5 pairs |
+//! | `BSEventOnDeactivateModifier` | `event` 80 (its id; the payload follows) |
 //! | `BSInterpValueModifier` | `source` 76, `target` 80, `result` 84, `gain` 88 |
 //! | `hkbBehaviorReferenceGenerator` | `behaviorName` 72 |
 //! | `BSiStateTaggingGenerator`, `BSCyclicBlendTransitionGenerator`, `BSBoneSwitchGenerator`, `BSSynchronizedClipGenerator`, `BSOffsetAnimationGenerator` | the wrapped generator 80 |
@@ -449,6 +450,9 @@ pub enum ModifierKind {
     /// `BSInterpValueModifier`: `result` moves from `source` toward
     /// `target` by `gain`.
     Interp { source: f32, target: f32, gain: f32 },
+    /// `BSEventOnDeactivateModifier`: raises `event` once it stops
+    /// running.
+    OnDeactivate { event: i32 },
 }
 
 /// One generator of a graph.
@@ -725,7 +729,8 @@ impl GraphReader<'_, '_> {
             | "hkbEventDrivenModifier"
             | "hkbDampingModifier"
             | "BSIsActiveModifier"
-            | "BSInterpValueModifier" => NodeKind::Modifier(self.modifier(&class, at)?),
+            | "BSInterpValueModifier"
+            | "BSEventOnDeactivateModifier" => NodeKind::Modifier(self.modifier(&class, at)?),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
             | "BSBoneSwitchGenerator"
@@ -787,6 +792,9 @@ impl GraphReader<'_, '_> {
                 }
                 ModifierKind::IsActive { invert }
             }
+            "BSEventOnDeactivateModifier" => ModifierKind::OnDeactivate {
+                event: pf.i32(field(at, 80)?, "event.id")?,
+            },
             _ => ModifierKind::Interp {
                 source: pf.f32(field(at, 76)?, "source")?,
                 target: pf.f32(field(at, 80)?, "target")?,

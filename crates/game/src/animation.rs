@@ -89,10 +89,12 @@
 //! Further clips with root motion in the same sequence play in place.
 //!
 //! An attack ([`is_attack_event`], sent through [`Animator::send_event`])
-//! moves the actor by the root motion of the clips that start after it,
-//! the heaviest of them each update ([`root_motion::Follower`]), until the
-//! graph raises `attackStop` (`bashStop`) or [`LUNGE_TIMEOUT`]: a power
-//! attack's lunge. The host takes it ([`Animator::take_root_motion`]) and
+//! that the graph takes moves the actor by the root motion of the clips
+//! that start after it, the heaviest of them each update
+//! ([`root_motion::Follower`]), until the graph raises `attackStop`
+//! (`bashStop` for a bash) or [`LUNGE_TIMEOUT`]: a power attack's lunge.
+//! Clips under a blend by the actor's own speed
+//! ([`ClipSample::paced`]) add nothing. The host takes it ([`Animator::take_root_motion`]) and
 //! moves the actor through the collision.
 //!
 //! # Locomotion pace
@@ -458,10 +460,8 @@ pub struct Animator {
     /// enter event and where the actor stood: when no state takes it,
     /// the enter event goes out instead.
     instant: Option<(u16, String, (Vec3, f32))>,
-    /// An attack under way ([`is_attack_event`]): seconds since it was
-    /// sent, and the animations that played before it (its root motion
-    /// is the clips that start after).
-    lunge: Option<(f32, Vec<u32>)>,
+    /// An attack under way ([`is_attack_event`]) that the graph took.
+    lunge: Option<Lunge>,
     /// The attack or bash event sent and not yet answered, and the answer
     /// to the last one ([`Animator::attack_refused`]).
     attack_sent: Option<u16>,
@@ -492,6 +492,19 @@ pub struct Animator {
     mounted: bool,
     seating: bool,
     leaving_saddle: f32,
+}
+
+/// An attack whose clips may move the actor.
+#[derive(Debug, Clone)]
+struct Lunge {
+    /// Seconds since the graph took it.
+    elapsed: f32,
+    /// The animations that played before it: its root motion is that of
+    /// the clips that start after.
+    before: Vec<u32>,
+    /// It ends on `bashStop`, not `attackStop`: the swing a bash cut
+    /// short raises the latter while the bash plays.
+    bash: bool,
 }
 
 /// A graph's side of a pair.
@@ -731,8 +744,6 @@ impl Animator {
             }
         }
         if is_attack_event(name) {
-            self.lunge = Some((0.0, self.playing.clone()));
-            self.follower.reset();
             self.attack_sent = p.event(name);
             self.attack_taken = None;
         }
@@ -1179,7 +1190,21 @@ impl Animator {
         self.instance.update(p, dt);
         crate::combat::shout::after_update(self);
         if let Some(e) = self.attack_sent.take() {
-            self.attack_taken = Some(self.instance.taken().contains(&e));
+            let taken = self.instance.taken().contains(&e);
+            self.attack_taken = Some(taken);
+            // A refused attack moves nobody, and leaves one under way be.
+            if taken {
+                let bash = p
+                    .events
+                    .get(usize::from(e))
+                    .is_some_and(|n| n.to_ascii_lowercase().starts_with("bash"));
+                self.lunge = Some(Lunge {
+                    elapsed: 0.0,
+                    before: self.playing.clone(),
+                    bash,
+                });
+                self.follower.reset();
+            }
         }
         if let Some(g) = &mut self.getting_up {
             g.elapsed += dt;
@@ -1454,26 +1479,29 @@ impl Animator {
         self.pace
     }
 
-    /// Adds up the root motion of the clips of an attack under way.
+    /// Adds up the root motion of the clips of an attack under way. A clip
+    /// whose speed follows the actor's own ([`ClipSample::paced`]) adds
+    /// none: the actor's input moves it already.
     fn follow_lunge(&mut self, dt: f32) {
-        let Some((elapsed, before)) = &mut self.lunge else {
+        let Some(lunge) = &mut self.lunge else {
             return;
         };
-        *elapsed += dt;
+        lunge.elapsed += dt;
         let p = &*self.project;
         let clips: Vec<ClipSample> = self
             .instance
             .clips()
             .iter()
-            .filter(|c| !before.contains(&c.animation))
+            .filter(|c| !c.paced && !lunge.before.contains(&c.animation))
             .copied()
             .collect();
+        let (elapsed, bash) = (lunge.elapsed, lunge.bash);
         let step = self.follower.step(&clips, |a| p.motion(a));
         if self.rooted.is_none() && self.pose.is_none() {
             self.root_step.at += step.at;
         }
-        let over = *elapsed > LUNGE_TIMEOUT || self.raised("attackStop") || self.raised("bashStop");
-        if over {
+        let stop = if bash { "bashStop" } else { "attackStop" };
+        if elapsed > LUNGE_TIMEOUT || self.raised(stop) {
             self.lunge = None;
         }
     }
@@ -1499,6 +1527,8 @@ impl Animator {
         self.settle = None;
         self.getting_up = None;
         self.rooted = None;
+        self.lunge = None;
+        self.attack_sent = None;
         self.moving = false;
         self.turning = 0;
         self.unsent = None;

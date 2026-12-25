@@ -201,7 +201,8 @@ impl Walk<'_, '_> {
                 | "hkbEventDrivenModifier"
                 | "hkbDampingModifier"
                 | "BSIsActiveModifier"
-                | "BSInterpValueModifier" => self.byte("modifier.enable", at, 72),
+                | "BSInterpValueModifier"
+                | "BSEventOnDeactivateModifier" => self.byte("modifier.enable", at, 72),
                 _ => return,
             }
         }
@@ -278,6 +279,7 @@ impl Walk<'_, '_> {
                 (0..5).for_each(|i| self.byte("isActive.bInvertActive", at, 77 + 2 * i));
             }
             "BSInterpValueModifier" => self.plain(at, &[76, 80, 88]),
+            "BSEventOnDeactivateModifier" => self.plain(at, &[80]),
             "BSiStateTaggingGenerator"
             | "BSCyclicBlendTransitionGenerator"
             | "BSBoneSwitchGenerator"

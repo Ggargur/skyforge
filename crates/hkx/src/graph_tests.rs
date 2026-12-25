@@ -1830,6 +1830,108 @@ fn an_interpolating_modifier_moves_toward_its_target() {
     assert!(approx(a.get(DAMPED), 3.5));
 }
 
+/// A machine whose states `A` and `B` raise `left` as their modifiers
+/// stop, and `C` nothing.
+#[test]
+fn a_deactivate_modifier_raises_its_event_once_its_state_is_left() {
+    let clip = |n: &str| {
+        clip(
+            n,
+            "Animations\\male\\Idle.hkx",
+            ClipMode::Looping,
+            vec![],
+        )
+    };
+    let mg = || {
+        node(
+            "hkbModifierGenerator",
+            "Gen",
+            NodeKind::ModifierGenerator {
+                modifier: Some(3),
+                generator: Some(4),
+            },
+        )
+    };
+    let root = node(
+        "hkbStateMachine",
+        "Root",
+        NodeKind::StateMachine(StateMachine {
+            start_state: 0,
+            states: vec![
+                state(0, "A", 1, vec![on(0, 1), on(1, 2)]),
+                state(1, "B", 2, vec![on(0, 2)]),
+                state(2, "C", 4, vec![on(0, 0)]),
+            ],
+            wildcard: vec![],
+            self_transition: 0,
+            sync_variable: None,
+        }),
+    );
+    let stop = modifier(
+        "BSEventOnDeactivateModifier",
+        "Stop",
+        ModifierKind::OnDeactivate { event: 2 },
+    );
+    let p = bare(
+        vec![root, mg(), mg(), stop, clip("Idle")],
+        modifier_variables(),
+        vec!["next".into(), "skip".into(), "left".into()],
+    );
+    let left = p.event("left").unwrap();
+    let mut a = Instance::new(&p);
+    let mut step = |a: &mut Instance, send: Option<&str>| {
+        if let Some(e) = send {
+            assert!(a.send_named(&p, e));
+        }
+        a.update(&p, 0.1);
+        a.raised().contains(&left)
+    };
+    assert!(!step(&mut a, None) && !step(&mut a, None), "while it runs");
+    // From `A` to `B`, whose modifier raises the same: not yet.
+    assert!(!step(&mut a, Some("next")));
+    assert!(step(&mut a, Some("next")), "left for `C`");
+    assert!(!step(&mut a, None), "once");
+}
+
+#[test]
+fn a_clip_under_a_blend_by_the_actor_s_speed_is_paced() {
+    for (variable, paced) in [("Speed", true), ("mult", false)] {
+        let mut blend = node(
+            "hkbBlenderGenerator",
+            "Blend",
+            NodeKind::Blender(Blender {
+                blend_parameter: 0.0,
+                min_cyclic: 0.0,
+                max_cyclic: 0.0,
+                sync_master: -1,
+                flags: 0,
+                children: vec![child(1, 1.0)],
+            }),
+        );
+        let index = modifier_variables()
+            .iter()
+            .position(|v| v.name == variable)
+            .unwrap();
+        blend.bindings = vec![bind("blendParameter", index as i32)];
+        let p = bare(
+            vec![
+                blend,
+                clip(
+                    "Walk",
+                    "Animations\\male\\Walk.hkx",
+                    ClipMode::Looping,
+                    vec![],
+                ),
+            ],
+            modifier_variables(),
+            Vec::new(),
+        );
+        let mut a = Instance::new(&p);
+        a.update(&p, 0.1);
+        assert_eq!(a.clips()[0].paced, paced, "{variable}");
+    }
+}
+
 #[test]
 fn an_is_active_modifier_sets_its_flag_while_its_state_plays() {
     // A machine with two states, each a clip under a modifier generator;
@@ -2013,7 +2115,7 @@ fn modifier_files_round_trip_and_hostile_ones_fail_cleanly() {
             "hkbModifierList",
             "List",
             ModifierKind::List {
-                modifiers: vec![Some(3), Some(4), Some(5), Some(6), Some(7)],
+                modifiers: vec![Some(3), Some(4), Some(5), Some(6), Some(7), Some(8)],
             },
         ),
         expressions(&["mult = fabs(Speed/90)", "go if (Speed > 1)"]),
@@ -2044,6 +2146,11 @@ fn modifier_files_round_trip_and_hostile_ones_fail_cleanly() {
                 gain: 0.5,
             },
         ),
+        modifier(
+            "BSEventOnDeactivateModifier",
+            "Stop",
+            ModifierKind::OnDeactivate { event: 0 },
+        ),
     ])
     .graphs
     .remove(0);
@@ -2061,7 +2168,8 @@ fn modifier_files_round_trip_and_hostile_ones_fail_cleanly() {
             _ => None,
         })
         .collect();
-    assert_eq!(kinds.len(), 6);
+    assert_eq!(kinds.len(), 7);
+    assert!(kinds.contains(&ModifierKind::OnDeactivate { event: 0 }));
     assert!(kinds.iter().any(|k| matches!(
         k,
         ModifierKind::Expressions { expressions }
