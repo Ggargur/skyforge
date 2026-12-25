@@ -6,10 +6,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sky_game::animation::vfs_projects;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
+use sky_game::exterior::open_worldspace;
+use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::sink::RecordingScene;
+use sky_loadorder::GlobalFormId;
 use sky_game::physics::{RaceSpeeds, movement};
 use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_game::combat::Swing;
+use sky_game::player::Act;
 use sky_world::World;
+use winit::keyboard::KeyCode;
+
+use crate::common::Headless;
 
 const DT: f32 = 1.0 / 30.0;
 
@@ -124,4 +134,73 @@ fn the_bow_the_guard_a_swing_and_sneaking_set_the_player_s_pace() {
             assert_eq!(pace(&g), w);
         }
     }
+}
+
+/// Through the session's frames: the run key held, what the body does
+/// sets how far the player gets.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_session_moves_the_player_at_its_body_s_pace() {
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        return;
+    };
+    let setup = open_worldspace(&dir, None, None, "Tamriel", (1, 1)).expect("Tamriel");
+    let saves = tempfile::tempdir().expect("temp dir");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = saves.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    let mut r = Headless {
+        session: Session::exterior(setup, config),
+        scene: RecordingScene::default(),
+        dir: saves,
+    };
+    r.until("the player to stand", 120, |s, _| {
+        s.runtime().is_some() && s.player_grounded() && !s.world_paused()
+    });
+    // Units a second over half a second of `key` held, a second after
+    // `input`: the graph loads on a worker, so tried again until it is
+    // as wanted.
+    let paced = |r: &mut Headless, input: &Input, key: KeyCode, want: f32| {
+        r.step(input);
+        let mut got = 0.0;
+        for _ in 0..20 {
+            r.step(&Input::press(key));
+            for _ in 0..60 {
+                r.step(&Input::default());
+            }
+            let from = r.session.camera().position.truncate();
+            for _ in 0..30 {
+                r.step(&Input::default());
+            }
+            got = (r.session.camera().position.truncate() - from).length() * 2.0;
+            r.step(&Input::release(key));
+            if (got - want).abs() < want * 0.05 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("{got} for {want}");
+    };
+    let (on, back) = (KeyCode::KeyW, KeyCode::KeyS);
+    let idle = Input::default();
+    paced(&mut r, &idle, on, 370.0);
+    // Backwards a crouch is 150, standing 205.25.
+    paced(&mut r, &Input::act(Act::Sneak), back, 150.0);
+    paced(&mut r, &idle, on, 222.0);
+    paced(&mut r, &Input::act(Act::Sneak), back, 205.25);
+    // IronSword 00012EB7 in hand and out (the attack key takes it out),
+    // then the guard.
+    let rt = r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.add_item(me, GlobalFormId::new(0, 0x12eb7), 1);
+    r.step(&Input::act(Act::Weapon));
+    paced(&mut r, &Input::act(Act::Attack), on, 370.0);
+    paced(&mut r, &Input::act(Act::Block), back, 71.0);
+    paced(&mut r, &idle, on, 81.0);
+    paced(&mut r, &Input::act(Act::Unblock), back, 205.25);
+    paced(&mut r, &idle, on, 370.0);
 }
