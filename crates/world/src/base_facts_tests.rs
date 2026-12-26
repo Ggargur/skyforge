@@ -213,7 +213,8 @@ fn a_broken_chain_answers_from_the_own_record() {
     assert_eq!(got.combat_style, facts_of(1).combat_style);
     // No `NPC_` at all.
     let mut none = db(Vec::new());
-    none.0.insert(id(3), Form::LeveledNpc(LeveledInfo::default()));
+    none.0
+        .insert(id(3), Form::LeveledNpc(LeveledInfo::default()));
     none.0.insert(id(4), Form::Outfit(Vec::new()));
     for base in [2, 3, 4] {
         assert_eq!(base_facts(&none, id(base), 7), None, "{base}");

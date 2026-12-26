@@ -76,8 +76,7 @@ pub fn base_facts(db: &impl ActorRecords, base: GlobalFormId, seed: u64) -> Opti
     let (race, female, voice) = traits.unwrap_or(own.1);
     let (combat_style, ai) = ai.unwrap_or(own.2);
     Some(BaseFacts {
-        level: stats
-            .unwrap_or_else(|| level_of(&own.0.unwrap_or_default(), db.pick_level(seed))),
+        level: stats.unwrap_or_else(|| level_of(&own.0.unwrap_or_default(), db.pick_level(seed))),
         race,
         female,
         voice,

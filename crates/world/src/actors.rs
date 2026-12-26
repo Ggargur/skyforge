@@ -745,11 +745,7 @@ pub(crate) struct TemplateChain<'a, D: ActorRecords> {
 
 impl<'a, D: ActorRecords> TemplateChain<'a, D> {
     /// Stands on the `NPC_` that `start` leads to.
-    pub(crate) fn new(
-        db: &'a D,
-        start: GlobalFormId,
-        seed: u64,
-    ) -> Result<Self, AppearanceError> {
+    pub(crate) fn new(db: &'a D, start: GlobalFormId, seed: u64) -> Result<Self, AppearanceError> {
         let (id, npc) = npc_of(db, start, seed)?;
         Ok(Self {
             db,

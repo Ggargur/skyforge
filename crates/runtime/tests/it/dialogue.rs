@@ -515,7 +515,15 @@ fn talk_plugin() -> Vec<u8> {
             None,
             None,
         ),
-        placed(b"ACHR", PICKED, 0x400, PICKED_NPC, [90.0, 0.0, 0.0], None, None),
+        placed(
+            b"ACHR",
+            PICKED,
+            0x400,
+            PICKED_NPC,
+            [90.0, 0.0, 0.0],
+            None,
+            None,
+        ),
     ]
     .concat();
     let label = 0x0100_0900u32.to_le_bytes();
