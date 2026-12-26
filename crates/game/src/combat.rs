@@ -5515,12 +5515,39 @@ impl Combat {
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {
             if let Some(a) = animators.get_mut(&id) {
                 let drawn = self.fighters.get(&id).is_some_and(|f| f.drawn);
+                by_order(a, event);
                 shout::send_owed(a, event, drawn);
                 if shout::is_sprint(event) {
                     a.follow_root_motion(event);
                 }
             }
         }
+    }
+}
+
+/// What one that casts by order owes its graph beside the event: its
+/// hands up for magic and down again, and what it casts with, as the
+/// player's graph is told (`docs/actors.md`).
+fn by_order(a: &mut Animator, event: &str) {
+    match event {
+        "Magic_Equip" => {
+            let magic = crate::player_graph::HAND_MAGIC;
+            let hands = crate::player_graph::Hands {
+                right: magic,
+                left: magic,
+            };
+            a.set_variable("iRightHandType", f32::from(magic));
+            a.set_variable("iLeftHandType", f32::from(magic));
+            crate::player_graph::hold_weapon(a, Some(hands));
+        }
+        "BeginCastRight" => a.set_variable("bWantCastRight", 1.0),
+        "BeginCastLeft" => a.set_variable("bWantCastLeft", 1.0),
+        "CastStop" => {
+            a.set_variable("bWantCastRight", 0.0);
+            a.set_variable("bWantCastLeft", 0.0);
+        }
+        "Unequip" => crate::player_graph::hold_weapon(a, None),
+        _ => {}
     }
 }
 

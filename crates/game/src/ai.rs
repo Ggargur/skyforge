@@ -88,6 +88,8 @@ struct RawBranch {
     procedure: Option<String>,
     /// The data inputs (`PKC2`) the procedure reads.
     inputs: Vec<u8>,
+    /// "Repeat when Complete" (`PRCB` flag 1, per xEdit).
+    repeats: bool,
     conditions: Vec<Cond>,
     interrupts: InterruptOverride,
 }
@@ -170,6 +172,7 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         children: b.root.map_or(0, |r| r.0),
                         procedure: b.procedure.as_deref().map(str::to_owned),
                         inputs: b.inputs.clone(),
+                        repeats: b.root.is_some_and(|r| r.1 & 1 != 0),
                         interrupts: b.interrupts,
                         conditions: b
                             .conditions
@@ -475,7 +478,10 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
     let greet = greet(&branches, &chain_refs).map(Arc::new);
     let act = main
         .and_then(|i| procedures.get(i))
-        .and_then(|b| act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs));
+        .and_then(|b| {
+            let repeat = branches.iter().any(|b| b.repeats);
+            act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs, repeat)
+        });
     let conditional = branches.iter().any(|b| !b.conditions.is_empty());
     let with_conditions: Vec<(TreeBranch<'_>, Vec<Cond>)> = if conditional {
         tree.iter()
@@ -531,22 +537,44 @@ pub(crate) fn placed_at(world: &World<'_>, id: GlobalFormId) -> Option<Vec3> {
 }
 
 /// The act of a package whose main procedure is `procedure`, reading the
-/// data inputs `reads`: a `Shout`'s location, shout, target and
-/// `HoldWhenBlocked` (CK wiki "Shout (Procedure)"; the vanilla template
-/// lists them in that order). None without a shout and a target.
+/// data inputs `reads`, which the vanilla templates list in the order of
+/// the CK wiki's procedure pages: of a `Shout`, location, shout, target and
+/// `HoldWhenBlocked`; of a `UseMagic`, location, spell, target,
+/// `HoldWhenBlocked`, the least and most of the cast time, the cool down
+/// and the number of casts, and `DualCast`. None without a target and a
+/// shout or spell named as a form.
 ///
 /// TODO(unverified): `JustHeadtrack`, which only the flying dragons'
-/// trees have, is not read; those are not done.
-fn act_of(procedure: &str, reads: &[u8], chain: &[&[RawValue]]) -> Option<sky_ai::Act> {
-    if !procedure.eq_ignore_ascii_case("Shout") {
-        return None;
-    }
+/// trees have, is not read; those are not done. A spell given as a type
+/// ("Spells: Range Target", 3 of the masters' 74 `UseMagic` packages) is
+/// not either.
+fn act_of(
+    procedure: &str,
+    reads: &[u8],
+    chain: &[&[RawValue]],
+    repeat: bool,
+) -> Option<sky_ai::Act> {
     let value = |n: usize| {
         let index = *reads.get(n)?;
         (chain.iter()).find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))
     };
+    let number = |n: usize| value(n).and_then(|v| v.number).unwrap_or(0.0);
+    let deed = if procedure.eq_ignore_ascii_case("Shout") {
+        sky_ai::Deed::Shout(value(1)?.object?)
+    } else if procedure.eq_ignore_ascii_case("UseMagic") {
+        sky_ai::Deed::Cast(sky_ai::Casts {
+            spell: value(1)?.object?,
+            time: (number(4), number(5)),
+            cooldown: (number(6), number(7)),
+            number: (number(8), number(9)),
+            dual: value(10).and_then(|v| v.flag).unwrap_or(false),
+            repeat,
+        })
+    } else {
+        return None;
+    };
     Some(sky_ai::Act {
-        deed: sky_ai::Deed::Shout(value(1)?.object?),
+        deed,
         target: value(2)?.target?,
         hold_when_blocked: value(3).and_then(|v| v.flag).unwrap_or(false),
     })
