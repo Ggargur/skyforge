@@ -10,6 +10,8 @@
 //! `fInventory3DItemPosScaleWide`, `fInventory3DBoundRadiusScale` and
 //! `fInventoryMenuLightX/Y/Z`, `fInventoryLightRadius`,
 //! `fInventoryLightDiffuseColorR/G/B`, `fInventoryLightDimmerValue`.
+//! The second light the guide lists (`fInventoryLight2Radius`) has a
+//! radius of 0 and is left out.
 //!
 //! The pose is the model's `BSInvMarker` (nifxml). The game's item models
 //! carry smaller zooms the smaller they are, which only makes sense when

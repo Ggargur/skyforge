@@ -123,6 +123,15 @@ fn each_item_stands_at_one_place_beside_the_list_and_goes_with_it() {
         // Inside its part of the screen: right of the list, above the card.
         assert!(lo[0] > 0.45 && hi[0] < 0.85, "{name}: {lo:?} {hi:?}");
         assert!(lo[1] > 0.02 && hi[1] < 0.72, "{name}: {lo:?} {hi:?}");
+        // Posed by the marker in its file: the shield's turns its front to
+        // the eye (as modelled it is seen edge on, under a tenth of the
+        // screen high), the potion's halves it (0.4 of the screen without).
+        let high = hi[1] - lo[1];
+        match name {
+            "shield" => assert!(high > 0.25, "{name}: {high}"),
+            "potion" => assert!(high < 0.3, "{name}: {high}"),
+            _ => {}
+        }
     }
     // A base with alternate textures shows them.
     let mut alternates = 0;
