@@ -101,7 +101,7 @@ impl<A: AudioOut> Session<A> {
                 if opened { "opened" } else { "no trade" }
             );
         }
-        if std::mem::take(&mut self.inventory_request)
+        if std::mem::take(&mut self.play.inventory_request)
             && let Some(ui) = self.ui.as_mut()
         {
             items.open_inventory(&mut cx, ui);
@@ -109,7 +109,7 @@ impl<A: AudioOut> Session<A> {
                 eprintln!("items: inventory menu opened in {t:.2?}");
             }
         }
-        if std::mem::take(&mut self.magic_request)
+        if std::mem::take(&mut self.play.magic_request)
             && let Some(ui) = self.ui.as_mut()
         {
             items.open_magic(&mut cx, ui);
@@ -277,8 +277,8 @@ impl<A: AudioOut> Session<A> {
         self.progression.update(&mut cx, ui);
         for open in self.progression.update_tween(&mut cx, ui) {
             match open {
-                crate::progression_menus::TweenOpen::Items => self.inventory_request = true,
-                crate::progression_menus::TweenOpen::Magic => self.magic_request = true,
+                crate::progression_menus::TweenOpen::Items => self.play.inventory_request = true,
+                crate::progression_menus::TweenOpen::Magic => self.play.magic_request = true,
                 crate::progression_menus::TweenOpen::Map => self.map.request = true,
             }
         }

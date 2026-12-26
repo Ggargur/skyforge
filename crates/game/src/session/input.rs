@@ -456,10 +456,10 @@ impl<A: AudioOut> Session<A> {
         }
         match action {
             KeyAction::None => {}
-            KeyAction::Jump => self.jump = true,
+            KeyAction::Jump => self.play.jump = true,
             KeyAction::ToggleFly => self.toggle_fly(),
             KeyAction::ToggleTorch => self.torch = !self.torch,
-            KeyAction::Activate => self.activate = Some(Instant::now()),
+            KeyAction::Activate => self.play.activate = Some(Instant::now()),
             KeyAction::QuickSave => {
                 let path = saves::quicksave_path(&self.saves.dir);
                 self.save(path, "quicksave");
@@ -481,8 +481,8 @@ impl<A: AudioOut> Session<A> {
                     .push(if on { Act::Shout } else { Act::ShoutRelease })
             }
             KeyAction::Sneak => self.play.acts.push(Act::Sneak),
-            KeyAction::Inventory => self.inventory_request = true,
-            KeyAction::Magic => self.magic_request = true,
+            KeyAction::Inventory => self.play.inventory_request = true,
+            KeyAction::Magic => self.play.magic_request = true,
             KeyAction::Favorites => self.play.favorites_request = true,
             KeyAction::Wait => self.play.wait_request = true,
             KeyAction::Hotkey(n) => self.play.hotkey_requests.push(n),
@@ -548,7 +548,7 @@ impl<A: AudioOut> Session<A> {
                 .travel
                 .exterior()
                 .is_none_or(|e| e.ready_around(feet, 0));
-        let mut jump = std::mem::take(&mut self.jump);
+        let mut jump = std::mem::take(&mut self.play.jump);
         let mut held = self.input;
         held.forward |= self.play.auto_move;
         // A sneaker does not sprint (its graph does not either): the key

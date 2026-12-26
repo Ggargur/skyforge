@@ -154,7 +154,7 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn update_favor(&mut self, dt: f32) {
         let favor = self.runtime().and_then(|rt| rt.favor());
         // What ended or changed it (a script, a load) stops the walk.
-        if let Some(run) = self.favor_run.take_if(|r| Some(r.favor) != favor)
+        if let Some(run) = self.play.favor_run.take_if(|r| Some(r.favor) != favor)
             && run.goal.is_some()
             && let Some(ai) = self.ai.as_mut()
         {
@@ -164,14 +164,14 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let space = self.travel.current();
-        let mut run = self.favor_run.take().unwrap_or(Run {
+        let mut run = self.play.favor_run.take().unwrap_or(Run {
             favor,
             space,
             waited: 0.0,
             goal: None,
         });
         let Some(end) = self.favor_step(&mut run, dt) else {
-            self.favor_run = Some(run);
+            self.play.favor_run = Some(run);
             return;
         };
         let actor = favor.actor;
