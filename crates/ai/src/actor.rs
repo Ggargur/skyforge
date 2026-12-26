@@ -430,6 +430,8 @@ pub struct AiActor {
     flying: bool,
     /// What its package asks of a flier ([`AiActor::flight_wish`]).
     wish: Option<Wish>,
+    /// A flier that hangs where its hover asks ([`Ai::set_hovering`]).
+    hovering: bool,
     /// Talking with the player ([`Ai::talk`]): its package waits, it
     /// stands and turns to this heading (radians, `atan2(y, x)`).
     talking: Option<f32>,
@@ -498,6 +500,12 @@ impl AiActor {
     /// conditions).
     pub fn procedure_kind(&self) -> Option<&crate::ProcedureKind> {
         self.procedure.as_ref().map(|p| &p.kind)
+    }
+
+    /// Where the target of the act its package still owes is.
+    pub fn act_at(&self) -> Option<Vec3> {
+        self.act_pending()?;
+        self.target
     }
 
     /// What its package asks of a flier: to orbit or hover where the
@@ -910,6 +918,7 @@ impl Ai {
             rein: None,
             riding: false,
             flying: false,
+            hovering: false,
             wish: None,
             talking: None,
             scene_package: false,
@@ -1208,6 +1217,16 @@ impl Ai {
                 a.body = Body::Kinematic(a.body.feet());
             }
             a.flying = on;
+            a.hovering &= on;
+        }
+    }
+
+    /// The game flies `reference` ([`Ai::set_flying`]) and says whether
+    /// it hangs where its package's hover asks: there it is as good as
+    /// stood at its place, for a scene that waits and for an act.
+    pub fn set_hovering(&mut self, reference: GlobalFormId, on: bool) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.hovering = on && a.flying && matches!(a.wish, Some(Wish::Hover { .. }));
         }
     }
 
@@ -1363,6 +1382,21 @@ impl Ai {
         if !a.scene_package || a.current != Some(0) || a.rebound {
             return None;
         }
+        // A hover is a flier's walk: arrived once it hangs there, and with
+        // a shout to give there, once it has given it.
+        if a.flying && a.combat.is_none() && matches!(a.wish, Some(Wish::Hover { .. })) {
+            let there = if a.greets {
+                a.greeted || a.finished
+            } else {
+                a.hovering
+            };
+            let activity = if there {
+                Activity::Standing
+            } else {
+                Activity::Going
+            };
+            return a.procedure.as_ref().map(|_| activity);
+        }
         // One that greets is on its way until it has, and one with an act
         // until that is done. A fight or a flight puts an act off for
         // good as far as a scene can tell: it does not wait for one.
@@ -1392,9 +1426,18 @@ impl Ai {
         self.actors.iter().filter_map(|a| {
             let (package, act) = a.act_pending()?;
             let at = a.target.filter(|t| t.is_finite())?;
-            let there = a.activity() == Some(Activity::Standing) && a.combat.is_none();
-            let turned = !a.short_of_place() && faces(a.yaw, a.feet(), at);
-            (there && turned && a.talking.is_none()).then_some((a.reference, package, act, at))
+            // A flier is there when it hangs over its place.
+            let there = if a.flying {
+                a.hovering
+            } else {
+                a.activity() == Some(Activity::Standing) && !a.short_of_place()
+            };
+            // The flying trees' shout only turns the head to the target
+            // (`JustHeadtrack`, CK wiki "Shout (Procedure)"): it does not
+            // wait for the body, which the game turns all the same.
+            let turned = a.flying || faces(a.yaw, a.feet(), at);
+            let free = a.combat.is_none() && a.talking.is_none();
+            (there && turned && free).then_some((a.reference, package, act, at))
         })
     }
 
@@ -1614,14 +1657,17 @@ impl Ai {
                     &mut events,
                     &mut self.furniture,
                 );
+                // What its act is aimed at, from up there.
+                if let Some((_, act)) = a.act_pending() {
+                    a.target = resolve_target(a, act.target, host);
+                }
                 // A patrol flown to its end is done up there
-                // ([`Ai::end_patrol`]).
+                // ([`Ai::end_patrol`]), and so is an act once done.
                 let over = (a.procedure.as_ref())
                     .is_some_and(|p| p.kind == ProcedureKind::Patrol && p.patrol_over());
                 if a.flying
-                    && over
+                    && (a.greeted || over && a.done_now())
                     && !a.finished
-                    && a.done_now()
                     && let Some(package) = a.package().map(|p| p.id)
                 {
                     a.finished = true;
@@ -1912,7 +1958,8 @@ fn wish_of(a: &AiActor) -> Option<Wish> {
             Some(Wish::Orbit { centre, radius })
         }
         ProcedureKind::Other(n) if n.eq_ignore_ascii_case("hover") => {
-            Some(Wish::Hover { at: centre })
+            let height = a.choice.as_ref().and_then(|c| c.allow.hover_height);
+            Some(Wish::Hover { at: centre, height })
         }
         ProcedureKind::Sit | ProcedureKind::UseIdleMarker => Some(Wish::Perch {
             at: centre,
@@ -1994,6 +2041,7 @@ fn evaluate_package(
             a.choice = None;
             a.greeted = false;
             a.greets = false;
+            a.hovering = false;
             // One on its marker keeps it while the package is chosen:
             // the new one may sit there too, and if it does not, the
             // tick lets go as it gets up.

@@ -81,7 +81,8 @@ pub(crate) const GROUND_REACH: f32 = 60_000.0;
 const PROBE_LIFT: f32 = 256.0;
 /// How high above its package's place an orbit flies. TODO(unverified).
 pub const ORBIT_HEIGHT: f32 = 1800.0;
-/// How high above its package's place a hover hangs. TODO(unverified).
+/// How high above its package's place a hover hangs when the package does
+/// not say. TODO(unverified).
 pub const HOVER_HEIGHT: f32 = 900.0;
 /// The radius a package's orbit gets when it names none, units.
 pub const ORBIT_RADIUS: f32 = 3000.0;
@@ -496,9 +497,10 @@ impl Flights {
                     };
                     self.fly_as(ai, r, order, Source::Package);
                 }
-                Some(Wish::Hover { at }) => {
+                Some(Wish::Hover { at, height }) => {
+                    let height = height.map_or(HOVER_HEIGHT, f32::from);
                     let order = Order::Hover {
-                        at: at + Vec3::Z * HOVER_HEIGHT,
+                        at: at + Vec3::Z * height,
                     };
                     self.fly_as(ai, r, order, Source::Package);
                 }
@@ -777,6 +779,9 @@ impl Flights {
                     heading: flight.flier.yaw(),
                 };
             }
+            flight
+                .flier
+                .look_at(ai.actor(r).and_then(sky_ai::AiActor::act_at));
             let cues = flight.flier.step(dt, &flight.order, &ground, pose);
             if let Some(a) = &mut animator {
                 for cue in cues {
@@ -799,6 +804,8 @@ impl Flights {
             }
             let f = &flight.flier;
             ai.fly(r, f.pos(), f.yaw());
+            let there = matches!(flight.order, Order::Hover { at } if f.hangs_over(at));
+            ai.set_hovering(r, there && flight.source == Source::Package);
             if let Some(w) = collision.as_deref_mut() {
                 w.move_actor(r.0, f.pos());
             }
@@ -867,6 +874,7 @@ fn wants_air(order: &Order) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sky_ai::flight::HOVER_REACH;
     use sky_ai::flight::Source;
     use sky_ai::{ActorSpec, FlightSpeeds, MovementModes};
     use sky_physics::PlayerConfig;
@@ -1328,6 +1336,30 @@ mod tests {
             );
             fl.step(DT, ai, &mut animators, None);
         }
+    }
+
+    /// The whole way of a hover's shout: flown there, it hangs, and its
+    /// act is ready.
+    #[test]
+    fn a_dragon_that_hangs_over_its_place_is_ready_to_shout() {
+        let (mut ai, mut fl) = orbiting_dragon();
+        let mut hover = package(0x304, sky_ai::ProcedureKind::Other("Hover".into()), -1, 0);
+        hover.allow.hover_height = Some(1200);
+        hover.act = Some(sky_ai::Act {
+            deed: sky_ai::Deed::Shout(id(0x700)),
+            target: sky_ai::Target::Reference(id(0x900)),
+            hold_when_blocked: false,
+        });
+        assert!(ai.set_scene_package(id(0x50), Some(hover)));
+        at_hour(&mut fl, &mut ai, 20.0, 1.0);
+        assert_eq!(ai.ready_acts().count(), 0, "on its way");
+        at_hour(&mut fl, &mut ai, 20.0, 40.0);
+        assert_eq!(ai.ready_acts().count(), 1);
+        let up = fl.flier(id(0x50)).unwrap().pos().z;
+        assert!((up - 1200.0).abs() <= HOVER_REACH, "{up}");
+        // One that may not fly is not there, and shouts from nowhere.
+        at_hour_as(&mut fl, &mut ai, 20.0, 10.0, false);
+        assert_eq!(ai.ready_acts().count(), 0);
     }
 
     fn orbiting_dragon() -> (Ai, Flights) {

@@ -233,8 +233,8 @@ pub enum Wish {
     /// Circle `centre` (the package's place, on the ground; the flier
     /// flies above it) within `radius` of it.
     Orbit { centre: Vec3, radius: f32 },
-    /// Hang over `at`.
-    Hover { at: Vec3 },
+    /// Hang over `at`, `height` above it when the package says how far.
+    Hover { at: Vec3, height: Option<u16> },
     /// Come down at `at` (a perch, or what the package sits on: `on`).
     Perch {
         at: Vec3,
@@ -327,6 +327,8 @@ pub struct Flier {
     perch: bool,
     /// It has gone far enough behind a perch and flies its line.
     inbound: bool,
+    /// What it turns to while it hangs over its place ([`Flier::look_at`]).
+    look: Option<Vec3>,
     speeds: FlightSpeeds,
 }
 
@@ -371,6 +373,7 @@ impl Flier {
             touch_down: None,
             perch: false,
             inbound: false,
+            look: None,
             speeds: speeds.sanitized(),
         }
     }
@@ -478,6 +481,20 @@ impl Flier {
     /// come to by the order's heading, at its height, and nowhere else.
     pub fn set_perch(&mut self, perch: bool) {
         self.perch = perch;
+    }
+
+    /// What it faces while it hovers over its place, if not the place
+    /// itself. Not part of [`FlierState`]: the game says it each frame.
+    pub fn look_at(&mut self, look: Option<Vec3>) {
+        self.look = look.filter(|p| p.is_finite());
+    }
+
+    /// Whether it hangs over `at`: hovering, stopped on it.
+    pub fn hangs_over(&self, at: Vec3) -> bool {
+        let off = self.pos - at;
+        self.phase == Phase::Hovering
+            && off.truncate().length() <= HOVER_REACH * 2.0
+            && off.z.abs() <= HOVER_REACH
     }
 
     /// Puts it down at `pos` facing `yaw`, on the ground.
@@ -781,7 +798,8 @@ impl Flier {
                 } else {
                     0.0
                 };
-                self.turn_toward(dt, at, self.speeds.hover_turn);
+                let face = self.look.filter(|_| d <= HOVER_REACH).unwrap_or(at);
+                self.turn_toward(dt, face, self.speeds.hover_turn);
                 self.pitch = approach(self.pitch, 0.0, PITCH_RATE * dt);
                 self.speed = approach(self.speed, want, DECELERATION * dt);
                 self.advance(dt);

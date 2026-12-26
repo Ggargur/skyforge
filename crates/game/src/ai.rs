@@ -405,6 +405,31 @@ fn escort_wait(reads: &[u8], chain: &[&[RawValue]]) -> Option<u16> {
     (1.0..=16384.0).contains(&number).then_some(number as u16)
 }
 
+/// A hover's "Height" (CK wiki "Hover (Procedure)", second input), in
+/// whole units. None for a number that is no height.
+fn hover_height(reads: &[u8], chain: &[&[RawValue]]) -> Option<u16> {
+    let index = *reads.get(1)?;
+    let number = chain
+        .iter()
+        .find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))?
+        .number?;
+    (0.0..=16384.0).contains(&number).then_some(number as u16)
+}
+
+/// Which procedure is the `Shout` of a tree that hovers and shouts once
+/// (the `ShoutFromHover` template): the flying is the hover's, the act the
+/// shout's. The trees that shout more than once from a hover are not done.
+fn hover_shout(procedures: &[&str]) -> Option<usize> {
+    match procedures {
+        [hover, shout]
+            if hover.eq_ignore_ascii_case("Hover") && shout.eq_ignore_ascii_case("Shout") =>
+        {
+            Some(1)
+        }
+        _ => None,
+    }
+}
+
 /// The package `id` ready to run: its schedule, conditions and inputs,
 /// the procedure from its template chain (see [`sky_ai::package`]), and
 /// the tree when a branch has conditions. None when `id` is not a
@@ -468,6 +493,10 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
                         .eq_ignore_ascii_case("Escort")
                         .then(|| escort_wait(&b.inputs, &chain_refs))
                         .flatten(),
+                    hover_height: name
+                        .eq_ignore_ascii_case("Hover")
+                        .then(|| hover_height(&b.inputs, &chain_refs))
+                        .flatten(),
                     ..allow_of(&b.inputs, &names, &chain_refs)
                 },
             }
@@ -487,6 +516,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
     // A `UseWeapon` sits beside the walk its template ends on.
     let uses = (procedures.iter()).position(|b| b.procedure.as_deref() == Some("UseWeapon"));
     let act = uses
+        .or_else(|| hover_shout(&names_of))
         .or(main)
         .and_then(|i| procedures.get(i))
         .and_then(|b| {

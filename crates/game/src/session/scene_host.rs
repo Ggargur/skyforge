@@ -52,9 +52,24 @@ pub struct PackageDiff {
     pub take: Vec<GlobalFormId>,
 }
 
-/// The actors given a scene's package, each with the aliases the package
-/// names and what they held when it was bound.
-pub(super) type Held = BTreeMap<GlobalFormId, Vec<(u32, Option<GlobalFormId>)>>;
+/// The actors given a scene's package.
+pub(super) type Held = BTreeMap<GlobalFormId, Given>;
+
+/// What an actor was given: the aliases its package names and what they
+/// held when it was bound, and the updates since a scene last wanted it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Given {
+    named: Vec<(u32, Option<GlobalFormId>)>,
+    unwanted: u8,
+}
+
+/// Updates a package no scene wants stays with its actor. A phase that
+/// ends with a script begins the next a frame or so later (CK wiki "Scenes
+/// Tab"), and a package of the actor's own chosen in between would tell
+/// its end as soon as the scene's next one takes its place: `MQ106`'s
+/// Alduin would be gone for good. TODO(unverified): how the original
+/// passes from one scene package to the next.
+const KEPT: u8 = 2;
 
 /// `wanted`: the scenes' (actor, package) pairs. `held`: the actors that
 /// were given one. `has`: the scene package an actor has now.
@@ -160,18 +175,30 @@ fn give_packages(rt: &mut Runtime, driver: &mut AiDriver, world: &World<'_>, hel
                 // Not known what it was bound to.
                 return true;
             };
-            !bound.is_empty()
-                && rt
-                    .scene_package_quest(actor, id)
-                    .is_some_and(|q| bound.iter().any(|&(a, r)| rt.alias_ref(q, a) != r))
+            // One wanted again is a new action's: it starts anew.
+            bound.unwanted > 0
+                || !bound.named.is_empty()
+                    && rt
+                        .scene_package_quest(actor, id)
+                        .is_some_and(|q| bound.named.iter().any(|&(a, r)| rt.alias_ref(q, a) != r))
         };
         if !diff.give.contains(&(actor, id)) && changed() {
             diff.give.push((actor, id));
         }
     }
-    let mut bound = Held::new();
+    let mut now = Held::new();
+    let mut bound = BTreeMap::new();
     for actor in diff.take {
-        driver.ai_of(actor, player).set_scene_package(actor, None);
+        match held.get(&actor) {
+            Some(g) if g.unwanted < KEPT => {
+                let mut g = g.clone();
+                g.unwanted += 1;
+                now.insert(actor, g);
+            }
+            _ => {
+                driver.ai_of(actor, player).set_scene_package(actor, None);
+            }
+        }
     }
     for (actor, id) in diff.give {
         if let Some(mut p) = crate::ai::load_package(world, id) {
@@ -190,19 +217,19 @@ fn give_packages(rt: &mut Runtime, driver: &mut AiDriver, world: &World<'_>, hel
                 .set_scene_package(actor, Some(p));
         }
     }
-    let mut now = Held::new();
     for (actor, id) in wanted {
         // An actor not loaded has none; the scene waits and gives up.
         let ai = driver.ai_of(actor, player);
         if ai.scene_package(actor) == Some(id) {
             let named = bound.remove(&actor);
-            let named = named.or_else(|| held.get(&actor).cloned());
-            now.insert(actor, named.unwrap_or_default());
+            let named = named.or_else(|| held.get(&actor).map(|g| g.named.clone()));
+            let named = named.unwrap_or_default();
+            now.insert(actor, Given { named, unwanted: 0 });
             // Only what the scene's own package makes it do counts, but for
             // a dragon on a perch: the package that takes it off counts as
-            // reached when it is given. A hover is not reported as reached,
-            // so the scene would else stand until its wait ran out.
-            // TODO(unverified): when the game takes a hover for done.
+            // reached when it is given. A hover counts once the dragon
+            // hangs over its place. TODO(unverified): when the game takes a
+            // hover for done.
             if arrived(ai.scene_package_activity(actor)) || perched.contains(&actor) {
                 rt.scene_package_arrived(actor);
             }
