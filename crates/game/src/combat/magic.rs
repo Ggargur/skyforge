@@ -1293,6 +1293,7 @@ impl Combat {
     fn sync_dual(&mut self, rt: &mut Runtime) {
         if self.spells.dual_on.is_empty()
             && self.spells.npc.is_empty()
+            && self.spells.acting.casts().next().is_none()
             && self.spells.player.iter().all(Option::is_none)
         {
             return;
@@ -1303,6 +1304,7 @@ impl Combat {
             .iter()
             .filter(|(_, c)| c.dual)
             .map(|(&id, _)| id)
+            .chain(self.spells.acting.casts().filter(|c| c.2).map(|c| c.0))
             .collect();
         if self.player_dual(rt).is_some() {
             now.insert(rt.player());
@@ -2065,6 +2067,7 @@ impl Arrows {
             spell: Some(Arc::clone(item)),
             trap: None,
             burst: None,
+            order: None,
         });
     }
 }

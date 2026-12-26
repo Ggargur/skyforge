@@ -169,6 +169,7 @@ mod magic;
 mod object_magic;
 mod objects;
 mod package_act;
+mod package_weapon;
 pub mod player_turn;
 pub mod shout;
 pub mod style;
@@ -1659,6 +1660,7 @@ impl Arrows {
             spell: None,
             trap: None,
             burst: (ammo.projectile.as_ref()).and_then(|p| p.explosion.filter(|_| p.explodes)),
+            order: None,
         });
         speed
     }
@@ -1682,6 +1684,8 @@ struct Strike {
     power: bool,
     blocking: bool,
     kind: BlowKind,
+    /// Whoever it hits takes it for no fight (`UseWeapon`).
+    quiet: bool,
 }
 
 /// The fights of the running actors. See the module docs.
@@ -2246,6 +2250,7 @@ impl Combat {
         self.stealth = Stealth::default();
         self.arrests.clear();
         self.unreported.clear();
+        self.drop_acts();
         self.spells.clear();
         // Hits and impacts not yet taken are the old game's.
         self.spell_hits.clear();
@@ -4039,9 +4044,13 @@ impl Combat {
                 if id == a.shooter || rt.is_dead(id) || rt.is_disabled(id) {
                     continue;
                 }
+                if a.order.is_some_and(|o| o.passes(id)) {
+                    continue;
+                }
                 consider(id, hull::shot(actor, from, to, a.flight.radius));
             }
-            if a.shooter != player.0 && player_alive {
+            if a.shooter != player.0 && player_alive && !a.order.is_some_and(|o| o.passes(player.0))
+            {
                 let radius = PLAYER_RADIUS + a.flight.radius;
                 let t = archery::segment_hits_cylinder(from, to, player.1, radius, PLAYER_HEIGHT);
                 consider(player.0, t);
@@ -4091,6 +4100,11 @@ impl Combat {
                         self.arrows.drop_id(a.id);
                         continue;
                     }
+                    if let Some(order) = a.order {
+                        self.ordered_hit(ai, scales, rt, player, &a, target, order);
+                        self.arrows.drop_id(a.id);
+                        continue;
+                    }
                     let blocking = self.blocks(ai, scales, player, target, from);
                     let blow = self.apply(
                         rt,
@@ -4103,6 +4117,7 @@ impl Combat {
                             power: false,
                             blocking,
                             kind: BlowKind::Shot,
+                            quiet: false,
                         },
                     );
                     // Now and then the arrow can be taken back from it.
@@ -4130,13 +4145,17 @@ impl Combat {
                 (_, Some(w)) => {
                     a.position = from + seg * w;
                     a.stuck = Some(0.0);
+                    self.order_ends(ai, scales, rt, player, &a);
                     if let Some(c) = collision {
                         let who = (a.shooter, a.weapon);
                         self.arrow_meets_world(c, who, (from, a.position), a.velocity, true);
                     }
                     keep.push(a);
                 }
-                _ if a.spent() => self.arrows.drop_id(a.id),
+                _ if a.spent() => {
+                    self.order_ends(ai, scales, rt, player, &a);
+                    self.arrows.drop_id(a.id);
+                }
                 _ => {
                     // A splash on the way.
                     if let Some(c) = collision
@@ -4210,6 +4229,7 @@ impl Combat {
                     power,
                     blocking,
                     kind: BlowKind::Melee,
+                    quiet: false,
                 },
             ));
             if rt.is_dead(target) {
@@ -4301,6 +4321,7 @@ impl Combat {
                 power: false,
                 blocking: false,
                 kind: BlowKind::Bash,
+                quiet: false,
             },
         ))
     }
@@ -4847,6 +4868,7 @@ impl Combat {
                     power: true,
                     blocking: false,
                     kind: BlowKind::Melee,
+                    quiet: false,
                 },
             );
             // A beheading whose clip names no cut: the head comes off as
@@ -5130,7 +5152,7 @@ impl Combat {
                 self.player.blocking = false;
                 self.player.draw = None;
             }
-        } else if matches!(outcome, HitOutcome::Damaged(_)) {
+        } else if matches!(outcome, HitOutcome::Damaged(_)) && !s.quiet {
             // An arrow meant for someone else that hits a friend or an
             // ally of the shooter starts no fight between them.
             // TODO(unverified): what the original does about stray shots.
@@ -5536,6 +5558,15 @@ impl Combat {
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {
             if let Some(a) = animators.get_mut(&id) {
                 let drawn = self.fighters.get(&id).is_some_and(|f| f.drawn);
+                if let Some(ranged) = ["DrawMelee", "DrawRanged"].iter().position(|&e| e == event) {
+                    let gear = self.gear.get(&id);
+                    let hands = gear.map(|g| g.graph_hands(ranged == 1)).unwrap_or_default();
+                    a.set_variable("iRightHandType", f32::from(hands.right));
+                    a.set_variable("iLeftHandType", f32::from(hands.left));
+                    crate::player_graph::hold_weapon(a, Some(hands));
+                    a.send_event("WeapEquip");
+                    continue;
+                }
                 by_order(a, event);
                 shout::send_owed(a, event, drawn);
                 if shout::is_sprint(event) {
