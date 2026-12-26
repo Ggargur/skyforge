@@ -11,6 +11,8 @@ use glam::Vec3;
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -137,6 +139,19 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
     r.quickload();
     at_the_gate(&mut r, false);
     let door = Vec3::new(19312.0, -7424.0, -3470.0);
+    // The quickload leaves the player beside the guard's post, where some
+    // runs have him wedged and no key moves him: this walk starts a few
+    // steps along the way.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let gate = Vec3::from(rt.position(GATE).expect("the gate"));
+    let by = Vec3::new(19245.0, -7267.0, POST.z) - gate;
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let mut to = vec![Value::Object(object(GATE))];
+    to.extend([by.x, by.y, by.z].map(Value::Float));
+    to.push(Value::Bool(false));
+    let player = object(rt.player());
+    rt.vm_mut().call_method(player, "MoveTo", to);
+    r.wait(60);
     r.walk_to(door, 150.0);
     r.face(door);
     for _ in 0..20 {

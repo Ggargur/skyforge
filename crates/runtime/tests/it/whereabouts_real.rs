@@ -164,3 +164,57 @@ fn proving_honor_starts_with_the_blade_piece_in_dustmans_cairn() {
     frames(&mut rt, 1);
     eprintln!("first start of C01: {:?}", begun.elapsed());
 }
+
+/// A looping line (#279): in `MQ105`'s trial, after a push with one word
+/// only, Arngeir says so again and again while the phantom stands, with
+/// the pause the action names (2 to 4 seconds) between.
+#[test]
+#[ignore]
+fn arngeir_repeats_his_line_while_the_phantom_stands() {
+    let Some((mut rt, _)) = game() else {
+        return;
+    };
+    assert!(rt.start_quest(MQ105));
+    frames(&mut rt, 10);
+    put(&mut rt, PLAYER, HIGH_HROTHGAR);
+    assert!(rt.set_stage(MQ105, 5));
+    assert!(rt.set_stage(MQ105, 80));
+    // Tenths of a second at which topic 000C39FA was said.
+    let mut said = Vec::new();
+    for t in 0..400 {
+        frames(&mut rt, 1);
+        for (actor, _) in rt.scene_packages() {
+            rt.scene_package_arrived(actor);
+        }
+        // The first phantom's wait: a push of one word counted.
+        if rt.scene_phase(GlobalFormId(0x0002_F2D4)) == Some(6) {
+            assert!(rt.vm_mut().set_variable(
+                form_handle(MQ105),
+                "MQ105QuestScript",
+                "bPushTrialWeakHit",
+                Value::Bool(true),
+            ));
+        }
+        for s in rt.take_say_requests() {
+            if s.lines.iter().any(|l| l.topic == GlobalFormId(0x000C_39FA)) {
+                said.push(t);
+            }
+            rt.say_finished(s.id);
+        }
+        // His first wait only: the scene comes round again.
+        if said.len() >= 2 && rt.scene_phase(GlobalFormId(0x0002_F2D4)) != Some(6) {
+            break;
+        }
+    }
+    // Borri's "Look at player" actions (no topic) keep his head on the
+    // player (action flag "Headtrack Player").
+    let borri = rt.alias_ref(MQ105, 34).expect("Borri");
+    assert!(
+        rt.scene_looks().contains(&(borri, PLAYER)),
+        "{:?}",
+        rt.scene_looks()
+    );
+    eprintln!("said at {said:?}");
+    assert!(said.len() >= 2, "{said:?}");
+    assert!(said.windows(2).all(|w| w[1] - w[0] >= 20), "{said:?}");
+}

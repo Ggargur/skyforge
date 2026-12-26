@@ -38,8 +38,9 @@ use sky_world::PersistentActor;
 use sky_world::World;
 
 use super::{Away, LiveAi, cell_at, space_now, spread_point, still};
-use crate::ai::{CellAi, Place, Places, RefCache, space_of_cell};
+use crate::ai::{CellActor, CellAi, Place, Places, RefCache, space_of_cell};
 use crate::scripts::{CellKey, ScriptHost};
+use crate::travel::SpaceKey;
 
 /// For each cell, the persistent actors a package sends there from
 /// another one, and those that persist with a location.
@@ -57,6 +58,10 @@ pub struct Census {
 pub struct Whereabouts {
     pub here: Arc<[GlobalFormId]>,
     pub was: Option<Arc<[GlobalFormId]>>,
+    /// Actors asked for by name (`live/sent.rs`), and spaces whose doors
+    /// are: with any of either, no cell's people are read.
+    pub named: Arc<[GlobalFormId]>,
+    pub doors: Arc<[SpaceKey]>,
 }
 
 impl Whereabouts {
@@ -185,77 +190,104 @@ impl LiveAi {
             if !listed.contains(&id) {
                 listed.push(id);
             }
-            if self.known.contains_key(&id)
-                || self.driver.ai.actor(id).is_some()
-                || self.driver.combat.summoner(id).is_some()
+            if self.take_in(world, &a, h, time, false)
+                && let Some(l) = location
             {
-                continue;
-            }
-            self.learn(&a);
-            let Some(rt) = h.runtime() else {
-                continue;
-            };
-            self.sync_alias(world, rt, id);
-            self.sync_scene(world, rt, id);
-            let Some(space) = space_now(world, rt, id) else {
-                continue;
-            };
-            let moved = rt.moved_actor(id).is_some()
-                || rt
-                    .placement(id)
-                    .is_some_and(|p| Vec3::from(p.position).distance(a.spec.feet) > 1.0);
-            // Dead where he was placed: he lies there, sent nowhere.
-            if !moved && rt.is_dead(id) {
-                self.forget_known(id);
-                continue;
-            }
-            if let Some(l) = location {
                 self.persisting.insert(id, l);
             }
-            let chosen = self
-                .known
-                .get(&id)
-                .and_then(|k| Self::chosen(k, id, Some(rt), time));
-            if moved {
-                // Seen before a load, and home since: not loaded until now,
-                // it has been where its package has it all along, as when
-                // its own cell loads ([`LiveAi::add_cell`]).
-                if let Some((package, Some(place))) = chosen
-                    && Some(space) == a.home
-                    && Some(space) != self.here
-                    && place.space != space
-                    && !still(rt, id)
-                {
-                    self.move_hidden(world, h, id, place, Some(package), a.spec.yaw);
-                    continue;
-                }
-                // Else where the runtime has it.
-                let w = self.away_from_runtime(rt, id, space, time);
-                h.set_away(id, w.out);
-                self.away.insert(id, w);
-                continue;
-            }
-            let record = Away {
-                out: false,
-                space,
-                at: a.spec.feet,
-                yaw: a.spec.yaw,
-                cell: a.spec.cell,
-                target: a.spec.feet,
-                package: None,
-            };
-            let w = match chosen {
-                Some((package, Some(place))) => self.put_unseen(world, id, record, place, package),
-                other => Away {
-                    package: other.map(|c| c.0),
-                    ..record
-                },
-            };
-            self.away.insert(id, w);
-            self.unseen.insert(id);
         }
         self.people.insert(cell, listed);
         self.dirty = true;
+    }
+
+    /// Takes in `a`, read from elsewhere, unless known: where the runtime
+    /// has him if it was told of him, else at the place of his package of
+    /// now, in the AI's books only. With `watched`, one sent where the
+    /// player looks, or disabled, is left at home instead: his turn
+    /// offstage takes him there. Whether he was taken in.
+    pub(super) fn take_in(
+        &mut self,
+        world: &World<'_>,
+        a: &CellActor,
+        h: &mut ScriptHost,
+        time: &GameTime,
+        watched: bool,
+    ) -> bool {
+        let id = a.spec.reference;
+        if self.known.contains_key(&id)
+            || self.driver.ai.actor(id).is_some()
+            || self.driver.combat.summoner(id).is_some()
+        {
+            return false;
+        }
+        self.learn(a);
+        self.dirty = true;
+        let Some(rt) = h.runtime() else {
+            return false;
+        };
+        self.sync_alias(world, rt, id);
+        self.sync_scene(world, rt, id);
+        let Some(space) = space_now(world, rt, id) else {
+            return false;
+        };
+        let moved = rt.moved_actor(id).is_some()
+            || rt
+                .placement(id)
+                .is_some_and(|p| Vec3::from(p.position).distance(a.spec.feet) > 1.0);
+        // Dead where he was placed: he lies there, sent nowhere.
+        if !moved && rt.is_dead(id) {
+            self.forget_known(id);
+            return false;
+        }
+        let chosen = self
+            .known
+            .get(&id)
+            .and_then(|k| Self::chosen(k, id, Some(rt), time));
+        if moved {
+            // Seen before a load, and home since: not loaded until now,
+            // it has been where its package has it all along, as when
+            // its own cell loads ([`LiveAi::add_cell`]).
+            if let Some((package, Some(place))) = chosen
+                && Some(space) == a.home
+                && Some(space) != self.here
+                && place.space != space
+                && !still(rt, id)
+            {
+                self.move_hidden(world, h, id, place, Some(package), a.spec.yaw);
+                return true;
+            }
+            // Else where the runtime has it.
+            let w = self.found_away(rt, id, space, time);
+            h.set_away(id, w.out);
+            self.away.insert(id, w);
+            return true;
+        }
+        let record = Away {
+            out: false,
+            space,
+            at: a.spec.feet,
+            yaw: a.spec.yaw,
+            cell: a.spec.cell,
+            target: a.spec.feet,
+            package: None,
+        };
+        let w = match chosen {
+            Some((_, Some(place)))
+                if watched
+                    && (still(rt, id)
+                        || (self.here == Some(place.space) && self.in_view(place.at))) =>
+            {
+                record
+            }
+            Some((package, Some(place))) => self.put_unseen(world, id, record, place, package),
+            other => Away {
+                package: other.map(|c| c.0),
+                ..record
+            },
+        };
+        self.away.insert(id, w);
+        self.unseen.insert(id);
+        true
     }
 
     /// `was`, of an actor the runtime was not told of, at `place`: apart
@@ -312,7 +344,7 @@ impl LiveAi {
         }
         let was = std::mem::replace(&mut self.locations, here);
         let left: Vec<GlobalFormId> = (self.persisting.iter())
-            .filter(|(_, l)| !self.locations.contains(l))
+            .filter(|(id, l)| !self.locations.contains(l) && !self.sent.followed.contains(id))
             .map(|(&id, _)| id)
             .collect();
         for id in left {
@@ -334,7 +366,12 @@ impl LiveAi {
     pub(super) fn ask_people(&mut self, cell: GlobalFormId, was: Option<Arc<[GlobalFormId]>>) {
         *self.asked_people.entry(cell).or_default() += 1;
         let here = self.locations.clone();
-        let _ = self.people_requests.send((cell, Whereabouts { here, was }));
+        let at = Whereabouts {
+            here,
+            was,
+            ..Whereabouts::default()
+        };
+        let _ = self.people_requests.send((cell, at));
     }
 
     /// `cell` is shown no longer: those only it listed, never told of to
@@ -346,7 +383,7 @@ impl LiveAi {
         };
         let kept: HashSet<GlobalFormId> = self.people.values().flatten().copied().collect();
         for id in gone {
-            if !kept.contains(&id) && self.unseen.remove(&id) {
+            if !kept.contains(&id) && !self.sent.followed.contains(&id) && self.unseen.remove(&id) {
                 self.away.remove(&id);
                 self.forget_known(id);
             }
@@ -373,6 +410,12 @@ pub(super) fn read_people(
     at: &Whereabouts,
     capsule: PlayerConfig,
 ) -> Option<People> {
+    if !at.named.is_empty() || !at.doors.is_empty() {
+        return Some(People {
+            read: CellAi::read_people(world, cell, &at.named, capsule),
+            persisting: Vec::new(),
+        });
+    }
     let persisting: Vec<_> = (census.persisting(cell).iter())
         .filter(|(_, l)| at.wants(*l))
         .copied()
@@ -390,7 +433,7 @@ pub(super) fn read_people(
 }
 
 /// The spaces of `c`'s actors and of their places.
-pub(super) fn spaces_of(world: &World<'_>, c: &CellAi) -> Vec<crate::travel::SpaceKey> {
+pub(super) fn spaces_of(world: &World<'_>, c: &CellAi) -> Vec<SpaceKey> {
     let mut out = Vec::new();
     out.extend(space_of_cell(world, c.cell));
     let places = c.actors.iter().flat_map(|a| {
@@ -416,6 +459,7 @@ mod tests {
         let at = |here: &[GlobalFormId], was: Option<&[GlobalFormId]>| Whereabouts {
             here: here.into(),
             was: was.map(Into::into),
+            ..Whereabouts::default()
         };
         // A cell that comes: all of where he is.
         let first = at(&[house, city, hold], None);

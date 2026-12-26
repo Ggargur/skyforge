@@ -231,6 +231,15 @@ impl Runtime {
         lock(&self.shared).alias_packages(actor)
     }
 
+    /// Every reference in an alias, in FormID order, for a host that knows
+    /// nothing yet (after a load). Walks them all: not for a frame.
+    pub fn alias_holders(&self) -> Vec<GlobalFormId> {
+        let st = lock(&self.shared);
+        let mut out: Vec<GlobalFormId> = st.alias_table.holders.keys().copied().collect();
+        out.sort_unstable();
+        out
+    }
+
     /// The references whose alias packages may have changed since the last
     /// call: those that entered or left an alias (a quest's start and stop
     /// included), and every actor in an alias of such a quest.
