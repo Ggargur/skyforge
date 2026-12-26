@@ -141,6 +141,27 @@ impl Brain {
         }
     }
 
+    /// Whether it was made for `style`: one that changed (another
+    /// package's) starts the fight over.
+    pub fn fights_by(&self, style: &CombatStyleFlight) -> bool {
+        // By bits: a record may hold no number, which equals nothing, and
+        // the fight would start over every frame.
+        let bits = |s: &CombatStyleFlight| {
+            [
+                s.hover_chance,
+                s.dive_bomb_chance,
+                s.ground_attack_chance,
+                s.hover_time,
+                s.ground_attack_time,
+                s.perch_attack_chance,
+                s.perch_attack_time,
+                s.flying_attack_chance,
+            ]
+            .map(f32::to_bits)
+        };
+        bits(&self.style) == bits(style)
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -341,6 +362,10 @@ mod tests {
 
     #[test]
     fn a_dragon_in_the_air_circles_its_foe_above_it() {
+        let odd = style(f32::NAN, f32::INFINITY, 0.0);
+        let made = Brain::new(odd, 1, true);
+        assert!(made.fights_by(&odd), "a style with no number is still it");
+        assert!(!made.fights_by(&CombatStyleFlight::default()));
         let mut b = Brain::new(CombatStyleFlight::default(), 1, true);
         match b.think(DT, &up()) {
             Some(Order::Circle { centre, radius, .. }) => {

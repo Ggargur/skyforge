@@ -156,6 +156,7 @@ fn innkeeper() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         },
         Package {
@@ -173,6 +174,7 @@ fn innkeeper() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         },
     ]
@@ -407,6 +409,7 @@ fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }];
     ai.add(s);
@@ -479,6 +482,7 @@ fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }];
     ai.add(s);
@@ -573,6 +577,7 @@ fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         },
     );
@@ -646,6 +651,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }];
     ai.add(s);
@@ -836,6 +842,7 @@ fn a_held_actor_stands_still_until_let_go() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }];
     ai.add(s);
@@ -916,6 +923,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }];
     ai.add(s);
@@ -989,6 +997,7 @@ fn travel_to(place: u32) -> Vec<Package> {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }]
 }
@@ -1299,6 +1308,7 @@ fn chair_ai() -> (Ai, ActorSpec, Vec3) {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         },
         innkeeper().remove(1),
@@ -2249,6 +2259,7 @@ fn dragon_packages() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         };
     vec![

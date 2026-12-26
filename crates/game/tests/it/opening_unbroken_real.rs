@@ -564,7 +564,8 @@ fn past_the_ruined_house(r: &mut Headless, follower: &mut Follower) {
 
 /// From past the ruined house after Hadvar: Alduin lands on the wall and
 /// shouts (stage 162), the player walks up to General Tullius (170) and
-/// goes on through the trigger of stage 190.
+/// goes on through the trigger of stage 190. By then the package after the
+/// shout, whose combat style neither lands nor perches, has Alduin gone.
 fn past_the_yard(r: &mut Headless, turns: f32) {
     let me = r.session.runtime().expect("scripts").player();
     let alduin = alias(r, ALDUIN);
@@ -593,6 +594,8 @@ fn past_the_yard(r: &mut Headless, turns: f32) {
     after_him.to(r, 190);
     after_him.stop(r);
     assert!(attack_done(r, 168), "the scene with Tullius did not end");
+    let off = position(r, alduin).distance(YARD_WALL);
+    assert!(off > 1500.0, "Alduin is still on the wall: {off}");
     assert!(!r.session.runtime().expect("scripts").is_dead(me));
 }
 
