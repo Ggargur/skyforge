@@ -364,12 +364,13 @@ fn navmesh_records_with_non_finite_vertices_are_rejected() {
 }
 
 #[test]
-fn only_plain_edge_links_are_walkable() {
+fn edge_links_are_read_by_their_kinds() {
     use sky_records::FormRef;
     use sky_records::navmesh::{
         EdgeLink, NavMeshGeometry, NavTriangle, TRI_EDGE_LINK, encode_nvnm,
     };
-    // Edge 0 links with kind 0, edge 1 with kind 1, edge 2 with kind 2.
+    // Edge 0 links with kind 0, edge 1 with kind 1, edge 2 with kind 2:
+    // a portal, the foot of a ledge and its top.
     let tri = NavTriangle {
         vertices: [0, 1, 2],
         edges: [0, 1, 2],
@@ -398,8 +399,14 @@ fn only_plain_edge_links_are_walkable() {
                 mesh: gid(0x20),
                 triangle: 3
             },
-            Edge::None,
-            Edge::None
+            Edge::Climb {
+                mesh: gid(0x20),
+                triangle: 3
+            },
+            Edge::Drop {
+                mesh: gid(0x20),
+                triangle: 3
+            }
         ]
     );
 }
@@ -562,4 +569,45 @@ fn a_path_kept_to_the_middle_stays_off_the_corners() {
     assert!(nearest(&middle.points) > 49.0, "{:?}", middle.points);
     assert_eq!(middle.points.last(), tight.points.last());
     assert_on_mesh(&w, from, &middle.points);
+}
+
+/// Two floors, the west one `height` above the other and `gap` short of
+/// it, with a ledge between them that leads down only.
+pub(crate) fn ledge_world(height: f32, gap: f32) -> NavWorld {
+    let mut top = grid(1, Vec3::new(0.0, 0.0, height), 4, 4, 100.0, &[]);
+    let mut foot = grid(2, Vec3::new(400.0 + gap, 0.0, 0.0), 4, 4, 100.0, &[]);
+    for y in 0..4u32 {
+        let east = (y * 4 + 3) * 2;
+        let west = (y * 4) * 2 + 1;
+        top.triangles[east as usize].edges[1] = Edge::Drop {
+            mesh: gid(2),
+            triangle: west,
+        };
+        foot.triangles[west as usize].edges[2] = Edge::Climb {
+            mesh: gid(1),
+            triangle: east,
+        };
+    }
+    world(vec![top, foot])
+}
+
+#[test]
+fn a_ledge_is_jumped_down_and_not_climbed() {
+    let w = ledge_world(200.0, 60.0);
+    let up = Vec3::new(50.0, 150.0, 200.0);
+    let down = Vec3::new(800.0, 150.0, 0.0);
+    let p = w
+        .find_path(up, down, PathLimits::default())
+        .expect("down the ledge");
+    let [landing] = p.landings[..] else {
+        panic!("one landing: {p:?}");
+    };
+    let (top, foot) = (p.points[landing - 1], p.points[landing]);
+    assert_eq!((top.x, top.z), (400.0, 200.0), "{p:?}");
+    assert_eq!((foot.x, foot.z), (460.0, 0.0), "{p:?}");
+    assert_eq!(p.points.last(), Some(&down));
+    assert!(matches!(
+        w.find_path(down, up, PathLimits::default()),
+        Err(PathError::Unreachable { .. })
+    ));
 }
