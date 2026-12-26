@@ -114,8 +114,8 @@ another branch: guides, followers told to wait, the default master package
 range, hold-position by distance and the civil war's packages by global. The
 others depend on inputs that do not change or on functions not evaluated.
 
-A travel that stands short of its place (no way found) looks again when its
-actor is put elsewhere (a script's `MoveTo`).
+A travel or an escort that stands short of its place (at the door on the way
+to it) looks again when its actor is put elsewhere (a script's `MoveTo`).
 
 ### Where an actor stands when its cell loads
 
@@ -147,7 +147,7 @@ Packages are re-evaluated every real second, staggered, and on
 
 A change sends `OnPackageChange` and `OnPackageStart` to the actor's
 scripts, and `GetCurrentPackage` answers. `OnPackageEnd` goes out once when a
-travel arrives (the actor stands at the package's own place, not at a door on
+travel or an escort arrives (the actor stands at the package's own place, not at a door on
 the way to it nor where it gave up) or a patrol that does not repeat reaches
 the end of its chain; a package of another procedure, whose end is not told
 apart, ends when it is changed (unverified). "Once" holds while the actor is
@@ -212,7 +212,7 @@ the space they are in has been read).
 | Activate | Walk up to the target and activate it, once (below) |
 | Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable. With "Static Pathing?", straight from marker to marker (below) |
 | Wait and others | Go to the location and stand |
-| Escort | Walk to the place, turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays |
+| Escort | Walk to the place, turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays. Arriving completes it (the same page): `OnPackageEnd` goes out then, and none when it is taken away on the way |
 | Flee, UseItemAt, Dialogue | Minimal |
 
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree

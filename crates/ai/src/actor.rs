@@ -514,13 +514,12 @@ impl AiActor {
     }
 
     /// Whether the package's procedure got done with the actor where it is
-    /// to be. A travel that only stands (no way there, a place not found,
+    /// to be. A travel or an escort that only stands (a place not found,
     /// a door on the way) has not arrived.
     fn done_now(&self) -> bool {
-        let travel = |p: &Procedure| p.kind == ProcedureKind::Travel;
         self.finished_now() == Some(true)
             && self.combat.is_none()
-            && (!self.procedure.as_ref().is_some_and(travel) || self.at_own_place())
+            && (!self.procedure.as_ref().is_some_and(goes_to_place) || self.at_own_place())
             && (!self.activates() || self.at_target())
     }
 
@@ -1365,13 +1364,13 @@ impl Ai {
             {
                 m.procedure = Procedure::new(m.procedure.kind.clone());
             }
-            // A travel that stands short of its place (no way found
-            // from where it was) looks again from where it is now.
-            let stopped = |p: &Procedure| {
-                p.kind == ProcedureKind::Travel && matches!(p.phase, Phase::Standing)
-            };
-            if !a.finished && a.procedure.as_ref().is_some_and(stopped) {
-                a.procedure = Some(Procedure::new(ProcedureKind::Travel));
+            // One that stands short of its place (at the door on the way
+            // to it) looks again from where it is now.
+            if !a.finished && a.procedure.as_ref().is_some_and(stands_to_go) {
+                a.procedure = a
+                    .procedure
+                    .as_ref()
+                    .map(|p| Procedure::new(p.kind.clone()));
             }
         }
     }
@@ -1608,6 +1607,17 @@ impl Ai {
         stats.time = t0.elapsed();
         (events, stats)
     }
+}
+
+/// Whether the procedure is one that takes the actor to the package's
+/// place and is then done.
+fn goes_to_place(p: &Procedure) -> bool {
+    matches!(p.kind, ProcedureKind::Travel | ProcedureKind::Escort)
+}
+
+/// Such a one, standing.
+fn stands_to_go(p: &Procedure) -> bool {
+    goes_to_place(p) && p.phase == Phase::Standing
 }
 
 /// What path searching may still do this frame.

@@ -317,3 +317,63 @@ fn a_random_branch_keeps_its_child() {
     let other = package.resolve_again(&mut passing(&[3]), 0, &running);
     assert_eq!(other.map(|c| c.procedure), Some(ProcedureKind::Sleep));
 }
+
+/// CK wiki "Escort (Procedure)": it completes when the escorting actor
+/// reaches the destination, and the package tells its end then, once.
+#[test]
+fn an_escort_that_arrives_tells_its_package_s_end_once() {
+    let mut s = Sim::new();
+    s.host.near = true;
+    s.host.refs.insert(gid(PLAYER), Vec3::new(600.0, 1500.0, 0.0));
+    // The player walks behind him all the way.
+    let mut ends_on_the_way = 0;
+    for _ in 0..40 {
+        s.behind(100.0);
+        s.run(1.0);
+        if s.x() < 2350.0 {
+            ends_on_the_way = s.ends();
+        }
+    }
+    assert!((s.x() - 2500.0).abs() < 110.0, "arrives: {}", s.x());
+    assert_eq!(ends_on_the_way, 0, "{:?}", s.events);
+    assert_eq!(s.ends(), 1, "{:?}", s.events);
+    let memory = s.ai.memories().remove(0);
+    assert!(memory.told);
+    // A save after the end does not tell it again.
+    let mut after = Sim::new();
+    after.ai.restore(vec![memory]);
+    after.host.near = true;
+    after.behind(100.0);
+    after.run(3.0);
+    assert_eq!(after.ends(), 0, "{:?}", after.events);
+}
+
+/// One taken away on the way is not done, as with a travel.
+#[test]
+fn an_escort_taken_away_on_the_way_tells_no_end() {
+    let mut s = Sim::new();
+    s.host.near = true;
+    s.host.refs.insert(gid(PLAYER), Vec3::new(600.0, 1500.0, 0.0));
+    s.run(3.0);
+    assert_eq!(s.kind(), ProcedureKind::Escort);
+    assert!(s.ai.set_alias_packages(gid(ACTOR), vec![still()]));
+    s.run(3.0);
+    assert!(
+        s.events
+            .iter()
+            .any(|e| matches!(e, AiEvent::Change { .. })),
+        "{:?}",
+        s.events
+    );
+    assert_eq!(s.ends(), 0, "{:?}", s.events);
+}
+
+fn still() -> Package {
+    Package {
+        id: gid(0x201),
+        edid: "Still".into(),
+        procedure: ProcedureKind::Wait,
+        tree: None,
+        ..guide()
+    }
+}

@@ -403,17 +403,21 @@ impl Procedure {
         }
     }
 
-    /// Whether the procedure has done what it is for: a travel that
-    /// stands, a patrol that does not repeat at the end of its chain. None
-    /// for the procedures whose end is not told apart. A travel also
-    /// stands where it failed: whether it arrived is the caller's to say
-    /// ([`crate::Ai`] looks at where the actor is).
+    /// Whether the procedure has done what it is for: a travel or an
+    /// escort that stands (CK wiki "Escort (Procedure)": it completes when
+    /// the escorting actor reaches the destination; one that turns to wait
+    /// is still on its way), a patrol that does not repeat at the end of
+    /// its chain. None for the procedures whose end is not told apart. A
+    /// travel also stands where the way out leads (a door): whether it
+    /// arrived is the caller's to say ([`crate::Ai`] looks at where the
+    /// actor is).
     ///
     /// TODO(unverified): which procedures the game counts as done.
     pub fn finished(&self, repeat: bool) -> Option<bool> {
         let there = matches!(self.phase, Phase::Standing | Phase::Facing(_));
         match self.kind {
             ProcedureKind::Travel | ProcedureKind::Activate => Some(there),
+            ProcedureKind::Escort => Some(self.phase == Phase::Standing),
             ProcedureKind::Patrol if !repeat => Some(self.patrol_over()),
             _ => None,
         }
