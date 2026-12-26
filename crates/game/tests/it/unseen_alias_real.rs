@@ -1,0 +1,142 @@
+//! People a quest alias sends out of a place never shown (issue #514), over
+//! the game's data.
+
+use glam::Vec3;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::{Runtime, form_handle};
+
+use super::common::Headless;
+use super::common::real::{Place, start};
+
+/// The innkeeper of Kynesgrove, and the marker on the road that
+/// `MQ106InnkeeperHoldPosition` (stage 50) holds her at.
+const IDDRA: GlobalFormId = GlobalFormId(0x0001_B085);
+const MQ106: GlobalFormId = GlobalFormId(0x0003_2926);
+const ROAD: GlobalFormId = GlobalFormId(0x000C_7036);
+/// Eola waits outside Reachcliff Cave at `DA11` 10; her own packages keep
+/// her in Markarth's Hall of the Dead.
+const DA11: GlobalFormId = GlobalFormId(0x0002_C358);
+const CAVE: GlobalFormId = GlobalFormId(0x0008_19E7);
+const KARTHWASTEN: GlobalFormId = GlobalFormId(0x0006_22E8);
+const SCENE: GlobalFormId = GlobalFormId(0x0006_383F);
+const OUTSIDE: GlobalFormId = GlobalFormId(0x0006_3840);
+
+fn rt(r: &mut Headless) -> &mut Runtime {
+    r.session.runtime_mut().expect("scripts")
+}
+
+fn marker(r: &mut Headless, id: GlobalFormId) -> Vec3 {
+    Vec3::from(rt(r).placement(id).expect("the marker").position)
+}
+
+/// Waits for the AI's reads, then a moment.
+fn all_read(r: &mut Headless) {
+    r.wait(2);
+    r.until("the AI's reads", 60, |s, _| {
+        s.ai().is_some_and(|ai| ai.pending() == 0)
+    });
+    r.wait(30);
+}
+
+/// Far from both places, `quest` at `stage`, and a while for the reads.
+fn sent(quest: GlobalFormId, stage: i32) -> Option<Headless> {
+    let mut r = start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {})?;
+    assert!(rt(&mut r).start_quest(quest));
+    r.wait(30);
+    assert!(rt(&mut r).set_stage(quest, stage));
+    all_read(&mut r);
+    Some(r)
+}
+
+/// Where the AI has `who` while he is in its books only.
+fn unseen_at(r: &Headless, who: GlobalFormId) -> Option<Vec3> {
+    let ai = r.session.ai()?;
+    ai.is_unseen(who).then(|| ai.offstage(who).map(|w| w.at))?
+}
+
+/// `ObjectReference.MoveTo` the player `by` from the marker.
+fn go_to(r: &mut Headless, at: GlobalFormId, by: Vec3) {
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let rt = rt(r);
+    let player = rt.player();
+    let mut args = vec![Value::Object(object(at))];
+    args.extend([by.x, by.y, by.z].map(Value::Float));
+    args.push(Value::Bool(false));
+    rt.vm_mut().call_method(object(player), "MoveTo", args);
+    rt.run_ops(1_000_000);
+}
+
+/// Goes near the marker and waits for `who` to stand at it.
+fn finds(r: &mut Headless, who: GlobalFormId, at: GlobalFormId) {
+    go_to(r, at, Vec3::new(-600.0, -600.0, 100.0));
+    let goal = marker(r, at);
+    r.until("the one sent there", 60, |s, _| {
+        s.ai().is_some_and(|ai| {
+            let feet = ai.driver.ai.actor(who).map(sky_ai::AiActor::feet);
+            feet.is_some_and(|f| f.truncate().distance(goal.truncate()) < 384.0)
+        })
+    });
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn iddra_is_on_the_road_at_kynesgrove_her_inn_never_entered() {
+    let Some(mut r) = sent(MQ106, 50) else { return };
+    let road = marker(&mut r, ROAD);
+    let at = unseen_at(&r, IDDRA).expect("in the AI's books");
+    assert!(at.distance(road) < 256.0, "{at} {road}");
+    // Nothing of her for a save to hold.
+    assert_eq!(rt(&mut r).moved_actor(IDDRA), None);
+    // After a load she is found again, and then she is there to meet.
+    r.quicksave();
+    r.quickload();
+    all_read(&mut r);
+    assert!(unseen_at(&r, IDDRA).is_some_and(|a| a.distance(road) < 256.0));
+    finds(&mut r, IDDRA, ROAD);
+    // Seen: the runtime has her, and a load keeps her there.
+    assert!(rt(&mut r).moved_actor(IDDRA).is_some());
+    r.quicksave();
+    r.quickload();
+    finds(&mut r, IDDRA, ROAD);
+}
+
+/// Another quest's, and one whose quest stops before she is seen.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn eola_waits_outside_reachcliff_and_goes_home_with_the_quest() {
+    let Some(mut r) = sent(DA11, 10) else { return };
+    let eola = rt(&mut r).alias_holders();
+    let cave = marker(&mut r, CAVE);
+    let eola = eola
+        .into_iter()
+        .find(|&a| unseen_at(&r, a).is_some_and(|at| at.distance(cave) < 256.0))
+        .expect("one of DA11 at the cave");
+    assert_eq!(rt(&mut r).moved_actor(eola), None);
+    rt(&mut r).stop_quest(DA11);
+    r.wait(10);
+    let ai = r.session.ai().expect("ai");
+    assert!(!ai.is_unseen(eola) && ai.offstage(eola).is_none());
+}
+
+/// The quarrel at Karthwasten brings Ainethach out of his hall; his alias
+/// gives him no package, and the hall is never entered.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_scene_package_moves_one_whose_cell_was_never_read() {
+    let Some(mut r) = start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    assert!(rt(&mut r).start_quest(KARTHWASTEN));
+    all_read(&mut r);
+    let ainethach = rt(&mut r).alias_ref(KARTHWASTEN, 2).expect("Ainethach");
+    assert!(rt(&mut r).alias_packages(ainethach).is_empty());
+    let outside = marker(&mut r, OUTSIDE);
+    assert!(unseen_at(&r, ainethach).is_none());
+    assert!(rt(&mut r).start_scene(SCENE, true));
+    r.until("Ainethach outside", 60, |s, _| {
+        let at = s.ai().and_then(|ai| ai.offstage(ainethach)).map(|w| w.at);
+        at.is_some_and(|at| at.distance(outside) < 256.0)
+    });
+    assert_eq!(rt(&mut r).moved_actor(ainethach), None);
+}

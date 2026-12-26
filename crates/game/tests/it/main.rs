@@ -141,6 +141,7 @@ mod traps_firing_real;
 mod traps_moving_real;
 mod traps_real;
 mod triggers;
+mod unseen_alias_real;
 mod unvisited_real;
 mod use_events_real;
 mod viewer_saves_real;
