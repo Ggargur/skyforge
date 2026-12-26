@@ -2687,6 +2687,14 @@ impl AiDriver {
                 w.ground_below(p, GROUND_REACH).map(|_| true)
             },
             opens: &|r| rt.graph_knows(r, "Open"),
+            terrain: &|start, p| {
+                let world = rt.world();
+                let cell = world.reference_home_cell(start)?;
+                match world.cell_space(cell)? {
+                    CellSpace::Exterior { world: space, .. } => world.land_height(space, p.x, p.y),
+                    CellSpace::Interior => None,
+                }
+            },
         };
         self.flights.drive(
             dt,

@@ -31,14 +31,26 @@ impl LiveAi {
         };
         let wanted = rt.scene_packages();
         for actor in std::mem::take(&mut self.directed) {
-            if !wanted.iter().any(|w| w.0 == actor)
-                && let Some(k) = self.known.get_mut(&actor)
-            {
-                k.scene = None;
-                self.toward_for = None;
+            if !wanted.iter().any(|w| w.0 == actor) {
+                if let Some(k) = self.known.get_mut(&actor) {
+                    k.scene = None;
+                    self.toward_for = None;
+                }
+                if rt.alias_packages(actor).is_empty() {
+                    self.release_sent(rt, actor);
+                }
             }
         }
         for (actor, package) in wanted {
+            // Asked for once: one who cannot be read (dead, or made at
+            // play) is not asked for again on every frame.
+            if actor != rt.player() && !self.sent.followed.contains(&actor) {
+                self.follow_sent(actor);
+            }
+            // Released with its scene, read or not.
+            if !self.known.contains_key(&actor) {
+                self.directed.push(actor);
+            }
             self.direct(world, rt, actor, package);
             if self.got_there_offstage(rt, actor) {
                 rt.scene_package_arrived(actor);
