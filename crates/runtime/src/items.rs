@@ -526,7 +526,8 @@ impl State {
         let at = self.reference(holder).map(|s| (s.position, s.angle));
         let cell = self.parent_cell(holder);
         self.set_down(r, at, cell);
-        if to_world {
+        // A spent one is gone for good: a move brings nothing back.
+        if to_world && taken > 0 {
             self.lie(r, 1, stolen);
             self.queue_inventory_event(InventoryEvent::ContainerChanged {
                 item_ref: r,

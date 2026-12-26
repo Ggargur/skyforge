@@ -21,7 +21,8 @@ A new game:
 **Aliases** are filled by every fill type except "from event": find matching
 with its conditions, location alias reference, external, created reference,
 and so on. A quest whose non-optional alias cannot be filled refuses to
-start. Over the vanilla masters no quest is refused.
+start. Over the vanilla masters no quest is refused. Whoever fills an alias
+is given its items ([Items](items.md#what-a-quest-alias-gives)).
 
 A find matching reference alias "in loaded area" is offered the references
 the host has loaded (193 aliases of 46 quests in the five masters, 17 of 3 in

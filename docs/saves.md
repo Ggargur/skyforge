@@ -167,6 +167,8 @@ dropped and reported.
   [Dialogue](dialogue.md#scenes);
 - what the journal shows of a quest's finished run after the quest was
   reset, and whether it was counted (section `QRUN`);
+- the quest aliases whose reference was given their items (section `ALGV`);
+  see [Items](items.md#what-a-quest-alias-gives);
 - the story manager's memory: when it started each quest, the quests
   each node ran in its round and the event of each running quest it
   started (section `STMG`); a save without it remembers nothing, so
