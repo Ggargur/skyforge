@@ -16,7 +16,7 @@
 //!
 //! A state may play one of the NIF's own sequences instead (word walls,
 //! the words on High Hrothgar's floor): the sequence runs while the state
-//! is played and raises its text keys ([`crate::object_sequences`]), and
+//! is played and raises its text keys (`object_sequences`), and
 //! the scene is told what to show ([`Playing`]).
 //!
 //! A bench is sent the events its user's graph raises
