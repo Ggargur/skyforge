@@ -1301,6 +1301,7 @@ mod tests {
             reference: gid(id),
             markers: vec![Marker::new(at, 0.0, kind, Side::Front)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }
@@ -1684,6 +1685,7 @@ mod tests {
             reference: gid(1),
             markers: vec![Marker::new(at, 0.0, MarkerUse::Sleep, Side::Front).with_sides(bits)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         };

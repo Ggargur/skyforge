@@ -190,7 +190,7 @@ impl ObjectModel {
 
 /// "Is Perch" among a `FURN`'s `MNAM` flags (xEdit's
 /// `wbDefinitionsTES5.pas`).
-const IS_PERCH: u32 = 0x0400_0000;
+pub(crate) const IS_PERCH: u32 = 0x0400_0000;
 
 /// The keyword of the sawmill's furniture, which is no workbench
 /// (`FurnitureResourceObjectSawmill`).
