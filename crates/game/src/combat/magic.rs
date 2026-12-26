@@ -184,6 +184,8 @@ struct PlayerCast {
     held: f32,
     /// Magicka or charge a stream took so far.
     spent: f32,
+    /// Scripts heard of this stream's cast (`OnSpellCast`).
+    told: bool,
 }
 
 /// What tells a graph that the spell of a hand (left, right) is over.
@@ -207,6 +209,8 @@ struct NpcCast {
     /// a stream points there. `None` for a heal and before the first
     /// step; rebuilt every step, so never saved.
     at: Option<Vec3>,
+    /// Scripts heard of this stream's cast (`OnSpellCast`).
+    told: bool,
 }
 
 /// What an NPC can cast in a fight.
@@ -495,6 +499,7 @@ impl Spells {
                     shout: Some((s.shout, s.words)),
                     dual: false,
                     at: None,
+                    told: false,
                 },
             );
             self.owe(id, "shoutStart");
@@ -559,6 +564,7 @@ impl Spells {
                 shout: None,
                 dual,
                 at: None,
+                told: false,
             },
         );
         // NPCs cast with the right hand, and a dual cast with the left
@@ -798,6 +804,7 @@ impl Combat {
             purse,
             held: 0.0,
             spent: 0.0,
+            told: false,
         });
         Ok(id)
     }
@@ -884,6 +891,7 @@ impl Combat {
             }
         }
         spell_sound(rt, &c.item, sound_type::RELEASE, player);
+        rt.spell_was_cast(player, c.item.id);
         self.deliver(
             ai,
             scales,
@@ -971,6 +979,9 @@ impl Combat {
                 continue;
             }
             c.spent += cost;
+            if !std::mem::replace(&mut c.told, true) {
+                rt.spell_was_cast(player, item.id);
+            }
             self.deliver(
                 ai,
                 scales,
@@ -1081,6 +1092,10 @@ impl Combat {
             let item = Arc::clone(&c.item);
             if !stream {
                 spell_sound(rt, &item, sound_type::RELEASE, id);
+            }
+            // Once for a stream, as it begins.
+            if !std::mem::replace(&mut c.told, true) {
+                rt.spell_was_cast(id, item.id);
             }
             self.deliver(
                 ai,
@@ -2073,6 +2088,7 @@ mod tests {
                 shout,
                 dual: false,
                 at: None,
+                told: false,
             };
             spells.npc.insert(actor, cast);
             spells.cancel(actor);

@@ -28,6 +28,7 @@
 //! where the save left it.
 
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::Value;
 
 use crate::handle::effect_handle;
 use crate::state::{Command, State};
@@ -156,7 +157,14 @@ impl crate::Runtime {
         to: Option<GlobalFormId>,
     ) {
         let args = vec![self.activator_value(from), self.activator_value(to)];
-        self.send_event(actor, "OnLocationChange", args.clone());
+        self.send_to_actor(actor, "OnLocationChange", args);
+    }
+
+    /// Sends event `name` to the scripts of `actor`, then the aliases
+    /// holding it ([`crate::Runtime::send_event`]), then the scripts of the
+    /// magic effects on it.
+    pub(crate) fn send_to_actor(&mut self, actor: GlobalFormId, name: &str, args: Vec<Value>) {
+        self.send_event(actor, name, args.clone());
         let mut effects: Vec<u32> = {
             let st = crate::natives::lock(&self.shared);
             st.magic
@@ -169,8 +177,7 @@ impl crate::Runtime {
         };
         effects.sort_unstable();
         for id in effects {
-            self.vm
-                .send_event(effect_handle(id), "OnLocationChange", args.clone());
+            self.vm.send_event(effect_handle(id), name, args.clone());
         }
     }
 }

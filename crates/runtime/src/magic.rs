@@ -1019,7 +1019,7 @@ impl State {
         for &(actor, hands) in snap.hands.iter().take(MAX_AFFECTED) {
             for (hand, spell) in hands.into_iter().enumerate() {
                 if spell.is_some() {
-                    self.equip_spell(actor, hand, spell);
+                    self.put_spell(actor, hand, spell);
                 }
             }
         }
@@ -1608,6 +1608,27 @@ impl State {
         hand: usize,
         spell: Option<GlobalFormId>,
     ) -> bool {
+        let held = |st: &State| [HAND_LEFT, HAND_RIGHT].map(|h| st.equipped_spell(actor, h));
+        let before = held(self);
+        let done = self.put_spell(actor, hand, spell);
+        let after = held(self);
+        // What leaves a hand is told before what comes into one (CK wiki
+        // "OnObjectEquipped - Actor").
+        for (old, new) in before.into_iter().zip(after) {
+            if let Some(old) = old.filter(|&o| Some(o) != new) {
+                self.note_readied(actor, old, false);
+            }
+        }
+        for (old, new) in before.into_iter().zip(after) {
+            if let Some(new) = new.filter(|&n| Some(n) != old) {
+                self.note_readied(actor, new, true);
+            }
+        }
+        done
+    }
+
+    /// [`State::equip_spell`] with no script hearing of it: a save's hands.
+    fn put_spell(&mut self, actor: GlobalFormId, hand: usize, spell: Option<GlobalFormId>) -> bool {
         if hand > HAND_RIGHT {
             return false;
         }
@@ -1685,7 +1706,7 @@ impl State {
             }
             self.dispel_where(actor, |e| e.source == spell && e.caster == Some(actor));
             if self.shouts.equipped.get(&actor) == Some(&spell) {
-                self.shouts.equipped.remove(&actor);
+                self.set_voice(actor, None);
             }
             for hand in [HAND_LEFT, HAND_RIGHT] {
                 if self.equipped_spell(actor, hand) == Some(spell) {
