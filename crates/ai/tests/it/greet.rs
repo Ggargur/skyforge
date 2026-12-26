@@ -127,3 +127,22 @@ fn a_greeting_package_is_not_taken_from_an_actor_mid_talk() {
     let events = tick_noon(&mut ai, &nav, wait, 60);
     assert_eq!(ends(&events), 1, "{events:?}");
 }
+
+/// Walked off to the player, it goes back to its wait place once it has
+/// greeted: a travel that had arrived would else leave it where it spoke.
+#[test]
+fn a_greeter_goes_back_to_its_wait_place() {
+    let nav = floor_nav();
+    let wait = Vec3::new(1200.0, 200.0, 0.0);
+    let (mut ai, s) = greeting();
+    ai.add(s);
+    let actor = gid(0x50);
+    tick_noon(&mut ai, &nav, wait, 60 * 30);
+    ai.detour(actor, Some(Vec3::new(2000.0, 200.0, 0.0)));
+    tick_noon(&mut ai, &nav, wait, 60 * 30);
+    assert!(ai.actors()[0].feet().distance(wait) > 400.0, "walked off");
+    ai.greeted(actor);
+    tick_noon(&mut ai, &nav, wait, 60 * 30);
+    let at = ai.actors()[0].feet();
+    assert!(at.distance(wait) < 80.0, "{at}");
+}

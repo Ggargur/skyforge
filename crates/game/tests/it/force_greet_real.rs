@@ -20,13 +20,16 @@ fn gate_guard() -> GlobalFormId {
 /// Outside the gate, at the mark his package waits by.
 const GATE: Vec3 = Vec3::new(19138.0, -7147.0, -3550.0);
 
+/// On the road, west of the gate.
+const ROAD: Vec3 = Vec3::new(17500.0, -7000.0, -3600.0);
+
 fn with(r: &Headless) -> Option<GlobalFormId> {
     r.session.runtime().and_then(|rt| rt.dialogue_with())
 }
 
-/// A new game outside the gate, with menus, and voices that end.
-fn at_the_gate() -> Option<Headless> {
-    start(Place::Spot("Tamriel", GATE), |c| {
+/// A new game at `feet`, with menus, and voices that end.
+fn from(feet: Vec3) -> Option<Headless> {
+    start(Place::Spot("Tamriel", feet), |c| {
         c.ui.on = true;
         c.audio = Some(Box::new(FakeAudio::timed));
     })
@@ -63,7 +66,7 @@ fn who_talks(r: &mut Headless, frames: usize) -> Option<GlobalFormId> {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_guard_at_whiterun_s_gate_stops_the_player_once() {
-    let Some(mut r) = at_the_gate() else {
+    let Some(mut r) = from(GATE) else {
         return;
     };
     let mut came = false;
@@ -90,19 +93,19 @@ fn the_guard_at_whiterun_s_gate_stops_the_player_once() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_load_while_the_guard_comes_has_him_come_again() {
-    let Some(mut r) = at_the_gate() else {
+    // From the road, so that he has some way to come.
+    let Some(mut r) = from(ROAD) else {
         return;
     };
-    r.quicksave();
     r.until("the guard on his way", 90, |s, _| {
         s.greeter() == Some(gate_guard())
     });
+    r.quicksave();
+    // The question about Survival Mode would take the F9.
+    close_menus(&mut r);
     r.quickload();
     assert_eq!(with(&r), None);
-    r.until("the guard's talk", 90, |s, _| {
-        s.runtime()
-            .is_some_and(|rt| rt.dialogue_with() == Some(gate_guard()))
-    });
+    r.until_talked_to(gate_guard());
 }
 
 /// Nobody is stopped in Riverwood or in Whiterun's streets at the start

@@ -81,7 +81,7 @@ impl Greeting {
 /// Stops the walk and the runtime's waiting for it.
 fn let_go(coming: &mut Option<Approach>, ai: &mut Ai, rt: &mut Runtime) {
     if let Some(a) = coming.take() {
-        ai.detour(a.actor, None);
+        ai.walk_back(a.actor);
         rt.set_opening(None);
     }
 }
@@ -227,7 +227,8 @@ impl<A: AudioOut> Session<A> {
                 if a.asked {
                     g.again.push((a.actor, AGAIN_AFTER));
                 }
-                ai.ai.detour(a.actor, None);
+                // One that asked and is talking stays where it is.
+                ai.ai.walk_back(a.actor);
                 rt.set_opening(None);
                 return;
             };
@@ -236,7 +237,7 @@ impl<A: AudioOut> Session<A> {
             // What it had to say is no longer valid: it gives up.
             if near && !rt.can_open_with(a.actor, a.topic) {
                 g.again.push((a.actor, AGAIN_AFTER));
-                ai.ai.detour(a.actor, None);
+                ai.ai.walk_back(a.actor);
                 return;
             }
             if near {

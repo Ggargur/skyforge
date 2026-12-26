@@ -1358,10 +1358,25 @@ impl Ai {
     }
 
     /// `reference` has said its greeting and the player has left the
-    /// talk: its package is done at its next tick.
+    /// talk: its package is done at its next tick. It goes back to what
+    /// its package has it do.
     pub fn greeted(&mut self, reference: GlobalFormId) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
             a.greeted = a.greets;
+        }
+        self.walk_back(reference);
+    }
+
+    /// `reference` was walked off by the game ([`Ai::detour`]): its
+    /// procedure starts over, from where it now is. A procedure that had
+    /// arrived would else leave it there.
+    pub fn walk_back(&mut self, reference: GlobalFormId) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.detour = None;
+            a.mover = None;
+            a.search = None;
+            a.status = MoveStatus::Idle;
+            a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
         }
     }
 
