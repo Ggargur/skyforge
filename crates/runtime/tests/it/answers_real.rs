@@ -1,7 +1,8 @@
 //! Shipped scripts whose answer a native now gives: a farmer pays for wheat
 //! by its value (`GetGoldValue`), Jorgen's house is opened
 //! (`SetPublic`), a caravan's soldiers are counted
-//! (`GetRefTypeAliveCount`). Run with
+//! (`GetRefTypeAliveCount`); a script's `HasKeyword` sees a race's and a
+//! spell's effects' keywords. Run with
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it answers_real:: -- --ignored --nocapture`.
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -134,6 +135,38 @@ fn a_caravans_soldiers_are_counted_at_the_camp_they_stand_in() {
     // `WhiterunLocation`: the heads of its houses persist with it, and are
     // in the lists of the houses' own locations.
     assert_eq!(count(&mut rt, 0x0001_8A56, "Boss"), 0);
+}
+
+#[test]
+#[ignore]
+fn a_script_sees_the_keywords_of_a_race_and_of_a_spells_effects() {
+    let Some((world, mut rt, _)) = game() else {
+        return;
+    };
+    let keyword = |name: &str| {
+        world
+            .ids_with_signature(*b"KYWD")
+            .into_iter()
+            .find(|&id| edid(&world, id) == name)
+            .expect("the keyword")
+    };
+    let has = |rt: &mut Runtime, id: GlobalFormId, class: &str, k: GlobalFormId| {
+        let this = ObjRef::new(form_handle(id), class);
+        let k = Value::Object(ObjRef::new(form_handle(k), "Keyword"));
+        let call = rt.vm_mut().call_method(this, "HasKeyword", vec![k]);
+        rt.run_ops(10_000);
+        match rt.vm_mut().take_result(call) {
+            Some(Value::Bool(b)) => b,
+            other => panic!("{other:?}"),
+        }
+    };
+    // Ralof's own record has no keywords; NordRace has `ActorTypeNPC`.
+    let (ralof, npc) = (GlobalFormId(0x0002_BF9E), keyword("ActorTypeNPC"));
+    assert!(has(&mut rt, ralof, "Actor", npc));
+    // `Flames`: the keyword is its magic effect's.
+    let flames = GlobalFormId(0x0001_2FCD);
+    assert!(has(&mut rt, flames, "Spell", keyword("MagicDamageFire")));
+    assert!(!has(&mut rt, flames, "Spell", npc));
 }
 
 fn edid(world: &World<'_>, id: GlobalFormId) -> String {
