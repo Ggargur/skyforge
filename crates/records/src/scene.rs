@@ -117,6 +117,10 @@ pub struct SceneAction<'a> {
     pub packages: Vec<FormRef>,
     /// The second `SNAM` of a timer: how long it lasts, seconds.
     pub seconds: Option<f32>,
+    /// `DMIN` and `DMAX` of a dialogue action: the seconds a looping one
+    /// waits between its lines (CK wiki "Scenes Tab").
+    pub loop_min: f32,
+    pub loop_max: f32,
 }
 
 /// A scene.
@@ -160,12 +164,11 @@ impl SceneAction<'_> {
     }
 }
 
-/// Subrecords read and left alone: the dialogue ranges and emotion of an
-/// action (`DMAX`, `DMIN`, `DEMO`, `DEVA`), the editor's counts (`VNAM`)
+/// Subrecords read and left alone: the emotion of an action (`DEMO`,
+/// `DEVA`), the editor's counts (`VNAM`)
 /// and the old script parts a phase carries.
-const IGNORED: [&[u8; 4]; 11] = [
-    b"NEXT", b"SCHR", b"SCDA", b"SCTX", b"SCRO", b"QNAM", b"VNAM", b"DMAX", b"DMIN", b"DEMO",
-    b"DEVA",
+const IGNORED: [&[u8; 4]; 9] = [
+    b"NEXT", b"SCHR", b"SCDA", b"SCTX", b"SCRO", b"QNAM", b"VNAM", b"DEMO", b"DEVA",
 ];
 
 /// Where in the record the decoder is.
@@ -270,6 +273,8 @@ impl<'a> RecordView<'a> for Scen<'a> {
                         b"ENAM" => a.end_phase = parse(d, |c| c.u32())?,
                         b"DATA" => a.topic = Some(parse(d, |c| c.form())?),
                         b"HTID" => a.target_alias = parse(d, |c| c.i32())?,
+                        b"DMIN" => a.loop_min = parse(d, |c| c.f32())?,
+                        b"DMAX" => a.loop_max = parse(d, |c| c.f32())?,
                         b"PNAM" => a.packages.push(parse(d, |c| c.form())?),
                         _ if IGNORED.contains(&sig) => {}
                         _ => return Ok(false),

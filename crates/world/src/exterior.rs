@@ -537,6 +537,23 @@ impl World<'_> {
         Ok(None)
     }
 
+    /// The terrain's height under (`x`, `y`) of `world`, at the nearest
+    /// `LAND` vertex: for a place whose cell is not loaded. It reads the
+    /// record.
+    pub fn land_height(&self, world: GlobalFormId, x: f32, y: f32) -> Option<f32> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let (gx, gy) = crate::grid_of(x, y);
+        let cell = self.exterior_id(world, gx, gy)?;
+        let heights = self.landscape(cell).ok()??.heights?;
+        let vertex = |at: f32, g: i32| {
+            let off = f64::from(at) - f64::from(g) * 4096.0;
+            (off / 128.0).round().clamp(0.0, 32.0) as usize
+        };
+        heights.get(vertex(y, gy) * 33 + vertex(x, gx)).copied()
+    }
+
     /// The winning `LAND` among the temporary children of `cell`.
     fn landscape(&self, cell: GlobalFormId) -> Result<Option<Landscape>> {
         let mut land_id = None;

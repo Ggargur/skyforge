@@ -1,9 +1,11 @@
-//! Shouts, casts and attacks by order: what an actor's package has it do out of a
-//! fight ([`sky_ai::Act`]). The AI walks it to its place and turns it to
-//! the target; here it draws breath, shouts and then ends its package (CK
-//! wiki "Shout (Procedure)",
-//! <https://ck.uesp.net/wiki/Shout_(Procedure)>). The shout goes like one
-//! in a fight, so scripts hear `OnSpellCast` of it.
+//! Shouts, lines, casts and attacks by order: what an actor's package has it
+//! do out of a fight ([`sky_ai::Act`]). The AI walks it to its place and
+//! turns it to the target; here it draws breath, shouts and then ends its
+//! package (CK wiki "Shout (Procedure)",
+//! <https://ck.uesp.net/wiki/Shout_(Procedure)>), or says its line and
+//! ends it once the line is over (CK wiki "Say (Procedure)",
+//! <https://ck.uesp.net/wiki/Say_(Procedure)>). The shout goes like one in
+//! a fight, so scripts hear `OnSpellCast` of it.
 //!
 //! A `UseMagic` casts the spell for the cast time, waits the cool down and
 //! goes on until it has cast as often as asked, without spending magicka
@@ -56,6 +58,9 @@ use super::*;
 pub(super) const LOOK_EVERY: f32 = 0.25;
 /// Seconds a shout takes after it goes, before its package is done.
 const SHOUT_ENDS: f32 = 1.0;
+/// Seconds a `Say` waits for its line before its package is done anyway:
+/// for one the host lost (a scene's line waits as long).
+const LINE_WAIT: f32 = sky_runtime::scenes::SAY_WAIT;
 /// Degrees to either side of the line of a cast within which another holds
 /// it (`fAIAimBlockedToleranceDegrees`).
 const BLOCKED_DEGREES: f32 = 10.0;
@@ -107,6 +112,8 @@ pub(super) enum Step {
     Swinging,
     /// After a shot or a swing's hit.
     Followed,
+    /// The line asked for.
+    Saying(u32),
     Casting {
         item: Arc<MagicItem>,
         /// Where a stream points, for its art.
@@ -149,11 +156,13 @@ impl Combat {
                 continue;
             };
             let asked = ai.act_pending(id) == Some((u.package, u.act));
-            if !asked || ai.is_talking(id) || !self.can_act(ai, rt, id) {
+            // One saying its line is in a talk: its own.
+            let talking = !matches!(u.step, Step::Saying(_)) && ai.is_talking(id);
+            if !asked || talking || !self.can_act(ai, rt, id) {
                 match u.step {
                     Step::Breath => self.spells.owe(id, "shoutStop"),
-                    // It is not shouted a second time.
-                    Step::Shouted if asked => ai.acted(id),
+                    // It is not shouted or said a second time.
+                    Step::Shouted | Step::Saying(_) if asked => ai.acted(id),
                     Step::Casting { .. } => self.owe_release(id, u.act),
                     Step::Aiming => self.spells.owe(id, "attackStop"),
                     _ => {}
@@ -166,6 +175,7 @@ impl Combat {
                 Deed::Shout(shout) => {
                     self.shouting(ai, scales, rt, player, collision, id, &mut u, shout)
                 }
+                Deed::Say(topic) => Self::saying(rt, id, &mut u, topic),
                 Deed::Cast(c) => {
                     self.casting_on(ai, scales, rt, player, collision, id, &mut u, c, dt)
                 }
@@ -216,6 +226,8 @@ impl Combat {
                     u.step = Step::Breath;
                     self.spells.owe(id, "shoutStart");
                 }
+                // The line is asked for next frame.
+                Deed::Say(_) => {}
                 Deed::Cast(c) => u.casts = self.between(c.number).round().max(1.0) as u32,
                 Deed::Weapon(w) => {
                     // Without the weapon it stands.
@@ -306,6 +318,23 @@ impl Combat {
                 false
             }
         }
+    }
+
+    /// A step of a `Say`; false once the package is done.
+    fn saying(rt: &mut Runtime, id: GlobalFormId, u: &mut Underway, topic: GlobalFormId) -> bool {
+        if let Step::Saying(line) = u.step {
+            return u.left > 0.0 && rt.say_pending(line);
+        }
+        let to = match u.act.target {
+            Target::Reference(r) => Some(r),
+            _ => None,
+        };
+        // Too many lines wait: asked again next frame.
+        if let Some(line) = rt.say_by_order(id, topic, to) {
+            u.step = Step::Saying(line);
+            u.left = LINE_WAIT;
+        }
+        true
     }
 
     /// Chest high for one that is somebody, where it is by now.

@@ -191,6 +191,20 @@ gives him rather than the throne `DialogueWhiterun` (30) gives him. While
 from the data and the order above; it has not been compared with the running
 game (TODO(unverified)).
 
+### People an alias or a scene sends
+
+An actor given a package by an alias or a scene is read and kept even when his
+cell was never shown (`crates/game/src/live/sent.rs`): Iddra, whose record is
+in Kynesgrove's inn, stands on the road at `MQ106` 50 without the inn being
+entered. Only who entered or left an alias since the last frame is looked at,
+all of them once after a load; they are read on a worker and taken in four a
+frame. The runtime, and so a save, hears of one only once he is in a shown
+cell. One disabled, or sent where the player looks, stays at home until his
+turn offstage takes him there. One no alias and no scene gives a package any
+more, whom the runtime was never told of, goes home. One whom the runtime has
+short of his package's place after a load, saved on his way there, sets out
+again.
+
 ### Aliases of a scene's package
 
 A package a scene gives names the aliases of its owner quest (CK wiki
@@ -385,6 +399,21 @@ the dragons), `AimWithoutFiring` (one package), `CrouchReload` (set by none),
 `BlockPercent`, the headtracking, the other targets of `UseWeaponMultiTarget`
 (the first is used), and the templates' `Find` and `Acquire` of a weapon the
 actor does not hold.
+
+## Lines by order
+
+A package that only walks and says (the `Say` template's tree and the
+packages made from it; CK wiki
+[Say (Procedure)](https://ck.uesp.net/wiki/Say_(Procedure)): a line without
+the dialogue menu, done when it is spoken) goes the same way: the actor walks
+to its place, turns to the target and says one line of the topic to it, with
+the response's fragments, and the package is done when the line is over. In the
+masters five packages are made from the template (`00021EBD`, `0002C438`,
+`00101006`, a follower's goodbye, `00104FD6`, `02013013`). The one of them
+aimed at "Self" (`00104FD6`, the soldiers' cheer) is left as before: it only
+walks. So are the trees that say among other things (the children's games, the
+city guards' warnings, `SayToPlayer`, a Dawnguard den's). `FinishSpeaking`,
+`LookAtTarget` and `ForceSubtitle` are not read.
 
 ## Riders and horses
 
@@ -722,14 +751,20 @@ ground under it; TODO(unverified)) is flown marker by marker. One that
 starts on the ground is walked, and a flier in the air comes down for it.
 Where no ground is loaded under the first marker, a flier already in the air
 flies the chain and one on the ground walks. A chain that does not link back
-ends by its last marker: in the air the flier circles it; on the ground it
-lands there, the patrol is over once it is down and it stays down, saves
-included (TODO(unverified): how the game ends such a patrol). A fight breaks
-into a chain not yet ended, and it then starts again at the first marker.
+ends by its last marker. On the ground it lands there, the patrol is over once
+it is down and it stays down. In the air the patrol is over once the flier
+gets there, and it circles the marker until another package takes it; where
+the ground there is not loaded, the terrain's record says whether it is in the
+air. Either way the package's end is told once, saves included
+(TODO(unverified): how the game ends such a patrol). `MQ102AlduinExitChargenPatrol`
+ends so: its end fragment sets `MQ102` 17 and Alduin goes on to Skuldafn. A
+fight breaks into a chain not yet ended, and it then starts again at the first
+marker.
 The marker flown to is known by its place, so a chain that visits one twice
 goes back to the first visit (A, B, A, C never reaches C). The opening's
-`MQ101AlduinApproachPatrol` takes Alduin over Helgen this way. Not done: a
-patrol's end fragment from the air, and walking a repeatable chain back.
+`MQ101AlduinApproachPatrol` takes Alduin over Helgen this way. Not done:
+walking a repeatable chain back, and flying a chain while no cell of its
+actor is shown.
 
 **Fights.** A package with "Ignore Combat" (CK wiki "Package Flags") flies
 the dragon instead of its fight. Else an actor that flies and has a foe

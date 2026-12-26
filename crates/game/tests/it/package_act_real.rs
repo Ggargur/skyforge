@@ -1,4 +1,5 @@
-//! Shouts by order (issue #514), on the real data.
+//! Shouts and lines by order, and scene lines and heads (issue #514), on
+//! the real data.
 //!
 //! ```sh
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
@@ -8,6 +9,8 @@
 use std::collections::BTreeSet;
 
 use glam::Vec3;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::session::{Session, SessionConfig};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::form_handle;
@@ -236,4 +239,198 @@ fn a_shouter_killed_drawing_breath_does_not_shout() {
     let rt = r.session.runtime().expect("runtime");
     assert!(rt.is_dead(wulfgar));
     assert_eq!(rt.voice_recovery(wulfgar), 0.0);
+}
+
+/// Waits for a phantom that is not in `seen`, and faces it.
+fn next_phantom(r: &mut Headless, seen: &mut BTreeSet<GlobalFormId>) {
+    let mut who = None;
+    r.until("another phantom", 150, |s, _| {
+        let ai = s.ai().expect("ai");
+        let summons = ai.driver.combat.summons();
+        who = summons
+            .iter()
+            .map(|s| s.creature)
+            .find(|c| !seen.contains(c));
+        who.is_some()
+    });
+    seen.insert(who.expect("seen"));
+    r.wait(120);
+    let at = phantom(r).expect("the phantom");
+    r.face(at + Vec3::Z * 80.0);
+}
+
+/// The player pushes the phantom faced, and its script counts it.
+fn push(r: &mut Headless, hits: f32) {
+    r.hold(KeyCode::KeyZ, 30);
+    r.until("the hit counted", 30, |s, _| {
+        s.runtime().and_then(|rt| rt.global(skyrim(0x0003_DF65))) == Some(hits)
+    });
+}
+
+/// A phantom the player let go by comes back: the trial's scene repeats
+/// while the quest has not reached stage 90, a save in between or not.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_missed_phantom_comes_back() {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+        return;
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    let mq105 = skyrim(0x0002_42BA);
+    assert!(rt.set_stage(mq105, 5));
+    assert!(rt.set_stage(mq105, 80));
+    learn_force(&mut r);
+    move_to(&mut r, skyrim(0x14), skyrim(0x000A_3F5A));
+    let mut seen = BTreeSet::new();
+    next_phantom(&mut r, &mut seen);
+    next_phantom(&mut r, &mut seen);
+    push(&mut r, 1.0);
+    next_phantom(&mut r, &mut seen);
+    push(&mut r, 2.0);
+    r.quicksave();
+    r.wait(300);
+    r.quickload();
+    next_phantom(&mut r, &mut seen);
+    push(&mut r, 3.0);
+    r.until("stage 90", 30, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.quest(mq105))
+            .is_some_and(|q| q.stage >= 90)
+    });
+}
+
+/// `Say` (CK wiki "Say (Procedure)"): a follower sent away says his line
+/// to the player without a talk menu (`PlayerFollowerSayDismissPackage`,
+/// `00101006`), and the package is done when the line is over.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_follower_says_his_line_and_his_package_is_done() {
+    let Some(mut r) = start(Place::Cell("RiverwoodFaendalsHouse"), |_| {}) else {
+        return;
+    };
+    let faendal = skyrim(0x0001_348C);
+    r.until("Faendal", 30, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.actor(faendal).is_some())
+    });
+    r.wait(60);
+    // He follows the player, and is being sent away: what the package and
+    // the line ask.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let actor = |id| ObjRef::new(form_handle(id), "Actor");
+    let followers = ObjRef::new(form_handle(skyrim(0x0005_C84E)), "Faction");
+    let args = vec![Value::Object(followers), Value::Int(0)];
+    rt.vm_mut()
+        .call_method(actor(faendal), "SetFactionRank", args);
+    rt.run_ops(1_000_000);
+    assert!(rt.vm_mut().set_variable(
+        form_handle(skyrim(0x0007_50BA)),
+        "DialogueFollowerScript",
+        "::iFollowerDismiss_var",
+        Value::Int(1),
+    ));
+    let package = sky_game::ai::load_package(r.session.world(), skyrim(0x0010_1006));
+    let act = package.as_ref().and_then(|p| p.act).expect("an act");
+    assert!(matches!(act.deed, sky_ai::Deed::Say(_)), "{act:?}");
+    let ai = r.session.ai_mut().expect("ai");
+    assert!(ai.driver.ai.set_scene_package(faendal, package));
+    r.until("the act", 30, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.act_pending(faendal).is_some())
+    });
+    // Done, and not while he still speaks.
+    let (mut spoke, mut over) = (false, false);
+    r.until("the package done", 60, |s, _| {
+        let pending = s
+            .ai()
+            .is_some_and(|ai| ai.driver.ai.act_pending(faendal).is_some());
+        let saying = s.runtime().is_some_and(|rt| rt.is_saying(faendal));
+        spoke |= saying && pending;
+        over = !saying;
+        !pending
+    });
+    assert!(spoke && over, "spoke {spoke}, over {over}");
+    // Once: the package does not have him say it over and over.
+    r.wait(600);
+    let ai = r.session.ai().expect("ai");
+    assert!(ai.driver.ai.act_pending(faendal).is_none());
+}
+
+/// Headtrack Player (#279): in the trial's scene the Greybeards' heads are
+/// on the player, from farther than anyone looks up on his own
+/// (`fAIBestHeadTrackDistance` halved indoors: 250).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_greybeards_head_follows_the_player_as_the_scene_says() {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+        return;
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    let mq105 = skyrim(0x0002_42BA);
+    assert!(rt.set_stage(mq105, 5));
+    assert!(rt.set_stage(mq105, 80));
+    move_to(&mut r, skyrim(0x14), skyrim(0x000A_3F5A));
+    let me = skyrim(0x14);
+    let rt = r.session.runtime_mut().expect("runtime");
+    // Borri, who only "looks at player" in this scene and says nothing.
+    let greybeards = [rt.alias_ref(mq105, 34).expect("Borri")];
+    let from = r.feet();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut seen = None;
+    while seen.is_none() && std::time::Instant::now() < end {
+        r.wait(1);
+        let looks = r.session.runtime().expect("runtime").scene_looks();
+        let ai = r.session.ai().expect("ai");
+        seen = greybeards.iter().copied().find(|&id| {
+            let far = (ai.driver.ai.actor(id)).map(|a| a.feet().distance(from));
+            let look = r.scene.looks.get(&sky_game::adapt::actor_key(id));
+            looks.contains(&(id, me)) && far.is_some_and(|d| d > 260.0) && look.is_some()
+        });
+    }
+    assert!(
+        seen.is_some(),
+        "no far Greybeard has its head on the player"
+    );
+}
+
+/// Angi loops a line until the player's shot counts (scene `000D0338`,
+/// stage 62), and her next line takes its place: she never says two at
+/// once.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_looping_line_is_cut_by_the_speakers_next_one() {
+    let place = Place::Grid("Tamriel", (-7, -26));
+    let timed = |c: &mut SessionConfig<FakeAudio>| c.audio = Some(Box::new(FakeAudio::timed));
+    let Some(mut r) = start(place, timed) else {
+        return;
+    };
+    let quest = skyrim(0x000C_AB3C);
+    // Her line `000D0332`, while the script's flag is 4; the one after
+    // (`000D0319`) shares its response with `000CC364`.
+    let looping = |path: &str| path.contains("000d0332");
+    let next = |path: &str| path.contains("000d0319") || path.contains("000cc364");
+    let out = |s: &Session<FakeAudio>, which: &dyn Fn(&str) -> bool| {
+        let out = &s.audio().expect("audio").out;
+        let said = out.played.iter().filter(|p| which(&p.1)).count();
+        let now = out.playing.values().filter(|p| which(&p.0)).count();
+        (said, now)
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.start_quest(quest);
+    let scene = ObjRef::new(form_handle(skyrim(0x000D_0338)), "Scene");
+    rt.vm_mut().call_method(scene, "ForceStart", Vec::new());
+    r.until("her line a second time", 90, |s, _| {
+        let rt = s.runtime_mut().expect("runtime");
+        assert!(rt.vm_mut().set_variable(
+            form_handle(quest),
+            "dunArcherQuestScript",
+            "::feedbackFlag_var",
+            Value::Int(4),
+        ));
+        out(s, &looping) == (2, 1)
+    });
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.set_stage(quest, 62));
+    r.until("the next line", 30, |s, _| out(s, &next).1 == 1);
+    assert_eq!(out(&r.session, &looping), (2, 0), "two lines at once");
 }

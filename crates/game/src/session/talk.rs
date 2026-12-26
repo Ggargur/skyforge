@@ -35,7 +35,8 @@
 //! head turns that way, and with the action's "Face Target" flag its body
 //! too ([`turns_to_target`]). The script that called `Say` waits
 //! until the line ends ([`sky_runtime::Runtime::say_finished`]); when it
-//! ends, is cut off (a load, the speaker leaving) or the host is over its
+//! ends, is cut off (a load, the speaker leaving, a scene's looping line by
+//! its speaker's next one) or the host is over its
 //! limit ([`MAX_SCRIPTED`]), the script goes on at once.
 //!
 //! # Under menus
@@ -429,8 +430,14 @@ impl<A: AudioOut> Session<A> {
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };
-        let names = self.names.as_ref();
         for ScriptedSay { id, lines, stage } in rt.take_say_requests() {
+            if let Some(old) = stage.cuts {
+                self.cut_scripted(|s| s.id == old);
+            }
+            let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+                return;
+            };
+            let names = self.names.as_ref();
             let speaker = lines[0].speaker;
             let lines = dialogue::spoken(rt, names, lines);
             if self.scripted.len() >= MAX_SCRIPTED {
@@ -454,6 +461,9 @@ impl<A: AudioOut> Session<A> {
                 self.line_pause,
             ));
         }
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
         let player = self.camera.position;
         let space = self.travel.current();
         let mut finished = Vec::new();
@@ -827,6 +837,7 @@ mod tests {
             face_target: true,
             show_all_text: false,
             dying: false,
+            cuts: None,
         };
         assert!(turns_to_target(&face, false, false));
         // Not without the flag, a target, or while the player has it.
