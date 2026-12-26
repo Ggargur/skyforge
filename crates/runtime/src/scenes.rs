@@ -38,8 +38,10 @@
 //!   again. Once said, it holds its phase no more: the phases of the
 //!   masters' 116 looping actions all end on their own, by completion
 //!   conditions or by another action. TODO(unverified): that rule, that
-//!   the pause counts from the line's end, and [`MIN_LOOP_PAUSE`]. "Do all
-//!   before repeating" (same page) is not read.
+//!   the pause counts from the line's end, [`MIN_LOOP_PAUSE`], and that
+//!   one still being said when its phase ends is cut by its speaker's next
+//!   line in the scene ([`crate::SayStage::cuts`]). "Do all before
+//!   repeating" (same page) is not read.
 //! - **Headtracking**: a dialogue action flagged "Headtrack Player"
 //!   (0x20000), or with a target alias (`HTID`), with a topic or without,
 //!   has its actor's head follow that one until another action says
@@ -1267,8 +1269,15 @@ impl State {
                     action,
                     actor,
                     topic,
-                    stage,
+                    mut stage,
                 } => {
+                    let looped = |i: usize| {
+                        let a = def.actions.get(i);
+                        a.is_some_and(|a| a.loops.is_some() && a.alias == def.actions[action].alias)
+                    };
+                    stage.cuts = (self.scenes.lines.iter())
+                        .find(|(_, (s, i))| *s == id && looped(*i))
+                        .map(|(&request, _)| request);
                     let request =
                         self.queue_say_staged(actor, topic, crate::dialogue::SayFor::Scene, stage);
                     match request {

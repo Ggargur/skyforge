@@ -270,6 +270,10 @@ pub struct SayStage {
     /// The speaker has just died and this is its last line: the host does
     /// not cut it for the speaker being dead.
     pub dying: bool,
+    /// The request of a scene's looping line of this speaker, over with
+    /// its phase: the host cuts it where it still sounds, or the speaker
+    /// would say two lines at once.
+    pub cuts: Option<u32>,
 }
 
 /// A `ObjectReference.Say` call.

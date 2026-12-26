@@ -1,4 +1,5 @@
-//! Shouts by order (issue #514), on the real data.
+//! Shouts and lines by order, and scene lines and heads (issue #514), on
+//! the real data.
 //!
 //! ```sh
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
@@ -8,6 +9,8 @@
 use std::collections::BTreeSet;
 
 use glam::Vec3;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::session::{Session, SessionConfig};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::form_handle;
@@ -388,4 +391,46 @@ fn a_greybeards_head_follows_the_player_as_the_scene_says() {
         seen.is_some(),
         "no far Greybeard has its head on the player"
     );
+}
+
+/// Angi loops a line until the player's shot counts (scene `000D0338`,
+/// stage 62), and her next line takes its place: she never says two at
+/// once.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_looping_line_is_cut_by_the_speakers_next_one() {
+    let place = Place::Grid("Tamriel", (-7, -26));
+    let timed = |c: &mut SessionConfig<FakeAudio>| c.audio = Some(Box::new(FakeAudio::timed));
+    let Some(mut r) = start(place, timed) else {
+        return;
+    };
+    let quest = skyrim(0x000C_AB3C);
+    // Her line `000D0332`, while the script's flag is 4; the one after
+    // (`000D0319`) shares its response with `000CC364`.
+    let looping = |path: &str| path.contains("000d0332");
+    let next = |path: &str| path.contains("000d0319") || path.contains("000cc364");
+    let out = |s: &Session<FakeAudio>, which: &dyn Fn(&str) -> bool| {
+        let out = &s.audio().expect("audio").out;
+        let said = out.played.iter().filter(|p| which(&p.1)).count();
+        let now = out.playing.values().filter(|p| which(&p.0)).count();
+        (said, now)
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.start_quest(quest);
+    let scene = ObjRef::new(form_handle(skyrim(0x000D_0338)), "Scene");
+    rt.vm_mut().call_method(scene, "ForceStart", Vec::new());
+    r.until("her line a second time", 90, |s, _| {
+        let rt = s.runtime_mut().expect("runtime");
+        assert!(rt.vm_mut().set_variable(
+            form_handle(quest),
+            "dunArcherQuestScript",
+            "::feedbackFlag_var",
+            Value::Int(4),
+        ));
+        out(s, &looping) == (2, 1)
+    });
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.set_stage(quest, 62));
+    r.until("the next line", 30, |s, _| out(s, &next).1 == 1);
+    assert_eq!(out(&r.session, &looping), (2, 0), "two lines at once");
 }

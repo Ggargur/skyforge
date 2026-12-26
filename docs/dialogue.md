@@ -315,7 +315,9 @@ the action's `DMIN` and `DMAX` seconds (CK wiki "Scenes Tab"), until its phase e
 is chosen anew each time, so a line whose conditions fail is not said and is asked for again
 after the pause. Once said it no longer holds its phase (each of the 116 has completion
 conditions or another action ending in its end phase). Not verified: that rule, that the pause
-counts from the line's end, and the floor of 0.5 s for a pause of zero. Which of a looping line's
+counts from the line's end, the floor of 0.5 s for a pause of zero, and that one still being said
+when its phase ends is cut by the speaker's next line in the scene (it would else say two at once:
+in 32 of the 116 the speaker has a line in the very next phase). Which of a looping line's
 pauses was running is not saved: after a load the line is said at once.
 
 A scene line says who it is for (the action's target alias, `HTID`: 6328 of the 11894 lines of
