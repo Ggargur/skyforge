@@ -49,10 +49,11 @@ impl State {
                 return false;
             };
             def.actions.iter().any(|a| {
-                !without.contains(&a.alias) && u32::try_from(a.alias).is_ok_and(|alias| {
-                    self.alias_slot(quest, alias)
-                        .is_some_and(|i| self.aliases[i].filled == Some(actor))
-                })
+                !without.contains(&a.alias)
+                    && u32::try_from(a.alias).is_ok_and(|alias| {
+                        self.alias_slot(quest, alias)
+                            .is_some_and(|i| self.aliases[i].filled == Some(actor))
+                    })
             })
         })
     }

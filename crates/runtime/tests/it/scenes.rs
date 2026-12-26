@@ -513,7 +513,16 @@ fn scene_plugin() -> Vec<u8> {
         *b"SCEN",
         0,
         &[
-            talk, gated, later, staged, after, waits, ready, first, again, begins,
+            talk,
+            gated,
+            later,
+            staged,
+            after,
+            waits,
+            ready,
+            first,
+            again,
+            begins,
             cast_scene(S_KEEPS, 0, 0, 1, 4),
             cast_scene(S_WANTS, 0, 0, 0, 0),
             cast_scene(S_SPARE, 0, 0, 2, 0),
@@ -1213,7 +1222,10 @@ fn a_scene_waits_for_an_actor_another_has_unless_it_can_do_without() {
     assert!(!began(&mut rt, S_WANTS));
     let snap = rt.snapshot();
     let spare = snap.scenes.playing.iter().find(|p| p.scene == own(S_SPARE));
-    assert_eq!(spare.map(|p| (p.began, &p.without[..])), Some((true, &[0][..])));
+    assert_eq!(
+        spare.map(|p| (p.began, &p.without[..])),
+        Some((true, &[0][..]))
+    );
     // A save keeps both as they are.
     rt.restore(&snap);
     assert_eq!(rt.snapshot().scenes, snap.scenes);

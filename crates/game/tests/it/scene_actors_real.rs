@@ -82,7 +82,12 @@ fn irileth_is_busy_while_the_jarl_s_scene_plays() {
     let at = Vec3::new(yaw.sin(), yaw.cos(), 0.0) * 80.0;
     let player = ObjRef::new(form_handle(rt(&mut r).player()), "Actor");
     let to = Value::Object(ObjRef::new(form_handle(IRILETH), "ObjectReference"));
-    let args = vec![to, Value::Float(at.x), Value::Float(at.y), Value::Float(0.0)];
+    let args = vec![
+        to,
+        Value::Float(at.x),
+        Value::Float(at.y),
+        Value::Float(0.0),
+    ];
     rt(&mut r).vm_mut().call_method(player, "MoveTo", args);
     rt(&mut r).run_ops(100_000);
     r.wait(120);
