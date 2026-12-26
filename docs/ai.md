@@ -217,6 +217,18 @@ package is read again and its procedure starts anew, with no package events;
 an empty alias stands for the editor location, as in an alias's package (both
 TODO(unverified)). Nothing of it is saved: a load gives the package anew.
 
+The conditions of a scene's package are asked once, when the action starts,
+and it stays the actor's until the action ends (CK wiki "Scenes Tab"): in
+Helgen's keep Hadvar's package to pull a lever holds while the gate is shut,
+and he does not turn to his alias's patrol, out in the worldspace, once it
+opens. The answer is kept with the action: offstage it is the same one, it
+holds when the package is given back, and it is saved (one not asked before
+the save is asked after the load). In the masters
+617 of the 3496 package actions give a conditioned package first. Which of
+a stack of several (54 actions) is given is still the first. An actor two
+scenes gave packages runs the later one, and the earlier one again once the
+later lets go (TODO(unverified)).
+
 A scene's package leads through load doors as an actor's own does, on screen
 and off: where an actor's place is chosen, it is tried before the alias and
 own packages, at any hour, when its conditions pass. An actor offstage that
@@ -775,7 +787,7 @@ The load doors between spaces form a graph, read from door references
 Of several doors to the same space it takes the nearest, but for the last
 one it adds the walk from where the door lets out to the goal (straight
 lines, TODO(unverified)): Helgen's keep has a front door for each side, into
-two halves of one cell.
+two halves of one cell. An actor on screen picks its door by the same rule.
 
 | Situation | What the actor does |
 |---|---|

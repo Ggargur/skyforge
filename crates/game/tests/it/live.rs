@@ -13,6 +13,7 @@ use glam::Vec3;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri};
 use sky_ai::package::Target;
 use sky_ai::{ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation, ProcedureKind};
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::adapt::{CellRef, Draw, actor_key};
 use sky_game::ai::{CellActor, CellAi, Place, Places};
 use sky_game::boot::GameLog;
@@ -35,7 +36,7 @@ use sky_render::ActorRecipe;
 use sky_runtime::{Runtime, form_handle};
 use sky_world::magic_fixture as mx;
 use sky_world::perk_fixture as px;
-use sky_world::testutil::{self as fx, doors_world, gid};
+use sky_world::testutil::{self as fx, doors_world, gid, world_of};
 use sky_world::{Transform, World};
 
 const ACTOR: u32 = fx::INNKEEPER;
@@ -3196,4 +3197,128 @@ fn a_guide_left_behind_at_the_second_door_comes_through_it_too() {
         let at = g.ai.offstage(gid(ACTOR)).map(|w| w.space);
         at.is_some_and(|s| s != town)
     });
+}
+
+const HER_QUEST: u32 = 0x800;
+const HER_SCENE: u32 = 0x801;
+const TO_TOWN: u32 = 0x802;
+
+/// The doors' plugin and, over it, a quest whose one alias the innkeeper
+/// fills and its scene: one package action, a travel to the town's side of
+/// the inn's door on the condition that `GetStageDone(20)` is `done`.
+fn directed_world(done: f32) -> Arc<World<'static>> {
+    let u32s = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let here = |local: u32| 0x0100_0000 | local;
+    let mut quest = [
+        sub(b"EDID", &zstr("HerQuest")),
+        sub(b"DNAM", &[0, 0, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        sub(b"NEXT", &[]),
+        sub(b"INDX", &[20, 0, 0, 0]),
+        sub(b"ALST", &u32s(&[0])),
+        sub(b"ALID", &zstr("Her")),
+        sub(b"FNAM", &u32s(&[0])),
+        sub(b"ALFR", &u32s(&[ACTOR])),
+        sub(b"ALED", &[]),
+    ]
+    .concat();
+    quest = record(b"QUST", 0, here(HER_QUEST), &quest);
+
+    // `GetStageDone(HerQuest, 20) == done`.
+    let mut ctda = vec![0u8; 32];
+    ctda[4..8].copy_from_slice(&done.to_le_bytes());
+    ctda[8..10].copy_from_slice(&59u16.to_le_bytes());
+    ctda[12..20].copy_from_slice(&u32s(&[here(HER_QUEST), 20]));
+    let pack = [
+        sub(b"EDID", &zstr("ToTown")),
+        sub(b"PKDT", &[0, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0]),
+        sub(b"CTDA", &ctda),
+        sub(b"PKCU", &u32s(&[1, 0, 10])),
+        sub(b"ANAM", &zstr("Location")),
+        sub(b"PLDT", &u32s(&[0, fx::TOWN_INN_DOOR, 100])),
+        sub(b"UNAM", &[0]),
+        sub(b"XNAM", &[0x20]),
+        sub(b"ANAM", &zstr("Procedure")),
+        sub(b"CITC", &u32s(&[0])),
+        sub(b"PNAM", &zstr("Travel")),
+    ]
+    .concat();
+
+    let scene = [
+        sub(b"EDID", &zstr("HerScene")),
+        sub(b"FNAM", &u32s(&[0])),
+        sub(b"HNAM", &[]),
+        sub(b"NAM0", &zstr("")),
+        sub(b"NEXT", &[]),
+        sub(b"NEXT", &[]),
+        sub(b"WNAM", &u32s(&[200])),
+        sub(b"HNAM", &[]),
+        sub(b"ALID", &u32s(&[0])),
+        sub(b"LNAM", &u32s(&[0])),
+        sub(b"DNAM", &u32s(&[0])),
+        sub(b"ANAM", &1u16.to_le_bytes()),
+        sub(b"NAM0", &zstr("")),
+        sub(b"ALID", &u32s(&[0])),
+        sub(b"INAM", &u32s(&[1])),
+        sub(b"SNAM", &u32s(&[0])),
+        sub(b"ENAM", &u32s(&[0])),
+        sub(b"PNAM", &u32s(&[here(TO_TOWN)])),
+        sub(b"ANAM", &[]),
+        sub(b"PNAM", &u32s(&[here(HER_QUEST)])),
+        sub(b"INAM", &u32s(&[1])),
+    ]
+    .concat();
+
+    let mut plugin = tes4(0, 0, &["Doors.esm"], None);
+    plugin.extend(group(*b"QUST", 0, &quest));
+    let pack = record(b"PACK", 0, here(TO_TOWN), &pack);
+    plugin.extend(group(*b"PACK", 0, &pack));
+    let scene = record(b"SCEN", 0, here(HER_SCENE), &scene);
+    plugin.extend(group(*b"SCEN", 0, &scene));
+    world_of(vec![
+        ("Doors.esm", fx::doors_plugin()),
+        ("Scene.esp", plugin),
+    ])
+    .expect("directed world")
+}
+
+/// A scene's package is asked its conditions as its action starts, offstage
+/// as on screen: one that stops holding stays, and the arrival is told to
+/// the scene; one refused at the start is not taken up later.
+#[test]
+fn offstage_a_scene_package_keeps_the_answer_of_its_start() {
+    let id = |local: u32| GlobalFormId::new(1, local);
+    for held in [true, false] {
+        // Stage 20 is set after the start: it ends the one and would
+        // begin the other.
+        let world = directed_world(if held { 0.0 } else { 1.0 });
+        let reader = records_with_doors(Duration::ZERO);
+        let mut g = Game::build_in(world, 10.0, reader, true, 60.0);
+        g.until(|g| g.running());
+        g.go_to_town();
+        g.player = BED;
+        g.until(|g| !g.running() && g.ai.offstage(gid(ACTOR)).is_some());
+        let rt = g.host.runtime_mut().expect("runtime");
+        assert!(rt.start_quest(id(HER_QUEST)));
+        rt.run_ops(1_000_000);
+        assert!(rt.start_scene(id(HER_SCENE), true));
+        // The action starts, and is asked.
+        for _ in 0..3 {
+            g.frame();
+        }
+        let rt = g.host.runtime_mut().expect("runtime");
+        assert_eq!(rt.scene_packages(), [(gid(ACTOR), id(TO_TOWN))]);
+        rt.set_stage(id(HER_QUEST), 20);
+        rt.run_ops(1_000_000);
+        let mut over = false;
+        for _ in 0..300 {
+            g.frame();
+            let rt = g.host.runtime_mut().expect("runtime");
+            over = !rt.scene_playing(id(HER_SCENE));
+            if over {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(over, held, "the arrival, told to the scene");
+    }
 }

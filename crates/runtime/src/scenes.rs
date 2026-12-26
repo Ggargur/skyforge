@@ -34,7 +34,17 @@
 //! - **Package** (an actor runs packages): the first package becomes the
 //!   actor's package until the end of the action's end phase
 //!   ([`crate::Runtime::scene_packages`]; the host puts it first in the
-//!   actor's list). It holds the end phase back until the actor has
+//!   actor's list). Its conditions are asked once, as the action starts,
+//!   and it stays when they stop holding (CK wiki "Scenes Tab";
+//!   [`crate::Runtime::scene_package_holds`]); the answer is saved, and
+//!   one not asked before the save is asked after the load. Hadvar's package to pull a
+//!   lever holds while the gate is shut, and he does not turn to his own
+//!   patrol once it opens. Which of a stack of several is given is still
+//!   the first. An actor has one scene package, the last given; when that
+//!   one is let go, another scene's action still running for the actor
+//!   gives its own again (Helgen's intro scene ends while the next one has
+//!   the guide escort the player; TODO(unverified): the original's rule).
+//!   It holds the end phase back until the actor has
 //!   arrived ([`crate::Runtime::scene_package_arrived`]), at most
 //!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
 //!   package being done.
@@ -398,6 +408,10 @@ pub(crate) struct Playing {
     /// Aliases of "Optional" actors another scene had when this one started:
     /// it plays without them. Ascending.
     pub without: Vec<i32>,
+    /// Whether the conditions of each package action's package let it
+    /// run, by the action's place in the scene; none where not asked yet
+    /// ([`crate::Runtime::scene_package_holds`]).
+    answers: BTreeMap<u32, bool>,
 }
 
 impl Playing {
@@ -409,6 +423,7 @@ impl Playing {
             acts: vec![Act::Idle; def.actions.len()],
             after: None,
             without: Vec::new(),
+            answers: BTreeMap::new(),
         }
     }
 
@@ -1142,6 +1157,7 @@ impl State {
     }
 
     fn apply_scene_effects(&mut self, id: GlobalFormId, def: &SceneDef, out: Vec<Effect>) {
+        let mut let_go = Vec::new();
         for e in out {
             match e {
                 Effect::Say {
@@ -1174,9 +1190,13 @@ impl State {
                     }
                 }
                 Effect::LetGo { action } => {
-                    self.scenes
-                        .packages
-                        .retain(|_, (s, a, _)| !(*s == id && *a == action));
+                    self.scenes.packages.retain(|&actor, (s, a, _)| {
+                        let gone = *s == id && *a == action;
+                        if gone {
+                            let_go.push(actor);
+                        }
+                        !gone
+                    });
                 }
                 Effect::Fragment(f) => self.scenes.work.push(SceneWork::Fragment(id, f, None)),
                 Effect::Completion(f) => self.scenes.work.push(SceneWork::Completion(id, f)),
@@ -1198,6 +1218,7 @@ impl State {
                 }
             }
         }
+        self.give_back(let_go);
     }
 
     /// Stops scene `id`'s quest `q` once the end fragment just queued has
@@ -1271,6 +1292,43 @@ impl State {
         Some(p.is_some_and(|p| complete_actions(&def, p).contains(&action)))
     }
 
+    /// An actor has one scene package: the last given. When that one is
+    /// let go, a scene still running a package action for it gives its
+    /// own again, with the answer its conditions had. Of several such
+    /// actions the last by scene form id, then by place in the scene, is
+    /// given, whichever was given last (TODO(unverified): what the
+    /// original does with an actor two scenes have).
+    fn give_back(&mut self, mut actors: Vec<GlobalFormId>) {
+        actors.retain(|a| !self.scenes.packages.contains_key(a));
+        if actors.is_empty() {
+            return;
+        }
+        let ids: Vec<_> = self.scenes.playing.keys().copied().collect();
+        for id in ids {
+            let (Some(def), Some(p)) = (self.scene_def(id), self.scenes.playing.get(&id)) else {
+                continue;
+            };
+            let running: Vec<_> = (def.actions.iter().zip(&p.acts).enumerate())
+                .filter_map(|(i, (a, act))| match (&a.kind, act) {
+                    (ActionKind::Package(package), Act::Package { .. }) => {
+                        Some((i, a.alias, *package))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let quest = def.quest.unwrap_or(GlobalFormId::NULL);
+            for (action, alias, package) in running {
+                let alias = u32::try_from(alias).ok();
+                let actor = alias
+                    .and_then(|a| self.alias_slot(quest, a))
+                    .and_then(|slot| self.aliases[slot].filled);
+                if let Some(actor) = actor.filter(|a| actors.contains(a)) {
+                    self.scenes.packages.insert(actor, (id, action, package));
+                }
+            }
+        }
+    }
+
     /// The host says `actor` reached its scene package.
     pub(crate) fn scene_arrived(&mut self, actor: GlobalFormId) {
         let Some(&(scene, action, _)) = self.scenes.packages.get(&actor) else {
@@ -1302,6 +1360,9 @@ pub struct PlayingSnapshot {
     pub after: Vec<u64>,
     /// The aliases it began without ("Optional"), ascending.
     pub without: Vec<u32>,
+    /// The answers of the package actions asked their conditions and not
+    /// done: action and whether it runs, ascending by action.
+    pub asked: Vec<(u32, bool)>,
 }
 
 /// What a save keeps of scenes ([`crate::RuntimeSnapshot::scenes`]).
@@ -1354,6 +1415,12 @@ impl SceneSnapshot {
             if p.without.iter().any(|&a| i32::try_from(a).is_err()) {
                 return Err("an actor left out out of range".into());
             }
+            if !ascending(p.asked.iter().map(|a| a.0)) {
+                return Err("answers out of order or out of range".into());
+            }
+            if p.asked.iter().any(|a| p.done.binary_search(&a.0).is_ok()) {
+                return Err("an action done and asked".into());
+            }
             if p.phase as usize >= MAX_PHASES {
                 return Err(format!("phase {}", p.phase));
             }
@@ -1404,6 +1471,12 @@ impl Scenes {
                         .iter()
                         .filter_map(|&a| u32::try_from(a).ok())
                         .collect(),
+                    asked: p
+                        .answers
+                        .iter()
+                        .filter(|&(&i, _)| p.acts.get(i as usize).is_some_and(|a| *a != Act::Done))
+                        .map(|(&i, &held)| (i, held))
+                        .collect(),
                 })
                 .collect(),
         }
@@ -1433,6 +1506,9 @@ impl State {
             let mut p = Playing::restored(&def, s.phase, &s.done, &s.timers);
             p.began = s.began;
             p.begun = s.begun;
+            p.answers = (s.asked.iter().copied())
+                .filter(|&(i, _)| (i as usize) < p.acts.len())
+                .collect();
             p.without = (s.without.iter())
                 .filter_map(|&a| i32::try_from(a).ok())
                 .collect();
@@ -1559,6 +1635,49 @@ impl crate::Runtime {
             Some(q) => Some(q),
             None => st.scene_def(scene)?.quest,
         }
+    }
+
+    /// Whether the `conditions` of the scene package `actor` was given let
+    /// it run: asked the first time, and kept with the action (CK wiki
+    /// "Scenes Tab": "the conditions on the packages in this stack are only
+    /// checked when the package action starts"), in a save too. None when
+    /// no scene gave `actor` this package.
+    pub fn scene_package_holds(
+        &self,
+        quest: Option<GlobalFormId>,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+        conditions: &[Cond],
+    ) -> Option<bool> {
+        let mut st = crate::natives::lock(&self.shared);
+        let &(scene, action, given) = st.scenes.packages.get(&actor)?;
+        if given != package {
+            return None;
+        }
+        let action = u32::try_from(action).ok()?;
+        if let Some(&held) = st.scenes.playing.get(&scene)?.answers.get(&action) {
+            return Some(held);
+        }
+        let quest = quest.unwrap_or(GlobalFormId::NULL);
+        let held = st.evaluate(quest, conditions, Some(actor), Some(&self.vm));
+        if let Some(p) = st.scenes.playing.get_mut(&scene) {
+            p.answers.insert(action, held);
+        }
+        Some(held)
+    }
+
+    /// Whether the scene package `actor` would run passes: the answer its
+    /// action keeps ([`crate::Runtime::scene_package_holds`]), or the
+    /// `conditions` asked now for one no scene has given.
+    pub fn scene_package_passes(
+        &self,
+        quest: Option<GlobalFormId>,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+        conditions: &[Cond],
+    ) -> bool {
+        self.scene_package_holds(quest, actor, package, conditions)
+            .unwrap_or_else(|| self.package_conditions_pass(quest, actor, conditions))
     }
 
     /// The host says `actor` reached its scene package (it is where the
@@ -2128,6 +2247,7 @@ mod tests {
             timers: vec![(1, 4.0)],
             after: Vec::new(),
             without: vec![3],
+            asked: vec![(3, false), (4, true)],
         };
         let snap = |p: PlayingSnapshot| SceneSnapshot {
             playing: vec![p],
@@ -2173,6 +2293,22 @@ mod tests {
             },
             PlayingSnapshot {
                 without: vec![u32::MAX],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                asked: vec![(4, true), (3, true)],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                asked: vec![(3, true), (3, false)],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                asked: vec![(MAX_ACTIONS as u32, true)],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                asked: vec![(2, true)],
                 ..ok.clone()
             },
         ];

@@ -15,9 +15,9 @@
 //! info map (`NAVI`) and its path costs; here a way is the fewest doors,
 //! and a leg within a space is a straight line. When several doors lead to
 //! the same space it takes the nearest one, but into the space of the goal
-//! it counts the walk on the far side too: Helgen's keep has two front
-//! doors into two halves of one cell, and the nearer one can let out in
-//! the wrong half.
+//! it counts the walk on the far side too ([`walk_by`], the rule for actors
+//! on screen as well): Helgen's keep has two front doors into two halves of
+//! one cell, and the nearer one can let out in the wrong half.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -190,10 +190,8 @@ impl SpaceGraph {
         for hop in chain.windows(2) {
             let (here, next) = (hop[0], hop[1]);
             let last = next == to_space;
-            let cost = |d: &Door| {
-                let on = if last { d.arrival.distance(goal) } else { 0.0 };
-                d.at.distance(at) + on
-            };
+            let on = last.then_some(goal);
+            let cost = |d: &Door| walk_by(Some(at), d.at, d.arrival, on);
             let doors = self.exits_to(here, next).into_iter();
             let door = doors.min_by(|a, b| cost(a).total_cmp(&cost(b)))?;
             legs.push(Leg {
@@ -232,6 +230,13 @@ impl SpaceGraph {
         }
         out
     }
+}
+
+/// How far a way through a load door is, to pick among several: from
+/// `from` to the `door`, and from its `arrival` to `goal`, both in straight
+/// lines; a side with no point counts nothing.
+pub fn walk_by(from: Option<Vec3>, door: Vec3, arrival: Vec3, goal: Option<Vec3>) -> f32 {
+    from.map_or(0.0, |f| f.distance(door)) + goal.map_or(0.0, |g| arrival.distance(g))
 }
 
 /// The load doors placed in `space` (see the module docs), read from
