@@ -87,7 +87,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value, Vm};
 use sky_records::scene::{ACTION_DIALOGUE, ACTION_PACKAGE, ACTION_TIMER};
 use sky_records::vmad::Fragments;
-use sky_records::{RecordView, Scen};
+use sky_records::{Pack, RecordView, Scen};
 
 use crate::dialogue::SayStage;
 use crate::natives::this_form;
@@ -635,6 +635,8 @@ pub(crate) struct Scenes {
     /// The package each actor in a scene runs, and the scene and action
     /// that gave it.
     pub packages: BTreeMap<GlobalFormId, (GlobalFormId, usize, GlobalFormId)>,
+    /// The packages' owner quests read so far.
+    owners: HashMap<GlobalFormId, Option<GlobalFormId>>,
     /// Scenes to start if their conditions pass once the scripts have
     /// run: repeating ones that ended, and those whose conditions read
     /// script variables, asked where there was no VM. The next run of the
@@ -734,6 +736,24 @@ impl State {
             self.scenes.defs.insert(id, d.clone());
         }
         d
+    }
+
+    /// The quest a package belongs to (`QNAM`), read once.
+    fn package_owner(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        if let Some(q) = self.scenes.owners.get(&id) {
+            return *q;
+        }
+        let world = self.world.clone();
+        let quest = world
+            .with_record(id, |info, body| {
+                let quest = Pack::decode(body, false).ok()?.owner_quest?;
+                quest.resolve(world.load_order(), info.plugin).ok()
+            })
+            .and_then(Result::ok)
+            .flatten();
+        // At most one entry a `PACK` record.
+        self.scenes.owners.insert(id, quest);
+        quest
     }
 
     /// Reads which scenes belong to which quest (about 2000 records in the
@@ -1302,12 +1322,24 @@ impl crate::Runtime {
         crate::natives::lock(&self.shared).scene_package_list()
     }
 
-    /// The quest of the scene that gave `actor` its package: what the
-    /// package's aliases are of.
-    pub fn scene_package_quest(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+    /// The quest whose aliases `package` names, when a scene gave it to
+    /// `actor`: the package's owner quest (CK wiki "Package (Form)",
+    /// "Owner Quest"), else the scene's (TODO(unverified); the masters have
+    /// no package without an owner that names an alias).
+    pub fn scene_package_quest(
+        &self,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+    ) -> Option<GlobalFormId> {
         let mut st = crate::natives::lock(&self.shared);
-        let scene = st.scenes.packages.get(&actor)?.0;
-        st.scene_def(scene)?.quest
+        let &(scene, _, given) = st.scenes.packages.get(&actor)?;
+        if given != package {
+            return None;
+        }
+        match st.package_owner(package) {
+            Some(q) => Some(q),
+            None => st.scene_def(scene)?.quest,
+        }
     }
 
     /// The host says `actor` reached its scene package (it is where the

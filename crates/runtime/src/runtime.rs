@@ -162,8 +162,6 @@ pub struct Runtime {
     pub(crate) deferred: Option<Deferred>,
     /// References known to have no scripts, so a reload skips the lookup.
     pub(crate) scriptless: HashSet<GlobalFormId>,
-    /// Whether a leveled actor list could bring scripts.
-    pub(crate) scripted_lists: HashMap<GlobalFormId, bool>,
     /// Load doors scripts activated for the player, oldest first.
     pub(crate) teleports: VecDeque<Teleport>,
 }
@@ -218,7 +216,6 @@ impl Runtime {
             stats: RuntimeStats::default(),
             deferred: None,
             scriptless: HashSet::new(),
-            scripted_lists: HashMap::new(),
             teleports: VecDeque::new(),
         }
     }

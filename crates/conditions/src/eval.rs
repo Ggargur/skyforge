@@ -774,6 +774,22 @@ fn function(
             }
             _ => 0.0,
         },
+        // GetWithinDistance: "less than the desired cap" (CK wiki). A
+        // distance that is not a value is the raw number of a record.
+        639 => {
+            let cap = match p2 {
+                Param::Value(v) => *v,
+                Param::Number(n) => f32::from_bits(*n as u32),
+                _ => 0.0,
+            };
+            b(match (on, reference(p1, q)) {
+                (Some(s), Some(r)) => {
+                    let (a, b) = (q.position(s)?, q.position(r)?);
+                    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt() < cap
+                }
+                _ => false,
+            })
+        }
         32 => b(match (on, reference(p1, q)) {
             (Some(s), Some(r)) => {
                 let cell = q.parent_cell(s);

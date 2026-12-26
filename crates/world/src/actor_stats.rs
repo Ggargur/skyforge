@@ -111,7 +111,8 @@ pub fn level_of(acbs: &ActorBase, player_level: u16) -> u16 {
     if acbs.flags & ACBS_PC_LEVEL_MULT == 0 {
         return acbs.level.max(1);
     }
-    let scaled = (u32::from(player_level) * u32::from(acbs.level) / 1000) as u16;
+    let scaled = u32::from(player_level) * u32::from(acbs.level) / 1000;
+    let scaled = scaled.min(u32::from(u16::MAX)) as u16;
     let mut level = scaled.max(acbs.calc_min_level);
     if acbs.calc_max_level > 0 {
         level = level.min(acbs.calc_max_level);

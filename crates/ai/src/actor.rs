@@ -422,6 +422,9 @@ pub struct AiActor {
     talking: Option<f32>,
     /// The first package is a scene's ([`Ai::set_scene_package`]).
     scene_package: bool,
+    /// The scene's package that runs was given again: its place and
+    /// target are taken again at the next look.
+    rebound: bool,
     /// How many of the packages, after the scene's, quest aliases gave
     /// ([`Ai::set_alias_packages`]).
     alias_packages: usize,
@@ -868,6 +871,7 @@ impl Ai {
             wish: None,
             talking: None,
             scene_package: false,
+            rebound: false,
             alias_packages: 0,
             ended: None,
             finished: false,
@@ -1219,13 +1223,18 @@ impl Ai {
     /// A scene gives an actor a package (`Some`) or takes it away
     /// (`None`): while it is given it is the first package of the actor,
     /// at any time of the day, chosen when its conditions pass. It
-    /// replaces the one given before. Returns false when the actor is
-    /// not run by the AI.
+    /// replaces the one given before. The same package given again (its
+    /// aliases hold something else) starts its procedure anew with no
+    /// package events. Returns false when the actor is not run by the AI.
     pub fn set_scene_package(&mut self, reference: GlobalFormId, package: Option<Package>) -> bool {
         let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) else {
             return false;
         };
-        if a.scene_package {
+        let again = package
+            .as_ref()
+            .is_some_and(|p| a.scene_package && p.id == a.packages[0].id);
+        a.rebound = again && a.current == Some(0);
+        if a.scene_package && !again {
             let gone = a.packages.remove(0);
             // What ran moves up with the list; the scene's own was first.
             // When the scene's own ran, its end is told at the next look.
@@ -1245,9 +1254,13 @@ impl Ai {
                 unused: [0; 3],
                 duration: 0,
             };
-            a.packages.insert(0, p);
-            a.current = a.current.map(|c| c + 1);
-            a.scene_package = true;
+            if again {
+                a.packages[0] = p;
+            } else {
+                a.packages.insert(0, p);
+                a.current = a.current.map(|c| c + 1);
+                a.scene_package = true;
+            }
         }
         a.evaluate_in = 0.0;
         true
@@ -1294,7 +1307,8 @@ impl Ai {
     /// package's), or when its conditions fail and another package runs.
     pub fn scene_package_activity(&self, reference: GlobalFormId) -> Option<Activity> {
         let a = self.actor(reference)?;
-        if !a.scene_package || a.current != Some(0) {
+        // Given again and not looked at yet: what it does is the old one's.
+        if !a.scene_package || a.current != Some(0) || a.rebound {
             return None;
         }
         a.activity()
@@ -1769,8 +1783,9 @@ fn evaluate_package(
         // the one chosen.
         let next_id = next.and_then(|i| a.packages.get(i)).map(|p| p.id);
         let memory = a.memory.take().filter(|m| Some(m.package) == next_id);
+        let rebound = std::mem::take(&mut a.rebound) && next == a.current;
         // One taken away stops even when nothing takes its place.
-        if next != a.current || ended.is_some() || memory.is_some() {
+        if next != a.current || ended.is_some() || memory.is_some() || rebound {
             let old = a.current.and_then(|i| a.packages.get(i)).map(|p| p.id);
             if next != a.current
                 && let Some(old) = old
@@ -1804,6 +1819,7 @@ fn evaluate_package(
             if let Some(p) = next.and_then(|i| a.packages.get(i)) {
                 let seed = match &memory {
                     Some(m) => m.seed,
+                    None if rebound => a.seed,
                     None => {
                         events.push(AiEvent::Start {
                             actor,

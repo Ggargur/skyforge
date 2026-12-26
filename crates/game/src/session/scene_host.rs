@@ -7,11 +7,10 @@
 //! The lines themselves are said by the scripted-line path of
 //! [`talk`](super::talk), with voice, lips and subtitle.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec3;
 use sky_ai::Activity;
-use sky_ai::ProcedureKind;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::ambient::{MAX_ACTORS, Nearby};
@@ -53,11 +52,15 @@ pub struct PackageDiff {
     pub take: Vec<GlobalFormId>,
 }
 
+/// The actors given a scene's package, each with the aliases the package
+/// names and what they held when it was bound.
+pub(super) type Held = BTreeMap<GlobalFormId, Vec<(u32, Option<GlobalFormId>)>>;
+
 /// `wanted`: the scenes' (actor, package) pairs. `held`: the actors that
 /// were given one. `has`: the scene package an actor has now.
-pub fn package_diff(
+pub fn package_diff<V>(
     wanted: &[(GlobalFormId, GlobalFormId)],
-    held: &BTreeSet<GlobalFormId>,
+    held: &BTreeMap<GlobalFormId, V>,
     mut has: impl FnMut(GlobalFormId) -> Option<GlobalFormId>,
 ) -> PackageDiff {
     let mut d = PackageDiff::default();
@@ -67,7 +70,7 @@ pub fn package_diff(
         }
     }
     d.take = held
-        .iter()
+        .keys()
         .copied()
         .filter(|a| !wanted.iter().any(|(w, _)| w == a))
         .collect();
@@ -137,15 +140,10 @@ impl<A: AudioOut> Session<A> {
 /// Puts the scenes' packages first in their actors' lists, takes away the
 /// ones no scene wants, and tells the scenes who arrived. Returns the
 /// actors that now have one.
-fn give_packages(
-    rt: &mut Runtime,
-    driver: &mut AiDriver,
-    world: &World<'_>,
-    held: &BTreeSet<GlobalFormId>,
-) -> BTreeSet<GlobalFormId> {
+fn give_packages(rt: &mut Runtime, driver: &mut AiDriver, world: &World<'_>, held: &Held) -> Held {
     let wanted = rt.scene_packages();
     if wanted.is_empty() && held.is_empty() {
-        return BTreeSet::new();
+        return Held::new();
     }
     let player = rt.player();
     let perched: BTreeSet<GlobalFormId> = wanted
@@ -153,30 +151,53 @@ fn give_packages(
         .map(|&(actor, _)| actor)
         .filter(|&actor| driver.on_perch(actor))
         .collect();
-    let diff = package_diff(&wanted, held, |a| driver.ai_of(a, player).scene_package(a));
+    let mut diff = package_diff(&wanted, held, |a| driver.ai_of(a, player).scene_package(a));
+    // An alias a package names was filled or cleared since it was bound:
+    // it is read and bound again.
+    for &(actor, id) in &wanted {
+        let changed = || {
+            let Some(bound) = held.get(&actor) else {
+                // Not known what it was bound to.
+                return true;
+            };
+            !bound.is_empty()
+                && rt
+                    .scene_package_quest(actor, id)
+                    .is_some_and(|q| bound.iter().any(|&(a, r)| rt.alias_ref(q, a) != r))
+        };
+        if !diff.give.contains(&(actor, id)) && changed() {
+            diff.give.push((actor, id));
+        }
+    }
+    let mut bound = Held::new();
     for actor in diff.take {
         driver.ai_of(actor, player).set_scene_package(actor, None);
     }
     for (actor, id) in diff.give {
         if let Some(mut p) = crate::ai::load_package(world, id) {
-            // What an `Activate` acts on may be an alias of the scene's
-            // quest. TODO: the other procedures' aliases (#514).
-            if p.procedure == ProcedureKind::Activate
-                && let Some(quest) = rt.scene_package_quest(actor)
-            {
+            // Its locations and targets may be aliases of its quest.
+            if let Some(quest) = rt.scene_package_quest(actor, id) {
+                let aliases = p.aliases().into_iter();
+                let named: Vec<_> = aliases
+                    .filter_map(|a| u32::try_from(a).ok())
+                    .map(|a| (a, rt.alias_ref(quest, a)))
+                    .collect();
                 p.bind_aliases(&|a| rt.alias_ref(quest, u32::try_from(a).ok()?));
+                bound.insert(actor, named);
             }
             driver
                 .ai_of(actor, player)
                 .set_scene_package(actor, Some(p));
         }
     }
-    let mut now = BTreeSet::new();
+    let mut now = Held::new();
     for (actor, id) in wanted {
         // An actor not loaded has none; the scene waits and gives up.
         let ai = driver.ai_of(actor, player);
         if ai.scene_package(actor) == Some(id) {
-            now.insert(actor);
+            let named = bound.remove(&actor);
+            let named = named.or_else(|| held.get(&actor).cloned());
+            now.insert(actor, named.unwrap_or_default());
             // Only what the scene's own package makes it do counts, but for
             // a dragon on a perch: the package that takes it off counts as
             // reached when it is given. A hover is not reported as reached,
@@ -222,7 +243,7 @@ mod tests {
     #[test]
     fn packages_are_given_once_and_taken_when_no_scene_wants_them() {
         let wanted = [(gid(1), gid(10)), (gid(2), gid(20))];
-        let held = BTreeSet::from([gid(2), gid(3)]);
+        let held = BTreeMap::from([(gid(2), ()), (gid(3), ())]);
         // Actor 2 has its package; actor 1 has none; actor 3 has one no
         // scene wants any more.
         let d = package_diff(&wanted, &held, |a| (a == gid(2)).then_some(gid(20)));
@@ -233,7 +254,7 @@ mod tests {
         assert_eq!(d.give, vec![(gid(1), gid(10)), (gid(2), gid(20))]);
         // Nothing wanted, nothing held, nothing to do.
         assert_eq!(
-            package_diff(&[], &BTreeSet::new(), |_| None),
+            package_diff(&[], &Held::new(), |_| None),
             PackageDiff::default()
         );
     }

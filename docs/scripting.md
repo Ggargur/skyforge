@@ -55,9 +55,8 @@ the player is in their location, is not built yet.
 next record has the flag too, a leveled list picked for the reference as for
 its looks. Scripts of its own stay, their property values winning on a script
 both carry; the CK wiki's "Template Data" says they are ignored, which the
-data speaks against (`MQ304Alduin`'s death is in one). TODO(unverified). A
-list none of whose entries could bring a script (every one of the masters') is
-not picked for this. A cell reset's new pick brings the new scripts and drops
+data speaks against (`MQ304Alduin`'s death is in one). TODO(unverified).
+A cell reset's new pick brings the new scripts and drops
 the old. A save from before gets the missing ones when it is loaded, `OnInit`
 sent to those alone; a dragon it already holds dead gives no soul. This is how
 `MQ104Dragon` and `MQ106Dragon` burn and give their soul (`dragonActorSCRIPT`);

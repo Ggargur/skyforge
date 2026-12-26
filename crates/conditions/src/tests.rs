@@ -863,6 +863,13 @@ fn dialogue_functions() {
     assert!(eval(&mut m, a, &[c(372, EQ, 0.0).p1(0x12)]));
     // GetDistance to a reference.
     assert!(eval(&mut m, a, &[c(1, EQ, 5.0).p1(PLAYER)]));
+    // GetWithinDistance: nearer than the distance, not at it; nobody is
+    // not near.
+    for (distance, within) in [(5.5_f32, 1.0), (5.0, 0.0), (f32::NAN, 0.0)] {
+        let near = c(639, EQ, within).p1(PLAYER).p2(distance.to_bits());
+        assert!(eval(&mut m, a, &[near]), "{distance}");
+    }
+    assert!(eval(&mut m, a, &[c(639, EQ, 0.0).p2(5000.0_f32.to_bits())]));
     assert!(eval(&mut m, a, &[c(50, EQ, 1.0)]));
     assert!(eval(&mut m, a, &[c(161, EQ, 1.0).p1(0x22)]));
     assert!(eval(&mut m, a, &[c(161, EQ, 0.0).p1(0x21)]));

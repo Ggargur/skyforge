@@ -536,7 +536,7 @@ pub struct Session<A: AudioOut> {
     ai: Option<LiveAi>,
     ai_perf: AiPerf,
     /// Actors holding a package a scene gave them.
-    scene_held: std::collections::BTreeSet<GlobalFormId>,
+    scene_held: scene_host::Held,
     /// Seconds since the actors around were last looked at for ambient
     /// lines.
     ambient_clock: f32,

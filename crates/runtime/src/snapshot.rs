@@ -464,8 +464,6 @@ impl Runtime {
             // (the host saves between frames).
             deferred: _,
             scriptless: _,
-            // From the records.
-            scripted_lists: _,
             teleports,
         } = self;
         let vm = vm.snapshot();
@@ -694,7 +692,6 @@ impl Runtime {
         let mut say_waiting = dialogue.say_waiting_stacks();
         say_waiting.sort_unstable();
         let crate::actors::ActorData {
-            npcs: _,
             states,
             reactions,
             relationships: _,

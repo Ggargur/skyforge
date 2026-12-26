@@ -14,10 +14,10 @@
 //!   apart.
 //! - A dead actor, or creature, is searched: `sSearch` and its name. One
 //!   whose `NPC_` uses a template's base data has the template's name
-//!   (the leveled bandits). TODO(unverified): that "Use Base Data" covers
-//!   the name; living actors' prompts do not follow it. The `(Empty)`
-//!   the original may add to a corpse or container with nothing in it
-//!   is not written here.
+//!   (the leveled bandits; UESP "Skyrim Mod:Mod File Format/NPC" lists
+//!   the name under "Use Base Data"); living actors' prompts do not
+//!   follow it. The `(Empty)` the original may add to a corpse or
+//!   container with nothing in it is not written here.
 //! - A load door shows the name of the cell it leads to, falling back to
 //!   the worldspace's name for exterior cells without one.
 //! - Lock level names: Novice up to 1, Apprentice up to 25, Adept up to 50,
@@ -502,13 +502,7 @@ impl Names {
     /// The record that names `reference`: `base`, or the end of its chain
     /// of templates for base data.
     fn named_by(world: &World<'_>, base: GlobalFormId, reference: GlobalFormId) -> GlobalFormId {
-        sky_world::actors::template_source(
-            world,
-            base,
-            sky_records::actors::template_flags::BASE_DATA,
-            reference.0,
-        )
-        .map_or(base, |(npc, _)| npc)
+        sky_world::base_facts::base_facts(world, base, reference.0).map_or(base, |f| f.data_from)
     }
 
     /// The prompt for an actor of `base` the sneaking player may
