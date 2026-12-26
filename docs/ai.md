@@ -752,6 +752,10 @@ and a script `MoveTo` moves the AI.
 
 The load doors between spaces form a graph, read from door references
 (`XTEL`). A route is the list of legs with the fewest doors, up to 6.
+Of several doors to the same space it takes the nearest, but for the last
+one it adds the walk from where the door lets out to the goal (straight
+lines, TODO(unverified)): Helgen's keep has a front door for each side, into
+two halves of one cell.
 
 | Situation | What the actor does |
 |---|---|

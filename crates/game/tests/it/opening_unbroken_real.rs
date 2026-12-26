@@ -2,8 +2,9 @@
 //! and no stage set: the ride, the line, the first execution, the block,
 //! Alduin's flight and landing and the player up again. Then the same run
 //! is taken up from saves made on the way. A second test goes on from 160
-//! as a player does, after Ralof into the tower, through the inn and after
-//! Hadvar past the ruined house and General Tullius to stage 190.
+//! as a player does, after Ralof into the tower, through the inn, after
+//! Hadvar past the ruined house and General Tullius to stage 190, and on
+//! after him into the first room of the keep (`opening_keep_real.rs`).
 
 use std::path::Path;
 
@@ -17,6 +18,7 @@ use sky_loadorder::GlobalFormId;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
+use crate::opening_keep_real::{Side, into_the_keep, open_the_gear, to_the_gear};
 
 /// On the inn's upper floor, past the trigger of stage 130.
 const UPSTAIRS: glam::Vec3 = glam::Vec3::new(17250.0, -84050.0, 8850.0);
@@ -62,31 +64,31 @@ const OUT_OF_THE_INN: [glam::Vec3; 4] = [
     glam::Vec3::new(17350.0, -82700.0, 8370.0),
 ];
 
-fn done(s: &Session<FakeAudio>, stage: u16) -> bool {
+pub(crate) fn done(s: &Session<FakeAudio>, stage: u16) -> bool {
     s.runtime()
         .and_then(|rt| rt.quest(OPENING_QUEST))
         .is_some_and(|q| q.stages_done.contains(&stage))
 }
 
-fn alias(r: &Headless, id: u32) -> GlobalFormId {
+pub(crate) fn alias(r: &Headless, id: u32) -> GlobalFormId {
     let rt = r.session.runtime().expect("scripts");
     rt.alias_ref(OPENING_QUEST, id).expect("alias filled")
 }
 
-fn position(r: &Headless, id: GlobalFormId) -> glam::Vec3 {
+pub(crate) fn position(r: &Headless, id: GlobalFormId) -> glam::Vec3 {
     let rt = r.session.runtime().expect("scripts");
     rt.position(id).expect("placed").into()
 }
 
 /// A frame of a fifteenth of a second.
-fn step(r: &mut Headless, input: &Input) {
+pub(crate) fn step(r: &mut Headless, input: &Input) {
     r.session
         .step(1.0 / 15.0, input, &mut r.scene, &mut NoRender);
     r.session.presented(r.scene.load_stats());
     std::thread::sleep(std::time::Duration::from_millis(2));
 }
 
-fn run_to(r: &mut Headless, stage: u16) {
+pub(crate) fn run_to(r: &mut Headless, stage: u16) {
     let mut frames = 0;
     while !done(&r.session, stage) {
         let stages = r
@@ -102,7 +104,7 @@ fn run_to(r: &mut Headless, stage: u16) {
 
 /// F5 once the save is written, kept aside as `name`. The chargen lock the
 /// opening has on saving is lifted, and put back.
-fn save_as(r: &mut Headless, name: &str) {
+pub(crate) fn save_as(r: &mut Headless, name: &str) {
     let rt = r.session.runtime_mut().expect("scripts");
     let mut chargen = 0;
     rt.edit_controls(|c| {
@@ -176,7 +178,7 @@ fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
 }
 
 /// A session from a new game, with no window and no menus.
-fn new_game() -> Option<Headless> {
+pub(crate) fn new_game() -> Option<Headless> {
     let Ok(data) = std::env::var("SKYRIM_DATA") else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return None;
@@ -254,7 +256,7 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
     up(&mut r);
 }
 
-fn attack_done(r: &Headless, stage: u16) -> bool {
+pub(crate) fn attack_done(r: &Headless, stage: u16) -> bool {
     let quest = r.session.runtime().and_then(|rt| rt.quest(ATTACK));
     quest.is_some_and(|q| q.stages_done.contains(&stage))
 }
@@ -262,7 +264,7 @@ fn attack_done(r: &Headless, stage: u16) -> bool {
 /// The player at its keys: it goes the way Ralof went, watching him also
 /// while it stands, and turns by the mouse.
 #[derive(Default, Clone)]
-struct Follower {
+pub(crate) struct Follower {
     trail: Vec<glam::Vec3>,
     at: usize,
     forward: bool,
@@ -285,6 +287,15 @@ struct Follower {
 }
 
 impl Follower {
+    /// One that only walks straight ([`Follower::head`]), turning by
+    /// `turns` radians a mouse count.
+    pub(crate) fn turning(turns: f32) -> Follower {
+        Follower {
+            turns,
+            ..Follower::default()
+        }
+    }
+
     fn key(code: KeyCode, pressed: bool) -> Key {
         Key {
             code,
@@ -295,7 +306,7 @@ impl Follower {
     }
 
     /// Lets go of the keys.
-    fn stop(&mut self, r: &mut Headless) {
+    pub(crate) fn stop(&mut self, r: &mut Headless) {
         let mut input = Input::default();
         input.keys.push(Self::key(KeyCode::KeyW, false));
         self.forward = false;
@@ -421,7 +432,7 @@ impl Follower {
     }
 
     /// Walks straight at `to`, jumping all the way when `jump`.
-    fn head(&mut self, r: &mut Headless, to: glam::Vec3, jump: bool) {
+    pub(crate) fn head(&mut self, r: &mut Headless, to: glam::Vec3, jump: bool) {
         use std::f32::consts::{PI, TAU};
         let me = r.session.runtime().expect("scripts").player();
         let to = to - position(r, me);
@@ -612,6 +623,25 @@ fn load_in_the_tower(r: &mut Headless, name: &str, before: u16) {
     }
 }
 
+/// From a new game to the yard past stage 190 of the attack, where one
+/// goes after Hadvar or Ralof into the keep. The straight way, with no
+/// loads; returns what the mouse turns.
+pub(crate) fn to_the_choice(r: &mut Headless) -> f32 {
+    run_to(r, 160);
+    let mut frames = 0;
+    while r.session.player_on_furniture().is_some() || !r.session.player_controls().movement {
+        assert!(frames < 3000, "not up");
+        step(r, &Input::default());
+        frames += 1;
+    }
+    let mut follower = Follower::default();
+    follower.to(r, 40);
+    jump_to_the_inn(r, &mut follower);
+    past_the_ruined_house(r, &mut follower);
+    past_the_yard(r, follower.turns);
+    follower.turns
+}
+
 /// Stage 25 of the attack shuts the tower's door behind the player, and 30
 /// comes from the scene inside once Ralof and Ulfric have spoken. From
 /// there the way goes up the stairs and through the wall Alduin breaks, and
@@ -697,4 +727,10 @@ fn ralof_and_then_hadvar_are_followed_from_the_tower_past_the_yard() {
     }
     load_in_the_tower(&mut r, "coming-down", 162);
     past_the_yard(&mut r, slow.turns);
+
+    // And on into the keep, on Hadvar's side, to the gear.
+    into_the_keep(&mut r, Side::Hadvar, slow.turns);
+    to_the_gear(&mut r, Side::Hadvar, slow.turns);
+    open_the_gear(&mut r, Side::Hadvar, slow.turns);
+    alive(&r);
 }
