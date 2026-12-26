@@ -173,7 +173,7 @@ impl<A: AudioOut> Session<A> {
         for a in &input.actions {
             self.action(*a);
         }
-        self.acts.extend(input.acts.iter().copied());
+        self.play.acts.extend(input.acts.iter().copied());
     }
 
     fn pointer(&mut self, p: Pointer) {
@@ -371,7 +371,7 @@ impl<A: AudioOut> Session<A> {
     // TODO(unverified): whether the original's auto-move outlasts a menu.
     pub(super) fn let_go(&mut self) {
         self.input = MoveInput::default();
-        self.auto_move = false;
+        self.play.auto_move = false;
         for action in self.binds.release_all() {
             self.action(action);
         }
@@ -465,32 +465,35 @@ impl<A: AudioOut> Session<A> {
                 self.save(path, "quicksave");
             }
             KeyAction::QuickLoad => self.quickload(),
-            KeyAction::Button { left, down } => self.acts.push(Act::Button { left, down }),
-            KeyAction::LetGo => self.acts.push(Act::LetGo),
-            KeyAction::PowerAttack => self.acts.push(Act::Power),
+            KeyAction::Button { left, down } => self.play.acts.push(Act::Button { left, down }),
+            KeyAction::LetGo => self.play.acts.push(Act::LetGo),
+            KeyAction::PowerAttack => self.play.acts.push(Act::Power),
             KeyAction::DualAttack { power } => {
-                self.acts
+                self.play
+                    .acts
                     .push(if power { Act::DualPower } else { Act::Dual });
             }
-            KeyAction::NextWeapon => self.acts.push(Act::Weapon),
-            KeyAction::NextSpell => self.acts.push(Act::Spell),
-            KeyAction::Shout(on) => self
-                .acts
-                .push(if on { Act::Shout } else { Act::ShoutRelease }),
-            KeyAction::Sneak => self.acts.push(Act::Sneak),
+            KeyAction::NextWeapon => self.play.acts.push(Act::Weapon),
+            KeyAction::NextSpell => self.play.acts.push(Act::Spell),
+            KeyAction::Shout(on) => {
+                self.play
+                    .acts
+                    .push(if on { Act::Shout } else { Act::ShoutRelease })
+            }
+            KeyAction::Sneak => self.play.acts.push(Act::Sneak),
             KeyAction::Inventory => self.inventory_request = true,
             KeyAction::Magic => self.magic_request = true,
-            KeyAction::Favorites => self.favorites_request = true,
-            KeyAction::Wait => self.wait_request = true,
-            KeyAction::Hotkey(n) => self.hotkey_requests.push(n),
-            KeyAction::Skills => self.skills_request = true,
+            KeyAction::Favorites => self.play.favorites_request = true,
+            KeyAction::Wait => self.play.wait_request = true,
+            KeyAction::Hotkey(n) => self.play.hotkey_requests.push(n),
+            KeyAction::Skills => self.play.skills_request = true,
             KeyAction::Map => self.map.request = true,
-            KeyAction::Tween => self.tween_request = true,
-            KeyAction::Ready => self.acts.push(Act::Ready),
-            KeyAction::ToggleWalk => self.acts.push(Act::Walk),
-            KeyAction::TogglePov => self.acts.push(Act::View),
-            KeyAction::AutoMove => self.auto_move = !self.auto_move,
-            KeyAction::Steer => self.auto_move = false,
+            KeyAction::Tween => self.play.tween_request = true,
+            KeyAction::Ready => self.play.acts.push(Act::Ready),
+            KeyAction::ToggleWalk => self.play.acts.push(Act::Walk),
+            KeyAction::TogglePov => self.play.acts.push(Act::View),
+            KeyAction::AutoMove => self.play.auto_move = !self.play.auto_move,
+            KeyAction::Steer => self.play.auto_move = false,
             KeyAction::Journal => {
                 self.open_journal(JournalPage::Quests);
             }
@@ -516,11 +519,15 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         let now = self.anim_clock;
-        if self.pause_asked.is_some_and(|at| now - at <= QUIT_AGAIN) {
+        if self
+            .play
+            .pause_asked
+            .is_some_and(|at| now - at <= QUIT_AGAIN)
+        {
             self.quit = true;
             return;
         }
-        self.pause_asked = Some(now);
+        self.play.pause_asked = Some(now);
         self.notify("Press Esc again to quit");
     }
 
@@ -543,7 +550,7 @@ impl<A: AudioOut> Session<A> {
                 .is_none_or(|e| e.ready_around(feet, 0));
         let mut jump = std::mem::take(&mut self.jump);
         let mut held = self.input;
-        held.forward |= self.auto_move;
+        held.forward |= self.play.auto_move;
         // A sneaker does not sprint (its graph does not either): the key
         // only rolls it, with the perk Silent Roll (UESP "Skyrim:Sneak"),
         // which is not done. TODO(unverified): that without the perk the

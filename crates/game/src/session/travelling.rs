@@ -36,7 +36,7 @@ impl<A: AudioOut> Session<A> {
     /// moves the camera).
     pub(super) fn arrive(&mut self, a: Arrival) {
         let autosave = self.saves.flow.arrived();
-        let journey = self.journey.take();
+        let journey = self.play.journey.take();
         self.forget_furniture();
         // The doors around where he lands count as entered.
         self.auto_doors.forget();
@@ -142,15 +142,15 @@ impl<A: AudioOut> Session<A> {
             position: link.position,
             rotation: link.rotation,
         };
-        self.teleport = Some((t, Instant::now()));
+        self.play.teleport = Some((t, Instant::now()));
     }
 
-    /// Goes through the load door in `self.teleport`, if any.
+    /// Goes through the load door in `self.play.teleport`, if any.
     pub(super) fn go(&mut self, scene: &mut dyn SceneSink) {
-        if let Some(r) = self.released.take() {
+        if let Some(r) = self.play.released.take() {
             self.release_from_jail(r);
         }
-        let Some((t, pressed)) = self.teleport.take() else {
+        let Some((t, pressed)) = self.play.teleport.take() else {
             return;
         };
         let travel = &mut self.travel;
@@ -217,7 +217,7 @@ impl<A: AudioOut> Session<A> {
         // A trip given up takes no time, and a load's leaves the next
         // door's arrival to autosave.
         if !self.travel.is_waiting() {
-            self.journey = None;
+            self.play.journey = None;
             self.saves.flow.load_trip_over();
         }
         // A worldspace behind a nearby door gets its sky read too.

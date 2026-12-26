@@ -24,7 +24,7 @@ impl<A: AudioOut> Session<A> {
         );
         self.pass_time(f64::from(r.days) * 24.0);
         if let Some(t) = r.to {
-            self.teleport = Some((t, Instant::now()));
+            self.play.teleport = Some((t, Instant::now()));
         }
     }
 }
