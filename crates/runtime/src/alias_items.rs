@@ -12,11 +12,25 @@
 //! TODO(unverified): that no `OnItemAdded` is sent, and that only playable
 //! items are given (as of what a record puts in an actor).
 
+use std::collections::BTreeMap;
+
 use sky_loadorder::GlobalFormId;
 
+use crate::inventory::MAX_COUNT;
 use crate::items::hash;
 use crate::quest::QuestDef;
 use crate::state::State;
+
+/// The most different items one alias gives, and a save lists for it.
+pub const MAX_GIFT_FORMS: usize = 1024;
+
+/// What the reference in alias `alias` of `quest` was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AliasGift {
+    pub quest: GlobalFormId,
+    pub alias: u32,
+    pub items: Vec<(GlobalFormId, u32)>,
+}
 
 impl State {
     /// Gives the reference in alias slot `slot` the alias's items, unless
@@ -37,60 +51,67 @@ impl State {
     /// [`State::give_alias_items`] of a quest with definition `def`,
     /// running or about to be.
     pub(crate) fn give_alias_items_of(&mut self, slot: usize, def: &QuestDef) {
-        let Some(a) = self.aliases.get(slot) else {
-            return;
-        };
-        let (id, filled, gave) = (a.id, a.filled, a.gave);
-        let Some(r) = filled.filter(|_| !gave) else {
-            return;
-        };
-        let has_items = def
-            .aliases
-            .iter()
-            .any(|a| a.id == id && !a.items.is_empty());
-        if !has_items || !self.holds_items(r) {
-            return;
-        }
-        self.aliases[slot].gave = true;
-        for (form, count) in self.alias_items(slot, def) {
-            self.give_quietly(r, form, count, 0);
+        if let Some((r, items)) = self.gift_of(slot, def) {
+            for (form, count) in items {
+                self.give_quietly(r, form, count, 0);
+            }
         }
     }
 
-    /// The aliases whose reference a save says had its items. A save from
-    /// before this was kept says none, and the port gave none then: each
-    /// filled alias of a running quest gives now what its reference does
-    /// not have already. Not to the player: only `MQ101` gives him
-    /// anything, the prisoner's clothes, long taken from him by then.
-    pub(crate) fn restore_alias_items(&mut self, given: &[(GlobalFormId, u32)]) {
-        for key in given {
-            if let Some(&slot) = self.alias_index.get(key) {
-                self.aliases[slot].gave = true;
+    /// The reference in alias `slot` and what it is now to be given, noted
+    /// as given: none when it has had it, the alias gives nothing or the
+    /// reference has no inventory. Leveled lists are rolled, the same for
+    /// the same game, alias and reference.
+    fn gift_of(
+        &mut self,
+        slot: usize,
+        def: &QuestDef,
+    ) -> Option<(GlobalFormId, Vec<(GlobalFormId, u32)>)> {
+        let a = self.aliases.get(slot)?;
+        let (quest, id, r) = (a.quest, a.id, a.filled.filter(|_| a.gave.is_none())?);
+        let alias = def.aliases.iter().find(|a| a.id == id)?;
+        if alias.items.is_empty() || !self.holds_items(r) {
+            return None;
+        }
+        let seed = hash(self.inventories.seed ^ r.0 ^ quest.0.rotate_left(24) ^ u64::from(id));
+        let level = self.roll_level(Some(r));
+        let mut items = self.roll_items(&alias.items, level, seed);
+        items.truncate(MAX_GIFT_FORMS);
+        for (_, n) in &mut items {
+            *n = (*n).min(MAX_COUNT);
+        }
+        self.aliases[slot].gave = Some(items.clone());
+        Some((r, items))
+    }
+
+    /// The aliases a save says had their items. A save from before this was
+    /// kept says none, and the port gave none then: each filled alias of a
+    /// running quest gives now what its reference does not have already.
+    /// Not to the player: only `MQ101` gives him anything, the prisoner's
+    /// clothes, long taken from him by then.
+    pub(crate) fn restore_alias_items(&mut self, given: &[AliasGift]) {
+        for g in given {
+            if let Some(&slot) = self.alias_index.get(&(g.quest, g.alias)) {
+                self.aliases[slot].gave = Some(g.items.clone());
             }
         }
         for slot in 0..self.aliases.len() {
             let a = &self.aliases[slot];
-            let (quest, id, gave) = (a.quest, a.id, a.gave);
-            let Some(r) = a.filled.filter(|&r| !gave && r != self.player) else {
-                continue;
-            };
-            if !self.quests.get(&quest).is_some_and(|q| q.running) {
+            let quest = a.quest;
+            if a.gave.is_some()
+                || a.filled.is_none_or(|r| r == self.player)
+                || !self.quests.get(&quest).is_some_and(|q| q.running)
+            {
                 continue;
             }
             let Some(def) = self.quest_def(quest) else {
                 continue;
             };
-            let has_items = def
-                .aliases
-                .iter()
-                .any(|a| a.id == id && !a.items.is_empty());
-            if !has_items || !self.holds_items(r) {
-                continue;
-            }
-            self.aliases[slot].gave = true;
-            for (form, count) in self.alias_items(slot, &def) {
-                if self.peek_count(r, &[form]) == 0 {
-                    self.give_quietly(r, form, count, 0);
+            if let Some((r, items)) = self.gift_of(slot, &def) {
+                for (form, count) in items {
+                    if self.peek_count(r, &[form]) == 0 {
+                        self.give_quietly(r, form, count, 0);
+                    }
                 }
             }
         }
@@ -99,40 +120,18 @@ impl State {
     /// Of `holder`'s items, those an alias it is in gave it and it still
     /// has: what stays when its inventory is reset (CK wiki "Cell Reset",
     /// <https://ck.uesp.net/wiki/Cell_Reset>).
-    pub(crate) fn kept_alias_items(&mut self, holder: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
-        let mut out = Vec::new();
-        for slot in self.alias_table.holding(holder).to_vec() {
-            let a = &self.aliases[slot];
-            let quest = a.quest;
-            if a.gave
-                && let Some(def) = self.quest_def(quest)
-            {
-                for (form, count) in self.alias_items(slot, &def) {
-                    let count = count.min(self.item_count(holder, form));
-                    if count > 0 {
-                        out.push((form, count));
-                    }
-                }
+    pub(crate) fn kept_alias_items(&self, holder: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
+        let mut kept = BTreeMap::new();
+        for &slot in self.alias_table.holding(holder) {
+            for &(form, count) in self.aliases[slot].gave.iter().flatten() {
+                let n: &mut u32 = kept.entry(form).or_insert(0);
+                *n = n.saturating_add(count);
             }
         }
-        out
-    }
-
-    /// What the alias of `slot` gives the reference in it, its leveled
-    /// lists rolled: the same for the same game, alias and reference.
-    pub(crate) fn alias_items(&mut self, slot: usize, def: &QuestDef) -> Vec<(GlobalFormId, u32)> {
-        let Some(a) = self.aliases.get(slot) else {
-            return Vec::new();
-        };
-        let (quest, id, Some(r)) = (a.quest, a.id, a.filled) else {
-            return Vec::new();
-        };
-        let Some(alias) = def.aliases.iter().find(|a| a.id == id) else {
-            return Vec::new();
-        };
-        let seed = hash(self.inventories.seed ^ r.0 ^ quest.0.rotate_left(24) ^ u64::from(id));
-        let level = self.roll_level(Some(r));
-        self.roll_items(&alias.items, level, seed)
+        kept.into_iter()
+            .map(|(form, n)| (form, n.min(self.item_count(holder, form))))
+            .filter(|&(_, n)| n > 0)
+            .collect()
     }
 
     /// What an alias creates of `object` at the reference `at`: the object

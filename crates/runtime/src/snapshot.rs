@@ -62,6 +62,7 @@ pub use crate::inventory::{InventorySnapshot, ItemsSnapshot};
 use crate::natives::lock;
 use crate::quest::{EarlierRun, QuestState};
 use crate::runtime::Runtime;
+use crate::alias_items::AliasGift;
 use crate::state::{AliasSlot, Command, RefState, State, Timer};
 
 /// A reference's state.
@@ -173,9 +174,9 @@ pub struct RuntimeSnapshot {
     pub actor_values: Vec<ActorValuesSnapshot>,
     pub actors: Vec<ActorSnapshot>,
     pub aliases: Vec<AliasSnapshot>,
-    /// The aliases (quest and id) whose reference had their items
-    /// ([`crate::alias_items`]), sorted.
-    pub aliases_gave: Vec<(GlobalFormId, u32)>,
+    /// The aliases whose reference had their items, and what
+    /// ([`crate::alias_items`]), by quest and id.
+    pub aliases_gave: Vec<AliasGift>,
     /// `PlayAnimationAndWait` stacks: a load ends them with false.
     pub anim_waiting: Vec<u64>,
     /// `RegisterForAnimationEvent`s, in the order made.
@@ -746,10 +747,15 @@ impl Runtime {
         started_once.sort_unstable();
         let mut aliases_gave: Vec<_> = aliases
             .iter()
-            .filter(|a| a.gave)
-            .map(|a| (a.quest, a.id))
+            .filter_map(|a| {
+                Some(AliasGift {
+                    quest: a.quest,
+                    alias: a.id,
+                    items: a.gave.clone()?,
+                })
+            })
             .collect();
-        aliases_gave.sort_unstable();
+        aliases_gave.sort_unstable_by_key(|g| (g.quest, g.alias));
         let aliases = aliases
             .iter()
             .map(|a| AliasSnapshot {
@@ -1086,7 +1092,7 @@ impl Runtime {
                 name: a.name.clone(),
                 flags: a.flags,
                 filled: None,
-                gave: false,
+                gave: None,
             });
             st.alias_index.entry((a.quest, a.id)).or_insert(i);
             st.alias_table.add_slot(a.quest, i);

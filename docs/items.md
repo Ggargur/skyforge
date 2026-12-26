@@ -358,7 +358,7 @@ gets another hunting bow, as players report of the original (UESP
 the same game, alias and reference. TODO(unverified): that no `OnItemAdded`
 is sent, and that only playable items are given.
 
-Which aliases have given is saved (`ALGV`). A save from before it says none:
+Which aliases have given, and what, is saved (`ALGV`). A save from before it says none:
 at its load each filled alias of a running quest gives what its reference
 does not have. The player is left out: only `MQ101` gives him anything, the
 prisoner's clothes.

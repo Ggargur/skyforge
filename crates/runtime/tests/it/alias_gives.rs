@@ -244,6 +244,12 @@ fn a_reset_keeps_what_the_alias_gave_and_a_refusal_gives_nothing() {
     let chest = ObjRef::new(form_handle(gid(CHEST)), "ObjectReference");
     call(&mut rt, chest.clone(), "Reset", vec![Value::None]);
     assert_eq!(has(&rt, CHEST, KEY), 1, "the one still there");
+    // What was rolled is remembered, not rolled again at another level.
+    let coins = has(&rt, GUARD, COIN);
+    rt.set_player_level(40);
+    let guard = ObjRef::new(form_handle(gid(GUARD)), "ObjectReference");
+    call(&mut rt, guard, "Reset", vec![Value::None]);
+    assert_eq!(has(&rt, GUARD, COIN), coins);
     rt.add_item(form(CHEST), form(COIN), 9);
     call(&mut rt, chest, "Reset", vec![Value::None]);
     assert_eq!(has(&rt, CHEST, KEY), 1);
