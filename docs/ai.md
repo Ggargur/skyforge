@@ -421,8 +421,12 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
 - A walker that stalls twice on one walk asks for a path through the middle
   of each navmesh edge instead of the one pulled tight round the corners:
   what stands at a corner can reach into the navmesh (the pillar of the
-  stairs in Helgen's tower held Ralof there). An escort whose walk fails all
-  the same waits a moment and tries again. Both are unverified.
+  stairs in Helgen's tower held Ralof there). With that path it first steps
+  back and aside for 0.7 s, to one side after the second stall and the other
+  after the third, keeping its heading and not leaving the navmesh: one
+  wedged on something the navmesh does not know of would walk straight back
+  into it (rubble held Hadvar on Helgen's street). An escort whose walk fails
+  all the same waits a moment and tries again. All of this is unverified.
 
 **Stairs.** The capsule's autostep fails on steep stairs at walking speed
 (the Bannered Mare's are 21 units high per 16 deep). When a walker is

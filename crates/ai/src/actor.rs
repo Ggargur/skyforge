@@ -2164,6 +2164,14 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
                             )
                         };
                         want_gait = gait;
+                        // A step aside is taken without turning round,
+                        // and not off the navmesh: nothing falls for it.
+                        if m.stepping_aside() {
+                            keep = Some(a.yaw);
+                            if !on_mesh_at(f.nav, feet, wish) {
+                                wish = Vec2::ZERO;
+                            }
+                        }
                         a.status = MoveStatus::Moving;
                     }
                     Steer::Stop | Steer::Failed if a.combat.is_some() => {
@@ -2453,6 +2461,18 @@ fn walks_straight(allow: Allow, fight: Option<Order>, detour: Option<Vec3>, m: &
     allow.static_path && fight.is_none() && detour.is_none() && m.goal.is_finite()
 }
 
+/// How far ahead of its step aside a walker looks for navmesh.
+const SIDESTEP_LOOK: f32 = 48.0;
+
+/// Whether the navmesh goes on a short way from `feet` along `way`, at
+/// about their height.
+fn on_mesh_at(nav: &NavWorld, feet: Vec3, way: Vec2) -> bool {
+    let ahead = feet + (way * SIDESTEP_LOOK).extend(0.0);
+    nav.locate(ahead).is_some_and(|(_, p)| {
+        p.truncate().distance(ahead.truncate()) < 1.0 && (p.z - feet.z).abs() <= STAND_TOLERANCE
+    })
+}
+
 /// Puts `a` on the marker of `seat`, in its pose: facing its way (the
 /// body is out of the collision world while it holds it).
 fn take_pose(a: &mut AiActor, furniture: &FurnitureSet, seat: Seat) {
@@ -2612,5 +2632,31 @@ fn resolve_target(a: &AiActor, t: Target, host: &mut dyn AiHost) -> Option<Vec3>
         }
         Target::SelfRef => Some(a.feet()),
         Target::Alias(_) | Target::Other(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navmesh::{Edge, NavMeshData, NavTri};
+
+    #[test]
+    fn a_step_aside_stays_on_the_navmesh() {
+        let mut nav = NavWorld::new();
+        nav.add(Arc::new(NavMeshData {
+            id: GlobalFormId(1),
+            vertices: vec![Vec3::ZERO, Vec3::X * 300.0, Vec3::Y * 300.0],
+            triangles: vec![NavTri {
+                vertices: [0, 1, 2],
+                edges: [Edge::None; 3],
+                flags: 0,
+            }],
+            doors: Vec::new(),
+        }));
+        let at = Vec3::new(20.0, 100.0, 0.0);
+        assert!(on_mesh_at(&nav, at, Vec2::X));
+        assert!(!on_mesh_at(&nav, at, -Vec2::X), "off the edge");
+        assert!(!on_mesh_at(&nav, at + Vec3::Z * 200.0, Vec2::X), "below");
+        assert!(!on_mesh_at(&nav, at, Vec2::NAN));
     }
 }
