@@ -286,6 +286,7 @@ impl State {
                 position,
                 cell,
                 cause,
+                placed: None,
             });
         }
     }
@@ -327,6 +328,32 @@ impl State {
 }
 
 impl Runtime {
+    /// A spell of `caster` with the magic effects `effects` met the
+    /// object `id`: `OnHit` of the spell `source`, and
+    /// `OnMagicEffectApply` for each effect (CK wiki, "OnHit -
+    /// ObjectReference" and "OnMagicEffectApply - ObjectReference").
+    pub fn magic_on_object(
+        &mut self,
+        id: GlobalFormId,
+        caster: GlobalFormId,
+        source: GlobalFormId,
+        effects: &[GlobalFormId],
+    ) {
+        let hit = ObjectHit {
+            attacker: Some(caster),
+            source: Some(source),
+            ..Default::default()
+        };
+        self.hit_object(id, hit);
+        for &effect in effects {
+            let args = vec![
+                self.activator_value(Some(caster)),
+                self.activator_value(Some(effect)),
+            ];
+            self.send_event(id, "OnMagicEffectApply", args);
+        }
+    }
+
     /// The loaded things a blow can still do something to.
     pub fn breakables(&self) -> Vec<Breakable> {
         let mut st = lock(&self.shared);

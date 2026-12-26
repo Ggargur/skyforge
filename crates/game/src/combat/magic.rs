@@ -1667,6 +1667,10 @@ impl Combat {
                 let (hit, at) = Self::first_along(
                     ai, rt, player, collision, d.from, d.dir, range, d.caster, object,
                 );
+                // What breaks on the way takes the spell too.
+                for thing in super::objects::Things::of(rt, collision).touched(d.from, at) {
+                    self.spell_on_thing(rt, thing, d.caster, item);
+                }
                 if hit.is_some() || (d.seconds.is_none() && item.area() > 0) {
                     self.land(ai, rt, player, &d, hit, at);
                 }
