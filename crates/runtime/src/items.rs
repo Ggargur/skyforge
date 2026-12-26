@@ -385,7 +385,12 @@ impl State {
         taker: GlobalFormId,
         judged: Option<GlobalFormId>,
     ) -> Option<PickedUp> {
-        if self.is_held(r) || self.is_disabled(r) {
+        if self.is_held(r) {
+            // A script moves it out of whoever has it (CK wiki "AddItem -
+            // ObjectReference"); nobody picks up what is in an inventory.
+            return judged.is_none().then(|| self.move_held(r, taker))?;
+        }
+        if self.is_disabled(r) {
             return None;
         }
         let form = self.reference(r)?.base?;
@@ -437,6 +442,46 @@ impl State {
             count,
             stolen: stolen.min(count),
             owner,
+        })
+    }
+
+    /// The held reference `r` goes from its holder to `taker`, as one item.
+    fn move_held(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
+        let holder = *self.inventories.held.get(&r)?;
+        let form = self.reference(r)?.base?;
+        if holder == taker {
+            return None;
+        }
+        let to = Move {
+            other: Some(taker),
+            item_ref: Some(r),
+            stolen: 0,
+        };
+        let (taken, stolen) = self.take(holder, form, 1, to);
+        if taken == 0 {
+            return None;
+        }
+        let from = Move {
+            other: Some(holder),
+            item_ref: Some(r),
+            stolen,
+        };
+        if self.give(taker, form, 1, from) == 0 {
+            self.give_quietly(holder, form, 1, stolen);
+            return None;
+        }
+        self.give_popped(taker, form, 1);
+        self.inventories.held.insert(r, taker);
+        self.queue_inventory_event(InventoryEvent::ContainerChanged {
+            item_ref: r,
+            new: Some(taker),
+            old: Some(holder),
+        });
+        Some(PickedUp {
+            form,
+            count: 1,
+            stolen,
+            owner: None,
         })
     }
 

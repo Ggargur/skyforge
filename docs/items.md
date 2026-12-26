@@ -351,7 +351,8 @@ container, once the quest is sure to start: the claw on Arvel, the
 Dragonstone on the overlord. It is held there as a picked-up reference is
 (`State::put_inside`): the alias still answers with it, its scripts get
 `OnContainerChanged` when it changes hands, and dropping it puts that
-reference down. Where the holder is neither (one static) or the object is a
+reference down. A script's `AddItem` of a held reference takes it out of
+whoever has it (CK wiki "AddItem - ObjectReference"). Where the holder is neither (one static) or the object is a
 leveled list (24), it lies at the holder instead.
 
 While an alias holds it, the reference goes with the last item of its form

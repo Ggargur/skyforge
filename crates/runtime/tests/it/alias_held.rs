@@ -207,6 +207,25 @@ fn a_quests_reference_stays_with_the_last_of_its_form() {
     assert_eq!(rt.transfer(player, gid(GUARD), item, 1), 1);
 }
 
+/// `AddItem` of the reference takes it out of whoever has it (CK wiki
+/// "AddItem - ObjectReference"), as `DA05SindingScript` does with the skin.
+#[test]
+fn a_script_adds_the_held_reference_to_another_inventory() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let player = rt.player();
+    let who = ObjRef::new(form_handle(player), "Actor");
+    let what = Value::Object(ObjRef::new(form_handle(made), "ObjectReference"));
+    let args = vec![what, Value::Int(1), true.into()];
+    call(&mut rt, who, "AddItem", args);
+    assert_eq!(rt.item_count(gid(CHEST), item), 0);
+    assert_eq!(rt.item_count(player, item), 1);
+    assert_eq!(moves(&mut rt), 1);
+    assert_eq!(rt.pick_up(made, gid(GUARD)), None, "nobody picks it up");
+    assert_eq!(rt.drop_item(player, item, 1), Some(made));
+}
+
 #[test]
 fn a_saved_held_item_is_still_itself_after_a_load() {
     let (mut rt, _) = booted();
