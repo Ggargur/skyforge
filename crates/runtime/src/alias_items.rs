@@ -102,7 +102,10 @@ impl State {
         for slot in 0..self.aliases.len() {
             let a = &self.aliases[slot];
             let quest = a.quest;
-            if a.gave.is_some()
+            // Not a second slot of the same alias (a damaged save): the
+            // next save would list it twice, which its decoder refuses.
+            if self.alias_index.get(&(quest, a.id)) != Some(&slot)
+                || a.gave.is_some()
                 || a.filled.is_none_or(|r| r == self.player)
                 || !self.quests.get(&quest).is_some_and(|q| q.running)
             {
