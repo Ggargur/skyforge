@@ -340,3 +340,32 @@ fn the_menus_ask_for_the_highlighted_items_model() {
     f.frames(10);
     assert!(f.ui.item_model().is_some(), "barter");
 }
+
+/// R over the golden claw while `MS13` holds it drops nothing; with a
+/// plain one beside it, that one goes.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_drop_key_leaves_a_quest_object_with_the_player() {
+    let mut f = fixture();
+    let me = f.rt.player();
+    let quest = GlobalFormId(0x0003_9645);
+    assert!(f.rt.start_quest(quest));
+    let [arvel, claw] = [1, 11].map(|a| f.rt.alias_ref(quest, a).expect("filled"));
+    let form = f.rt.base_of(claw).expect("base");
+    assert_eq!(f.rt.transfer(arvel, me, form, 1), 1);
+    f.open_inventory();
+    f.tap(UiKey::Right);
+    f.tap(UiKey::Letter('r'));
+    f.frames(5);
+    assert_eq!(f.rt.item_count(me, form), 1, "kept");
+    assert!(f.rt.is_held(claw));
+    // A plain one beside it: the same key drops that one, once.
+    f.rt.add_item(me, form, 1);
+    for _ in 0..2 {
+        f.frames(5);
+        f.tap(UiKey::Letter('r'));
+        f.frames(5);
+        assert_eq!(f.rt.item_count(me, form), 1);
+    }
+    assert!(f.rt.is_held(claw), "not the quest's");
+}

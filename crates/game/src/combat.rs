@@ -1733,8 +1733,9 @@ pub struct Combat {
     /// NPCs whose hands the runtime is yet to be told of
     /// ([`Runtime::set_held`]: `GetEquippedItemType` reads them).
     held_owed: Vec<GlobalFormId>,
-    /// Each NPC's combat style's tactics, read once.
-    tactics: HashMap<GlobalFormId, Tactics>,
+    /// Each NPC's combat style's tactics, with the style its package
+    /// named when they were read: read again when that changes.
+    tactics: HashMap<GlobalFormId, (Option<GlobalFormId>, Tactics)>,
     /// Each attacker's race's attacks, read once.
     race_attacks: HashMap<GlobalFormId, std::sync::Arc<[sky_world::actors::RaceAttack]>>,
     /// Creatures summoned, at their casters' side ([`summon`]).
@@ -1983,7 +1984,7 @@ impl Combat {
 
     /// Fights `actor` by `tactics` in place of its combat style's (tests).
     pub fn set_tactics(&mut self, actor: GlobalFormId, tactics: Tactics) {
-        self.tactics.insert(actor, tactics);
+        self.tactics.insert(actor, (None, tactics));
     }
 
     /// The "Flight" tab of `actor`'s combat style (the default's before
@@ -1992,7 +1993,7 @@ impl Combat {
     pub fn flight_style(&self, actor: GlobalFormId) -> sky_records::magic::CombatStyleFlight {
         self.tactics
             .get(&actor)
-            .map_or_else(Default::default, |t| t.flight)
+            .map_or_else(Default::default, |(_, t)| t.flight)
     }
 
     /// The actors fighting `target` now, by form.
@@ -2481,10 +2482,26 @@ impl Combat {
             let Some(me) = Self::spot(ai, scales, id) else {
                 continue;
             };
-            let tactics = *self
-                .tactics
-                .entry(id)
-                .or_insert_with(|| Tactics::of(rt.combat_style(id).as_ref()));
+            // Its package may name another style than its own (CK wiki
+            // "Package (Form)").
+            let over = ai
+                .actor(id)
+                .and_then(|a| a.package())
+                .and_then(|p| p.combat_style);
+            let tactics = match self.tactics.get(&id) {
+                Some(&(read_for, t)) if read_for == over => t,
+                before => {
+                    if before.is_some() {
+                        self.spells.restyle(id);
+                    }
+                    let style = over
+                        .and_then(|s| rt.combat_style_record(s))
+                        .or_else(|| rt.combat_style(id));
+                    let t = Tactics::of(style.as_ref());
+                    self.tactics.insert(id, (over, t));
+                    t
+                }
+            };
             let paired = self
                 .killmoves
                 .iter()
@@ -3127,6 +3144,7 @@ impl Combat {
                     dist,
                     weapon_reach,
                     health,
+                    over,
                 ) {
                     fighter.enter(Phase::Casting);
                     ai.set_combat(id, Some(Order::Face(facing)));

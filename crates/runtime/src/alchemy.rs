@@ -139,7 +139,7 @@ impl State {
         if self.item_count(p, ingredient) == 0 {
             return false;
         }
-        self.take(p, ingredient, 1, Move::default());
+        self.remove_item(p, ingredient, 1);
         self.increment_stat("Ingredients Eaten", 1);
         self.crafting.popped.clear();
         if let Some(first) = i.effects.first()
@@ -299,7 +299,7 @@ impl State {
         }
         let plan = self.mix_plan(ingredients)?;
         for &i in ingredients {
-            self.take(p, i, 1, Move::default());
+            self.remove_item(p, i, 1);
             // What the potion has is learned on every ingredient.
             if let Some(ing) = self.ingredient(i) {
                 for (index, e) in ing.effects.iter().enumerate() {

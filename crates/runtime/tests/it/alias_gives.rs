@@ -269,3 +269,30 @@ fn a_reset_keeps_what_the_alias_gave_and_a_refusal_gives_nothing() {
     // is kept the same way).
     assert_eq!(has(&rt, CHEST, COIN), 1);
 }
+
+#[test]
+fn a_reset_does_not_bring_back_one_of_a_form_both_held_and_given() {
+    let mut rt = started();
+    let player = rt.player();
+    // The chest holds a reference of coins and is given one more.
+    force(&mut rt, 1, CHEST);
+    assert_eq!(has(&rt, CHEST, COIN), 4);
+    assert_eq!(rt.transfer(form(CHEST), player, form(COIN), 3), 3);
+    let chest = ObjRef::new(form_handle(gid(CHEST)), "ObjectReference");
+    call(&mut rt, chest, "Reset", vec![Value::None]);
+    assert_eq!(has(&rt, CHEST, COIN), 1, "the one still there");
+}
+
+#[test]
+fn a_damaged_save_that_names_an_alias_twice_writes_its_gift_once() {
+    let mut rt = started();
+    let mut snap = rt.snapshot();
+    let twice = snap.aliases.clone();
+    snap.aliases.extend(twice);
+    let mut copy = booted();
+    copy.restore(&snap);
+    let given: Vec<_> = copy.snapshot().aliases_gave;
+    let mut names: Vec<_> = given.iter().map(|g| (g.quest, g.alias)).collect();
+    names.dedup();
+    assert_eq!(names.len(), given.len());
+}

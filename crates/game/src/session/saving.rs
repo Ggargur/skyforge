@@ -97,8 +97,10 @@ impl<A: AudioOut> Session<A> {
             return self.refuse_save(what, "scripts are off");
         };
         let world = self.world.clone();
-        let Some((mut save, snapshot)) = saves::capture(&mut sc.host, Some(player), state, what)
-        else {
+        let nav = self.ai.as_ref().map(|a| &a.driver.nav);
+        let feet = |id| crate::live::ragdoll_feet(&self.rig.world, nav, id);
+        let captured = saves::capture(&mut sc.host, Some(player), state, what, &feet);
+        let Some((mut save, snapshot)) = captured else {
             return self.refuse_save(what, "the scripts are still starting");
         };
         save.info.place = place;

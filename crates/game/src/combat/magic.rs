@@ -230,8 +230,11 @@ pub struct SpellBook {
 }
 
 impl SpellBook {
-    fn of(rt: &Runtime, actor: GlobalFormId) -> SpellBook {
-        let style = rt.combat_style(actor);
+    /// `style_override`: the style `actor`'s package names, if any.
+    fn of(rt: &Runtime, actor: GlobalFormId, style_override: Option<GlobalFormId>) -> SpellBook {
+        let style = style_override
+            .and_then(|s| rt.combat_style_record(s))
+            .or_else(|| rt.combat_style(actor));
         let mut book = SpellBook {
             magic: style.as_ref().map_or(1.0, |s| s.general.magic),
             shout: style.as_ref().map_or(1.0, |s| s.general.shout),
@@ -441,17 +444,24 @@ impl Spells {
         Some((item, w.form, charge))
     }
 
+    /// `id`'s combat style changed: its book, which holds the style's
+    /// weights, is made again.
+    pub(super) fn restyle(&mut self, id: GlobalFormId) {
+        self.books.remove(&id);
+    }
+
     /// The book of what `id` can cast, made once a fight.
     fn book(
         &mut self,
         gear: &HashMap<GlobalFormId, Gear>,
         rt: &Runtime,
         id: GlobalFormId,
+        style: Option<GlobalFormId>,
     ) -> Arc<SpellBook> {
         if let Some(b) = self.books.get(&id) {
             return Arc::clone(b);
         }
-        let mut book = SpellBook::of(rt, id);
+        let mut book = SpellBook::of(rt, id, style);
         if let Some((item, _, _)) = self.staff(gear, rt, id) {
             book.offensive.push((item, Purse::Free));
         }
@@ -474,8 +484,9 @@ impl Spells {
         dist: f32,
         weapon_reach: f32,
         health: f32,
+        style: Option<GlobalFormId>,
     ) -> bool {
-        let book = self.book(gear, rt, id);
+        let book = self.book(gear, rt, id, style);
         if book.is_empty() {
             return false;
         }

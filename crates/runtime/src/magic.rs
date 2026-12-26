@@ -1386,8 +1386,16 @@ impl State {
     /// `actor`'s combat style (`CSTY`): how much
     /// it likes melee, magic, bows, and how it fights. None without one.
     pub fn combat_style(&mut self, actor: GlobalFormId) -> Option<sky_records::magic::CombatStyle> {
-        use sky_world::actors::{ActorRecords, Form};
         let style = self.actor_facts(actor)?.combat_style?;
+        self.combat_style_record(style)
+    }
+
+    /// The `CSTY` record `style`, if it is one.
+    pub fn combat_style_record(
+        &mut self,
+        style: GlobalFormId,
+    ) -> Option<sky_records::magic::CombatStyle> {
+        use sky_world::actors::{ActorRecords, Form};
         match self.world.form(style) {
             Some(Form::CombatStyle(s)) => Some(s),
             _ => None,

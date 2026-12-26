@@ -528,6 +528,7 @@ mod tests {
             stolen: Default::default(),
             tempered: Default::default(),
             hands: [None; 2],
+            quest: Default::default(),
         }
     }
 

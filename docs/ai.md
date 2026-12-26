@@ -601,7 +601,8 @@ patrol's end fragment from the air, and walking a repeatable chain back.
 **Fights.** A package with "Ignore Combat" (CK wiki "Package Flags") flies
 the dragon instead of its fight. Else an actor that flies and has a foe
 flies a fight
-(`sky_ai::dragon::Brain`), by its combat style's flight data (`CSFL`: hover
+(`sky_ai::dragon::Brain`), by its combat style's flight data (its package's
+[where it names one](combat.md#combat-styles); `CSFL`: hover
 chance, dive bomb chance, ground attack chance, hover time, ground attack
 time, perch attack chance and time, flying attack chance). It circles its
 foe 1100 units above it; every 5 to 10 seconds it picks, weighted by the

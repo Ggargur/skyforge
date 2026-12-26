@@ -324,6 +324,10 @@ pub struct Package {
     /// neither fights nor flees, though it still counts as in combat.
     /// A procedure's override of the flags (`PFOR`) is not read.
     pub ignore_combat: bool,
+    /// The combat style its runner fights by while the package is its
+    /// own, in place of the actor's (`CNAM`; CK wiki "Package (Form)",
+    /// "Combat Style").
+    pub combat_style: Option<GlobalFormId>,
     /// It comes from a default package list, under the actor's own: far
     /// from the player, where there is no collision to stop it, the actor
     /// does not walk for it.
@@ -833,6 +837,7 @@ mod tests {
             allow: Allow::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         }
     }

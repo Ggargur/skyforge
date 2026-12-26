@@ -264,7 +264,7 @@ impl State {
         }
         let p = self.player;
         let value = self.item_info(item).map_or(0, |i| i.value.max(0));
-        self.take(p, item, 1, Move::default());
+        self.remove_item(p, item, 1);
         self.crafting.popped.clear();
         self.crafting.known_enchantments.insert(base);
         self.crafting_event(CraftingEvent::EnchantmentLearned {
@@ -457,12 +457,12 @@ impl State {
             let reusable = g.is_some_and(|g| g.reusable);
             self.empty_best(holder, gem);
             if !reusable {
-                self.take(holder, gem, 1, Move::default());
+                self.remove_item(holder, gem, 1);
                 self.crafting.popped.clear();
             }
             return;
         }
-        self.take(holder, gem, 1, Move::default());
+        self.remove_item(holder, gem, 1);
         self.crafting.popped.clear();
         if let Some(SoulGem {
             reusable: true,
@@ -522,7 +522,7 @@ impl State {
         );
         // The improvement stays with the item.
         self.crafting.popped.clear();
-        self.take(p, item, 1, Move::default());
+        self.remove_item(p, item, 1);
         let quality = self.crafting.popped.pop().map(|c| c.quality);
         self.crafting.popped.clear();
         self.spend_gem(p, gem);

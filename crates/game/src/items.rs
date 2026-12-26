@@ -370,7 +370,10 @@ pub fn carried_weight(
 ) -> f32 {
     inv.items
         .iter()
-        .filter_map(|(&f, &n)| Some(catalog.get(world, names, f)?.info.weight * n as f32))
+        .filter_map(|(&f, &n)| {
+            let weighed = inv.unbound(f, n) as f32;
+            Some(catalog.get(world, names, f)?.info.weight * weighed)
+        })
         .sum()
 }
 

@@ -103,6 +103,7 @@ fn guide() -> Package {
         allow: Allow::default(),
         tree: Some(Arc::new(tree)),
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }
 }
