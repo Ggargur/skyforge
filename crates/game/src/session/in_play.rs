@@ -302,7 +302,6 @@ impl<A: AudioOut> Session<A> {
             constellation: _,
             sky_menu: _,
             sky_menu_was_open: _,
-
         } = self;
         *play = GameInPlay::default();
         // Spaces prefetched or just left hold bodies picked for it.
