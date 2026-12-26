@@ -638,7 +638,6 @@ fn actor_functions_on_the_subject() {
     assert!(eval(&mut m, s, &[c(365, EQ, 1.0)]));
     // Not available yet: 0.
     assert!(eval(&mut m, s, &[c(47, EQ, 0.0).p1(0x500)]));
-    assert!(eval(&mut m, s, &[c(84, EQ, 0.0).p1(npc)]));
     // No subject: functions of the subject give 0, GetFactionRank -1.
     assert!(eval(&mut m, None, &[c(46, EQ, 0.0), c(80, EQ, 0.0)]));
     assert!(eval(&mut m, None, &[c(73, EQ, -1.0).p1(faction)]));
@@ -821,6 +820,42 @@ fn unknown_functions_pass_and_are_counted() {
     for f in IMPLEMENTED {
         assert!(sky_records::condition::function_name(*f).is_some(), "{f}");
     }
+}
+
+/// The list of functions is the match's, so what reads it is not misled.
+#[test]
+fn every_evaluated_function_is_listed() {
+    let source = include_str!("eval.rs");
+    let body = &source[source.find("\nfn function(").expect("the match")..];
+    let body = &body[..body.find("\n    })\n}").expect("its end")];
+    let mut arms: Vec<u16> = body
+        .lines()
+        // The arms of the match itself, not of the matches inside it.
+        .filter_map(|l| l.strip_prefix("        ").filter(|a| !a.starts_with(' ')))
+        .filter_map(|a| a.split_once(" =>"))
+        .flat_map(|(arm, _)| arm.split(" | ").map(|n| n.parse().ok()))
+        .flatten()
+        .collect();
+    arms.sort_unstable();
+    assert_eq!(arms, IMPLEMENTED);
+}
+
+#[test]
+fn a_dead_count_nobody_knows_is_unknown() {
+    let mut m = Mock::default();
+    let count = [c(84, GE, 1.0).p1(0x100).build()];
+    let who = Subjects::subject(Some(g(ACTOR)));
+    for strict in [false, true] {
+        let mut e = Evaluator::new();
+        e.set_strict(strict);
+        assert_eq!(e.evaluate(&count, who, &mut m), !strict);
+        assert_eq!(e.unknown_functions().get("GetDeadCount"), Some(&1));
+    }
+    // With no base named nobody is asked: 0.
+    let mut e = Evaluator::new();
+    e.set_strict(true);
+    assert!(e.evaluate(&[c(84, EQ, 0.0).build()], who, &mut m));
+    assert!(e.unknown_functions().is_empty());
 }
 
 const PLAYER: u32 = 0x14;

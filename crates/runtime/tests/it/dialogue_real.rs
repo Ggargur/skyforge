@@ -1502,3 +1502,34 @@ fn weather_health_and_player_faction_conditions_answer_on_the_masters() {
     assert!(unknown.is_empty(), "{unknown:?}");
     assert!(pass, "the player is in PlayerFaction");
 }
+
+/// The talk of Riften about Grelod waits for her death: a line of
+/// `DialogueRiften` (`INFO` 00016CA1) asks `GetDeadCount` of her base.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_line_about_grelod_waits_for_her_death() {
+    let Some(mut g) = new_game() else { return };
+    let (grelod, base) = (GlobalFormId(0x0001_9DE4), GlobalFormId(0x0001_335E));
+    let world = g.world.clone();
+    let count = world
+        .with_record(GlobalFormId(0x0001_6CA1), |info, body| {
+            let line = sky_records::Info::decode(body, info.localized).expect("INFO");
+            line.conditions
+                .iter()
+                .map(|c| {
+                    sky_conditions::Cond::resolve(c, |r| {
+                        r.resolve(world.load_order(), info.plugin).ok()
+                    })
+                })
+                .filter(|c| c.function == 84)
+                .collect::<Vec<_>>()
+        })
+        .expect("record")
+        .expect("read");
+    assert_eq!(count.len(), 1);
+    assert_eq!(count[0].params[0], sky_conditions::Param::Form(Some(base)));
+    let (pass, unknown) = holds(&g, grelod, &count);
+    assert!(!pass && unknown.is_empty(), "{unknown:?}");
+    assert!(g.rt.kill(grelod, None));
+    assert!(holds(&g, grelod, &count).0);
+}

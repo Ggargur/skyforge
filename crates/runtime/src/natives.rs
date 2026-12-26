@@ -919,6 +919,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "KillSilent"),
     ("Actor", "Resurrect"),
     ("ActorBase", "IsUnique"),
+    ("ActorBase", "GetDeadCount"),
     ("ActorBase", "SetEssential"),
     ("ActorBase", "SetProtected"),
     ("ActorBase", "IsEssential"),

@@ -166,7 +166,9 @@ and `GetItemCount` (read from the inventories, which it was not). `IsGuard`, `Is
 `IsPleasant` (the classification of the current weather, the flags of its `WTHR` `DATA`, as `Weather.GetClassification` reads them; unknown
 while no weather shows or it has no class flag), `GetHealthPercentage` (health over its maximum),
 `GetPCInFaction` (the player's membership, whoever the subject is), `GetLocked` (a lock that
-is shut) and `GetFriendHit` ([friendly fire](ai.md#who-fights-whom)). Not verified: the original may read the weather the player stands under (indoors
+is shut), `GetFriendHit` ([friendly fire](ai.md#who-fights-whom)) and `GetDeadCount`
+([scripting](scripting.md#natives): the dead of an actor base, so the talk about somebody's death
+waits for it). Not verified: the original may read the weather the player stands under (indoors
 too) instead of the current one. Still unknown to the evaluator (a response behind
 them is not said), by the number of `INFO`s of the masters that use them: `GetTrespassWarningLevel`
 48 (no trespass warnings are modelled), `GetShouldAttack` 44, `GetInContainer` 39,

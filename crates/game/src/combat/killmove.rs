@@ -551,7 +551,7 @@ impl Queries for KillQueries<'_> {
     fn actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
         self.inner.actor_value(actor, value)
     }
-    fn dead_count(&mut self, base: GlobalFormId) -> i32 {
+    fn dead_count(&mut self, base: GlobalFormId) -> Option<i32> {
         self.inner.dead_count(base)
     }
     fn in_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) -> bool {

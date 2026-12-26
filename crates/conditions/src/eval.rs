@@ -142,8 +142,10 @@ pub trait Queries {
         None
     }
     /// How many actors with this base have died.
-    fn dead_count(&mut self, base: GlobalFormId) -> i32 {
-        0
+    /// `GetDeadCount`: the dead actors of the base `base`. None: the
+    /// host cannot tell.
+    fn dead_count(&mut self, base: GlobalFormId) -> Option<i32> {
+        None
     }
     /// Whether a reference is in `cell`.
     fn in_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) -> bool {
@@ -569,13 +571,14 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 5, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72, 73,
-    74, 75, 77, 80, 84, 101, 109, 116, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161, 182, 214,
-    249, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 354, 359, 360, 365, 372, 375,
-    376, 402, 403, 426, 430, 448, 453, 454, 459, 497, 499, 500, 501, 543, 550, 555, 560, 561, 562,
-    563, 565, 566, 567, 569, 574, 579, 580, 584, 590, 597, 605, 606, 610, 613, 614, 627, 629, 630,
-    631, 638, 640, 641, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 700, 701, 703, 707,
-    713, 720, 721, 722, 724,
+    1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72,
+    73, 74, 75, 77, 80, 84, 101, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161,
+    182, 185, 214, 249, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 353, 354, 359,
+    360, 362, 365, 372, 375, 376, 402, 403, 426, 430, 448, 453, 454, 459, 491, 497, 499, 500, 501,
+    503, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597,
+    605, 606, 610, 612, 613, 614, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 654, 655, 659,
+    660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 720, 721, 722, 724, 730,
+    734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -945,7 +948,10 @@ fn function(
         }),
         77 => q.random_percent() as f32,
         80 => on_ref(q, &|q, s| q.level(s).unwrap_or(0) as f32),
-        84 => form(p1).map_or(0.0, |base| q.dead_count(base) as f32),
+        84 => match form(p1) {
+            Some(base) => q.dead_count(base)? as f32,
+            None => 0.0,
+        },
         130 => b(match (q.player(), form(p1)) {
             (Some(p), Some(race)) => q.race(p) == Some(race),
             _ => false,
