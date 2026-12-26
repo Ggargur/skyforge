@@ -677,6 +677,8 @@ impl Runtime {
         } = weather;
         let crate::conditions::Lookups {
             persistent: _,
+            persistent_actors: _,
+            base_factions: _,
             all_locations: _,
             locations: _,
             cell_locations: _,

@@ -386,6 +386,7 @@ impl State {
     pub(crate) fn warm_story(&mut self) {
         self.story_tree();
         self.social_settings();
+        self.warm_actor_factions();
     }
 
     pub(crate) fn social_settings(&mut self) -> Social {

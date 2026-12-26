@@ -161,6 +161,18 @@ pub fn skill_points(level: u16, weights: &[u8; SKILL_COUNT]) -> [f32; SKILL_COUN
     out
 }
 
+/// The factions of `base` alone, through its "Use Factions" template
+/// chain: what [`base_stats`] gives, without the rest of the work.
+pub fn base_factions(
+    db: &impl ActorRecords,
+    base: GlobalFormId,
+    seed: u64,
+) -> Result<Vec<(GlobalFormId, i8)>, AppearanceError> {
+    Ok(template_source(db, base, template_flags::FACTIONS, seed)?
+        .1
+        .factions)
+}
+
 /// The base actor values of the actor with base `base` placed as `seed`
 /// (leveled lists picked like its appearance), at `player_level`.
 pub fn base_stats(
