@@ -1195,9 +1195,7 @@ impl State {
     fn unmake_since(&mut self, before: u32) {
         for local in before..self.lookups.created {
             let id = GlobalFormId::new(CREATED_PLUGIN, local + 1);
-            self.refs.remove(&id);
-            self.types.remove(&id);
-            self.inventories.stacks.remove(&id);
+            self.forget_reference(id);
         }
         self.lookups.created = before;
     }

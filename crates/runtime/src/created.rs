@@ -255,7 +255,7 @@ impl State {
     }
 
     /// Drops everything kept for the reference `id`.
-    fn forget_reference(&mut self, id: GlobalFormId) {
+    pub(crate) fn forget_reference(&mut self, id: GlobalFormId) {
         let h = form_handle(id);
         self.put_down_quest_items(id);
         // Only a counted one costs a new count: old explosions come
