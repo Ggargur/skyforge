@@ -190,3 +190,24 @@ impl Combat {
         self.hazards.list = list;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hazards_are_bounded_and_stand_somewhere() {
+        let mut h = Hazards::default();
+        h.add(GlobalFormId(1), Vec3::NAN, (None, None), None);
+        assert!(h.list.is_empty());
+        for n in 0..100 {
+            h.add(GlobalFormId(n), Vec3::ZERO, (None, None), None);
+        }
+        assert_eq!(h.list.len(), MAX_HAZARDS);
+        // The oldest went, and no key is given twice.
+        assert_eq!(h.list[0].key, 101 - MAX_HAZARDS as u64);
+        h.clear();
+        h.add(GlobalFormId(1), Vec3::ZERO, (None, None), None);
+        assert_eq!(h.list[0].key, 101);
+    }
+}

@@ -353,6 +353,48 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_things_bounds_are_crossed_only_through_them() {
+        // An oil pool turned a quarter turn: long along X, then along Y.
+        let b = Bounds {
+            min: [-90, -10, 0],
+            max: [90, 10, 14],
+        };
+        let at = Transform {
+            position: [0.0; 3],
+            rotation: [0.0, 0.0, PI / 2.0],
+            scale: 1.0,
+        };
+        let pool = model_matrix(&at).inverse();
+        let down = |x, y| {
+            let from = Vec3::new(x, y, 100.0);
+            crosses(pool, b, from, from.with_z(-10.0))
+        };
+        assert!(down(0.0, 80.0));
+        assert!(!down(80.0, 0.0));
+        // Short of it, and nothing for numbers that are none.
+        assert!(!crosses(pool, b, Vec3::Z * 100.0, Vec3::Z * 20.0));
+        assert!(!crosses(pool, b, Vec3::splat(f32::NAN), Vec3::ZERO));
+        assert!(!crosses(pool, Bounds::default(), Vec3::Z, -Vec3::Z));
+    }
+
+    #[test]
+    fn a_stream_is_applied_to_a_thing_once_until_it_leaves() {
+        let (thing, fire) = (GlobalFormId(1), GlobalFormId(2));
+        let mut on = OnThings::default();
+        assert!(on.put(thing, fire));
+        for _ in 0..600 {
+            on.pass(1.0 / 60.0);
+            assert!(!on.put(thing, fire));
+        }
+        on.pass(1.0);
+        assert!(on.put(thing, fire));
+        for n in 0..1000 {
+            on.put(GlobalFormId(n), fire);
+        }
+        assert_eq!(on.0.len(), MAX_APPLIED);
+    }
+
+    #[test]
     fn what_is_guarded_is_not_met_from_inside() {
         let solid = Some((Vec3::ZERO, [10.0; 3]));
         let ore = thing(solid, true);

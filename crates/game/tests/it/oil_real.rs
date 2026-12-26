@@ -1,4 +1,5 @@
-//! The oil and the lamps of Bleak Falls Barrow. `SKYRIM_DATA=... cargo
+//! The oil and lamps of Bleak Falls Barrow, the fire plates of Ustengrav
+//! and the gas of Knifepoint Ridge. `SKYRIM_DATA=... cargo
 //! test -p sky-game --test it oil_real:: -- --ignored --nocapture`.
 
 use glam::Vec3;
@@ -134,4 +135,57 @@ fn a_load_ends_the_fires() {
     assert_eq!(fires(&w), 0);
     w.run(30.0);
     assert_eq!(stages(&w), [BURNT; 5]);
+}
+
+/// The fire plates of Ustengrav place their flames (`PlaceAtMe` of a
+/// hazard) under whoever steps on them.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fire_plate_of_ustengrav_burns_who_stands_on_it() {
+    let start = Vec3::new(3434.0, 700.0, -690.0);
+    let Some(mut w) = Walker::cell("Ustengrav02", start, 270.0, 60, Difficulty::Adept) else {
+        return;
+    };
+    let rt = w.r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.set_actor_value(me, "HealRate", 0.0);
+    w.run(1.0);
+    // The start is between two plates, which are down already.
+    let before = w.health();
+    w.walk(0.45);
+    w.run(1.5);
+    eprintln!("fires {}, burnt {}", fires(&w), before - w.health());
+    assert!(fires(&w) >= 1);
+    assert!(w.health() < before);
+    // Off them all, the plates take their flames away again.
+    w.walk_back(3.0);
+    w.run(5.0);
+    assert_eq!(fires(&w), 0);
+}
+
+/// The explosive gas of Knifepoint Ridge has no solid collision: Flames
+/// meets it by its bounds and sets it off.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn flames_set_off_the_gas() {
+    let start = Vec3::new(1185.0, 6946.0, 6600.0);
+    let cell = "KnifepointRidge01";
+    let Some(mut w) = Walker::cell(cell, start, 90.0, 60, Difficulty::Adept) else {
+        return;
+    };
+    let gas = GlobalFormId(0x000a_6606);
+    let rt = w.r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.add_spell(me, FLAMES);
+    assert!(rt.equip_spell(me, HAND_RIGHT, Some(FLAMES)));
+    w.run(1.0);
+    let before = w.health();
+    w.r.step(&Input::act(Act::Cast));
+    w.run(1.0);
+    w.r.step(&Input::act(Act::Release));
+    w.run(2.0);
+    let rt = w.r.session.runtime().expect("scripts");
+    let stage = rt.destruction_stage(gas);
+    eprintln!("gas at {stage}, burnt {}", before - w.health());
+    assert!(stage >= 1, "{stage}");
 }
