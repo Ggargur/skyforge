@@ -302,8 +302,9 @@ location, use the shout at the target, done when it is over) has its actor
 walk there and turn to the target (`sky_ai::act`); the game then draws
 breath, shouts and ends the package (`sky_game::combat`). The scene that gave
 the package waits for that. The actor uses the shout the package names
-whether it has it or not: in the masters no NPC but test ones is given the
-shouts these packages name. All its words are used, its voice must have
+whether it has it or not: in the masters no NPC but test ones is given
+`MQ105PhantomFormShout`, and none Clear Skies or `MQ105WhirlwindSprintShout`,
+which these packages name. All its words are used, its voice must have
 recovered, and with `HoldWhenBlocked` it waits while someone else stands in
 front of it, nearer than the target. A fight, death, paralysis, a talk or
 another package breaks it off; a save made meanwhile starts it over.

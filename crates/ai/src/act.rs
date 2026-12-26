@@ -20,8 +20,9 @@ pub struct Act {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Deed {
-    /// Use this shout, whether the actor was given it or not: no NPC of
-    /// the vanilla data holds the shouts its package names.
+    /// Use this shout, whether the actor was given it or not: the
+    /// vanilla data gives the Greybeards none of those their packages
+    /// name.
     Shout(GlobalFormId),
 }
 
