@@ -765,12 +765,7 @@ impl Ai {
                     reference: a.reference,
                     package: a.package()?.id,
                     seed: a.seed,
-                    // A scene's package given again and not looked at
-                    // yet: where the old one was going is not written.
-                    procedure: match a.rebound {
-                        true => Procedure::new(a.procedure.as_ref()?.kind.clone()),
-                        false => a.procedure.clone()?,
-                    },
+                    procedure: a.procedure.clone()?,
                     yaw: a.yaw,
                     rng: a.rng.state(),
                     evaluate_in: a.evaluate_in,
@@ -778,10 +773,10 @@ impl Ai {
                         .procedure
                         .as_ref()
                         .and_then(Procedure::seat)
-                        .filter(|_| !a.rebound)
                         .and_then(|s| self.furniture.side(s)),
                     unseated: a.unseated == Some(a.package()?.id),
-                    // The new one has its end still to tell.
+                    // A scene's package given again and not looked at
+                    // yet has its end still to tell.
                     told: a.finished && !a.rebound,
                 })
             })

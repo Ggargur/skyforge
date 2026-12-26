@@ -318,7 +318,6 @@ fn a_random_branch_keeps_its_child() {
     assert_eq!(other.map(|c| c.procedure), Some(ProcedureKind::Sleep));
 }
 
-/// A save made before the actor has looked at a scene package given again
 /// writes nothing of where the old one sent it.
 #[test]
 fn a_save_before_the_look_at_a_package_given_again_goes_to_the_new_place() {
