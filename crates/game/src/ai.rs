@@ -3322,6 +3322,54 @@ fn stance_for(current: sky_ai::Stance, sneaking: bool) -> sky_ai::Stance {
 mod tests {
     use super::*;
 
+    /// Input `i` of a `UseMagic`, holding what `fill` puts in it.
+    fn input(i: u8, fill: impl FnOnce(&mut RawValue)) -> RawValue {
+        let mut v = RawValue {
+            index: Some(i),
+            location: None,
+            target: None,
+            flag: None,
+            number: None,
+            topic: None,
+            object: None,
+        };
+        fill(&mut v);
+        v
+    }
+
+    /// The inputs are read in the order of the CK wiki's procedure page;
+    /// a spell that is no form (a type) gives no act.
+    #[test]
+    fn a_use_magic_reads_its_inputs_in_order() {
+        let spell = GlobalFormId(0x12FCD);
+        let marker = sky_ai::Target::Reference(GlobalFormId(7));
+        let mut values = vec![
+            input(3, |v| v.object = Some(spell)),
+            input(4, |v| v.target = Some(marker)),
+            input(5, |v| v.flag = Some(true)),
+            input(12, |v| v.flag = Some(true)),
+        ];
+        for (i, n) in (6..=11).zip([2.0, 3.0, 1.0, 5.0, 4.0, 6.0]) {
+            values.push(input(i, |v| v.number = Some(n)));
+        }
+        let reads: Vec<u8> = (2..=12).collect();
+        let act = act_of("UseMagic", &reads, &[&values], true).expect("an act");
+        assert_eq!(act.target, marker);
+        assert!(act.hold_when_blocked);
+        let casts = sky_ai::Casts {
+            spell,
+            time: (2.0, 3.0),
+            cooldown: (1.0, 5.0),
+            number: (4.0, 6.0),
+            dual: true,
+            repeat: true,
+        };
+        assert_eq!(act.deed, sky_ai::Deed::Cast(casts));
+        values[0].object = None;
+        assert_eq!(act_of("UseMagic", &reads, &[&values], false), None);
+        assert_eq!(act_of("UseWeapon", &reads, &[&values], false), None);
+    }
+
     #[test]
     fn a_swimming_actor_keeps_its_stance_when_the_game_syncs_sneaking() {
         use sky_ai::Stance;

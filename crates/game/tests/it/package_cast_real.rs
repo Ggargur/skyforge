@@ -173,3 +173,24 @@ fn the_temple_heals_its_soldier_once() {
     assert_eq!(rt.actor_value(healer, "magicka"), magicka, "not used up");
     assert_peace(&r, &[soldier, healer]);
 }
+
+/// Mirabelle's casts at the barrier repeat by their template; a spell
+/// given as a type (J'zargo's practice) is not done.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_repeating_template_repeats_and_a_spell_type_stands() {
+    let Some(r) = start(Place::Cell(HALL), |_| {}) else {
+        return;
+    };
+    let act = |id| {
+        let p = sky_game::ai::load_package(r.session.world(), skyrim(id));
+        p.expect("the package").act
+    };
+    let repeats = |id| match act(id).map(|a| a.deed) {
+        Some(sky_ai::Deed::Cast(c)) => c.repeat,
+        other => panic!("{other:?}"),
+    };
+    assert!(repeats(0x000F_E529));
+    assert!(!repeats(FLAMES_PACKAGE));
+    assert_eq!(act(0x0009_8B99), None);
+}
