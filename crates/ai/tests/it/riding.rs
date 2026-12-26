@@ -62,6 +62,7 @@ fn travel(id: u32, ride: bool) -> Package {
         tree: None,
         ignore_combat: false,
         default_list: false,
+        greet: None,
     }
 }
 

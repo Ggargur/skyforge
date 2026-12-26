@@ -1238,6 +1238,7 @@ mod tests {
             tree: None,
             ignore_combat: false,
             default_list: false,
+            greet: None,
         }
     }
 

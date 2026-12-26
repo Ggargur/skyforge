@@ -104,6 +104,7 @@ fn guide() -> Package {
         tree: Some(Arc::new(tree)),
         ignore_combat: false,
         default_list: false,
+        greet: None,
     }
 }
 

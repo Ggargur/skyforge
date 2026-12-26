@@ -43,6 +43,7 @@ pub mod actor;
 pub mod dragon;
 pub mod flight;
 pub mod furniture;
+pub mod greet;
 pub mod locomotion;
 pub mod navmesh;
 pub mod package;
@@ -57,6 +58,7 @@ pub use actor::{
 pub use flight::{
     Cue, Flier, FlierState, FlightMemory, FlightSpeeds, GraphPose, Phase, Source, Wish,
 };
+pub use greet::{Greet, GreetTopic, GreetWay};
 pub use locomotion::{ClipBlend, GaitBlend, Mover, Steer};
 pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimits, TriRef};
 pub use package::{Location, Package, PackageLocation, ProcedureKind, Target, select};

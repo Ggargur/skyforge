@@ -328,6 +328,8 @@ pub struct Package {
     /// from the player, where there is no collision to stop it, the actor
     /// does not walk for it.
     pub default_list: bool,
+    /// What its `ForceGreet` asks ([`crate::greet`]).
+    pub greet: Option<Arc<crate::greet::Greet>>,
 }
 
 /// The procedure a package runs with what it reads.
@@ -669,6 +671,7 @@ impl Package {
                 };
                 place.into_iter().chain(target)
             })
+            .chain(self.greet.iter().flat_map(|g| g.aliases()))
             .collect();
         out.sort_unstable();
         out.dedup();
@@ -692,6 +695,9 @@ impl Package {
             }
         };
         bind(&mut self.location, &mut self.target);
+        if let Some(greet) = &mut self.greet {
+            Arc::make_mut(greet).bind_aliases(filled);
+        }
         if let Some(tree) = &mut self.tree {
             for c in &mut Arc::make_mut(tree).choices {
                 bind(&mut c.location, &mut c.target);
@@ -824,6 +830,7 @@ mod tests {
             tree: None,
             ignore_combat: false,
             default_list: false,
+            greet: None,
         }
     }
 
