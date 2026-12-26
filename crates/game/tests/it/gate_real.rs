@@ -23,6 +23,7 @@ const GATE: GlobalFormId = GlobalFormId(0x0001_B1F1);
 const ROAD: Vec3 = Vec3::new(17500.0, -7000.0, -3500.0 - EYE_HEIGHT);
 /// Where the guard meets those who come (`WhiterunGateGuard`).
 const POST: Vec3 = Vec3::new(19138.0, -7147.0, -3584.0);
+
 /// The guard stands at his post, alive and drawn, and the gate is locked
 /// or not as `locked` says.
 fn at_the_gate(r: &mut Headless, locked: bool) {
