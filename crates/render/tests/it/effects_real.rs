@@ -316,3 +316,58 @@ fn addon_models_emit_along_the_node_that_names_them() {
         }
     }
 }
+
+/// The vanilla weapons whose own shapes glow play them on the actor who
+/// wears them (the Ghostblade has no other shape), until taken off.
+#[test]
+#[ignore]
+fn a_worn_weapons_glow_plays_on_its_actor() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    let weapon = |model: &str| sky_render::ActorPart {
+        model: format!("meshes/weapons/{model}.nif"),
+        attach: sky_render::WeaponAttach::for_animation_type(1),
+        ..Default::default()
+    };
+    let recipe = |parts| {
+        // A skinned body: an actor without one is not posed.
+        let mut parts: Vec<sky_render::ActorPart> = parts;
+        parts.push(sky_render::ActorPart {
+            model: "meshes/actors/character/character assets/malebody_1.nif".into(),
+            ..Default::default()
+        });
+        Arc::new(sky_render::ActorRecipe {
+            skeleton: "meshes/actors/character/character assets/skeleton.nif".into(),
+            parts,
+            ..Default::default()
+        })
+    };
+    scene.add_instances(vec![Instance {
+        model: "actors/armed".into(),
+        transform: Mat4::IDENTITY,
+        actor: Some(recipe(vec![
+            weapon("dawnbreaker/dawnbreaker"),
+            weapon("daedric/daedricsword"),
+            weapon("draugr/draugrmagicsword"),
+            weapon("iron/longsword"),
+        ])),
+        emittance: None,
+        alternate: None,
+        water: None,
+    }]);
+    let mut settle = |scene: &mut Scene| {
+        for _ in 0..40 {
+            scene.update(&mut renderer, 64);
+            scene.wait_idle(&mut renderer, Duration::from_millis(50));
+        }
+    };
+    settle(&mut scene);
+    assert_eq!(scene.effect_count(), 3);
+    scene.set_actor_weapon_drawn("actors/armed", Some(0));
+    settle(&mut scene);
+    assert_eq!(scene.effect_count(), 3);
+    scene.set_actor_recipe("actors/armed", &recipe(Vec::new()));
+    settle(&mut scene);
+    assert_eq!(scene.effect_count(), 0);
+}
