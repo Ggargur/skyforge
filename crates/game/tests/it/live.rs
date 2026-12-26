@@ -3146,3 +3146,48 @@ fn a_guide_is_not_put_where_she_leads_as_her_cell_loads() {
     let feet = ai.actor(gid(ACTOR)).expect("running").feet();
     assert!(feet.distance(BAR) < 100.0, "put at {feet}");
 }
+
+/// The same at the next door: she came after him through the first one,
+/// visits the town, and is left behind there again.
+#[test]
+fn a_guide_left_behind_at_the_second_door_comes_through_it_too() {
+    // The inn, the town, a cellar, and the vault under it she leads to.
+    let town = SpaceKey::Exterior(gid(fx::TOWN));
+    let cellar = SpaceKey::Interior(gid(0x9001));
+    let vault = SpaceKey::Interior(gid(0x9002));
+    let guide = guide_reader();
+    let reader: CellReader = Arc::new(move |cell: GlobalFormId| {
+        let mut read = guide(cell)?;
+        if let Some(a) = read.actors.first_mut() {
+            a.places = vec![own(Some(Place {
+                space: vault,
+                at: Vec3::ZERO,
+                cell: None,
+                radius: 0.0,
+            }))];
+            let door = |to, arrival| sky_game::routes::Door {
+                at: Vec3::ZERO,
+                to,
+                arrival,
+                reference: None,
+                partner: None,
+            };
+            read.doors.push((cellar, vec![door(town, BED)]));
+            read.doors.push((vault, vec![door(cellar, Vec3::ZERO)]));
+        }
+        Some(read)
+    });
+    let mut g = Game::with(10.0, reader);
+    g.player = BAR;
+    g.until(|g| g.running());
+    g.go_to_town();
+    g.until(|g| g.running() && g.ai.is_visiting(gid(ACTOR)));
+    g.host.cell_unloaded(CellKey::Grid(fx::TOWN_GRID));
+    g.host.cell_loaded(CellKey::Interior, Vec::new());
+    g.here = cellar;
+    g.player = Vec3::ZERO;
+    g.until(|g| {
+        let at = g.ai.offstage(gid(ACTOR)).map(|w| w.space);
+        at.is_some_and(|s| s != town)
+    });
+}

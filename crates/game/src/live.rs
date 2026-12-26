@@ -2027,6 +2027,14 @@ impl LiveAi {
             if let Some(w) = self.away.get_mut(&a.reference) {
                 w.at = a.feet();
                 w.yaw = a.yaw();
+                // On its way through here: still to be followed, as below.
+                let known = self.known.get(&a.reference);
+                if known
+                    .and_then(|k| place_run(k, a))
+                    .is_some_and(|pl| pl.space != w.space)
+                {
+                    w.package = None;
+                }
                 continue;
             }
             let Some(k) = self.known.get(&a.reference) else {
