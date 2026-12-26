@@ -136,6 +136,7 @@ fn a_scene_reads_its_phases_actors_actions_and_conditions() {
     let s = Scen::decode(b, false).expect("scene");
     assert_eq!(s.edid, "TestScene");
     assert!(s.begins_on_quest_start() && s.stops_quest_on_end());
+    assert_eq!((s.actions[0].loop_min, s.actions[0].loop_max), (1.0, 10.0));
     assert_eq!(s.quest, Some(FormRef(0x0200_6E52)));
     assert_eq!(s.phases.len(), 2);
     assert_eq!(s.phases[1].name, "Second");

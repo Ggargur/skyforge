@@ -310,6 +310,14 @@ first in the actor's list and taken away when the scene lets go of them
 progress are saved (`SCNE`). The real-data test runs the Riverwood children's scene
 (`RiverwoodDortheFrodnarPlayScene`, seven phases, two speakers).
 
+A **looping** line (action flag `0x10000`, 116 actions) is said again, after a pause between
+the action's `DMIN` and `DMAX` seconds (CK wiki "Scenes Tab"), until its phase ends; the response
+is chosen anew each time, so a line whose conditions fail is not said and is asked for again
+after the pause. Once said it no longer holds its phase (each of the 116 has completion
+conditions or another action ending in its end phase). Not verified: that rule, that the pause
+counts from the line's end, and the floor of 0.5 s for a pause of zero. Which of a looping line's
+pauses was running is not saved: after a load the line is said at once.
+
 A scene line says who it is for (the action's target alias, `HTID`: 6328 of the 11894 lines of
 the masters have one): the speaker's head turns to it, and with the action flag `0x8000` ("Face
 Target", 2825 lines) its body too, unless the speaker runs a scene package or talks to the
@@ -318,8 +326,8 @@ show at any distance instead of within 1500 units. Not verified: that this is wh
 does with the flag and the distance it otherwise uses.
 
 The player-dialogue and combat action types (3 and 4) are not played, and the masters have none
-(of 16276 actions, 11894 are dialogue, 3496 package and 886 timer). Not done: repeating
-lines (action flag "Looping"), a scene that starts later when its conditions become true, and
+(of 16276 actions, 11894 are dialogue, 3496 package and 886 timer). Not done: a scene that
+starts later when its conditions become true, and
 (#514) a scene's wait for an actor another has, the "Interruptible" flag (55 scenes) and
 `ForceStart` stopping the scenes on its actors.
 
