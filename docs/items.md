@@ -343,6 +343,25 @@ item's reference, `OnEquipped`/`OnUnequipped` to the item and
 
 `AddItem` and `RemoveItem` on the player say so on the HUD unless silent.
 
+## What a quest alias makes in a holder
+
+An alias that creates its object "in" another alias (278 aliases of 148
+quests in the five masters) puts it into the inventory of that one's actor or
+container, once the quest is sure to start: the claw on Arvel, the
+Dragonstone on the overlord. It is held there as a picked-up reference is
+(`State::put_inside`): the alias still answers with it, its scripts get
+`OnContainerChanged` when it changes hands, and dropping it puts that
+reference down. Where the holder is neither (one static) or the object is a
+leveled list (24), it lies at the holder instead.
+
+While an alias holds it, the reference goes with the last item of its form
+that leaves an inventory, and with a stack dropped whole. A reset holder keeps
+it, and a deleted one leaves it lying where it stood. The marker of a quest
+target somebody or something carries is on the carrier, and there is none
+while the player carries it.
+
+A save made before this keeps such an item lying where it was.
+
 ## Barter
 
 A vendor's barter line runs `ShowBarterMenu` in its fragment (109 vanilla

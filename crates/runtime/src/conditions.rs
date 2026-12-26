@@ -1057,6 +1057,7 @@ impl State {
         for &s in slots.iter().flatten() {
             self.fill_slot(s, None);
         }
+        let made_before = self.lookups.created;
         let mut failed = Vec::new();
         for (a, slot) in def.aliases.iter().zip(&slots) {
             let Some(slot) = *slot else {
@@ -1080,6 +1081,9 @@ impl State {
             }
         }
         if failed.is_empty() {
+            // Only once the quest is sure to start: a refused one leaves
+            // nothing in anyone's inventory.
+            self.put_made_inside(quest, def, &slots, made_before);
             return true;
         }
         self.unfilled_aliases += failed.len();
@@ -1091,6 +1095,31 @@ impl State {
         }
         self.refused_quests.push(quest);
         false
+    }
+
+    /// What this fill made "in" another alias's reference goes into its
+    /// inventory.
+    fn put_made_inside(
+        &mut self,
+        quest: GlobalFormId,
+        def: &QuestDef,
+        slots: &[Option<usize>],
+        made_before: u32,
+    ) {
+        for (a, slot) in def.aliases.iter().zip(slots) {
+            if let AliasFill::Create {
+                at_alias,
+                inside: true,
+                ..
+            } = a.fill
+                && let Some(r) = slot.and_then(|s| self.aliases[s].filled)
+                && r.plugin_index() == CREATED_PLUGIN
+                && r.local_id() > made_before
+                && let Some(holder) = self.alias_filled(quest, i32::from(at_alias))
+            {
+                self.put_inside(r, holder);
+            }
+        }
     }
 
     /// The filled value of alias `alias` of `quest` (any kind).
