@@ -28,7 +28,6 @@ const NOT_SENT: &[&str] = &[
     "onplayerbowshot",
     "onplayerloadgame",
     "onsit",
-    "onspellcast",
     "onstoryaddtoplayer",
     "onstoryassaultactor",
     "onstorychangelocation",

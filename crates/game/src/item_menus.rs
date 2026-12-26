@@ -414,7 +414,9 @@ impl ItemsView {
     ) {
         let t = Instant::now();
         cx.rt.fill_inventory(container);
+        let me = cx.rt.player();
         let Some(ui) = ui else {
+            cx.rt.container_opened(container, me);
             for (form, n) in cx.rt.inventory(container).items {
                 eprintln!("container {:08x}: {n} of {:08x}", container.0, form.0);
             }
@@ -432,6 +434,7 @@ impl ItemsView {
             m.open(&title, &items, &info);
             self.container = Some(container);
             self.last_open = Some(t.elapsed());
+            cx.rt.container_opened(container, me);
         }
     }
 
@@ -1210,7 +1213,10 @@ impl ItemsView {
             }
             ItemMenuEvent::Closed => match kind {
                 ItemMenuKind::Container => {
-                    self.container = None;
+                    if let Some(c) = self.container.take() {
+                        let me = cx.rt.player();
+                        cx.rt.container_closed(c, me);
+                    }
                     self.pocket = None;
                     self.trade = None;
                 }
@@ -1283,6 +1289,7 @@ impl ItemsView {
                     });
                 }
                 if cx.rt.remove_item(me, form, 1) > 0 {
+                    cx.rt.spell_was_cast(me, form);
                     let stat = if item.info.kind == ItemType::Food {
                         "Food Eaten"
                     } else {
@@ -1304,7 +1311,9 @@ impl ItemsView {
             // Eating one shows its first unknown effect
             // (`Runtime::eat_ingredient`).
             ItemType::Ingredient => {
-                cx.rt.eat_ingredient(form);
+                if cx.rt.eat_ingredient(form) {
+                    cx.rt.spell_was_cast(me, form);
+                }
             }
             ItemType::Book => self.books.push(BookRequest {
                 book: form,
