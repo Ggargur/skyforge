@@ -159,7 +159,7 @@ impl State {
             return 0;
         }
         for &(f, n) in &recipe.components {
-            self.take(p, f, n, Move::default());
+            self.remove_item(p, f, n);
         }
         self.crafting.popped.clear();
         let made = self.give(p, recipe.created, recipe.count, Move::default());
@@ -308,7 +308,7 @@ impl State {
         let recipe = self.temper_recipe(keywords, item)?;
         let p = self.player;
         for &(f, n) in &recipe.components {
-            self.take(p, f, n, Move::default());
+            self.remove_item(p, f, n);
         }
         self.crafting.popped.clear();
         let was = self.worst_temper(p, item);

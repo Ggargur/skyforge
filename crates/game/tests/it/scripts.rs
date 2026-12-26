@@ -929,7 +929,8 @@ fn loading_a_save_shows_the_saved_state_again() {
     let before = shown(&scene);
     let count = scene.instances.len();
     let (save, _) =
-        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
+        sky_game::saves::capture(&mut host, None, Default::default(), "test", &|_| None)
+            .expect("running");
     // After the save: the lever hides things and the physics pushes a body.
     host.activate(Vec3::ZERO, Vec3::X, &scene).expect("lever");
     settle(&mut host, &mut scene);
@@ -978,7 +979,8 @@ fn loading_a_save_draws_a_beheaded_actor_whole_again() {
     host.cell_loaded(CellKey::Interior, refs);
     settle(&mut host, &mut scene);
     let (save, _) =
-        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
+        sky_game::saves::capture(&mut host, None, Default::default(), "test", &|_| None)
+            .expect("running");
     assert!(host.behead(gid(TARGET)));
     assert!(host.is_beheaded(gid(TARGET)));
     settle(&mut host, &mut scene);
@@ -1080,7 +1082,8 @@ fn a_beheaded_corpse_is_drawn_beheaded_again() {
     assert!(headless(&scene));
     // A save and a load.
     let (save, _) =
-        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
+        sky_game::saves::capture(&mut host, None, Default::default(), "test", &|_| None)
+            .expect("running");
     let (rt, days) = through_the_file(&save, &log);
     host.load_runtime(rt, Some(days), false);
     settle(&mut host, &mut scene);
@@ -1139,7 +1142,8 @@ fn a_living_ragdolled_actor_is_drawn_fallen() {
 fn a_save_of_another_space_does_not_load_the_cells_shown_now() {
     let (mut host, mut scene, log) = started();
     let (save, _) =
-        sky_game::saves::capture(&mut host, None, Default::default(), "test").expect("running");
+        sky_game::saves::capture(&mut host, None, Default::default(), "test", &|_| None)
+            .expect("running");
     // The cell is shown again (its work queued) when the load arrives;
     // the save is of another space, so the player is about to leave it.
     host.cell_unloaded(CellKey::Interior);

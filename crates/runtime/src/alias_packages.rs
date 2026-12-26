@@ -32,6 +32,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use sky_loadorder::GlobalFormId;
 
 use crate::Runtime;
+use crate::inventory::next_revision;
 use crate::natives::lock;
 use crate::state::State;
 
@@ -113,6 +114,16 @@ impl State {
             index.respell.insert((form, quest));
         }
         index.changed_quests.insert(quest);
+        // Something carried became a quest object or is one no more: what
+        // it weighs is worked out again.
+        let held = &self.inventories.held;
+        if [old, form]
+            .into_iter()
+            .flatten()
+            .any(|r| held.contains_key(&r))
+        {
+            self.inventories.revision = next_revision();
+        }
     }
 
     /// The spells the running quests' aliases holding `actor` give it, each

@@ -77,6 +77,7 @@ fn packages() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
             greet: None,
         },
@@ -95,6 +96,7 @@ fn packages() -> Vec<Package> {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
             greet: None,
         },
@@ -1777,7 +1779,8 @@ fn a_living_actors_ragdoll_is_left_out_of_a_save_a_dead_ones_is_kept() {
     };
     let mut world = sky_game::saves::world_state(Some(&g.ai), None);
     world.ragdolls = lying();
-    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+    let (save, _) =
+        sky_game::saves::capture(&mut g.host, None, world, "test", &|_| None).expect("running");
     assert!(save.world.ragdolls.is_empty(), "she is up");
     g.script("Kill", vec![Value::None]);
     for _ in 0..10 {
@@ -1785,7 +1788,8 @@ fn a_living_actors_ragdoll_is_left_out_of_a_save_a_dead_ones_is_kept() {
     }
     let mut world = sky_game::saves::world_state(Some(&g.ai), None);
     world.ragdolls = lying();
-    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+    let (save, _) =
+        sky_game::saves::capture(&mut g.host, None, world, "test", &|_| None).expect("running");
     assert_eq!(save.world.ragdolls.len(), 1, "her corpse keeps its ragdoll");
 }
 
@@ -1806,8 +1810,9 @@ fn saved_while_down_she_comes_back_standing_where_she_lay() {
         asleep: true,
     }];
     let lay = g.position();
+    let feet = |id| (id == gid(ACTOR)).then_some(Vec3::new(400.0, 200.0, 6.0));
     let (mut save, _) =
-        sky_game::saves::capture(&mut g.host, None, world, "test").expect("running");
+        sky_game::saves::capture(&mut g.host, None, world, "test", &feet).expect("running");
     assert!(save.world.ragdolls.is_empty(), "no ragdoll for the living");
     assert_eq!(g.position(), lay, "the live runtime is not moved");
     assert!(g.fallen(), "and she is still down");
@@ -2392,6 +2397,7 @@ fn follow_player() -> Package {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
         greet: None,
     }
