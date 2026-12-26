@@ -50,6 +50,11 @@ const AT_LOC_B: u32 = 0x0100_0902;
 const NOWHERE: u32 = 0x0100_0903;
 const CLOC_ROOT: u32 = 0x0100_0F02;
 const PLAYER: u32 = 0x14;
+const GUILD: u32 = 0x0100_0850;
+/// Any placed reference in [`GUILD`].
+const Q_GUILD: u32 = 0x0100_0D3A;
+/// Makes a reference, initially disabled.
+const Q_LETTER: u32 = 0x0100_0D3B;
 const S_ONE: u32 = 0x0100_0E00;
 const ROOT: u32 = 0x0100_0F00;
 /// A package with no interrupt flag.
@@ -233,7 +238,10 @@ fn gmst_i(name: &str, v: i32) -> Vec<u8> {
 fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
     let mut f = tes4(0, 0, &["Test.esm"], None);
     let npc = |id, name: &str| record(b"NPC_", 0, id, &sub(b"EDID", &zstr(name)));
-    let mut npcs = npc(NPC_A, "Alva");
+    let member = [u(GUILD), vec![0; 4]].concat();
+    let alva = [sub(b"EDID", &zstr("Alva")), sub(b"SNAM", &member)].concat();
+    f.extend(group(*b"FACT", 0, &record(b"FACT", 0, GUILD, &[])));
+    let mut npcs = record(b"NPC_", 0, NPC_A, &alva);
     npcs.extend(npc(NPC_B, "Borg"));
     npcs.extend(npc(NPC_C, "Cade"));
     f.extend(group(*b"NPC_", 0, &npcs));
@@ -344,6 +352,21 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
     made.extend(sub(b"ALCL", &u(0)));
     made.extend(sub(b"ALED", &[]));
     quests.extend(quest(Q_HALF, "Half", &[made, loc_alias(1, b"L2", 0, &[is_id(LOC)])]));
+    // A matching alias with `GetInFaction GUILD`.
+    let mut guild = sub(b"ALST", &u(0));
+    guild.extend(sub(b"ALID", &zstr("Member")));
+    guild.extend(sub(b"FNAM", &u(0)));
+    guild.extend(ctda(EQ, 1.0, 71, GUILD, 0));
+    guild.extend(sub(b"ALED", &[]));
+    quests.extend(quest(Q_GUILD, "Guild", &[guild]));
+    let mut letter = sub(b"ALST", &u(0));
+    letter.extend(sub(b"ALID", &zstr("Letter")));
+    letter.extend(sub(b"FNAM", &u(0x8000)));
+    letter.extend(sub(b"ALCO", &u(NPC_C)));
+    letter.extend(sub(b"ALCA", &u(0)));
+    letter.extend(sub(b"ALCL", &u(0)));
+    letter.extend(sub(b"ALED", &[]));
+    quests.extend(quest(Q_LETTER, "Letter", &[letter]));
     f.extend(group(*b"QUST", 0, &quests));
     f.extend(group(*b"SCEN", 0, &scene(S_ONE, Q_ONE)));
 
@@ -1121,4 +1144,37 @@ fn a_hundred_changes_with_a_quest_that_cannot_start_leave_nothing() {
     assert_eq!(last.refused_quests.len(), 1);
     assert_eq!(last.created_refs, first.created_refs);
     assert_eq!(last.refs.len(), first.refs.len());
+}
+
+#[test]
+fn an_alias_of_a_factions_member_follows_who_is_in_it() {
+    let mut rt = fresh(&[]);
+    assert!(rt.start_quest(own(Q_GUILD)));
+    assert_eq!(rt.alias_ref(own(Q_GUILD), 0), Some(own(A)));
+    rt.stop_quest(own(Q_GUILD));
+    // A joins no more, B does: what the records say is not the last word.
+    let actor = |id| ObjRef::new(form_handle(own(id)), "Actor");
+    let guild = Value::Object(ObjRef::new(form_handle(own(GUILD)), "Faction"));
+    call(&mut rt, actor(A), "RemoveFromFaction", vec![guild.clone()]);
+    call(&mut rt, actor(B), "AddToFaction", vec![guild]);
+    assert!(rt.start_quest(own(Q_GUILD)));
+    assert_eq!(rt.alias_ref(own(Q_GUILD), 0), Some(own(B)));
+}
+
+#[test]
+fn a_stopping_quest_takes_back_what_nobody_can_have_seen() {
+    let mut rt = fresh(&[]);
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let letter = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let kept = |rt: &mut Runtime| rt.snapshot().refs.iter().any(|r| r.id == letter);
+    assert!(kept(&mut rt));
+    rt.stop_quest(own(Q_LETTER));
+    assert!(!kept(&mut rt), "disabled and held by nobody");
+    // Enabled, it has been seen: it stays.
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let letter = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let object = ObjRef::new(form_handle(letter), "ObjectReference");
+    call(&mut rt, object, "Enable", vec![]);
+    rt.stop_quest(own(Q_LETTER));
+    assert!(rt.snapshot().refs.iter().any(|r| r.id == letter));
 }

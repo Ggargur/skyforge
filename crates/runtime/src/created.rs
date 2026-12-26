@@ -235,6 +235,25 @@ impl State {
         }
     }
 
+    /// What a stopping quest's aliases made and nobody can have seen goes
+    /// with it: a reference made at play that is disabled, in no inventory
+    /// and in no other alias (a bounty letter not yet asked for). Without
+    /// it a quest that starts again and again leaves one each time.
+    /// TODO(unverified): when the original deletes what an alias made.
+    pub(crate) fn unmake_unseen(&mut self, ids: &[GlobalFormId]) {
+        for &id in ids {
+            let unseen = id.plugin_index() == CREATED_PLUGIN
+                && self.refs.get(&id).is_some_and(|r| {
+                    r.as_ref().is_some_and(|r| r.disabled)
+                })
+                && !self.inventories.held.contains_key(&id)
+                && self.aliases_holding(id).is_empty();
+            if unseen {
+                self.forget_reference(id);
+            }
+        }
+    }
+
     /// Drops everything kept for the reference `id`.
     fn forget_reference(&mut self, id: GlobalFormId) {
         let h = form_handle(id);

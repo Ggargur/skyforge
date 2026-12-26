@@ -811,9 +811,12 @@ impl State {
         let q = self.quest_state(id);
         q.running = false;
         q.active = false;
+        let mut held = Vec::new();
         for slot in self.alias_table.slots_of(id) {
+            held.extend(self.aliases.get(slot).and_then(|a| a.filled));
             self.fill_slot(slot, None);
         }
+        self.unmake_unseen(&held);
         self.quest_scenes_stop(id);
         self.story_quest_stopped(id);
     }

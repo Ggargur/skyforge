@@ -24,6 +24,7 @@ mod books;
 mod breath;
 mod breath_real;
 mod cell_events;
+mod change_location_real;
 mod cell_resets;
 mod character;
 mod common;

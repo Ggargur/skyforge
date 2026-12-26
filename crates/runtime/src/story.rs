@@ -64,6 +64,17 @@
 //! TODO(unverified) (no page says), as is that interiors use the same
 //! chance.
 //!
+//! # Change of location
+//!
+//! `CLOC` goes with each change of the player's location that
+//! `OnLocationChange` hears of ([`crate::location_events`]): `R1` the
+//! player, `L1` the old location, `L2` the new one (CK wiki "Change
+//! Location Event"), and the quests it starts get `OnStoryChangeLocation`.
+//! Either location may be none. TODO(unverified): that the original sends
+//! it with no new location (the page says "enters a new Location"), where
+//! it comes beside `OnLocationChange`, and whether another actor's change
+//! is ever sent (the page: "almost always the player").
+//!
 //! # Saves
 //!
 //! The story manager's memory is saved (section `STMG`): when it started
