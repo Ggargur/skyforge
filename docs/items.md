@@ -359,8 +359,9 @@ A script that names a held reference reaches the inventory. `RemoveItem`
 takes that one item out and deletes it, or moves it to the other container
 (CK wiki "RemoveItem - ObjectReference"). 133 of the game's script sources
 call it on an alias's reference; `MQ103` takes the Dragonstone back so.
-`MoveTo` and `MoveToMyEditorLocation` take it out of the inventory and put it
-where it is sent (CK wiki "MoveTo - ObjectReference"). `Disable` does
+`MoveTo` takes it out of the inventory and puts it where it is sent (CK wiki
+"DropObject - ObjectReference", notes), and so does `MoveToMyEditorLocation`
+(TODO(unverified): no page says it for that one). `Disable` does
 nothing to it (CK wiki "Using the Vanilla Courier"). `Delete` takes it out
 for good (TODO(unverified): the CK wiki only says a delete waits while an
 alias holds the reference).

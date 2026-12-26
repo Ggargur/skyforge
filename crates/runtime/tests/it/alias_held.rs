@@ -357,8 +357,8 @@ fn is_disabled(rt: &mut Runtime, r: sky_loadorder::GlobalFormId) -> bool {
     matches!(call(rt, who, "IsDisabled", vec![]), Value::Bool(true))
 }
 
-/// CK wiki "MoveTo - ObjectReference": a reference in a container is taken
-/// out of it. "Using the Vanilla Courier": disabling one does not work.
+/// CK wiki "DropObject - ObjectReference", notes: `MoveTo` pulls a reference
+/// out of an inventory. "Using the Vanilla Courier": disabling one does not work.
 #[test]
 fn a_script_moves_disables_and_deletes_a_held_reference() {
     let (mut rt, _) = booted();

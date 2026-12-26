@@ -504,8 +504,9 @@ impl State {
     }
 
     /// A script takes the reference `r` out of whoever holds it, one item
-    /// with it: `to_world`, it is put where its holder is (CK wiki "MoveTo -
-    /// ObjectReference"), else it is destroyed (CK wiki "RemoveItem -
+    /// with it: `to_world`, it is put where its holder is, for a move (CK
+    /// wiki "DropObject - ObjectReference", whose notes pull a reference
+    /// out of an inventory with `MoveTo`), else it is destroyed (CK wiki "RemoveItem -
     /// ObjectReference"), its scripts told nothing. How many the holder
     /// lost: none when the item was spent. None when nobody holds `r`.
     pub(crate) fn take_out(&mut self, r: GlobalFormId, to_world: bool) -> Option<u32> {
