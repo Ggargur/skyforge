@@ -188,6 +188,8 @@ pub struct NpcInfo {
     pub factions: Vec<(GlobalFormId, i8)>,
     /// `ZNAM` combat style.
     pub combat_style: Option<GlobalFormId>,
+    /// `VTCK`: its voice type; without one the race's speaks.
+    pub voice: Option<GlobalFormId>,
     /// `SPLO`: the spells, powers and abilities it has.
     pub spells: Vec<GlobalFormId>,
     /// `PRKR`: its perks, with the rank of each.
@@ -729,6 +731,51 @@ fn npc_of(
     Err(AppearanceError::TemplateChain(id))
 }
 
+/// A walk down the template chain of a base, one record at a time: the
+/// step [`template_source`] and [`crate::base_facts::base_facts`] share.
+pub(crate) struct TemplateChain<'a, D: ActorRecords> {
+    db: &'a D,
+    seed: u64,
+    start: GlobalFormId,
+    seen: HashSet<GlobalFormId>,
+    /// The record the walk stands on.
+    pub(crate) id: GlobalFormId,
+    pub(crate) npc: NpcInfo,
+}
+
+impl<'a, D: ActorRecords> TemplateChain<'a, D> {
+    /// Stands on the `NPC_` that `start` leads to.
+    pub(crate) fn new(
+        db: &'a D,
+        start: GlobalFormId,
+        seed: u64,
+    ) -> Result<Self, AppearanceError> {
+        let (id, npc) = npc_of(db, start, seed)?;
+        Ok(Self {
+            db,
+            seed,
+            start,
+            seen: HashSet::from([id]),
+            id,
+            npc,
+        })
+    }
+
+    /// Goes on to the template; false when the record has none. A chain
+    /// that breaks leaves the walk where it was.
+    pub(crate) fn advance(&mut self) -> Result<bool, AppearanceError> {
+        let Some(t) = self.npc.template else {
+            return Ok(false);
+        };
+        let (id, npc) = npc_of(self.db, t, self.seed)?;
+        if !self.seen.insert(id) || self.seen.len() > MAX_CHAIN {
+            return Err(AppearanceError::TemplateChain(self.start));
+        }
+        (self.id, self.npc) = (id, npc);
+        Ok(true)
+    }
+}
+
 /// Follows the template chain of `start` while `flag` is set: the NPC that
 /// provides the data `flag` names.
 pub fn template_source(
@@ -737,19 +784,9 @@ pub fn template_source(
     flag: u16,
     seed: u64,
 ) -> Result<(GlobalFormId, NpcInfo), AppearanceError> {
-    let (mut id, mut npc) = npc_of(db, start, seed)?;
-    let mut seen = HashSet::from([id]);
-    while npc.template_flags & flag != 0 {
-        let Some(t) = npc.template else {
-            break;
-        };
-        let (next_id, next) = npc_of(db, t, seed)?;
-        if !seen.insert(next_id) || seen.len() > MAX_CHAIN {
-            return Err(AppearanceError::TemplateChain(start));
-        }
-        (id, npc) = (next_id, next);
-    }
-    Ok((id, npc))
+    let mut chain = TemplateChain::new(db, start, seed)?;
+    while chain.npc.template_flags & flag != 0 && chain.advance()? {}
+    Ok((chain.id, chain.npc))
 }
 
 /// Most packages taken from one default package list (vanilla's longest
@@ -1343,9 +1380,8 @@ pub fn resolve_appearance_with(
     let ranged = crate::actor_stats::pick_ranged(db, &stock, seed);
     // The left hand: a second one-handed weapon when its combat style
     // allows dual wielding and no shield takes the hand.
-    let dual = template_source(db, base, template_flags::STATS, seed)
-        .ok()
-        .and_then(|(_, n)| n.combat_style)
+    let dual = crate::base_facts::base_facts(db, base, seed)
+        .and_then(|f| f.combat_style)
         .is_some_and(
             |s| matches!(db.form(s), Some(Form::CombatStyle(c)) if c.allows_dual_wielding()),
         );
@@ -1971,6 +2007,7 @@ impl World<'_> {
                             .filter_map(|&(p, rank)| Some((resolve(p)?, rank)))
                             .collect(),
                         crime_faction: n.crime_faction.and_then(resolve),
+                        voice: n.voice.and_then(resolve),
                         tints: (n.tints.iter().take(MAX_LAYERS))
                             .map(|t| NpcTint {
                                 index: t.index,

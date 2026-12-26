@@ -1389,9 +1389,7 @@ impl State {
         use sky_world::actors::{ActorRecords, Form};
         let base = self.npc_base(actor)?;
         let world = self.world.clone();
-        let style = sky_world::actor_stats::base_stats(&*world, base, actor.0, 1)
-            .ok()?
-            .combat_style?;
+        let style = sky_world::base_facts::base_facts(&*world, base, actor.0)?.combat_style?;
         match world.form(style) {
             Some(Form::CombatStyle(s)) => Some(s),
             _ => None,

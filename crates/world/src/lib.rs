@@ -41,6 +41,7 @@ pub mod actors;
 pub mod alternate;
 #[cfg(any(test, feature = "testutil"))]
 pub mod barter_fixture;
+pub mod base_facts;
 mod cells;
 mod door_ways;
 pub mod emittance;
