@@ -23,7 +23,7 @@ When the player dies, the newest save that can be read (quicksave, autosave or
 one made in the journal) loads after `fPlayerDeathReloadTime` (5 seconds). If it
 turns out not to load (a damaged body, say), the next older one is tried. When
 none loads, or a quickload fails, the HUD says why. There is no saving while
-dead.
+dead. The saves are listed once those still being written are.
 
 ## The header: what a list shows
 
@@ -41,8 +41,8 @@ takes it from a frame it draws and reads it back without waiting,
 while the save's writer waits for it, 10 seconds at most. A save made under a
 loading screen, or on arriving through a door, gets the first frame that
 shows that place with everything it draws loaded (10 frames in a row). A
-save gets none if the player leaves the place first, asks for a load, or no
-such frame comes in time. A load reads its file only once every save asked for
+save gets none if the player leaves the place first, asks for a load, the
+window is hidden, or no such frame comes in time. A load reads its file only once every save asked for
 before it is written. A save without a picture, or with one that cannot
 be read, loads as any other; the card is then left without it.
 

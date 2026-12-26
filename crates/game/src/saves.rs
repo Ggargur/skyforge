@@ -436,6 +436,11 @@ impl<S, L> Flow<S, L> {
         self.writing = true;
     }
 
+    /// The saves waiting for the writer.
+    pub fn queued(&self) -> impl Iterator<Item = &S> {
+        self.queued.iter()
+    }
+
     /// Keeps a captured save for when the writer is free.
     pub fn queue(&mut self, save: S) {
         if self.queued.len() >= MAX_QUEUED_SAVES {

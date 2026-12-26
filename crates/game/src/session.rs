@@ -399,6 +399,8 @@ struct Saves {
     autosave: bool,
     /// A save being written on a worker.
     writing: Option<Receiver<Result<crate::saves::Written, String>>>,
+    /// The file of the save written last, or being written.
+    writing_to: Option<PathBuf>,
     /// The save to load once those still being written are: it may be one
     /// of them. The flow counts it as loading.
     load_next: Option<PathBuf>,
@@ -418,7 +420,7 @@ struct Saves {
     /// Seconds played, loading screens left out; a load brings its own.
     played: f64,
     /// The saves being listed to load one after the player's death.
-    after_death: Option<std::sync::mpsc::Receiver<Vec<crate::journal::SaveEntry>>>,
+    after_death: Option<Option<std::sync::mpsc::Receiver<Vec<crate::journal::SaveEntry>>>>,
     /// Set while the load under way is the one after the player's death:
     /// the older saves to try should it fail.
     death_older: Option<std::vec::IntoIter<PathBuf>>,
@@ -1018,6 +1020,7 @@ impl<A: AudioOut> Session<A> {
                 dir: config.saves.dir,
                 autosave: config.saves.autosave,
                 writing: None,
+                writing_to: None,
                 load_next: None,
                 loading: None,
                 flow: Flow::default(),
@@ -1156,6 +1159,9 @@ impl<A: AudioOut> Session<A> {
             self.clock = sky.clock;
         }
         self.frame += 1;
+        // No frame will be seen for a while: the saves waiting for a
+        // picture are written without one.
+        self.saves.shutters.clear();
         FrameView {
             dt,
             fade,
