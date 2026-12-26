@@ -316,3 +316,32 @@ fn a_random_branch_keeps_its_child() {
     let other = package.resolve_again(&mut passing(&[3]), 0, &running);
     assert_eq!(other.map(|c| c.procedure), Some(ProcedureKind::Sleep));
 }
+
+/// A save made before the actor has looked at a scene package given again
+/// writes nothing of where the old one sent it.
+#[test]
+fn a_save_before_the_look_at_a_package_given_again_goes_to_the_new_place() {
+    let to = |target: u32| {
+        let mut p = guide_again();
+        p.procedure = ProcedureKind::Travel;
+        p.location = Some(PackageLocation {
+            place: Location::NearReference(gid(target)),
+            radius: 100.0,
+        });
+        p
+    };
+    let mut s = Sim::new();
+    assert!(s.ai.set_scene_package(gid(ACTOR), Some(to(GOAL))));
+    s.run(2.0);
+    assert!(s.ai.set_scene_package(gid(ACTOR), Some(to(PLAYER))));
+    let memories = s.ai.memories();
+    let at = s.ai.actors()[0].feet();
+    let mut back = Sim::new();
+    back.ai.teleport(gid(ACTOR), at);
+    assert!(back.ai.set_scene_package(gid(ACTOR), Some(to(PLAYER))));
+    back.ai.restore(memories);
+    back.run(40.0);
+    let player = back.host.refs[&gid(PLAYER)];
+    let feet = back.ai.actors()[0].feet();
+    assert!(feet.distance(player) < 200.0, "{feet} for {player}");
+}
