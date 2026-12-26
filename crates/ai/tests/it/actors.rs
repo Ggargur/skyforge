@@ -996,6 +996,62 @@ fn physics_floor() -> CollisionWorld {
     world
 }
 
+/// A walk whose way is down a ledge: by a capsule near the player, which
+/// falls, and by one far off, which has the navmesh only.
+#[test]
+fn an_actor_jumps_down_a_ledge_on_its_way() {
+    // A foot a way out from the top, and one right under it.
+    for gap in [60.0, 0.0] {
+        jumps_down(gap);
+    }
+}
+
+fn jumps_down(gap: f32) {
+    let nav = crate::navmesh::ledge_world(200.0, gap);
+    let goal = Vec3::new(800.0, 130.0, 0.0);
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+    let mut world = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+    for (centre_x, top) in [(200.0, 200.0), (600.0 + gap, 0.0)] {
+        use sky_physics::units::{to_game, to_havok};
+        world.insert_shape(
+            rapier3d::prelude::SharedShape::cuboid(to_havok(200.0), to_havok(300.0), 0.5),
+            Vec3::new(centre_x, 200.0, top - to_game(0.5)),
+        );
+    }
+    assert!(world.settle(std::time::Duration::from_secs(5)));
+    for mut collision in [Some(&mut world), None] {
+        let near = collision.is_some();
+        let mut ai = Ai::new(AiConfig::default());
+        let mut s = spec(Vec3::new(50.0, 130.0, 200.0));
+        s.packages = Vec::new();
+        ai.add(s);
+        ai.detour(gid(0x50), Some(goal));
+        let mut host = Host {
+            refs: HashMap::new(),
+        };
+        let ready = |_: Vec3| true;
+        let player = if near { goal } else { Vec3::splat(100_000.0) };
+        for _ in 0..60 * 20 {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: collision.as_deref_mut(),
+                    player,
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+        }
+        let feet = ai.actors()[0].feet();
+        assert!(
+            (feet - goal).length() < 64.0,
+            "gap {gap}, near {near}: stopped at {feet}"
+        );
+    }
+}
+
 /// The player stands in the way of an actor walking to the bar: the actor
 /// goes round (its capsule never enters the player's) and gets there.
 /// Two actors walking past each other keep their capsules apart too.
