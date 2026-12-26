@@ -57,6 +57,13 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
         .expect("city");
     r.walk_to(POST, 250.0);
     at_the_gate(&mut r, true);
+    // Out of doors and free to fight, Survival Mode is offered a few
+    // seconds in. Answered now: else the box comes up where a load starts
+    // its quest's timer over, and takes the keys.
+    r.until("Survival Mode offered", 60, |s, _| s.menu_open());
+    r.tap(KeyCode::Enter);
+    r.wait(30);
+    assert!(!r.session.menu_open(), "answered");
     // Saved and loaded at the gate: he is there again.
     r.quicksave();
     r.wait(30);
