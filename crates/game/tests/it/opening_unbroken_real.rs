@@ -3,7 +3,7 @@
 //! Alduin's flight and landing and the player up again. Then the same run
 //! is taken up from saves made on the way. A second test goes on from 160
 //! as a player does, after Ralof into the tower, through the inn and after
-//! Hadvar past the ruined house.
+//! Hadvar past the ruined house and General Tullius to stage 190.
 
 use std::path::Path;
 
@@ -48,6 +48,10 @@ const INTO_THE_INN: [glam::Vec3; 6] = [
 /// Through the lower floor to the plane of stage 130's trigger, for one who
 /// falls short of the roof and is caught under it.
 const UNDER_THE_ROOF: glam::Vec3 = glam::Vec3::new(17230.0, -83320.0, 8520.0);
+/// `dunAlduinCPerchREF`, the wall Alduin lands on past the ruined house.
+const YARD_WALL: glam::Vec3 = glam::Vec3::new(17964.0, -79850.0, 8622.0);
+/// Where Hadvar reports to General Tullius.
+const YARD: glam::Vec3 = glam::Vec3::new(19050.0, -79050.0, 8445.0);
 /// Over an hour of play at fifteen frames a second: the run takes 60,000.
 const MAX_FRAMES: u32 = 120_000;
 /// From the inn's upper floor out through its hole and north to Hadvar.
@@ -276,6 +280,8 @@ struct Follower {
     at_carpet: bool,
     /// The alias of `MQ101` it follows, when that is not Ralof.
     other: Option<u32>,
+    /// It comes up to the one followed, who has stopped.
+    close: bool,
 }
 
 impl Follower {
@@ -355,7 +361,8 @@ impl Follower {
         let near = if inside { 30.0 } else { 90.0 };
         // Hadvar is followed from a few steps back: at his heels it would
         // be in his way when he steps back.
-        let at_heels = self.other.is_some() && self.leader(r).distance(here) < 250.0;
+        let keep = if self.close { 100.0 } else { 250.0 };
+        let at_heels = self.other.is_some() && self.leader(r).distance(here) < keep;
         let go = r.session.player_controls().movement
             && !at_heels
             && (to.truncate().length() > near || (!inside && self.at + 1 < self.trail.len()));
@@ -555,6 +562,40 @@ fn past_the_ruined_house(r: &mut Headless, follower: &mut Follower) {
     assert!(!r.session.runtime().expect("scripts").is_dead(me));
 }
 
+/// From past the ruined house after Hadvar: Alduin lands on the wall and
+/// shouts (stage 162), the player walks up to General Tullius (170) and
+/// goes on through the trigger of stage 190.
+fn past_the_yard(r: &mut Headless, turns: f32) {
+    let me = r.session.runtime().expect("scripts").player();
+    let alduin = alias(r, ALDUIN);
+    let mut after_him = Follower {
+        other: Some(HADVAR),
+        turns,
+        ..Follower::default()
+    };
+    let (mut at_the_wall, mut frames) = (false, 0);
+    while !attack_done(r, 170) {
+        assert!(
+            frames < 3000,
+            "no stage 170: {} Hadvar {} Alduin {}",
+            position(r, me),
+            position(r, alias(r, HADVAR)),
+            position(r, alduin)
+        );
+        at_the_wall |= position(r, alduin).distance(YARD_WALL) < 600.0;
+        // The trigger of 170 is on General Tullius's side of the yard.
+        after_him.close = position(r, alias(r, HADVAR)).distance(YARD) < 300.0;
+        after_him.frame(r);
+        frames += 1;
+    }
+    assert!(at_the_wall && attack_done(r, 162), "no Alduin on the wall");
+    after_him.close = false;
+    after_him.to(r, 190);
+    after_him.stop(r);
+    assert!(attack_done(r, 168), "the scene with Tullius did not end");
+    assert!(!r.session.runtime().expect("scripts").is_dead(me));
+}
+
 /// Loads `name` over the running game: stage `before` of the attack is
 /// undone by it.
 fn load_in_the_tower(r: &mut Headless, name: &str, before: u16) {
@@ -571,10 +612,10 @@ fn load_in_the_tower(r: &mut Headless, name: &str, before: u16) {
 /// Stage 25 of the attack shuts the tower's door behind the player, and 30
 /// comes from the scene inside once Ralof and Ulfric have spoken. From
 /// there the way goes up the stairs and through the wall Alduin breaks, and
-/// from the inn after Hadvar to stage 160.
+/// from the inn after Hadvar to stage 190.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn ralof_and_then_hadvar_are_followed_from_the_tower_to_the_ruined_house() {
+fn ralof_and_then_hadvar_are_followed_from_the_tower_past_the_yard() {
     let Some(mut r) = new_game() else {
         return;
     };
@@ -629,4 +670,10 @@ fn ralof_and_then_hadvar_are_followed_from_the_tower_to_the_ruined_house() {
     past_the_ruined_house(&mut r, &mut slow);
     load_in_the_tower(&mut r, "at-the-inn", 151);
     past_the_ruined_house(&mut r, &mut slow);
+
+    // On past the yard, and again from a save made behind the house.
+    save_as(&mut r, "past-the-house");
+    past_the_yard(&mut r, slow.turns);
+    load_in_the_tower(&mut r, "past-the-house", 170);
+    past_the_yard(&mut r, slow.turns);
 }
