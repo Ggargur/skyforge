@@ -75,6 +75,7 @@ struct RawValue {
     target: Option<sky_ai::Target>,
     flag: Option<bool>,
     number: Option<f32>,
+    topic: Option<sky_ai::GreetTopic>,
 }
 
 /// One branch of a procedure tree, owned.
@@ -133,6 +134,14 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         target,
                         flag: match v.value {
                             sky_records::package::InputValue::Bool(b) => Some(b),
+                            _ => None,
+                        },
+                        topic: match &v.value {
+                            sky_records::package::InputValue::Other(s)
+                                if &s.signature.0 == b"PDTO" =>
+                            {
+                                greet_topic(s.data, &resolve)
+                            }
                             _ => None,
                         },
                         number: match v.value {
@@ -455,6 +464,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         Some(c) => (c.location, c.target),
         None => place_and_target(None, &[], &chain_refs),
     };
+    let greet = greet(&branches, &chain_refs).map(Arc::new);
     let conditional = branches.iter().any(|b| !b.conditions.is_empty());
     let with_conditions: Vec<(TreeBranch<'_>, Vec<Cond>)> = if conditional {
         tree.iter()
@@ -483,9 +493,48 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         ignore_combat: own.flags & sky_ai::package::FLAG_IGNORE_COMBAT != 0,
         combat_style: own.combat_style,
         default_list: false,
+        greet,
         allow: main_choice.map(|c| c.allow).unwrap_or_default(),
         tree,
     })
+}
+
+/// The topic of a `PDTO` value: a topic, or a subtype's four letters
+/// (xEdit's "Topic Data").
+fn greet_topic(
+    data: &[u8],
+    resolve: &impl Fn(u32) -> Option<GlobalFormId>,
+) -> Option<sky_ai::GreetTopic> {
+    let value: [u8; 4] = data.get(4..8)?.try_into().ok()?;
+    match u32::from_le_bytes(data.get(..4)?.try_into().ok()?) {
+        0 => resolve(u32::from_le_bytes(value)).map(sky_ai::GreetTopic::Topic),
+        1 => Some(sky_ai::GreetTopic::Subtype(value)),
+        _ => None,
+    }
+}
+
+/// Where the placed reference `id` is in its record.
+pub(crate) fn placed_at(world: &World<'_>, id: GlobalFormId) -> Option<Vec3> {
+    RefCache::default().get(world, id).map(|p| p.position)
+}
+
+/// [`crate::force_greet::greet_of`] of a package's tree and values.
+fn greet(branches: &[RawBranch], chain: &[&[RawValue]]) -> Option<sky_ai::Greet> {
+    let value = |i: u8| {
+        chain
+            .iter()
+            .find_map(|values| values.iter().rev().find(|v| v.index == Some(i)))
+    };
+    let nodes: Vec<_> = branches
+        .iter()
+        .map(|b| crate::force_greet::Node {
+            children: b.children,
+            procedure: b.procedure.as_deref(),
+            inputs: &b.inputs,
+            conditions: &b.conditions,
+        })
+        .collect();
+    crate::force_greet::greet_of(&nodes, &|i| value(i)?.location, &|i| value(i)?.topic)
 }
 
 /// The packages of an actor placed as `reference` of base `base`, in
@@ -2116,6 +2165,16 @@ impl AiDriver {
         self.ai.hold(reference, busy);
     }
 
+    /// The quest whose alias gave `actor` its package `package`.
+    pub fn package_quest(
+        &self,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+    ) -> Option<GlobalFormId> {
+        let given = self.aliases.get(&actor)?;
+        given.iter().find(|(_, p)| p.id == package).map(|(q, _)| *q)
+    }
+
     /// The packages `reference`'s quest aliases give it now, each with its
     /// quest: it runs them above its own, at once or when it is added.
     pub fn set_alias_packages(
@@ -3305,6 +3364,7 @@ mod tests {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         };
         let with_package = |r| ActorSpec {
             packages: vec![wait.clone()],
