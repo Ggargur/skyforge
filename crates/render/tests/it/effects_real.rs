@@ -351,6 +351,8 @@ fn a_worn_weapons_glow_plays_on_its_actor() {
             weapon("daedric/daedricsword"),
             weapon("draugr/draugrmagicsword"),
             weapon("iron/longsword"),
+            // Skinned to bones of its own: a weapon is drawn at rest.
+            weapon("draugr/draugrmagicbowskinned"),
         ])),
         emittance: None,
         alternate: None,
@@ -363,10 +365,10 @@ fn a_worn_weapons_glow_plays_on_its_actor() {
         }
     };
     settle(&mut scene);
-    assert_eq!(scene.effect_count(), 3);
+    assert_eq!(scene.effect_count(), 4);
     scene.set_actor_weapon_drawn("actors/armed", Some(0));
     settle(&mut scene);
-    assert_eq!(scene.effect_count(), 3);
+    assert_eq!(scene.effect_count(), 4);
     scene.set_actor_recipe("actors/armed", &recipe(Vec::new()));
     settle(&mut scene);
     assert_eq!(scene.effect_count(), 0);

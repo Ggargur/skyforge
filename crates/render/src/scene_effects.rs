@@ -917,9 +917,9 @@ impl Scene {
                     .iter()
                     .map(|s| {
                         // An addon model's shapes all take their own, to fade.
-                        let anim = e.faded
-                            || ((s.effect || !e.placed)
-                                && graph.as_ref().is_some_and(|g| {
+                        let anim = (s.effect || !e.placed)
+                            && (e.faded
+                                || graph.as_ref().is_some_and(|g| {
                                     g.node_of(s.block).is_some()
                                         && (s.effect || !g.sequences.is_empty())
                                 }));
@@ -1815,6 +1815,27 @@ mod tests {
             assert_eq!(worn_at(&mut s).iter().flatten().count(), usize::from(seen));
             assert_eq!(effect_of(&s, "actors/a").fade_of(), alpha);
         }
+    }
+
+    /// A quiver's glow is on the back; the first person's is behind its
+    /// eye.
+    #[test]
+    fn a_quivers_glow_is_on_the_back_and_not_in_first_person() {
+        let mut s = town();
+        let arrows = ActorPart {
+            ammo: Some(crate::Ammunition::QuiverOnly),
+            ..sword(None)
+        };
+        s.resident
+            .insert("meshes/sword.nif".into(), vec![shape(true)]);
+        armed(&mut s, "actors/a", vec![arrows.clone()]);
+        armed(&mut s, "actors/view", vec![arrows]);
+        std::sync::Arc::make_mut(&mut s.actors[1].2).view_model = true;
+        for a in &mut s.posed {
+            let skeleton = std::sync::Arc::make_mut(&mut a.skeleton);
+            skeleton.index.insert("quiver".into(), 1);
+        }
+        assert_eq!(worn_at(&mut s), [None, Some(2.0)]);
     }
 
     /// A worn glow goes on however far its wearer and the camera walk.
