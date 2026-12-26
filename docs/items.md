@@ -353,7 +353,7 @@ quest that refuses to start gives nothing. A reference is given once while it
 stays in the alias, so neither a load nor forcing the same one again adds
 anything. Leaving and coming back is a new placement: a follower hired again
 gets another hunting bow, as players report of the original (UESP
-"Skyrim talk:Followers"). A reset keeps what of it is still there (CK wiki
+"Skyrim talk:Aela the Huntress/Archive 1", a talk page). A reset keeps what of it is still there (CK wiki
 "Cell Reset"). Leveled lists are rolled at the holder's level, the same for
 the same game, alias and reference. TODO(unverified): that no `OnItemAdded`
 is sent, and that only playable items are given.

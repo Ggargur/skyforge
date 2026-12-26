@@ -7,7 +7,8 @@
 //! A reference is given once while it stays in the alias: forcing the same
 //! one again, or a load, gives nothing. Leaving and coming back is a new
 //! placement and gives again, as followers hired anew gather hunting bows
-//! (players' reports, UESP "Skyrim talk:Followers").
+//! (a talk page: UESP "Skyrim talk:Aela the Huntress/Archive 1",
+//! <https://en.uesp.net/wiki/Skyrim_talk:Aela_the_Huntress/Archive_1>).
 //!
 //! TODO(unverified): that no `OnItemAdded` is sent, and that only playable
 //! items are given (as of what a record puts in an actor).
