@@ -3,12 +3,13 @@
 //! "ForceGreet (Package Template)").
 //!
 //! One whose player is in its trigger location walks up
-//! ([`sky_ai::Ai::detour`]) and opens the conversation the way an arrest
+//! ([`sky_ai::Ai::detour`]), unless its package has it speak from where it
+//! waits ([`GreetWay::distance`]), and opens the conversation the way an arrest
 //! does, with the package's topic. Its package is done once that line was
 //! said and the player has left the talk; a talk the player started
 //! counts too, when the topic was in it. Only one actor comes at a time,
 //! so no crowd stops the player, and it lets go when the player leaves the
-//! trigger or cannot be spoken to.
+//! trigger or cannot be spoken to, or when it has no way there.
 //!
 //! Nothing here is saved: who comes is asked again from what runs, and
 //! what was greeted is the package's end, which the AI's memory keeps.
@@ -47,8 +48,8 @@ struct Approach {
     /// Where it stood when it set out: what "near self" is measured from.
     anchor: Vec3,
     goal: Option<Vec3>,
-    /// The talk was asked for.
-    asked: bool,
+    /// The talk was asked for, with the player this far away.
+    asked: Option<f32>,
 }
 
 /// The greetings of the game being played.
@@ -74,7 +75,44 @@ impl Greeting {
     /// package may have it speak from farther than a talk is held at.
     pub(super) fn reach(&self, actor: GlobalFormId) -> Option<f32> {
         let coming = self.coming.as_ref().filter(|a| a.actor == actor)?;
-        Some(coming.way.distance + SPEAK_HEIGHT)
+        Some(coming.way.distance.or(coming.asked)? + SPEAK_HEIGHT)
+    }
+
+    /// Whether a look is due: once every [`LOOK_EVERY`], in whatever state
+    /// the game is.
+    fn look(&mut self, dt: f32) -> bool {
+        self.look_in -= dt;
+        let due = self.look_in <= 0.0;
+        if due {
+            self.look_in = LOOK_EVERY;
+        }
+        due
+    }
+}
+
+/// What the one coming does next.
+#[derive(Debug, PartialEq)]
+enum Next {
+    Speak,
+    /// Walk to where the player is now.
+    SetOut,
+    WalkOn,
+    /// Its walk is over and it is no nearer a player who stayed put: it
+    /// has no way there.
+    GiveUp,
+}
+
+fn next(near: bool, walking: bool, goal: Option<Vec3>, player: Vec3) -> Next {
+    match goal {
+        _ if near => Next::Speak,
+        Some(goal) if goal.distance(player) <= MOVED => {
+            if walking {
+                Next::WalkOn
+            } else {
+                Next::GiveUp
+            }
+        }
+        _ => Next::SetOut,
     }
 }
 
@@ -117,8 +155,7 @@ impl<A: AudioOut> Session<A> {
         let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
         let with = self.talk.as_ref().map(|t| t.conversation.speaker());
         // Asked at a look only: it walks the actors.
-        g.look_in -= dt;
-        let dangers = (g.look_in <= 0.0 && with.is_none()).then(|| self.dangers());
+        let dangers = (g.look(dt) && with.is_none()).then(|| self.dangers());
         let dead = self.turn.is_dead();
         let waiting = self.travel.is_waiting() || self.loading.up || self.play.teleport.is_some();
         let cell = match space {
@@ -175,7 +212,6 @@ impl<A: AudioOut> Session<A> {
         let Some(dangers) = dangers else {
             return;
         };
-        g.look_in = LOOK_EVERY;
         if dangers.in_air || dangers.alarm || dangers.enemies_near || rt.combat_target(me).is_some()
         {
             let_go(&mut g.coming, &mut ai.ai, rt);
@@ -223,8 +259,8 @@ impl<A: AudioOut> Session<A> {
                 && fit(rt, &ai.ai, a.actor)
                 && own.is_some_and(|own| within(rt, a.actor, &a.way, own));
             // Asked and no talk came of it: it tries again later.
-            let (Some(feet), true, false) = (feet, keeps, a.asked) else {
-                if a.asked {
+            let (Some(feet), true, false) = (feet, keeps, a.asked.is_some()) else {
+                if a.asked.is_some() {
                     g.again.push((a.actor, AGAIN_AFTER));
                 }
                 // One that asked and is talking stays where it is.
@@ -232,26 +268,37 @@ impl<A: AudioOut> Session<A> {
                 rt.set_opening(None);
                 return;
             };
-            let near = feet.truncate().distance(player.truncate()) <= a.way.distance
-                && (feet.z - player.z).abs() <= SPEAK_HEIGHT;
+            // One whose package has no walk speaks from where it is.
+            let near = a.way.distance.is_none_or(|distance| {
+                feet.truncate().distance(player.truncate()) <= distance
+                    && (feet.z - player.z).abs() <= SPEAK_HEIGHT
+            });
             // What it had to say is no longer valid: it gives up.
             if near && !rt.can_open_with(a.actor, a.topic) {
                 g.again.push((a.actor, AGAIN_AFTER));
                 ai.ai.walk_back(a.actor);
                 return;
             }
-            if near {
-                eprintln!("greeting: {:08x} speaks to the player", a.actor.0);
-                ai.ai.detour(a.actor, None);
-                rt.set_opening(Some((a.actor, a.topic)));
-                self.play.talk_request = Some(a.actor);
-                a.asked = true;
-            } else if !near
-                && (!ai.ai.on_detour(a.actor)
-                    || a.goal.is_none_or(|goal| goal.distance(player) > MOVED))
-            {
-                a.goal = Some(player);
-                ai.ai.detour(a.actor, a.goal);
+            match next(near, ai.ai.on_detour(a.actor), a.goal, player) {
+                Next::Speak => {
+                    eprintln!("greeting: {:08x} speaks to the player", a.actor.0);
+                    ai.ai.detour(a.actor, None);
+                    rt.set_opening(Some((a.actor, a.topic)));
+                    self.play.talk_request = Some(a.actor);
+                    a.asked = Some(feet.distance(player));
+                }
+                Next::SetOut => {
+                    a.goal = Some(player);
+                    ai.ai.detour(a.actor, a.goal);
+                }
+                Next::WalkOn => {}
+                Next::GiveUp => {
+                    eprintln!("greeting: {:08x} has no way to the player", a.actor.0);
+                    g.again.push((a.actor, AGAIN_AFTER));
+                    ai.ai.walk_back(a.actor);
+                    rt.set_opening(None);
+                    return;
+                }
             }
             g.coming = Some(a);
             return;
@@ -293,7 +340,7 @@ impl<A: AudioOut> Session<A> {
                     topic,
                     anchor: feet,
                     goal: None,
-                    asked: false,
+                    asked: None,
                 };
                 best = Some((distance, approach));
             }
@@ -304,5 +351,28 @@ impl<A: AudioOut> Session<A> {
             // At once: the walk starts in this frame.
             g.look_in = 0.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_is_due_once_in_a_while_however_often_it_is_asked() {
+        let mut g = Greeting::default();
+        let looks = (0..60).filter(|_| g.look(1.0 / 60.0)).count();
+        assert!((4..=5).contains(&looks), "{looks}");
+    }
+
+    #[test]
+    fn one_whose_walk_ended_short_of_a_player_who_stayed_gives_up() {
+        let player = Vec3::new(1000.0, 0.0, 0.0);
+        assert_eq!(next(false, false, None, player), Next::SetOut);
+        assert_eq!(next(false, true, Some(player), player), Next::WalkOn);
+        assert_eq!(next(false, false, Some(player), player), Next::GiveUp);
+        // The player went on: it walks after it.
+        assert_eq!(next(false, false, Some(Vec3::ZERO), player), Next::SetOut);
+        assert_eq!(next(true, false, Some(player), player), Next::Speak);
     }
 }

@@ -257,8 +257,13 @@ package's topic. It is done when that line was said and the player has left
 the talk. The rule is read off the template's branch conditions
 (`sky_game::force_greet`): where the player must be, how close the actor
 comes, whether it must have detected the player, and the branch's other
-conditions. A tree without them (the Orc strongholds' guards) takes the
-procedure's own topic and trigger inputs.
+conditions. A tree without a trigger condition (the Orc strongholds' guards)
+takes the procedure's own topic and trigger inputs. The walk to the player is
+the template's, not the procedure's: where the tree asks no distance
+(`ForceGreetFromSitting`: a jarl on his throne, a carriage's driver,
+Paarthurnax; the strongholds' guards) the actor speaks from where it waits,
+and one on furniture stays on it. One that did get up to walk goes on from
+where the walk ends, however it ends: it is not put back on its marker.
 
 The talk opens the way an arrest's does (`Runtime::set_opening`,
 `Session::update_greetings`). One actor comes at a time, the nearest, so no
@@ -266,7 +271,8 @@ crowd stops the player. It does not come while the player talks, is in a fight
 or in the air, is moved by a cart or a script, or is under arrest; nor does a
 dead, bleeding, sleeping or fighting actor, nor one a playing scene holds
 (unless the scene gave it the package). It gives up when the player leaves the
-trigger. An actor with nothing to say for the topic does not come, and its
+trigger, and, to try again later, when its walk ended with it no nearer a
+player who has not moved. An actor with nothing to say for the topic does not come, and its
 package stays. A talk the player starts finishes the package too when the
 topic was in it. An end already told is in the AI's saved memory, so a load
 does not greet again; who is on the way is not saved. A scene that gave such a
@@ -274,7 +280,8 @@ package waits for the greeting. After a talk the actor waits 3 seconds before
 it may come again (`fAIForceGreetingTimer`).
 
 TODO(unverified): the states above in which nobody comes, which of several
-comes first, the distance where a tree names none (200 units), how far above
+comes first, the distance where the one a tree asks for is 0 (200 units), how
+far above
 or below the player one speaks (128 units), and that a package once greeted
 stays done while it is the one chosen. Not done: actors on horseback (the
 player does not ride), "Once Per Day", the CK wiki's notes on topics of more

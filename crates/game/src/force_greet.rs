@@ -7,10 +7,12 @@
 //! and, where the package asks, detected (`GetDetected`); the actor walks
 //! until it is within the "Forcegreet Distance" location (the same
 //! function run on itself) and then runs `ForceGreet`. Each branch that
-//! leads to a `ForceGreet` is one way to greet. A tree with no such
-//! conditions (the Orc strongholds') takes the procedure's own inputs: the
-//! topic, the wait location and the trigger location (CK wiki "ForceGreet
-//! (Procedure)").
+//! leads to a `ForceGreet` is one way to greet. A tree that asks no
+//! distance (`ForceGreetFromSitting`: a jarl on his throne, a carriage's
+//! driver; the Orc strongholds') has no walk to the player either: the
+//! walk is the template's, not the procedure's (CK wiki "ForceGreet
+//! (Procedure)"), so its actor speaks from where it waits. One with no
+//! trigger condition takes the procedure's own trigger input.
 //!
 //! The groups about where the player is moving to and what it rides are
 //! the game's to answer and are left out of the other conditions: nothing
@@ -25,9 +27,11 @@ const WITHIN_PACKAGE_LOCATION: u16 = 325;
 const RIDING_MOUNT: u16 = 327;
 const MOVING_INTO_NEW_SPACE: u16 = 358;
 
-/// How close an actor comes before it speaks, where its tree names no
-/// distance. TODO(unverified): the value.
-pub const DEFAULT_DISTANCE: f32 = 200.0;
+/// How close an actor comes before it speaks, where the distance its tree
+/// asks for is none. TODO(unverified): the value.
+const DEFAULT_DISTANCE: f32 = 200.0;
+/// The most `ForceGreet` procedures read of one tree (vanilla has two).
+const MAX_WAYS: usize = 16;
 
 /// One branch of a procedure tree, in record order (depth first).
 pub struct Node<'a> {
@@ -47,28 +51,33 @@ pub fn greet_of(
     location: &dyn Fn(u8) -> Option<PackageLocation>,
     topic: &dyn Fn(u8) -> Option<GreetTopic>,
 ) -> Option<sky_ai::Greet> {
-    // (conditions up to it, children left) of the open composites.
-    let mut open: Vec<(Vec<&[Cond]>, u32)> = Vec::new();
+    // (its conditions, children left) of the open composites.
+    let mut open: Vec<(&[Cond], u32)> = Vec::new();
     let mut said = None;
     let mut ways = Vec::new();
+    let mut read = 0;
     for node in nodes {
         while open.last().is_some_and(|o| o.1 == 0) {
             open.pop();
         }
-        let mut path = open.last().map(|o| o.0.clone()).unwrap_or_default();
         if let Some(o) = open.last_mut() {
             o.1 -= 1;
         }
-        path.push(node.conditions);
         let Some(procedure) = node.procedure else {
             if node.children > 0 {
-                open.push((path, node.children));
+                open.push((node.conditions, node.children));
             }
             continue;
         };
         if !procedure.eq_ignore_ascii_case("ForceGreet") {
             continue;
         }
+        if read == MAX_WAYS {
+            break;
+        }
+        read += 1;
+        let mut path: Vec<&[Cond]> = open.iter().map(|o| o.0).collect();
+        path.push(node.conditions);
         said = said.or_else(|| topic(*node.inputs.first()?));
         ways.extend(way(&path, node.inputs, location));
     }
@@ -116,10 +125,10 @@ fn way(
         }
     }
     let trigger = trigger.or_else(|| location(*inputs.get(2)?))?;
-    let distance = distance.map(|l| l.radius).filter(|r| *r > 0.0);
+    let near = |l: PackageLocation| Some(l.radius).filter(|r| *r > 0.0);
     Some(GreetWay {
         trigger,
-        distance: distance.unwrap_or(DEFAULT_DISTANCE),
+        distance: distance.map(|l| near(l).unwrap_or(DEFAULT_DISTANCE)),
         detect,
         conditions,
     })
@@ -216,7 +225,7 @@ mod tests {
             panic!("two ways");
         };
         assert!(first.detect && !second.detect);
-        assert_eq!((first.trigger, first.distance), (at(500.0), 300.0));
+        assert_eq!((first.trigger, first.distance), (at(500.0), Some(300.0)));
         assert!(first.conditions.is_empty());
         // Only the package's own switch is left to ask.
         assert_eq!(second.conditions, vec![unseen[0].clone()]);
@@ -230,8 +239,40 @@ mod tests {
         let nodes = [composite(1, &[]), leaf("ForceGreet", &[5, 6, 7], &quest)];
         let greet = greet_of(&nodes, &places, &hello).expect("greets");
         assert_eq!(greet.ways[0].trigger, at(1024.0));
-        assert_eq!(greet.ways[0].distance, DEFAULT_DISTANCE);
+        assert_eq!(greet.ways[0].distance, None, "it speaks from its post");
         assert_eq!(greet.ways[0].conditions, quest.to_vec());
+    }
+
+    /// `ForceGreetFromSitting`: a trigger, no distance, no walk.
+    #[test]
+    fn one_that_greets_from_its_seat_does_not_walk() {
+        let within = [cond(WITHIN_PACKAGE_LOCATION, 62, RunOn::PackageData, 1.0)];
+        let nodes = [
+            composite(2, &[]),
+            composite(1, &within),
+            leaf("ForceGreet", &[7, 22, 22], &[]),
+            leaf("Sit", &[80], &[]),
+        ];
+        let greet = greet_of(&nodes, &places, &hello).expect("greets");
+        assert_eq!(greet.ways.len(), 1);
+        assert_eq!(
+            (greet.ways[0].trigger, greet.ways[0].distance),
+            (at(500.0), None)
+        );
+    }
+
+    /// A tree nested as deep as a record allows, each level greeting.
+    #[test]
+    fn a_hostile_tree_is_read_in_bounds() {
+        let within = [cond(WITHIN_PACKAGE_LOCATION, 62, RunOn::PackageData, 1.0)];
+        let nodes: Vec<_> = (0..200_000)
+            .map(|i| match i % 2 {
+                0 => composite(2, &within),
+                _ => leaf("ForceGreet", &[7, 22, 22], &[]),
+            })
+            .collect();
+        let greet = greet_of(&nodes, &places, &hello).expect("greets");
+        assert!(greet.ways.len() <= MAX_WAYS);
     }
 
     #[test]

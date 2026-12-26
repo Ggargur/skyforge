@@ -1285,7 +1285,7 @@ fn a_walking_capsule_climbs_steep_stairs() {
 }
 
 /// The bar chair and a package that sits on it, for the memory tests.
-fn chair_ai() -> (Ai, ActorSpec, Vec3) {
+pub(crate) fn chair_ai() -> (Ai, ActorSpec, Vec3) {
     use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
     let mut ai = Ai::new(AiConfig::default());
     let chair = Vec3::new(2400.0, 2400.0, 0.0);

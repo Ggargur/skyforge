@@ -5,9 +5,13 @@
 //!     --test it force_greet_real:: -- --ignored --nocapture
 //! ```
 
+use std::time::{Duration, Instant};
+
 use glam::Vec3;
 use sky_game::audio::fake::FakeAudio;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -129,4 +133,99 @@ fn nobody_stops_the_player_in_riverwood_or_in_whiterun_at_the_start() {
             assert_eq!(r.session.greeter(), None, "{world}");
         }
     }
+}
+
+/// Where `actor` stands.
+fn position(r: &Headless, actor: GlobalFormId) -> Vec3 {
+    let rt = r.session.runtime().expect("runtime");
+    Vec3::from(rt.position(actor).expect("placed"))
+}
+
+/// Steps until `who` talks to the player, `look` seeing every frame;
+/// message boxes are answered on the way.
+fn every_frame_until_talk(r: &mut Headless, who: GlobalFormId, mut look: impl FnMut(&Headless)) {
+    let end = Instant::now() + Duration::from_secs(150);
+    while with(r) != Some(who) {
+        assert!(Instant::now() < end, "timed out waiting for {who:?}");
+        r.step(&Default::default());
+        std::thread::sleep(Duration::from_millis(2));
+        look(r);
+        if r.session.ui_mut().is_some_and(|u| u.message_open()) {
+            r.wait(30);
+            r.tap(KeyCode::Enter);
+        }
+    }
+}
+
+/// The guard at Riften's north gate leans on the wall
+/// (`ForceGreetFromSitting`): he stops the player from there, and neither
+/// walks up nor leaves it once he has had his say.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_guard_at_riften_s_north_gate_speaks_from_his_wall() {
+    let guard = GlobalFormId::new(0, 0x0E_66FB);
+    // `RiftenGuardGreetNorthGate`, the marker his package names.
+    let wall = Vec3::new(174_164.0, -91_796.8, 11_129.1);
+    let Some(mut r) = from(Vec3::new(174_150.0, -91_530.0, 11_140.0)) else {
+        return;
+    };
+    let mut off = 0.0f32;
+    every_frame_until_talk(&mut r, guard, |r| {
+        off = off.max(position(r, guard).distance(wall));
+    });
+    assert!(off < 48.0, "he did not walk up: {off}");
+    let player = r.session.camera().position - Vec3::Z * sky_game::adapt::EYE_HEIGHT;
+    assert!(position(&r, guard).distance(player) > 210.0);
+    close_menus(&mut r);
+    assert_eq!(who_talks(&mut r, 300), None, "he had his say");
+    let off = position(&r, guard).distance(wall);
+    assert!(off < 48.0, "he stays there: {off}");
+}
+
+/// Puts the player `by` from `marker` (`ObjectReference.MoveTo`).
+fn move_player(r: &mut Headless, marker: GlobalFormId, by: Vec3) {
+    let rt = r.session.runtime_mut().expect("runtime");
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let player = rt.player();
+    let mut args = vec![Value::Object(object(marker))];
+    args.extend(by.to_array().map(Value::Float));
+    rt.vm_mut().call_method(object(player), "MoveTo", args);
+    rt.run_ops(1_000_000);
+}
+
+/// Arngeir waits in his council chair (`ForceGreetWaitSitting`): he gets up
+/// and walks to the player, and is never put back into it on the way.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn arngeir_walks_from_his_chair_to_the_player() {
+    let mq306 = GlobalFormId::new(0, 0x04_6EF3);
+    let arngeir = GlobalFormId::new(0, 0x08_86B3);
+    // `MQ302ArngeirCouncilChair`: the player is in the trigger within 500.
+    let chair = GlobalFormId::new(0, 0x02_7E83);
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |c| {
+        c.ui.on = true;
+        c.audio = Some(Box::new(FakeAudio::timed));
+    }) else {
+        return;
+    };
+    // Far from the chair until he sits.
+    move_player(&mut r, chair, Vec3::new(-1500.0, 0.0, 0.0));
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.start_quest(mq306));
+    r.until("Arngeir in his chair", 150, |s, _| {
+        let actor = s.ai().and_then(|a| a.driver.ai.actor(arngeir));
+        actor.is_some_and(|a| a.using().is_some())
+    });
+    move_player(&mut r, chair, Vec3::new(-400.0, 0.0, 0.0));
+    let mut at = position(&r, arngeir);
+    let seat = at;
+    let (mut longest, mut away) = (0.0f32, 0.0f32);
+    every_frame_until_talk(&mut r, arngeir, |r| {
+        let now = position(r, arngeir);
+        longest = longest.max(now.distance(at));
+        away = away.max(now.distance(seat));
+        at = now;
+    });
+    assert!(away > 150.0, "he walked up: {away}");
+    assert!(longest < 100.0, "a step of {longest}");
 }

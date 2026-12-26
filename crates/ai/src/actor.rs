@@ -990,10 +990,12 @@ impl Ai {
     /// stop such a walk). It ends on arrival, or when the walk fails.
     pub fn detour(&mut self, reference: GlobalFormId, goal: Option<Vec3>) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            if goal.is_none() {
+                end_detour(a, &mut self.furniture);
+                return;
+            }
             if a.detour != goal {
-                a.mover = None;
-                a.search = None;
-                a.status = MoveStatus::Idle;
+                a.halt();
             }
             a.detour = goal;
         }
@@ -1369,13 +1371,15 @@ impl Ai {
 
     /// `reference` was walked off by the game ([`Ai::detour`]): its
     /// procedure starts over, from where it now is. A procedure that had
-    /// arrived would else leave it there.
+    /// arrived would else leave it there. One still on its furniture has
+    /// not walked, and stays on it.
     pub fn walk_back(&mut self, reference: GlobalFormId) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
-            a.detour = None;
-            a.mover = None;
-            a.search = None;
-            a.status = MoveStatus::Idle;
+            end_detour(a, &mut self.furniture);
+            if a.using.is_some() {
+                return;
+            }
+            a.halt();
             a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
         }
     }
@@ -1776,6 +1780,20 @@ fn leave_marker(a: &mut AiActor, furniture: &mut FurnitureSet) {
     furniture.release(a.reference);
     if let Some(p) = a.procedure.as_mut() {
         *p = Procedure::new(p.kind.clone());
+    }
+}
+
+/// Ends the walk [`Ai::detour`] asked for, if one is on. A procedure
+/// that holds a marker the actor is not on (it left it for the walk)
+/// starts over: going on would put the actor back on it at once.
+fn end_detour(a: &mut AiActor, furniture: &mut FurnitureSet) {
+    if a.detour.take().is_none() {
+        return;
+    }
+    a.halt();
+    let on_marker = |p: &Procedure| matches!(p.phase, Phase::Using { .. });
+    if a.using.is_none() && a.procedure.as_ref().is_some_and(on_marker) {
+        leave_marker(a, furniture);
     }
 }
 
@@ -2365,10 +2383,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
                     }
                     Steer::Stop | Steer::Failed if a.detour.is_some() => {
                         // The detour is over; the procedure walks on.
-                        a.detour = None;
-                        a.mover = None;
-                        a.search = None;
-                        a.status = MoveStatus::Idle;
+                        end_detour(a, furniture);
                     }
                     Steer::Stop => a.status = MoveStatus::Arrived,
                     Steer::Failed => a.status = MoveStatus::Failed,

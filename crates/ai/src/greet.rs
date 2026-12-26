@@ -25,8 +25,9 @@ pub enum GreetTopic {
 pub struct GreetWay {
     /// Where the player must be.
     pub trigger: PackageLocation,
-    /// How close the actor walks before it speaks.
-    pub distance: f32,
+    /// How close the actor walks before it speaks; None: it speaks from
+    /// where it waits (a seat, a throne, a cart) and does not walk.
+    pub distance: Option<f32>,
     /// The actor must have detected the player.
     pub detect: bool,
     /// The branch's other conditions, run on the actor.
