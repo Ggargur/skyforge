@@ -3117,6 +3117,66 @@ fn an_explosions_enchantment_starts_no_fight_among_friends_and_allies() {
     }
 }
 
+/// The book of what an NPC casts holds its style's weight for magic: a
+/// package that names a style with none stops it casting while it runs.
+#[test]
+fn a_package_s_combat_style_weighs_an_npc_s_magic() {
+    const NO_MAGIC: u32 = 0x0100_0a11;
+    let weights: Vec<u8> = [0.5f32, 0.5, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.2]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut plugin = tes4(0, 0, &["Doors.esm"], None);
+    let style = record(b"CSTY", 0, NO_MAGIC, &sub(b"CSGD", &weights));
+    plugin.extend(group(*b"CSTY", 0, &style));
+    let mut a = arena_with(
+        vec![("Style.esp", plugin)],
+        bare,
+        Vec3::new(1200.0, 0.0, 0.0),
+    );
+    let player = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    a.rt.set_actor_value(a.npc, "Magicka", 1000.0);
+    a.driver.combat.start(a.npc, player);
+    // It casts by its own style first, so its book is made.
+    let casts = |a: &Arena, _: &[Blow]| {
+        a.driver.combat.fighter(a.npc).expect("fighter").phase == Phase::Casting
+    };
+    a.run(20.0, casts);
+    let styled = sky_ai::Package {
+        id: fx::gid(0x999),
+        edid: "Wait".to_owned(),
+        procedure: sky_ai::ProcedureKind::Other(String::new()),
+        schedule: sky_records::package::PackageSchedule {
+            month: -1,
+            day_of_week: -1,
+            date: 0,
+            hour: -1,
+            minute: -1,
+            unused: [0; 3],
+            duration: 0,
+        },
+        conditions: Vec::new(),
+        location: None,
+        target: None,
+        gait: sky_physics::Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+        ignore_combat: false,
+        combat_style: Some(GlobalFormId::new(3, 0x0a11)),
+        default_list: false,
+    };
+    assert!(a.driver.ai.set_scene_package(a.npc, Some(styled)));
+    a.run(5.0, |_, _| false);
+    for _ in 0..200 {
+        a.tick();
+        assert_eq!(a.driver.combat.casting(a.npc), None);
+    }
+    a.driver.ai.set_scene_package(a.npc, None);
+    a.run(20.0, casts);
+    assert_eq!(a.driver.combat.casting(a.npc), Some(id(mx::FIREBOLT)));
+}
+
 /// An arena whose player and innkeeper are aliases of a quest, with a
 /// script that traces each `OnSpellCast` it hears.
 fn listening(at: Vec3) -> Arena {

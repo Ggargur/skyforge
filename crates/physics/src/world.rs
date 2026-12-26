@@ -3007,6 +3007,41 @@ impl CollisionWorld {
             .is_some()
     }
 
+    /// [`CollisionWorld::capsule_blocked`] for one who gets up there:
+    /// what is simulated (its own ragdoll, another's, loose clutter) does
+    /// not count, as the capsule pushes it aside.
+    pub fn standing_blocked(&self, feet: Vec3, radius: f32, height: f32, me: Option<u64>) -> bool {
+        let (shape, pose) = capsule(feet, radius, height);
+        let mut filter = QueryFilter::exclude_dynamic()
+            .exclude_sensors()
+            .predicate(&is_enabled);
+        if let Some(own) = me.and_then(|k| self.actors.get(&k)) {
+            filter = filter.exclude_collider(own.handle);
+        }
+        let queries = self.physics.query_pipeline_with_filter(filter);
+        queries.intersect_shape(pose, &*shape).next().is_some()
+    }
+
+    /// How far along the ray from `origin` toward `dir` what does not
+    /// move is first met within `max` units (characters, sensors and
+    /// every simulated body passed through), leaving any solid shape
+    /// `origin` is in: the way a body lying there has to a spot.
+    pub fn fixed_ray_out(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(havok_point(origin), Vector::new(dir.x, dir.y, dir.z));
+        let at = havok_point(origin);
+        let outside = |h: ColliderHandle, c: &Collider| {
+            is_solid_world(h, c) && !c.shape().contains_point(c.position(), at)
+        };
+        let queries = self.physics.query_pipeline_with_filter(
+            QueryFilter::exclude_dynamic()
+                .exclude_sensors()
+                .predicate(&outside),
+        );
+        let (_, toi) = queries.cast_ray(&ray, to_havok(max), true)?;
+        Some(to_game(toi))
+    }
+
     /// How far along the ray `origin + t * dir` the solid world is first
     /// met within `max` units (characters, sensors and disabled colliders
     /// excluded): what stops an arrow.

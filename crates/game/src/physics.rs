@@ -1038,8 +1038,7 @@ impl Rig {
     /// Where the corpse `actor`'s ragdoll lies: its pelvis (its first
     /// body), if it has one.
     pub fn corpse_at(&self, actor: GlobalFormId) -> Option<Vec3> {
-        let bones = self.world.ragdoll(actor.0)?;
-        bones.first().map(|b| b.transform.w_axis.truncate())
+        self.world.ragdoll_places(actor.0)?.first().copied()
     }
 
     /// Who entered or left a trigger volume since the last call.

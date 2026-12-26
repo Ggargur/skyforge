@@ -767,7 +767,10 @@ impl State {
     ) -> u32 {
         let have = inv.items.get(&form).copied().unwrap_or(0);
         let stolen = inv.stolen_count(form);
-        let clean = have - stolen.min(have);
+        // A quest object is not sold ([`crate::quest_objects`]), and a
+        // stolen mark on its stack is its own.
+        let free = inv.unbound(form, have);
+        let clean = (have - stolen.min(have)).min(free);
         let mut n = 0;
         if clean > 0 && self.buys_with(vendor, list, form, false) {
             n += clean;
@@ -775,7 +778,7 @@ impl State {
         if stolen > 0 && self.buys_with(vendor, list, form, true) {
             n += stolen.min(have);
         }
-        n
+        n.min(free)
     }
 
     /// The player sells `count` of `form` to `vendor` at `prices`; the

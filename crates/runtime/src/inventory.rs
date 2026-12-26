@@ -72,9 +72,20 @@ pub struct Inventory {
     /// items go in a hand is the game's to decide. A weapon equipped in
     /// no hand (an older save) is held in the right.
     pub hands: [Option<GlobalFormId>; 2],
+    /// How many of an item are quest objects, the player's to keep and
+    /// without weight (`quest_objects.rs`; never 0, never more than
+    /// `items` has); filled by [`Runtime::inventory`](crate::Runtime::inventory), never saved:
+    /// the aliases say it.
+    pub quest: BTreeMap<GlobalFormId, u32>,
 }
 
 impl Inventory {
+    /// How many of the `n` of `form` are not quest objects: what has
+    /// weight (UESP "Skyrim:Quest Items") and may be parted with.
+    pub fn unbound(&self, form: GlobalFormId, n: u32) -> u32 {
+        n.saturating_sub(self.quest.get(&form).copied().unwrap_or(0))
+    }
+
     /// Makes an inventory of saved lists hold what an inventory may: no
     /// zero counts, counts and stacks within the bounds, nothing equipped
     /// or stolen that is not carried.
@@ -319,6 +330,7 @@ impl Inventories {
                     // Saved with crafting.
                     tempered: _,
                     hands,
+                    quest: _,
                 } = inv;
                 InventorySnapshot {
                     holder,
@@ -492,10 +504,15 @@ impl State {
         }
     }
 
-    /// Takes up to `count` of `form` from `holder`; returns how many were
-    /// taken. The last one gone, the form is no longer equipped.
+    /// Destroys up to `count` of `form` that `holder` has; returns how
+    /// many were taken. The last one gone, the form is no longer
+    /// equipped.
     pub fn remove_item(&mut self, holder: GlobalFormId, form: GlobalFormId, count: u32) -> u32 {
-        self.take(holder, form, count, Move::default()).0
+        let taken = self.take(holder, form, count, Move::default()).0;
+        if taken > 0 && self.item_count(holder, form) == 0 {
+            self.spend_quest_refs(holder, form);
+        }
+        taken
     }
 
     /// Takes up to `count` of `form` from `holder`, the ones not stolen
@@ -879,13 +896,14 @@ impl State {
     }
 
     /// The inventory of `holder` (empty when it has none).
-    pub fn inventory(&self, holder: GlobalFormId) -> Inventory {
+    pub fn inventory(&mut self, holder: GlobalFormId) -> Inventory {
         let mut inv = self
             .inventories
             .by_holder
             .get(&holder)
             .cloned()
             .unwrap_or_default();
+        inv.quest = self.quest_objects(holder);
         inv.tempered = self
             .crafting
             .copies
@@ -930,7 +948,7 @@ impl State {
     }
 
     /// The references of `form` that `holder` holds and a quest alias
-    /// does too, in FormID order. A plain picked-up one is not followed:
+    /// does too, quest objects last, else in FormID order. A plain picked-up one is not followed:
     /// what was eaten or spent of its form leaves it behind.
     pub(crate) fn held_alias_refs(
         &mut self,
@@ -941,9 +959,12 @@ impl State {
             .filter(|&(&r, &h)| h == holder && !self.alias_table.holding(r).is_empty())
             .map(|(&r, _)| r)
             .collect();
-        held.into_iter()
+        let mut refs: Vec<_> = held
+            .into_iter()
             .filter(|&r| self.reference(r).and_then(|s| s.base) == Some(form))
-            .collect()
+            .collect();
+        refs.sort_by_key(|&r| self.is_quest_ref(r));
+        refs
     }
 
     pub(crate) fn queue_inventory_event(&mut self, e: InventoryEvent) {

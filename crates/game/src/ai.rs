@@ -95,6 +95,7 @@ struct RawPackage {
     flags: u32,
     preferred_speed: u8,
     schedule: Option<PackageSchedule>,
+    combat_style: Option<GlobalFormId>,
     conditions: Vec<Cond>,
     template: Option<GlobalFormId>,
     values: Vec<RawValue>,
@@ -169,6 +170,7 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                 flags: g.map_or(0, |g| g.flags),
                 preferred_speed: g.map_or(0, |g| g.preferred_speed),
                 schedule: p.schedule,
+                combat_style: p.combat_style.and_then(resolve_ref),
                 conditions: p
                     .conditions
                     .iter()
@@ -479,6 +481,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         target,
         gait: Package::gait_of(own.flags, own.preferred_speed),
         ignore_combat: own.flags & sky_ai::package::FLAG_IGNORE_COMBAT != 0,
+        combat_style: own.combat_style,
         default_list: false,
         allow: main_choice.map(|c| c.allow).unwrap_or_default(),
         tree,
@@ -3328,6 +3331,7 @@ mod tests {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         };
         let with_package = |r| ActorSpec {

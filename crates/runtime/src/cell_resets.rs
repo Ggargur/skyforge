@@ -396,7 +396,7 @@ impl State {
         // What a quest alias holds or gave stays with it (CK wiki "Cell
         // Reset").
         let given = self.kept_alias_items(holder);
-        let kept: Vec<(GlobalFormId, u32)> = self
+        let held: Vec<(GlobalFormId, u32)> = self
             .inventories
             .held
             .iter()
@@ -406,17 +406,22 @@ impl State {
             .into_iter()
             .filter_map(|r| {
                 let form = self.reference(r)?.base?;
-                // Not what was taken out of it since.
-                let count = self.stack_size(r).min(self.item_count(holder, form));
-                (count > 0).then_some((form, count))
+                Some((form, self.stack_size(r)))
             })
             .collect();
+        // Held and given together, never more of a form than is there:
+        // not what was taken out of it since.
+        let mut kept: std::collections::BTreeMap<GlobalFormId, u32> = Default::default();
+        for (form, count) in held.into_iter().chain(given) {
+            let n = kept.entry(form).or_insert(0);
+            *n = n.saturating_add(count).min(self.item_count(holder, form));
+        }
         self.forget_item_state(holder);
         self.followers.dressed.remove(&holder);
         self.inventories.by_holder.remove(&holder);
         self.inventories.filled.remove(&holder);
         self.inventories.taken.remove(&holder);
-        for (form, count) in kept.into_iter().chain(given) {
+        for (form, count) in kept {
             self.give_quietly(holder, form, count, 0);
         }
         // A script's outfit comes back with what comes back.

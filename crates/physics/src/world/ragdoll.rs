@@ -852,6 +852,26 @@ impl CollisionWorld {
         )
     }
 
+    /// Where `key`'s ragdoll's bodies are: each one's centre of mass in
+    /// the world (game units), in [`CollisionWorld::ragdoll`]'s order.
+    /// The transform that one hands back maps the model's rest frame, so
+    /// its translation is where the model's origin is carried, not where
+    /// the body is.
+    pub fn ragdoll_places(&self, key: u64) -> Option<Vec<Vec3>> {
+        let r = self.ragdolls.get(&key)?;
+        Some(
+            r.bodies
+                .iter()
+                .filter_map(|&(_, h)| {
+                    let b = self.physics.bodies.get(h)?;
+                    let c = self.physics.colliders.get(*b.colliders().first()?)?;
+                    let com = c.mass_properties().local_com;
+                    Some(game_point(b.position().transform_point(com)))
+                })
+                .collect(),
+        )
+    }
+
     /// Whether every body of `key`'s ragdoll has come to rest.
     pub fn ragdoll_asleep(&self, key: u64) -> bool {
         self.ragdolls.get(&key).is_some_and(|r| {
