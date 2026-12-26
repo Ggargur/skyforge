@@ -139,7 +139,7 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                             sky_records::package::InputValue::Other(s)
                                 if &s.signature.0 == b"PDTO" =>
                             {
-                                greet_topic(&s.data, &resolve)
+                                greet_topic(s.data, &resolve)
                             }
                             _ => None,
                         },
@@ -508,6 +508,11 @@ fn greet_topic(
         1 => Some(sky_ai::GreetTopic::Subtype(value)),
         _ => None,
     }
+}
+
+/// Where the placed reference `id` is in its record.
+pub(crate) fn placed_at(world: &World<'_>, id: GlobalFormId) -> Option<Vec3> {
+    RefCache::default().get(world, id).map(|p| p.position)
 }
 
 /// [`crate::force_greet::greet_of`] of a package's tree and values.
@@ -2155,6 +2160,16 @@ impl AiDriver {
         // none) is not getting up from anything.
         let busy = self.animators.get(&reference).is_some_and(Animator::busy);
         self.ai.hold(reference, busy);
+    }
+
+    /// The quest whose alias gave `actor` its package `package`.
+    pub fn package_quest(
+        &self,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+    ) -> Option<GlobalFormId> {
+        let given = self.aliases.get(&actor)?;
+        given.iter().find(|(_, p)| p.id == package).map(|(q, _)| *q)
     }
 
     /// The packages `reference`'s quest aliases give it now, each with its

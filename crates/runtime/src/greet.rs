@@ -1,0 +1,82 @@
+//! An actor that comes up to the player and opens the conversation itself
+//! (a `ForceGreet` package; CK wiki "ForceGreet (Procedure)"): the host
+//! names it and its topic, and the conversation opens with that topic
+//! ([`State::greeting`]), the way an arrest's does.
+
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::Vm;
+
+use crate::natives::lock;
+use crate::runtime::Runtime;
+use crate::state::State;
+
+/// What an actor opens a conversation with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpeningTopic {
+    Topic(GlobalFormId),
+    /// Every topic of a subtype (`HELO`).
+    Subtype([u8; 4]),
+}
+
+impl State {
+    /// The response `speaker` would open with for `opening`, when it has
+    /// one.
+    pub(crate) fn opening_info(
+        &mut self,
+        opening: OpeningTopic,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Option<(GlobalFormId, GlobalFormId)> {
+        match opening {
+            OpeningTopic::Topic(t) => self.valid_info(t, speaker, vm).map(|i| (t, i)),
+            OpeningTopic::Subtype(s) => self.subtype_info(s, speaker, vm),
+        }
+    }
+
+    /// Whether an action of a playing scene names the alias that holds
+    /// `actor`: the scene holds it. TODO(unverified): an actor of a scene
+    /// that no action names is not held here.
+    fn scene_holds(&mut self, actor: GlobalFormId) -> bool {
+        let playing: Vec<_> = self.scenes.playing.keys().copied().collect();
+        playing.into_iter().any(|id| {
+            let Some(def) = self.scene_def(id) else {
+                return false;
+            };
+            let Some(quest) = def.quest else {
+                return false;
+            };
+            def.actions.iter().any(|a| {
+                u32::try_from(a.alias).is_ok_and(|alias| {
+                    self.alias_slot(quest, alias)
+                        .is_some_and(|i| self.aliases[i].filled == Some(actor))
+                })
+            })
+        })
+    }
+}
+
+impl Runtime {
+    /// `speaker` comes to open a conversation with a topic (None: nobody
+    /// does). Not saved: the host asks again from what runs.
+    pub fn set_opening(&mut self, opening: Option<(GlobalFormId, OpeningTopic)>) {
+        lock(&self.shared).dialogue.opening = opening;
+    }
+
+    /// Whether `speaker` has something to say for `topic` now.
+    pub fn can_open_with(&mut self, speaker: GlobalFormId, topic: OpeningTopic) -> bool {
+        lock(&self.shared)
+            .opening_info(topic, speaker, Some(&self.vm))
+            .is_some()
+    }
+
+    /// Whether the conversation that is on, or the last one, had a
+    /// response of `topic`.
+    pub fn conversation_said(&self, topic: GlobalFormId) -> bool {
+        lock(&self.shared).dialogue.conversation.contains(&topic)
+    }
+
+    /// Whether a playing scene holds `actor`.
+    pub fn scene_holds(&mut self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).scene_holds(actor)
+    }
+}

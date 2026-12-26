@@ -38,6 +38,7 @@ mod crafting;
 mod fast_travel;
 mod favor;
 mod furniture;
+mod greeting;
 mod heads;
 mod in_play;
 mod input;
@@ -1242,6 +1243,7 @@ impl<A: AudioOut> Session<A> {
         if !paused {
             self.update_dialogue(dt, scene);
             self.update_favor(dt);
+            self.update_greetings(dt);
             self.update_ai(dt, scene);
             self.update_heads(dt, scene);
             self.update_traps(world_dt);
