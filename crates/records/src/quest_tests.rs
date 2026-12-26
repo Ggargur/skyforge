@@ -369,6 +369,8 @@ fn dialogue_conditions_end_at_next_and_aliases_list_factions_and_packages() {
             sub(b"ALFC", &u32s(0x0BBB)),
             sub(b"ALPC", &u32s(0x0CCC)),
             sub(b"ALPC", &u32s(0x0DDD)),
+            sub(b"COCT", &u32s(1)),
+            sub(b"CNTO", &[u32s(0x0EEE), u32s(3)].concat()),
             sub(b"ALSP", &u32s(0x0EEE)),
             sub(b"ALED", &[]),
         ],
@@ -380,5 +382,6 @@ fn dialogue_conditions_end_at_next_and_aliases_list_factions_and_packages() {
     assert_eq!(q.dialogue_conditions[0].function, 72);
     assert_eq!(q.aliases[0].factions, [FormRef(0x0AAA), FormRef(0x0BBB)]);
     assert_eq!(q.aliases[0].packages, [FormRef(0x0CCC), FormRef(0x0DDD)]);
+    assert_eq!(q.aliases[0].items, [(FormRef(0x0EEE), 3)]);
     assert_eq!(emit_subrecords(&q.subrecords), b.data());
 }

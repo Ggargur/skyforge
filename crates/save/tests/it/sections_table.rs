@@ -502,6 +502,12 @@ fn full_save() -> SaveGame {
         ("locations discovered".into(), 4),
         ("quests completed".into(), 2),
     ];
+    // `ALGV`
+    rt.aliases_gave = vec![sky_runtime::alias_items::AliasGift {
+        quest: GlobalFormId::new(0, 0x701),
+        alias: 3,
+        items: vec![(GlobalFormId::new(0, 0x900), 2)],
+    }];
     // `QRUN`
     rt.earlier_runs = vec![(
         GlobalFormId::new(0, 0x701),
@@ -657,6 +663,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"ACTV", 1, 25, 0x88b940e7b5bc008b),
     (*b"AIPR", 5, 105, 0xcc4d086bc6543513),
+    (*b"ALGV", 1, 11, 0xfb45186a3ed2f6e2),
     (*b"ANRG", 1, 11, 0xe96e9daa4bdd1dd8),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
     (*b"AVAL", 2, 44, 0x764c80677b3063da),
