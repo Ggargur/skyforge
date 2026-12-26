@@ -31,6 +31,23 @@
 //!   "Face Target", 0x8000) and whether the subtitle shows at any
 //!   distance (the scene flag "Show All Text", 0x4): see
 //!   [`crate::SayStage`].
+//!   A **looping** one (the action flag 0x10000) says it again, after a
+//!   pause between the action's `DMIN` and `DMAX` seconds (CK wiki
+//!   "Scenes Tab", "Looping"), until its phase ends; each time the
+//!   response is chosen anew, and one that answers nothing waits and asks
+//!   again. Once said, it holds its phase no more: the phases of the
+//!   masters' 116 looping actions all end on their own, by completion
+//!   conditions or by another action. TODO(unverified): that rule, that
+//!   the pause counts from the line's end, [`MIN_LOOP_PAUSE`], and that
+//!   one still being said when its phase ends is cut by its speaker's next
+//!   line in the scene ([`crate::SayStage::cuts`]). "Do all before
+//!   repeating" (same page) is not read.
+//! - **Headtracking**: a dialogue action flagged "Headtrack Player"
+//!   (0x20000), or with a target alias (`HTID`), with a topic or without,
+//!   has its actor's head follow that one until another action says
+//!   otherwise or the scene ends (CK wiki "Scenes Tab", "Headtracking";
+//!   [`crate::Runtime::scene_looks`]). Not saved: after a load it is that
+//!   of the last such action of the phases so far.
 //! - **Package** (an actor runs packages): the first package becomes the
 //!   actor's package until the end of the action's end phase
 //!   ([`crate::Runtime::scene_packages`]; the host puts it first in the
@@ -116,9 +133,9 @@ use sky_conditions::{Cond, Subjects};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value, Vm};
 use sky_records::scene::{
-    ACTION_DIALOGUE, ACTION_PACKAGE, ACTION_TIMER, ACTOR_NO_PLAYER_ACTIVATION, ACTOR_OPTIONAL,
-    BEHAVIOUR_COMBAT_END, BEHAVIOUR_COMBAT_PAUSE, BEHAVIOUR_DEATH_END, BEHAVIOUR_DIALOGUE_END,
-    BEHAVIOUR_DIALOGUE_PAUSE,
+    ACTION_DIALOGUE, ACTION_HEADTRACK_PLAYER, ACTION_LOOPING, ACTION_PACKAGE, ACTION_TIMER,
+    ACTOR_NO_PLAYER_ACTIVATION, ACTOR_OPTIONAL, BEHAVIOUR_COMBAT_END, BEHAVIOUR_COMBAT_PAUSE,
+    BEHAVIOUR_DEATH_END, BEHAVIOUR_DIALOGUE_END, BEHAVIOUR_DIALOGUE_PAUSE,
 };
 use sky_records::vmad::Fragments;
 use sky_records::{Pack, RecordView, Scen};
@@ -146,6 +163,10 @@ pub const PACKAGE_WAIT: f32 = 60.0;
 /// Seconds a dialogue action waits for its line before it gives up (the
 /// host reports lines over; this is for one it lost).
 pub const SAY_WAIT: f32 = 120.0;
+/// The shortest pause between the lines of a looping action, seconds: one
+/// that names none does not have its line said at every update.
+/// TODO(unverified): what the original does with a pause of zero.
+pub const MIN_LOOP_PAUSE: f32 = 0.5;
 /// Completion fragments of one phase a scene waits for, at most.
 pub const MAX_HELD: usize = 16;
 
@@ -174,6 +195,15 @@ pub(crate) enum ActionKind {
     Skipped,
 }
 
+/// Whom a dialogue action has its actor's head follow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum LookAt {
+    /// "Headtrack player".
+    Player,
+    /// `HTID`: what fills this alias.
+    Alias(i32),
+}
+
 /// A scene action, with its phases inside the scene's.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ActionDef {
@@ -186,6 +216,10 @@ pub(crate) struct ActionDef {
     pub target: i32,
     /// The actor turns to face its target.
     pub face: bool,
+    /// A "Looping" line: the shortest and longest pause before it is said
+    /// again, seconds.
+    pub loops: Option<(f32, f32)>,
+    pub look: Option<LookAt>,
     pub start: u32,
     pub end: u32,
 }
@@ -311,6 +345,20 @@ impl SceneDef {
                         alias: a.alias,
                         target: a.target_alias,
                         face: a.faces_target(),
+                        loops: (a.flags & ACTION_LOOPING != 0).then(|| {
+                            let fit = |t: f32| if t.is_finite() { t } else { 0.0 };
+                            let min = fit(a.loop_min).clamp(MIN_LOOP_PAUSE, MAX_TIMER);
+                            (min, fit(a.loop_max).clamp(min, MAX_TIMER))
+                        }),
+                        look: match a.kind {
+                            ACTION_DIALOGUE if a.flags & ACTION_HEADTRACK_PLAYER != 0 => {
+                                Some(LookAt::Player)
+                            }
+                            ACTION_DIALOGUE if a.target_alias >= 0 => {
+                                Some(LookAt::Alias(a.target_alias))
+                            }
+                            _ => None,
+                        },
                         start,
                         end: a.end_phase.clamp(start, last),
                     }
@@ -363,8 +411,14 @@ impl SceneDef {
 pub(crate) enum Act {
     /// Not begun.
     Idle,
-    /// A line is being said; seconds waited.
-    Say(f32),
+    /// A line is being said; seconds waited, and whether it is a looping
+    /// action's line said before.
+    Say {
+        held: f32,
+        again: bool,
+    },
+    /// A looping action between two of its lines: seconds left.
+    Loop(f32),
     /// A timer: seconds left.
     Timer(f32),
     /// A package is the actor's; seconds waited, and whether the actor
@@ -379,7 +433,13 @@ pub(crate) enum Act {
 impl Act {
     /// Whether it lets its end phase end.
     fn lets_end(self) -> bool {
-        matches!(self, Act::Done | Act::Package { ready: true, .. })
+        matches!(
+            self,
+            Act::Done
+                | Act::Package { ready: true, .. }
+                | Act::Say { again: true, .. }
+                | Act::Loop(_)
+        )
     }
 }
 
@@ -398,6 +458,9 @@ pub(crate) struct Playing {
     /// Aliases of "Optional" actors another scene had when this one started:
     /// it plays without them. Ascending.
     pub without: Vec<i32>,
+    /// Whom each actor's head follows until another action says, or the
+    /// scene ends: actor alias to the action that said so last.
+    pub looks: BTreeMap<i32, usize>,
 }
 
 impl Playing {
@@ -409,6 +472,14 @@ impl Playing {
             acts: vec![Act::Idle; def.actions.len()],
             after: None,
             without: Vec::new(),
+            looks: BTreeMap::new(),
+        }
+    }
+
+    /// Action `i` says whom its actor's head follows.
+    fn look_of(&mut self, def: &SceneDef, i: usize) {
+        if def.actions[i].look.is_some() {
+            self.looks.insert(def.actions[i].alias, i);
         }
     }
 
@@ -419,6 +490,15 @@ impl Playing {
         p.began = true;
         p.phase = phase;
         p.begun = true;
+        // Whom the heads follow is not saved: that of the last action of
+        // the phases so far. A skipped phase's counts too.
+        let mut past: Vec<usize> = (0..def.actions.len())
+            .filter(|&i| def.actions[i].start <= phase)
+            .collect();
+        past.sort_by_key(|&i| def.actions[i].start);
+        for i in past {
+            p.look_of(def, i);
+        }
         for &i in done {
             if let Some(a) = p.acts.get_mut(i as usize) {
                 *a = Act::Done;
@@ -451,10 +531,11 @@ impl Playing {
         }
     }
 
-    /// The line of action `i` is over.
-    pub fn said(&mut self, i: usize) {
-        if let Some(a @ Act::Say(_)) = self.acts.get_mut(i) {
-            *a = Act::Done;
+    /// The line of action `i` is over; a looping one says it again after
+    /// `pause` seconds.
+    pub fn said(&mut self, i: usize, pause: Option<f32>) {
+        if let Some(a @ Act::Say { .. }) = self.acts.get_mut(i) {
+            *a = pause.map_or(Act::Done, Act::Loop);
         }
     }
 
@@ -646,7 +727,9 @@ fn begin_actions(
     packages: bool,
 ) {
     for (i, a) in def.actions.iter().enumerate() {
-        if p.acts[i] != Act::Idle || a.start > p.phase || a.end < p.phase {
+        // A looping line whose pause is over begins again.
+        let again = matches!(p.acts[i], Act::Loop(left) if left <= 0.0);
+        if (p.acts[i] != Act::Idle && !again) || a.start > p.phase || a.end < p.phase {
             continue;
         }
         if packages && !matches!(a.kind, ActionKind::Package(_)) {
@@ -658,6 +741,7 @@ fn begin_actions(
             continue;
         }
         let who = stage.actor(a.alias);
+        p.look_of(def, i);
         p.acts[i] = match (&a.kind, who) {
             (ActionKind::Say(topic), Some(actor)) => {
                 // Talking to oneself is not facing anyone.
@@ -673,7 +757,7 @@ fn begin_actions(
                         ..SayStage::default()
                     },
                 });
-                Act::Say(0.0)
+                Act::Say { held: 0.0, again }
             }
             (ActionKind::Package(package), Some(actor)) => {
                 out.push(Effect::Package {
@@ -702,12 +786,13 @@ fn run_actions(p: &mut Playing, dt: f32) {
                     *a = Act::Done;
                 }
             }
-            Act::Say(held) => {
+            Act::Say { held, .. } => {
                 *held += dt;
                 if *held >= SAY_WAIT {
                     *a = Act::Done;
                 }
             }
+            Act::Loop(left) => *left = (*left - dt).max(0.0),
             Act::Package { held, ready } if !*ready => {
                 *held += dt;
                 // The host tells the arrival ([`Playing::arrived`]).
@@ -838,6 +923,42 @@ impl State {
             self.scenes.defs.insert(id, d.clone());
         }
         d
+    }
+
+    /// Who the playing scenes have look at whom.
+    fn scene_looks(&mut self) -> Vec<(GlobalFormId, GlobalFormId)> {
+        let playing: Vec<GlobalFormId> = self.scenes.playing.keys().copied().collect();
+        let mut out = Vec::new();
+        for id in playing {
+            let Some(def) = self.scene_def(id) else {
+                continue;
+            };
+            let (Some(quest), Some(p)) = (def.quest, self.scenes.playing.get(&id)) else {
+                continue;
+            };
+            let looks: Vec<(i32, usize)> = (p.looks.iter())
+                .filter(|(a, _)| !p.without.contains(a))
+                .map(|(&a, &i)| (a, i))
+                .collect();
+            for (alias, i) in looks {
+                let mut filled = |alias: i32| {
+                    let slot = self.alias_slot(quest, u32::try_from(alias).ok()?)?;
+                    self.aliases[slot].filled
+                };
+                let Some(actor) = filled(alias) else {
+                    continue;
+                };
+                let target = match def.actions.get(i).and_then(|a| a.look) {
+                    Some(LookAt::Alias(t)) => filled(t),
+                    Some(LookAt::Player) => Some(self.player),
+                    None => None,
+                };
+                if let Some(t) = target.filter(|&t| t != actor) {
+                    out.push((actor, t));
+                }
+            }
+        }
+        out
     }
 
     /// The behaviour flags that apply to `actor` now: a dead one is only
@@ -1148,8 +1269,15 @@ impl State {
                     action,
                     actor,
                     topic,
-                    stage,
+                    mut stage,
                 } => {
+                    let looped = |i: usize| {
+                        let a = def.actions.get(i);
+                        a.is_some_and(|a| a.loops.is_some() && a.alias == def.actions[action].alias)
+                    };
+                    stage.cuts = (self.scenes.lines.iter())
+                        .find(|(_, (s, i))| *s == id && looped(*i))
+                        .map(|(&request, _)| request);
                     let request =
                         self.queue_say_staged(actor, topic, crate::dialogue::SayFor::Scene, stage);
                     match request {
@@ -1157,11 +1285,7 @@ impl State {
                             self.scenes.lines.insert(r, (id, action));
                         }
                         // The queue is full: the action is skipped.
-                        None => {
-                            if let Some(p) = self.scenes.playing.get_mut(&id) {
-                                p.said(action);
-                            }
-                        }
+                        None => self.scene_said(id, action),
                     }
                 }
                 Effect::Package {
@@ -1220,10 +1344,19 @@ impl State {
     /// The line of request `request` is over: the scene action it was for
     /// is done.
     pub(crate) fn scene_line_over(&mut self, request: u32) {
-        if let Some((scene, action)) = self.scenes.lines.remove(&request)
-            && let Some(p) = self.scenes.playing.get_mut(&scene)
-        {
-            p.said(action);
+        if let Some((scene, action)) = self.scenes.lines.remove(&request) {
+            self.scene_said(scene, action);
+        }
+    }
+
+    /// The line of action `action` of scene `id` is over.
+    fn scene_said(&mut self, id: GlobalFormId, action: usize) {
+        let loops = self
+            .scene_def(id)
+            .and_then(|d| d.actions.get(action).and_then(|a| a.loops));
+        let pause = loops.map(|(min, max)| min + self.random_fraction() * (max - min));
+        if let Some(p) = self.scenes.playing.get_mut(&id) {
+            p.said(action, pause);
         }
     }
 
@@ -1500,6 +1633,13 @@ pub(crate) fn scene_is_action_complete(
 // --------------------------------------------------------------- runtime
 
 impl crate::Runtime {
+    /// Whose head a playing scene has follow whom, as `(actor, target)`
+    /// (CK wiki "Scenes Tab", "Headtracking": until another target, or the
+    /// scene's end).
+    pub fn scene_looks(&self) -> Vec<(GlobalFormId, GlobalFormId)> {
+        crate::natives::lock(&self.shared).scene_looks()
+    }
+
     /// Whether activating the living `actor` is barred by a scene it plays
     /// in ("No Player Activation").
     pub fn scene_bars_activation(&self, actor: GlobalFormId) -> bool {
@@ -1669,6 +1809,8 @@ mod tests {
             alias,
             target: -1,
             face: false,
+            loops: None,
+            look: None,
             start,
             end,
         }
@@ -1745,11 +1887,79 @@ mod tests {
             face_target: face,
             show_all_text: true,
             dying: false,
+            cuts: None,
         };
         assert_eq!(
             stages,
             [all(Some(gid(2)), true), all(None, false), all(None, false)]
         );
+    }
+
+    #[test]
+    fn a_looping_line_is_said_again_after_its_pause_until_its_phase_ends() {
+        let mut line = action(ActionKind::Say(gid(0x77)), 6, 0, 0);
+        line.loops = Some((2.0, 4.0));
+        let timer = action(ActionKind::Timer(100.0), 0, 1, 1);
+        let mut def = scene(2, vec![line, timer]);
+        def.phases[0].done = gate();
+        let mut f = Fake {
+            actors: vec![(6, gid(1))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        let lines =
+            |out: &[Effect]| (out.iter().filter(|e| matches!(e, Effect::Say { .. }))).count();
+        assert_eq!(lines(&run(&def, &mut p, 0.0, &mut f)), 1);
+        p.said(0, Some(3.0));
+        // The pause holds, then the same line again.
+        assert_eq!(lines(&run(&def, &mut p, 2.9, &mut f)), 0);
+        assert_eq!(lines(&run(&def, &mut p, 0.2, &mut f)), 0);
+        assert_eq!(lines(&run(&def, &mut p, 0.1, &mut f)), 1);
+        assert_eq!(lines(&run(&def, &mut p, 10.0, &mut f)), 0, "in flight");
+        // Said once, it holds no phase: the conditions end it.
+        assert_eq!(complete_actions(&def, &p), [0]);
+        f.gates_open = true;
+        assert_eq!(lines(&run(&def, &mut p, 0.1, &mut f)), 0);
+        assert_eq!((p.phase, p.acts[0]), (1, Act::Done));
+        p.said(0, Some(1.0));
+        assert_eq!(p.acts[0], Act::Done, "a late report starts nothing");
+        // Saved while it loops, it is not done: the line is said again.
+        let mut loaded = Playing::restored(&def, 0, &[], &[]);
+        f.gates_open = false;
+        assert_eq!(lines(&run(&def, &mut loaded, 0.0, &mut f)), 1);
+    }
+
+    #[test]
+    fn a_head_follows_its_target_until_another_and_comes_back_after_a_load() {
+        let look = |at, phase| {
+            let mut a = action(ActionKind::Skipped, 6, phase, phase);
+            a.look = Some(at);
+            a
+        };
+        let timer = |phase| action(ActionKind::Timer(1.0), 0, phase, phase);
+        let def = scene(
+            3,
+            vec![
+                look(LookAt::Player, 0),
+                timer(0),
+                timer(1),
+                look(LookAt::Alias(9), 2),
+                timer(2),
+            ],
+        );
+        let mut f = Fake {
+            actors: vec![(6, gid(1))],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        run(&def, &mut p, 0.0, &mut f);
+        assert_eq!(p.looks.get(&6), Some(&0));
+        run(&def, &mut p, 1.5, &mut f);
+        assert_eq!((p.phase, p.looks.get(&6)), (1, Some(&0)), "kept");
+        assert_eq!(Playing::restored(&def, 1, &[], &[]).looks, p.looks);
+        run(&def, &mut p, 1.5, &mut f);
+        assert_eq!(p.looks.get(&6), Some(&3));
+        assert_eq!(Playing::restored(&def, 2, &[], &[]).looks, p.looks);
     }
 
     #[test]
@@ -1781,7 +1991,7 @@ mod tests {
         // Time passing does not end it.
         assert!(run(&def, &mut p, 30.0, &mut f).is_empty());
         assert_eq!(p.phase, 0);
-        p.said(0);
+        p.said(0, None);
         let out = run(&def, &mut p, 0.0, &mut f);
         assert_eq!(p.phase, 1);
         assert!(out.contains(&Effect::Say {
@@ -1790,7 +2000,7 @@ mod tests {
             topic,
             stage: SayStage::default(),
         }));
-        p.said(1);
+        p.said(1, None);
         assert_eq!(
             run(&def, &mut p, 0.0, &mut f),
             [Effect::Event("OnEnd"), Effect::Ended]
@@ -2077,7 +2287,7 @@ mod tests {
         for flag in [BEHAVIOUR_COMBAT_PAUSE, BEHAVIOUR_DIALOGUE_PAUSE] {
             let (def, mut p, mut f) = flagged(flag);
             run(&def, &mut p, 0.0, &mut f);
-            p.said(0);
+            p.said(0, None);
             p.arrived(1);
             f.doing = vec![(6, flag)];
             // Nothing goes on, however long.

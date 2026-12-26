@@ -9,8 +9,9 @@ use sky_loadorder::GlobalFormId;
 use super::Session;
 use crate::adapt::{EYE_HEIGHT, actor_key};
 use crate::audio::AudioOut;
-use crate::head_track::{Awareness, PlayerAt, Watcher};
+use crate::head_track::{Awareness, GIVE_UP_ANGLE, PlayerAt, Watcher};
 use crate::sink::SceneSink;
+use crate::speech_face::{angle_between, heading};
 use crate::travel::SpaceKey;
 
 /// The head node of the vanilla skeletons, as the scene names it.
@@ -30,9 +31,16 @@ impl<A: AudioOut> Session<A> {
         let feet = eye - Vec3::Z * EYE_HEIGHT;
         let player = (!self.turn.is_dead()).then_some(PlayerAt { feet, eye });
         let reach = self.heads.settings.from_player;
+        // Whom the playing scenes have the heads follow.
+        let looks = rt.scene_looks();
+        let led = |id: GlobalFormId| looks.iter().any(|l| l.0 == id);
         let watchers: Vec<Watcher> = (ai.driver.ai.actors().iter())
             .filter(|a| a.reference != me)
-            .filter(|a| a.feet().distance(feet) <= reach || self.heads.is_directed(a.reference))
+            .filter(|a| {
+                a.feet().distance(feet) <= reach
+                    || self.heads.is_directed(a.reference)
+                    || led(a.reference)
+            })
             .map(|a| {
                 // Where its head was last drawn (a sitting one's is lower
                 // than a standing one's).
@@ -52,6 +60,33 @@ impl<A: AudioOut> Session<A> {
                 }
             })
             .collect();
+        // A line said now directs its speaker itself. A scene's target is
+        // looked at while in front, not by one in a fight or whose head
+        // may not turn.
+        for &(id, target) in &looks {
+            let Some(w) = watchers.iter().find(|w| w.id == id) else {
+                continue;
+            };
+            let at = if target == me {
+                player.map(|p| (p.feet, p.eye))
+            } else {
+                let other = ai.driver.ai.actor(target);
+                other.map(|o| {
+                    let scale = ai.driver.scale(target).unwrap_or(1.0);
+                    (o.feet(), o.feet() + Vec3::Z * (EYE_HEIGHT * scale))
+                })
+            };
+            let Some((there, eye)) = at else {
+                continue;
+            };
+            if !self.heads.is_directed(id)
+                && angle_between(w.yaw, heading(w.feet, there)).abs() <= GIVE_UP_ANGLE
+                && rt.combat_target(id).is_none()
+                && rt.actor_turns_head(id)
+            {
+                self.heads.direct(id, eye, None);
+            }
+        }
         let sneaking = rt.is_sneaking(me);
         let aware = |id: GlobalFormId| {
             let Some(a) = ai.driver.ai.actor(id) else {
