@@ -395,3 +395,26 @@ fn a_scene_package_leads_through_a_load_door_off_screen() {
         })
     });
 }
+
+/// Atub's record is in the longhouse and `DA06RitualScene` waits for her
+/// at the altar outside.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_ritual_scene_brings_atub_out_of_the_longhouse() {
+    const DA06: GlobalFormId = GlobalFormId(0x0003_B681);
+    const RITUAL: GlobalFormId = GlobalFormId(0x0002_23E7);
+    const ATUB: GlobalFormId = GlobalFormId(0x0001_9E19);
+    const ALTAR: GlobalFormId = GlobalFormId(0x0003_BDE5);
+    let Some(mut r) = start(Place::Cell("LargashburShagrolsLonghouse"), |_| {}) else {
+        return;
+    };
+    assert!(rt(&mut r).start_quest(DA06));
+    r.wait(60);
+    let altar = Vec3::from(rt(&mut r).position(ALTAR).expect("the altar"));
+    assert!(rt(&mut r).start_scene(RITUAL, true));
+    r.until("Atub at the altar", 240, |s, _| {
+        let rt = s.runtime_mut().expect("scripts");
+        rt.position(ATUB)
+            .is_some_and(|p| Vec3::from(p).distance(altar) < 200.0)
+    });
+}
