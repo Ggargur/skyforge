@@ -261,6 +261,12 @@ pub(crate) enum Command {
         from: Option<GlobalFormId>,
         to: Option<GlobalFormId>,
     },
+    /// A reference moved between an attached and a detached cell
+    /// ([`crate::attach_events`]). Not saved, as a hit is not.
+    CellMoved {
+        reference: GlobalFormId,
+        attached: bool,
+    },
     /// A stage was set: find its passing log entries (conditions may read
     /// script variables, so the runtime does it), apply their flags and run
     /// their fragments.

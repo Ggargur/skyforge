@@ -93,7 +93,7 @@ impl Runtime {
                     ("OnObjectUnequipped", "OnUnequipped")
                 };
                 let args = vec![value(self, Some(form)), value(self, item_ref)];
-                let mut n = self.send_event(actor, to_actor, args);
+                let mut n = self.send_to_actor(actor, to_actor, args);
                 if let Some(r) = item_ref {
                     let a = value(self, Some(actor));
                     n += self.send_event(r, to_item, vec![a]);

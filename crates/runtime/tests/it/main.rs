@@ -55,6 +55,7 @@ mod many_plugins;
 mod markers;
 mod message;
 mod message_real;
+mod move_events;
 mod natives_basics;
 mod natives_census;
 mod natives_state;

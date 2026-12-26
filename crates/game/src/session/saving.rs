@@ -517,6 +517,7 @@ impl<A: AudioOut> Session<A> {
         // behind.
         if let Some(rt) = sc.host.runtime_mut() {
             self.turn.save_loaded(rt);
+            rt.player_loaded_game();
         }
         // The new runtime is told the sky's place again.
         self.weather_view.place = None;
