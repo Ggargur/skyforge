@@ -34,7 +34,13 @@ fn booted() -> (Runtime, MemoryLog) {
         sub(b"EDID", &zstr("Watch")),
         sub(
             b"VMAD",
-            &quest_vmad(&[], "QF_Watch", &[], WATCH, &[(0, "PlayerWatch"), (1, "ManWatch")]),
+            &quest_vmad(
+                &[],
+                "QF_Watch",
+                &[],
+                WATCH,
+                &[(0, "PlayerWatch"), (1, "ManWatch")],
+            ),
         ),
         sub(b"DNAM", &dnam(sky_records::quest::QUEST_START_GAME_ENABLED)),
         alias(0, "Player", b"ALFR", PLAYER),
@@ -60,7 +66,11 @@ fn booted() -> (Runtime, MemoryLog) {
 /// What the handlers traced since the last call, the locations by name.
 fn heard(rt: &mut Runtime) -> Vec<String> {
     rt.run_ops(1_000_000);
-    let names = [(FARM_LOC, "farm"), (HOUSE_LOC, "house"), (WORLD_LOC, "world")];
+    let names = [
+        (FARM_LOC, "farm"),
+        (HOUSE_LOC, "house"),
+        (WORLD_LOC, "world"),
+    ];
     rt.take_messages()
         .into_iter()
         .filter_map(|m| match m {

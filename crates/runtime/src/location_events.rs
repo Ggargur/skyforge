@@ -46,10 +46,9 @@ impl State {
         // Within one grid square of one cell nothing changes: this runs
         // every frame for every actor that walks.
         let square = |p: [f32; 3]| sky_world::grid_of(p[0], p[1]);
-        let stays = cell.is_none_or(|c| r.cell == Some(c)) && square(r.position) == square(position);
-        let before = (told && !stays)
-            .then(|| self.location_before(id))
-            .flatten();
+        let stays =
+            cell.is_none_or(|c| r.cell == Some(c)) && square(r.position) == square(position);
+        let before = (told && !stays).then(|| self.location_before(id)).flatten();
         if let Some(r) = self.reference(id) {
             r.position = position;
             r.angle = angle;
@@ -73,7 +72,11 @@ impl State {
 
     /// After a change of place: queues the event when the location is
     /// another than `before` ([`State::location_before`]).
-    pub(crate) fn location_after(&mut self, id: GlobalFormId, before: Option<Option<GlobalFormId>>) {
+    pub(crate) fn location_after(
+        &mut self,
+        id: GlobalFormId,
+        before: Option<Option<GlobalFormId>>,
+    ) {
         if let Some(from) = before {
             let to = self.current_location(id);
             self.location_changed(id, from, to);
@@ -91,9 +94,10 @@ impl State {
         if from == to {
             return;
         }
-        let waiting = self.commands.iter().position(
-            |c| matches!(c, Command::LocationChanged { actor: a, .. } if *a == actor),
-        );
+        let waiting = self
+            .commands
+            .iter()
+            .position(|c| matches!(c, Command::LocationChanged { actor: a, .. } if *a == actor));
         let Some(i) = waiting else {
             self.commands
                 .push_back(Command::LocationChanged { actor, from, to });
