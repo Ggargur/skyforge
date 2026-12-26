@@ -28,8 +28,9 @@
 //! spares its caster, as the spell's area does, and a weapon's does not.
 //!
 //! Whoever shot or cast it is blamed; one a script placed and one an
-//! object fired or cast with no blame are nobody's doing. Not done: the
-//! push of loose things and corpses, the object left behind, chains.
+//! object fired or cast with no blame are nobody's doing. The hazard it
+//! leaves is [`super::hazards`]'. Not done: the push of loose things and
+//! corpses, other objects left behind, chains.
 //!
 //! An explosion waits for the frame's [`Combat::resolve`]; a load or a
 //! door drops what waits.
@@ -42,6 +43,7 @@ use sky_physics::CollisionWorld;
 use sky_records::shout::expl_flags;
 use sky_runtime::Explosion;
 use sky_runtime::Runtime;
+use sky_runtime::destruction::ObjectHit;
 use sky_runtime::magic::{Cast, MagicItem};
 
 use super::{Combat, hull};
@@ -52,7 +54,7 @@ const MAX_WAITING: usize = 32;
 /// The fastest an explosion pushes.
 const MOST_PUSH: f32 = 1000.0;
 /// How far above its point an explosion looks from, out of the floor.
-const LIFT: f32 = 16.0;
+pub(super) const LIFT: f32 = 16.0;
 /// A surface this near over the point is the one it lies on.
 const ON_SURFACE: f32 = 0.05;
 /// Shares of an actor's height looked at: seen at either, it is reached.
@@ -199,6 +201,50 @@ impl Combat {
                 }
                 self.blown(ai, rt, player, &e, &b, id, (feet, radius));
             }
+            if let Some(hazard) = e.leaves {
+                self.hazards.add(hazard, b.at, (b.blame, b.spare), None);
+            }
+            Self::blown_things(rt, collision, &e, &b);
+        }
+    }
+
+    /// The things that break within the explosion `b` take its damage and
+    /// hear of it (`OnHit` with the explosion): by the CK wiki
+    /// ("Explosion"), a reference whose location is within the radius.
+    fn blown_things(
+        rt: &mut Runtime,
+        collision: Option<&CollisionWorld>,
+        e: &Explosion,
+        b: &SetOff,
+    ) {
+        if e.radius.is_nan() || e.radius <= 0.0 {
+            return;
+        }
+        for t in rt.breakables() {
+            let at = Vec3::from(t.position);
+            // A NaN anywhere reaches nothing.
+            if at.distance(b.at) > e.radius || !at.is_finite() || !b.at.is_finite() {
+                continue;
+            }
+            // Its own collision does not shield it, nor the floor it lies
+            // in: an oil pool's origin is often a little under the mesh.
+            if e.flags & expl_flags::IGNORE_LOS == 0
+                && let Some(world) = collision
+            {
+                let from = b.at + Vec3::Z * LIFT;
+                let to = at + Vec3::Z * LIFT - from;
+                let len = to.length();
+                if len >= 1.0 && world.world_ray_past(t.id.0, from, to, len).is_some() {
+                    continue;
+                }
+            }
+            let hit = ObjectHit {
+                attacker: b.blame,
+                source: Some(b.expl),
+                damage: e.damage,
+                ..Default::default()
+            };
+            rt.hit_object(t.id, hit);
         }
     }
 
@@ -251,7 +297,7 @@ impl Combat {
         }
     }
 
-    fn enchant(
+    pub(super) fn enchant(
         &mut self,
         rt: &mut Runtime,
         blame: Option<GlobalFormId>,

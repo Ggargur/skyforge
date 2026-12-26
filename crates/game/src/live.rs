@@ -1694,6 +1694,12 @@ impl LiveAi {
         {
             let at = (b.base, Vec3::from(b.position));
             // It hurts whom it reaches in the next frame's combat.
+            let hazard = host.as_deref_mut().and_then(ScriptHost::runtime_mut);
+            if hazard.and_then(|rt| rt.hazard(at.0)).is_some() {
+                let combat = &mut self.driver.combat;
+                combat.place_hazard(at.0, at.1, b.cause, b.placed);
+                continue;
+            }
             self.driver.combat.set_off(at.0, at.1, b.cause);
             self.spell_fx
                 .blast(world, &mut self.spell_art, at, self.clock, scene);

@@ -163,6 +163,7 @@ pub mod comer;
 mod hull;
 pub use blast::WentOff;
 pub mod detection;
+pub mod hazards;
 pub mod killmove;
 mod magic;
 mod object_magic;
@@ -1701,6 +1702,10 @@ pub struct Combat {
     arrows: Arrows,
     /// Who casts what ([`magic`]).
     spells: magic::Spells,
+    /// What stays on the ground ([`hazards`]).
+    hazards: hazards::Hazards,
+    /// The spells on things that break now ([`objects`]).
+    on_things: objects::OnThings,
     pub player: PlayerFight,
     stealth: Stealth,
     /// Guards that reached the player to arrest it, with their faction.
@@ -1777,6 +1782,8 @@ impl Combat {
             impacts: Vec::new(),
             arrows: Arrows::default(),
             spells: Default::default(),
+            hazards: Default::default(),
+            on_things: Default::default(),
             player: PlayerFight::default(),
             stealth: Stealth::default(),
             arrests: Vec::new(),
@@ -2212,6 +2219,8 @@ impl Combat {
         self.world_blows.clear();
         // What was about to go off stays where it was.
         self.spells.blasts.clear();
+        self.hazards.clear();
+        self.on_things.clear();
     }
 
     /// A saved game was loaded: arrows in the air or stuck belong to the
@@ -3884,6 +3893,8 @@ impl Combat {
         self.magic(ai, scales, rt, (player_id, player), collision, dt);
         self.fly(ai, scales, rt, (player_id, player), collision, dt);
         self.explosions(ai, scales, rt, (player_id, player), collision);
+        self.hazard_step(ai, rt, (player_id, player), collision, dt);
+        self.on_things.pass(dt);
         self.last_time += t0.elapsed();
     }
 
@@ -4034,6 +4045,16 @@ impl Combat {
                 let radius = PLAYER_RADIUS + a.flight.radius;
                 let t = archery::segment_hits_cylinder(from, to, player.1, radius, PLAYER_HEIGHT);
                 consider(player.0, t);
+            }
+            // A spell's missile meets what breaks on the way to whoever
+            // or whatever stops it.
+            if let Some(item) = &a.spell {
+                let until = (best.map(|b| b.0).into_iter())
+                    .chain(wall.map(|w| w + SAME_HIT))
+                    .fold(1.0_f32, f32::min);
+                for thing in things.touched(from, from + seg * until) {
+                    self.spell_on_thing(rt, thing, a.shooter, item);
+                }
             }
             // A thing that breaks, met before anyone and before the
             // wall, which its own collision is part of: hence the slack.
