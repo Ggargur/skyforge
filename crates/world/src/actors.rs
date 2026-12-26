@@ -31,9 +31,10 @@
 //!   item: a multi-slot armor competes with its whole rating, so a
 //!   three-slot set rated 35 is worn over a cuirass rated 30 and boots
 //!   rated 10 (no public source says how the original weighs multi-slot
-//!   items). Shields in the inventory are worn like any armor
-//!   (TODO(unverified): the original equips a shield only with a
-//!   one-handed weapon).
+//!   items). Shields in the inventory are worn like any armor; one is not
+//!   drawn while a weapon that takes both hands is in hand
+//!   ([`WeaponInfo::two_handed`]). TODO(unverified): whether the original
+//!   unequips it, and what a two-handed weapon's sheathed owner wears.
 //! * **Addons.** Per worn `ARMO`, every `ARMA` that fits the actor's race
 //!   (`RNAM` or an additional race); when none does, those that fit the
 //!   race's armor race (`RACE` `RNAM`). The skin `ARMO` (`NPC_` `WNAM`,
