@@ -507,6 +507,7 @@ mod tests {
             equipped: [SWORD].into_iter().collect(),
             stolen: Default::default(),
             tempered: BTreeMap::from([(SWORD, 6)]),
+            quest: Default::default(),
             hands: [Some(SWORD), Some(SWORD)],
         };
         let g = crate::inventory::gear_of(&r, &inv);

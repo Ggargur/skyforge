@@ -82,11 +82,11 @@ impl State {
     /// Whether what `actor` carries weighs more than its `CarryWeight`
     /// (UESP "Skyrim:Carry Weight").
     pub(crate) fn is_over_encumbered(&mut self, actor: GlobalFormId) -> bool {
-        let weight: f32 = self
-            .inventory(actor)
+        let inv = self.inventory(actor);
+        let weight: f32 = inv
             .items
             .iter()
-            .filter_map(|(&f, &n)| Some(self.item_info(f)?.weight * n as f32))
+            .filter_map(|(&f, &n)| Some(self.item_info(f)?.weight * inv.unbound(f, n) as f32))
             .sum();
         let max = self
             .av_get(actor, "CarryWeight")
@@ -614,7 +614,12 @@ impl State {
         form: GlobalFormId,
         count: u32,
     ) -> Option<GlobalFormId> {
-        let held = self.held_ref(holder, form);
+        // A quest object stays while another item of the form can go.
+        let spare = (self.item_count(holder, form))
+            .saturating_sub(self.quest_count(holder, form));
+        let held = self
+            .held_ref(holder, form)
+            .filter(|&r| count > spare || !self.is_quest_ref(r));
         let (taken, stolen) = self.take(
             holder,
             form,

@@ -463,6 +463,7 @@ pub mod player_controls;
 pub mod player_marker;
 pub mod progression;
 pub mod quest;
+mod quest_objects;
 mod quest_targets;
 pub mod ragdoll;
 pub mod regard;

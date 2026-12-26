@@ -180,6 +180,7 @@ impl<A: AudioOut> Session<A> {
     /// reference standing for them, or None when there are none to drop.
     pub fn drop_item(&mut self, form: GlobalFormId, count: u32) -> Option<GlobalFormId> {
         let rt = self.scripts.as_mut()?.host.runtime_mut()?;
+        let count = rt.player_may_part(form, count, None);
         let r = rt.drop_item(rt.player(), form, count)?;
         self.place_dropped(r);
         Some(r)

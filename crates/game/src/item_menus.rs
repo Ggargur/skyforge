@@ -169,6 +169,9 @@ pub struct ItemsView {
     pub last_open: Option<std::time::Duration>,
     /// Books asked to be read, for the game to open.
     books: Vec<BookRequest>,
+    /// The game setting of what was refused (a quest object's drop), to
+    /// be said by the next frame.
+    refused: Option<&'static str>,
     /// The record whose model was last asked for, and that model.
     model: Option<(GlobalFormId, Option<ItemModel>)>,
 }
@@ -517,6 +520,14 @@ impl ItemsView {
             return;
         };
         let me = cx.rt.player();
+        let count = if giving {
+            self.may_part(cx, form, count, None)
+        } else {
+            count
+        };
+        if count == 0 {
+            return;
+        }
         let refusal = if giving {
             let it = (form, count);
             refuses_give(cx.world, cx.names, &mut self.catalog, cx.rt, actor, it)
@@ -931,6 +942,15 @@ impl ItemsView {
         for (kind, e) in events.into_iter().flatten() {
             self.menu_event(cx, ui.as_deref_mut(), kind, e, &mut step);
         }
+        if let Some(setting) = self.refused.take() {
+            let text = cx
+                .names
+                .and_then(|n| n.setting_texts(cx.world, &[setting]).pop().flatten());
+            match (ui.as_deref_mut(), text) {
+                (Some(ui), Some(text)) => ui.notify(&text),
+                (_, text) => eprintln!("notification: {}", text.as_deref().unwrap_or(setting)),
+            }
+        }
         for (actor, form, on) in cx.rt.take_equip_requests() {
             // The runtime marked it; what it takes off follows the rules,
             // and a weapon goes to the right hand.
@@ -1072,7 +1092,9 @@ impl ItemsView {
                 }
             }
             ItemMenuEvent::Drop { id, count } => {
-                if let Some(r) = cx.rt.drop_item(me, GlobalFormId(id), count) {
+                let form = GlobalFormId(id);
+                let count = self.may_part(cx, form, count, None);
+                if let Some(r) = cx.rt.drop_item(me, form, count) {
                     step.dropped.push(r);
                 }
             }
@@ -1100,6 +1122,10 @@ impl ItemsView {
             ItemMenuEvent::Store { id, count } => {
                 if let Some(c) = self.container {
                     let form = GlobalFormId(id);
+                    let count = self.may_part(cx, form, count, Some(c));
+                    if count == 0 {
+                        return;
+                    }
                     if cx.rt.inventory(me).equipped.contains(&form)
                         && cx.rt.item_count(me, form) <= count
                     {
@@ -1252,6 +1278,23 @@ impl ItemsView {
         t.count
     }
 
+    /// How many of `count` of `form` the player may drop, give away or
+    /// store in `into`; with none because it is a quest object, he is
+    /// told.
+    fn may_part(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        form: GlobalFormId,
+        count: u32,
+        into: Option<GlobalFormId>,
+    ) -> u32 {
+        let may = cx.rt.player_may_part(form, count, into);
+        if may == 0 && count > 0 && cx.rt.item_count(cx.rt.player(), form) > 0 {
+            self.refused = Some("sDropQuestItemWarning");
+        }
+        may
+    }
+
     /// Uses the player's `form` (see the module docs).
     pub(crate) fn use_item(&mut self, cx: &mut ItemsContext<'_>, form: GlobalFormId) {
         let me = cx.rt.player();
@@ -1261,6 +1304,15 @@ impl ItemsView {
         let Some(item) = self.catalog.get(cx.world, cx.names, form) else {
             return;
         };
+        // Nor is a quest object eaten.
+        let eaten = matches!(
+            item.info.kind,
+            ItemType::Potion | ItemType::Food | ItemType::Ingredient
+        );
+        if eaten && cx.rt.player_may_part(form, 1, None) == 0 {
+            self.refused = Some("sNoEatQuestItem");
+            return;
+        }
         match item.info.kind {
             ItemType::Weapon | ItemType::Armor | ItemType::Ammo => {
                 if cx.rt.inventory(me).equipped.contains(&form) {

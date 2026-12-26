@@ -10,9 +10,8 @@
 //!
 //! `RemoveAllItems` moves stolen items as anyone's own unless
 //! `abKeepOwnership` (CK wiki "RemoveAllItems - ObjectReference"; an
-//! item's only ownership here is its stolen mark). Not done: the page has
-//! quest items stay unless `abRemoveQuestItems`; here they go with the
-//! rest (#484).
+//! item's only ownership here is its stolen mark). Quest
+//! objects stay unless `abRemoveQuestItems` ([`crate::quest_objects`]).
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
@@ -171,8 +170,12 @@ fn remove_all_items(st: &mut State, c: &NativeCall<'_>) -> Res {
     if let Some(o) = to {
         st.fill_inventory(o);
     }
-    let items: Vec<(GlobalFormId, u32)> = st.inventory(holder).items.into_iter().collect();
-    for (f, n) in items {
+    // Quest objects stay unless `abRemoveQuestItems` (CK wiki
+    // "RemoveAllItems - ObjectReference").
+    let quest_items = boolean(c, 2, false);
+    let inv = st.inventory(holder);
+    for (&f, &n) in &inv.items {
+        let n = if quest_items { n } else { inv.unbound(f, n) };
         match to {
             Some(o) => st.transfer_marked(holder, o, f, n, keep_ownership),
             None => st.take(holder, f, n, Move::default()).0,
