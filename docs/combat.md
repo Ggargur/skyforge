@@ -443,14 +443,13 @@ Each NPC fights by the combat style (`CSTY`, `ZNAM`) of its base, or of its
 template under "Use AI Data" ([actors](actors.md#who-governs-what)). While
 it runs a package that names a combat style (`CNAM`; CK wiki "Package
 (Form)": the style it uses while the package is active), that one stands in:
-in its attacks, its spells and, for a dragon, its flight, which starts
-over under the new one. The package's own again afterwards. 142 packages of
-the masters name a style. Which weapons it carries in two hands still goes
-by its own. The
-fields are documented (CK wiki "CombatStyle", UESP), but how the engine uses
-them is not, so each one scales the brain's own rhythm. The default style
-(offensive and defensive 0.5, every melee multiplier 1) fights exactly as an
-NPC without one.
+in its attacks, its spells and, for a dragon, its flight, which starts over
+under the new one. The actor's own again afterwards. 142 packages of the
+masters name a style. Which weapons it carries in two hands still goes by
+its own. The fields are documented (CK wiki "CombatStyle", UESP), but how
+the engine uses them is not, so each one scales the brain's own rhythm. The
+default style (offensive and defensive 0.5, every melee multiplier 1) fights
+exactly as an NPC without one.
 
 | Field | What it changes |
 |---|---|
@@ -838,15 +837,19 @@ taken as an impulse on an 8 kg body, one body of the ragdoll
 ragdoll exists waits two seconds for it. A corpse drawn again while it
 falls (beheaded at its death) keeps moving as it was.
 
-The living are thrown down the same way by a hard push (Unrelenting
-Force) and get up once the ragdoll rests: see
-[Ragdoll pushes](magic.md#ragdoll-pushes). One gets up under its pelvis,
-on the floor there (the navmesh says which floor, the collision how high),
-and not at the height of its lowest body: a limb may hang off a ledge or
-pass through the ground. Where a capsule has no room there, it gets up at the
-nearest free spot of the navmesh within 144 units. A save made while one is
-down has it on that floor too, without the look for room. TODO(unverified): where the original has one
-get up is not documented; these rules are ours.
+The living are thrown down the same way by a hard push (Unrelenting Force)
+and get up once the ragdoll rests: see [Ragdoll
+pushes](magic.md#ragdoll-pushes). One gets up under its pelvis (the centre
+of mass of the ragdoll's first body), on the floor there (the navmesh says
+which floor, the collision how high). With no navmesh there, a floor is
+looked for no more than 64 units under it, so one still falling at the time
+limit is not set down far below; with none, it gets up at the height of its
+lowest body. Where a capsule has no room there, it gets up at the nearest
+free spot of the navmesh within 144 units that has no fixed thing between it
+and the body. Loose things and ragdolls, its own among them, take no room:
+the capsule pushes them aside. A save made while one is down has it on that
+floor too, without the look for room. TODO(unverified): where the original
+has one get up is not documented; these rules are ours.
 
 A corpse is picked, looted and named where its ragdoll lies: the crosshair's
 ray is cast against the ragdoll's bodies. Only the moving ragdoll's actor is

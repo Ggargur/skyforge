@@ -31,7 +31,7 @@ use sky_vfs::Vfs;
 use sky_world::World;
 
 use crate::boot::VfsScripts;
-use crate::live::{FloorUnder, LiveAi, lying_feet};
+use crate::live::{FeetOf, LiveAi};
 use crate::scripts::ScriptHost;
 
 /// The quicksave file in `dir`.
@@ -175,12 +175,12 @@ pub fn capture(
     player: Option<PlayerState>,
     mut world: WorldState,
     description: &str,
-    floor: &FloorUnder<'_>,
+    feet_of: &FeetOf<'_>,
 ) -> Option<(SaveGame, Duration)> {
     let t = Instant::now();
     let game_days = host.game_days().unwrap_or(0.0);
     let rt = host.runtime_mut()?;
-    let lying = stand_fallen(rt, &mut world.ragdolls, floor);
+    let lying = stand_fallen(rt, &mut world.ragdolls, feet_of);
     let before: Vec<_> = lying
         .iter()
         .filter_map(|&(id, ..)| rt.placement(id).map(|p| (id, p)))
@@ -216,40 +216,26 @@ pub fn capture(
     ))
 }
 
-/// Actors thrown down (see [`Runtime::ragdoll_actor`]) are saved standing
-/// where they lie ([`lying_feet`]), not as ragdolls: who is down is not part of a save, so
-/// a ragdoll kept for a living actor (one thrown down, or one that got up
-/// on the frame of the save) would be applied to a standing one. The
-/// ragdolls of the living are taken out of `ragdolls`, and the places of
-/// those still down become where they would stand up: `(actor, feet,
-/// angle)`. The runtime is not moved here (a later apply of the live
-/// ragdolls would rebuild them at the feet): [`capture`] moves them for
-/// the snapshot only.
+/// Actors thrown down (see [`Runtime::ragdoll_actor`]) are saved
+/// standing where they lie, not as ragdolls: who is down is not part of a
+/// save, so a ragdoll kept for a living actor (one thrown down, or one
+/// that got up on the frame of the save) would be applied to a standing
+/// one. The ragdolls of the living are taken out of `ragdolls`, and the
+/// places of those still down become where they would stand up
+/// (`feet_of`): `(actor, feet, angle)`. One whose ragdoll is not made yet
+/// keeps its place. The runtime is not moved here (a later apply of the
+/// live ragdolls would rebuild them at the feet): [`capture`] moves them
+/// for the snapshot only.
 fn stand_fallen(
     rt: &Runtime,
     ragdolls: &mut Vec<sky_physics::RagdollState>,
-    floor: &FloorUnder<'_>,
+    feet_of: &FeetOf<'_>,
 ) -> Vec<(GlobalFormId, [f32; 3], [f32; 3])> {
-    let mut lying = Vec::new();
-    for id in rt.ragdolled() {
-        let (Some(at), Some(place)) = (
-            ragdolls.iter().position(|r| r.key == id.0),
-            rt.placement(id),
-        ) else {
-            continue;
-        };
-        let Some(first) = ragdolls[at].bodies.first() else {
-            continue;
-        };
-        let low = ragdolls[at]
-            .bodies
-            .iter()
-            .map(|b| b.position.z)
-            .fold(f32::INFINITY, f32::min);
-        if let Some(feet) = lying_feet(floor, first.position, low) {
-            lying.push((id, feet.to_array(), place.angle));
-        }
-    }
+    let lying = rt
+        .ragdolled()
+        .into_iter()
+        .filter_map(|id| Some((id, feet_of(id)?.to_array(), rt.placement(id)?.angle)))
+        .collect();
     ragdolls.retain(|r| rt.is_dead(GlobalFormId(r.key)));
     lying
 }

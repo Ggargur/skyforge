@@ -679,9 +679,9 @@ pub fn read_cell(
     Some(c)
 }
 
-/// The height of the floor to stand up on for one lying with its pelvis
-/// (its ragdoll's first body) at a point, if one is found.
-pub type FloorUnder<'a> = dyn Fn(Vec3) -> Option<f32> + 'a;
+/// Where an actor who is down would stand up, if its ragdoll is there
+/// ([`ragdoll_feet`]).
+pub type FeetOf<'a> = dyn Fn(GlobalFormId) -> Option<Vec3> + 'a;
 
 /// How far from the pelvis, up or down, the navmesh's floor is taken for
 /// the one it lies on, and how far over that floor, or over a pelvis that
@@ -689,8 +689,11 @@ pub type FloorUnder<'a> = dyn Fn(Vec3) -> Option<f32> + 'a;
 const MESH_REACH: f32 = 48.0;
 const OVER_MESH: f32 = 16.0;
 const OVER_PELVIS: f32 = 8.0;
-/// How far under a pelvis with no navmesh a floor is looked for.
-const FLOOR_UNDER: f32 = 200.0;
+/// How far under a pelvis with no navmesh a floor is looked for. Short:
+/// at the time limit a ragdoll may still be falling, or lie on something
+/// loose, and is not to be set down on what is far below; the capsule of
+/// one left in the air falls by itself.
+const FLOOR_UNDER: f32 = 64.0;
 
 /// The floor under one lying with its pelvis at `pelvis`. Where the
 /// navmesh (`mesh`, its nearest point) runs there it says which floor that
@@ -713,7 +716,7 @@ fn floor_at(
 }
 
 /// [`floor_at`] over the game's navmeshes and collision.
-pub(crate) fn floor_under(
+fn floor_under(
     nav: Option<&NavWorld>,
     world: &CollisionWorld,
     pelvis: Vec3,
@@ -724,15 +727,21 @@ pub(crate) fn floor_under(
 
 /// Where one lying with its pelvis at `pelvis` and its lowest body at
 /// height `low` stands up: under its pelvis, on the floor there. A limb
-/// may hang off a ledge or pass through the ground, so the lowest body is
-/// taken only where no floor is found: a capsule started under a floor
-/// stays wedged there.
-pub(crate) fn lying_feet(floor: &FloorUnder<'_>, pelvis: Vec3, low: f32) -> Option<Vec3> {
+/// may hang off a ledge, so the lowest body is taken only where no floor
+/// is found.
+fn lying_feet(
+    floor: &dyn Fn(Vec3) -> Option<f32>,
+    pelvis: Vec3,
+    low: f32,
+) -> Option<Vec3> {
     let z = floor(pelvis).filter(|z| z.is_finite()).unwrap_or(low);
     let feet = pelvis.with_z(z);
     feet.is_finite().then_some(feet)
 }
 
+/// How far over its feet and a spot's the way between them is looked
+/// along: over a step, under what one cannot walk through.
+const WAY_OVER: f32 = 32.0;
 /// How far over its feet a capsule is tried for room, and the rings
 /// around a spot with none: this far apart, this many of them, and this
 /// many directions in each.
@@ -743,7 +752,7 @@ const DIRECTIONS: u8 = 8;
 
 /// `feet`, or where a capsule has no room there, the nearest spot around
 /// it that `spot` gives (a floor someone can walk on) and that `blocked`
-/// says is free. `feet` when none is.
+/// does not refuse. `feet` when none is.
 fn room_near(
     feet: Vec3,
     spot: &dyn Fn(Vec3) -> Option<Vec3>,
@@ -766,14 +775,17 @@ fn room_near(
         .unwrap_or(feet)
 }
 
-fn ragdoll_feet(world: &CollisionWorld, nav: &NavWorld, id: GlobalFormId) -> Option<Vec3> {
-    let bones = world.ragdoll(id.0)?;
-    let pelvis = bones.first()?.transform.w_axis.truncate();
-    let low = bones
-        .iter()
-        .map(|b| b.transform.w_axis.z)
-        .fold(f32::INFINITY, f32::min);
-    lying_feet(&|p| floor_under(Some(nav), world, p), pelvis, low)
+/// [`lying_feet`] of the ragdoll of `id`, its first body being the
+/// pelvis. `None` when it has none (not made yet).
+pub(crate) fn ragdoll_feet(
+    world: &CollisionWorld,
+    nav: Option<&NavWorld>,
+    id: GlobalFormId,
+) -> Option<Vec3> {
+    let places = world.ragdoll_places(id.0)?;
+    let pelvis = *places.first()?;
+    let low = places.iter().map(|p| p.z).fold(f32::INFINITY, f32::min);
+    lying_feet(&|p| floor_under(nav, world, p), pelvis, low)
 }
 
 /// [`room_near`] the feet of the one of `id` who gets up there with the
@@ -790,9 +802,13 @@ fn standing_room(
         let over = on.truncate().distance(p.truncate()) < 1.0 && (on.z - p.z).abs() <= MESH_REACH;
         over.then(|| floor_under(Some(nav), world, on).map(|z| p.with_z(z)))?
     };
+    // No room for a capsule, or a wall between the body and the spot.
     let blocked = |at: Vec3| {
-        let at = at + Vec3::Z * ROOM_OVER;
-        world.capsule_blocked(at, cfg.radius, cfg.height, Some(id.0))
+        let from = feet + Vec3::Z * WAY_OVER;
+        let way = at + Vec3::Z * WAY_OVER - from;
+        let over = at + Vec3::Z * ROOM_OVER;
+        world.standing_blocked(over, cfg.radius, cfg.height, Some(id.0))
+            || (way.length() > 1.0 && world.fixed_ray_out(from, way, way.length()).is_some())
     };
     room_near(feet, &spot, &blocked)
 }
@@ -1795,7 +1811,7 @@ impl LiveAi {
             }
             let lying = collision.as_deref().and_then(|w| {
                 let nav = &self.driver.nav;
-                let feet = ragdoll_feet(w, nav, id)?;
+                let feet = ragdoll_feet(w, Some(nav), id)?;
                 let cfg = self.known.get(&id).map(|k| k.spec.capsule);
                 Some(cfg.map_or(feet, |c| standing_room(w, nav, &c, id, feet)))
             });
@@ -3528,6 +3544,143 @@ mod tests {
         assert_eq!(lying_feet(&|_| Some(f32::NAN), pelvis, 40.0), low);
         assert_eq!(lying_feet(&|_| None, Vec3::NAN, 40.0), None);
         assert_eq!(lying_feet(&|_| None, pelvis, f32::INFINITY), None);
+    }
+
+    /// A flat floor at 0 with fixed boxes on it: (centre, half extents).
+    fn room(boxes: &[(Vec3, Vec3)]) -> CollisionWorld {
+        use sky_physics::testutil::{NifWriter, rigid_body};
+        let models: Vec<Vec<u8>> = boxes
+            .iter()
+            .map(|&(_, half)| {
+                let mut w = NifWriter::new();
+                w.node(&[], 1, [0.0; 3], 1.0);
+                w.collision_object(0, 2);
+                w.block("bhkRigidBody", rigid_body(3, 1, [0.0; 3], 0.0, 7));
+                w.box_shape((half / sky_physics::HAVOK_SCALE).to_array(), 0.0);
+                w.bytes()
+            })
+            .collect();
+        let source: sky_physics::ModelSource = Arc::new(move |p: &str| {
+            let n: usize = p.parse().map_err(|_| format!("{p}: not found"))?;
+            models.get(n).cloned().ok_or_else(|| format!("{p}: not found"))
+        });
+        let layers = sky_physics::LayerMask::CHARACTER_DEFAULT;
+        let mut w = CollisionWorld::new(source, 1, layers);
+        for (i, &(at, _)) in boxes.iter().enumerate() {
+            let xf = glam::Mat4::from_translation(at);
+            w.add_reference(100 + i as u64, &i.to_string(), xf);
+        }
+        let level = vec![0.0f32; 33 * 33];
+        w.add_terrain(1, glam::Vec2::splat(-2048.0), level, [false; 4]);
+        assert!(w.settle(Duration::from_secs(10)));
+        w
+    }
+
+    /// A navmesh of flat rectangles at height 0: (x from, x to).
+    fn strips(spans: &[(f32, f32)]) -> NavWorld {
+        use sky_ai::navmesh::{Edge, NavMeshData, NavTri};
+        let mut nav = NavWorld::new();
+        for (i, &(x0, x1)) in spans.iter().enumerate() {
+            let at = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+            let tri = |vertices| NavTri {
+                vertices,
+                edges: [Edge::None; 3],
+                flags: 0,
+            };
+            nav.add(Arc::new(NavMeshData {
+                id: GlobalFormId(500 + i as u64),
+                vertices: vec![
+                    at(x0, -1000.0),
+                    at(x1, -1000.0),
+                    at(x1, 1000.0),
+                    at(x0, 1000.0),
+                ],
+                triangles: vec![tri([0, 1, 2]), tri([0, 2, 3])],
+                doors: Vec::new(),
+            }));
+        }
+        nav
+    }
+
+    const DOWN: GlobalFormId = GlobalFormId(77);
+    /// Where the pelvis of [`throw`]'s chain is at rest: its middle.
+    const PELVIS_REST: Vec3 = Vec3::new(0.0, 0.0, 75.0);
+
+    /// A chain (pelvis, spine, head) thrown at `velocity` and left to
+    /// come to rest; where its pelvis then is.
+    fn throw(w: &mut CollisionWorld, velocity: Vec3) -> Vec3 {
+        let at = |z: f32| glam::Mat4::from_translation(Vec3::new(0.0, 0.0, z));
+        let chain = sky_physics::world::capsule_chain(&[
+            (10, at(60.0), None),
+            (11, at(90.0), Some(0)),
+            (12, at(120.0), Some(1)),
+        ]);
+        let xf = glam::Mat4::IDENTITY;
+        assert_eq!(w.add_ragdoll(DOWN.0, &chain, xf, &|_| None, velocity), 3);
+        for _ in 0..720 {
+            w.step();
+        }
+        let bones = w.ragdoll(DOWN.0).expect("ragdoll");
+        bones[0].transform.transform_point3(PELVIS_REST)
+    }
+
+    /// Thrown any way, it gets up where its pelvis lies, not where the
+    /// pelvis body carries the model's origin (between the feet).
+    #[test]
+    fn the_feet_are_under_the_pelvis_wherever_it_was_thrown() {
+        for d in 0..8u8 {
+            let mut w = room(&[]);
+            let turn = f32::from(d) / 8.0 * std::f32::consts::TAU;
+            let pelvis = throw(&mut w, Vec3::new(turn.cos(), turn.sin(), 0.0) * 300.0);
+            let feet = ragdoll_feet(&w, Some(&strips(&[])), DOWN).expect("feet");
+            let off = feet.truncate().distance(pelvis.truncate());
+            assert!(off < 3.0, "{d}: {off} from {pelvis}, at {feet}");
+            assert!(feet.z.abs() < 3.0, "{d}: on the floor, {feet}");
+        }
+    }
+
+    /// Its own ragdoll, still there as it gets up, takes no room from it.
+    #[test]
+    fn one_on_open_ground_gets_up_where_it_lies() {
+        let mut w = room(&[]);
+        let pelvis = throw(&mut w, Vec3::new(100.0, 0.0, 0.0));
+        let feet = pelvis.with_z(0.0);
+        let nav = strips(&[(-1000.0, 1000.0)]);
+        let cfg = PlayerConfig::default();
+        assert_eq!(standing_room(&w, &nav, &cfg, DOWN, feet), feet);
+    }
+
+    /// The nearest free spot is on the body's own side of a wall.
+    #[test]
+    fn one_thrown_against_a_wall_gets_up_on_its_own_side() {
+        for side in [1.0f32, -1.0] {
+            for gap in [2.0f32, 5.0] {
+                // A wall 8 thick, the navmesh ending 30 short of it on
+                // both sides.
+                let half = Vec3::new(4.0, 500.0, 100.0);
+                let w = room(&[(Vec3::new(side * (gap + 4.0), 0.0, 100.0), half)]);
+                let mut spans = [(-600.0, gap - 30.0), (gap + 38.0, 600.0)];
+                if side < 0.0 {
+                    spans = spans.map(|(a, b)| (-b, -a));
+                }
+                let cfg = PlayerConfig::default();
+                let at = standing_room(&w, &strips(&spans), &cfg, DOWN, Vec3::ZERO);
+                // In the second ring, the first with a navmesh.
+                assert!(side * at.x < 0.0, "{side} {gap}: {at}");
+                let off = at.truncate().length();
+                assert!((off - 2.0 * RING_STEP).abs() < 0.01, "{off}");
+            }
+        }
+    }
+
+    /// A body that ended up inside a wall is not held by it.
+    #[test]
+    fn one_inside_a_wall_gets_up_beside_it() {
+        let w = room(&[(Vec3::new(0.0, 0.0, 100.0), Vec3::new(8.0, 500.0, 100.0))]);
+        let nav = strips(&[(-600.0, 600.0)]);
+        let cfg = PlayerConfig::default();
+        let at = standing_room(&w, &nav, &cfg, DOWN, Vec3::ZERO);
+        assert!(at.x.abs() > 8.0 + cfg.radius, "{at}");
     }
 
     /// An away actor forgotten past the limit is not left hidden by the
