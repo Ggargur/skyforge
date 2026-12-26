@@ -1122,6 +1122,17 @@ impl UiLayer {
         .map(|s| s.item.kind())
     }
 
+    /// The item whose model the open item menu wants shown
+    /// ([`ItemMenu::model_item`]). None under the book menu, whose book
+    /// would stand in it.
+    pub fn item_model(&mut self) -> Option<u64> {
+        if self.book_open() {
+            return None;
+        }
+        let kind = self.open_item_menu()?;
+        self.item_menu(kind)?.model_item()
+    }
+
     /// What the player did in the item menus since the last take.
     pub fn take_item_events(&mut self) -> Vec<(ItemMenuKind, ItemMenuEvent)> {
         let mut out = Vec::new();

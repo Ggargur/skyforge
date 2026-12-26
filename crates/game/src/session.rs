@@ -1274,6 +1274,8 @@ impl<A: AudioOut> Session<A> {
         self.update_lockpicking(dt, scene);
         self.update_crafting();
         self.update_books(dt, scene, render);
+        // After the books: the book menu takes the item view's place.
+        self.update_item_view(scene);
         self.update_sleep_wait(dt);
         self.update_race_menu();
         // A menu opened in this frame stops the rest of it; one closed in

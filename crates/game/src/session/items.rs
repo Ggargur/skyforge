@@ -9,6 +9,7 @@ use sky_ui::UiLayer;
 
 use super::Session;
 use crate::audio::AudioOut;
+use crate::sink::SceneSink;
 
 /// A dropped item appears this far ahead of the player's feet and this
 /// high above them, clear of a wall by the margin. TODO(unverified): the
@@ -159,6 +160,17 @@ impl<A: AudioOut> Session<A> {
                 }
             }
         }
+    }
+
+    /// The chosen item's model beside the open item menu's list, or none.
+    pub(super) fn update_item_view(&mut self, scene: &mut dyn SceneSink) {
+        let shown = self.ui.as_mut().and_then(UiLayer::item_model);
+        let base = shown.and_then(|id| {
+            let rt = self.scripts.as_mut()?.host.runtime_mut()?;
+            Some(rt.base_item(GlobalFormId(id)))
+        });
+        let model = base.and_then(|b| self.items.model(&self.world, b));
+        scene.set_item_view(model);
     }
 
     /// The player drops `count` of `form` as from the inventory menu: the

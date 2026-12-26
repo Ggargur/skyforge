@@ -280,3 +280,63 @@ fn the_cards_say_what_each_thing_does() {
     let mine = f.card(ItemMenuKind::Barter, bread, false);
     assert!(mine.effects.contains("Health"), "{:?}", mine.effects);
 }
+
+/// The model asked for: the highlighted item's, in the inventory, a
+/// container and barter, and none for an empty list or a closed menu.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_menus_ask_for_the_highlighted_items_model() {
+    let mut f = fixture();
+    let me = f.rt.player();
+    let close = |f: &mut Fixture| {
+        f.tap(UiKey::Tab);
+        f.frames(40);
+        assert_eq!(f.ui.open_item_menu(), None);
+        assert_eq!(f.ui.item_model(), None);
+    };
+    f.open_inventory();
+    assert_eq!(f.ui.item_model(), None, "an empty list");
+    close(&mut f);
+    let sword = f.find(*b"WEAP", "IronSword");
+    let helmet = f.find(*b"ARMO", "ArmorHideHelmet");
+    let potion = f.find(*b"ALCH", "RestoreHealth02");
+    for item in [sword, potion, helmet] {
+        f.rt.add_item(me, item, 1);
+        f.open_inventory();
+        // Into the list (a second opening keeps the movie's place in it).
+        f.tap(UiKey::Right);
+        f.frames(10);
+        assert_eq!(f.ui.item_model(), Some(item.0), "{:08x}", item.0);
+        if item == helmet {
+            // A book read over the menu takes the model's place.
+            assert!(f.ui.open_book("text", false, None).is_some(), "a book");
+            assert_eq!(f.ui.item_model(), None);
+            f.ui.close_book();
+        }
+        close(&mut f);
+        f.rt.remove_item(me, item, 1);
+    }
+
+    let wardrobe = GlobalFormId(WARDROBE);
+    f.rt.fill_inventory(wardrobe);
+    f.open_container(wardrobe);
+    f.tap(UiKey::Right);
+    f.frames(10);
+    let shown = f.ui.item_model().expect("the container's highlighted item");
+    assert!(f.rt.inventory(wardrobe).items.keys().any(|k| k.0 == shown));
+    close(&mut f);
+
+    let nobody = |_: &Runtime| Vec::new();
+    let mut cx = ItemsContext {
+        rt: &mut f.rt,
+        world: &f.world,
+        names: Some(&f.names),
+        witnesses: &nobody,
+    };
+    let hulda = GlobalFormId(HULDA);
+    assert!(f.view.open_barter(&mut cx, Some(&mut f.ui), hulda));
+    f.frames(30);
+    f.tap(UiKey::Right);
+    f.frames(10);
+    assert!(f.ui.item_model().is_some(), "barter");
+}

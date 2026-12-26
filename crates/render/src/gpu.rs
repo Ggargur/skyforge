@@ -171,6 +171,9 @@ pub struct Renderer {
     /// The close up's ([`FramePlan::close_up`]).
     close_up_buffer: wgpu::Buffer,
     close_up_group: wgpu::BindGroup,
+    /// The item view's ([`FramePlan::item`]).
+    item_buffer: wgpu::Buffer,
+    item_group: wgpu::BindGroup,
     /// The view model's vertical field of view (radians); `None`: the
     /// camera's.
     view_model_fov: Option<f32>,
@@ -735,6 +738,20 @@ impl Renderer {
                 resource: close_up_buffer.as_entire_binding(),
             }],
         });
+        let item_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("item view frame"),
+            size: size_of::<FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let item_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("item view frame"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: item_buffer.as_entire_binding(),
+            }],
+        });
         let fallbacks = Fallbacks {
             white: solid_texture(&device, &queue, [255; 4]),
             grey: solid_texture(&device, &queue, [128, 128, 128, 255]),
@@ -773,6 +790,8 @@ impl Renderer {
             view_model_group,
             close_up_buffer,
             close_up_group,
+            item_buffer,
+            item_group,
             view_model_fov: None,
             world_hidden: false,
             place_grade_off: false,
@@ -1337,6 +1356,52 @@ impl Renderer {
         });
     }
 
+    fn draw_item_view(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        aspect: f32,
+        list: &crate::batch::ViewModelPlan,
+    ) {
+        let eye = crate::item_view::camera();
+        let frame = crate::item_view::lighting().uniform(
+            eye.view_projection(aspect),
+            eye.position,
+            self.space,
+        );
+        self.queue
+            .write_buffer(&self.item_buffer, 0, bytemuck::bytes_of(&frame));
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("item view"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &self.item_group, &[]);
+        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+        self.draw_batches(&mut pass, &list.opaque);
+        pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+        self.draw_batches(&mut pass, &list.blended);
+    }
+
     /// Draws the blood over the skinned shapes.
     fn draw_blood(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[crate::batch::BloodDraw]) {
         if draws.is_empty() {
@@ -1719,6 +1784,8 @@ impl Renderer {
                     .iter()
                     .flat_map(|c| c.opaque.iter().chain(&c.blended)),
             )
+            .chain(&plan.item.opaque)
+            .chain(&plan.item.blended)
         {
             if let Some(m) = self.material(b.material)
                 && m.material.shading != crate::material::Shading::Water
@@ -2040,6 +2107,11 @@ impl Renderer {
                 self.color_format,
                 &g.uniform(self.space),
             );
+        }
+        // The chosen item of the item menus, over the finished frame: the
+        // place's light, fog and grade are not the item view's.
+        if !plan.item.is_empty() {
+            self.draw_item_view(&mut enc, final_target, &depth, aspect, &plan.item);
         }
         self.queue.submit([enc.finish()]);
     }
