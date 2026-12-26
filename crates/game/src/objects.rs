@@ -1,5 +1,5 @@
 //! Objects that move by a behavior graph: levers, pull chains, gates,
-//! puzzle pillars, and the benches with a graph ([`mark_furniture`]).
+//! puzzle pillars, and the benches with a graph (`mark_furniture`).
 //!
 //! Their models name a behavior project (`BSBehaviorGraphExtraData`)
 //! with a Havok skeleton and animations, the kind actors have

@@ -550,7 +550,7 @@ pub struct CellRef {
     /// The base object is an activator, a dragon perch or a bench: its
     /// model may have a graph.
     pub activator: bool,
-    /// The base object is a bench ([`crate::objects::mark_furniture`]).
+    /// The base object is a bench (`crate::objects::mark_furniture`).
     pub bench: bool,
     /// The graph of its model ([`crate::objects`]).
     pub object: Option<Arc<crate::objects::ObjectModel>>,
