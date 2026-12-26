@@ -212,9 +212,15 @@ fn give_packages(rt: &mut Runtime, driver: &mut AiDriver, world: &World<'_>, hel
                 p.bind_aliases(&|a| rt.alias_ref(quest, u32::try_from(a).ok()?));
                 bound.insert(actor, named);
             }
-            driver
-                .ai_of(actor, player)
-                .set_scene_package(actor, Some(p));
+            let ai = driver.ai_of(actor, player);
+            // The same one again after a gap is a new action's: it ends
+            // and starts as any package does.
+            if held.get(&actor).is_some_and(|g| g.unwanted > 0)
+                && ai.scene_package(actor) == Some(id)
+            {
+                ai.set_scene_package(actor, None);
+            }
+            ai.set_scene_package(actor, Some(p));
         }
     }
     for (actor, id) in wanted {

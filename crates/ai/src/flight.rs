@@ -494,7 +494,8 @@ impl Flier {
         let off = self.pos - at;
         self.phase == Phase::Hovering
             && off.truncate().length() <= HOVER_REACH * 2.0
-            && off.z.abs() <= HOVER_REACH
+            // Its clearance may hold it above a place on the ground.
+            && (-HOVER_REACH..=MIN_CLEARANCE + HOVER_REACH).contains(&off.z)
     }
 
     /// Puts it down at `pos` facing `yaw`, on the ground.
@@ -1222,6 +1223,22 @@ mod tests {
         run(&mut f, &order, 15.0);
         assert!(f.pos().distance(at) < 150.0, "{:?}", f.pos());
         assert!(f.speed() < 5.0, "{}", f.speed());
+    }
+
+    /// A hover at no height over a place on the ground is held at the
+    /// clearance: that is as near as it gets.
+    #[test]
+    fn a_hover_held_up_by_its_clearance_hangs_over_its_place() {
+        let flat: &dyn Fn(Vec2) -> Option<f32> = &|_| Some(0.0);
+        let at = Vec3::new(500.0, 3000.0, 0.0);
+        let mut f = Flier::new(Vec3::new(0.0, 0.0, 900.0), 0.0, FlightSpeeds::default());
+        f.phase = Phase::Flying;
+        for _ in 0..(40.0 / DT) as usize {
+            f.step(DT, &Order::Hover { at }, flat, None);
+        }
+        assert!(f.hangs_over(at), "{:?}", f.pos());
+        assert!(!f.hangs_over(at + Vec3::X * 1000.0));
+        assert!(!f.hangs_over(at + Vec3::Z * 2000.0), "still below");
     }
 
     #[test]

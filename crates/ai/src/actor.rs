@@ -1426,8 +1426,9 @@ impl Ai {
         self.actors.iter().filter_map(|a| {
             let (package, act) = a.act_pending()?;
             let at = a.target.filter(|t| t.is_finite())?;
-            // A flier is there when it hangs over its place.
-            let there = if a.flying {
+            // A flier with a hover is there when it hangs over its place.
+            let hovers = a.flying && matches!(a.wish, Some(Wish::Hover { .. }));
+            let there = if hovers {
                 a.hovering
             } else {
                 a.activity() == Some(Activity::Standing) && !a.short_of_place()
@@ -1435,7 +1436,7 @@ impl Ai {
             // The flying trees' shout only turns the head to the target
             // (`JustHeadtrack`, CK wiki "Shout (Procedure)"): it does not
             // wait for the body, which the game turns all the same.
-            let turned = a.flying || faces(a.yaw, a.feet(), at);
+            let turned = hovers || faces(a.yaw, a.feet(), at);
             let free = a.combat.is_none() && a.talking.is_none();
             (there && turned && free).then_some((a.reference, package, act, at))
         })
