@@ -8,11 +8,11 @@
 //! ```
 
 use glam::Vec3;
-use sky_papyrus::{ObjRef, Value};
-use sky_runtime::form_handle;
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;

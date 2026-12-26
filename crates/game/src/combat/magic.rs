@@ -308,6 +308,9 @@ pub(super) struct Spells {
     /// A Whirlwind Sprint of the player's not yet handed to the host
     /// ([`Combat::take_player_dash`]).
     pub(super) player_dash: Option<super::shout::Dash>,
+    /// What actors do because a package says so
+    /// ([`super::package_act`]).
+    pub(super) acting: super::package_act::Acting,
     /// Pushes to give the actors at the next think (it moves them).
     pub(super) knocks: Vec<(GlobalFormId, Vec3)>,
     /// Who the runtime holds as dual casting ([`Runtime::set_dual_casting`]).
@@ -366,6 +369,7 @@ impl Spells {
         self.books.clear();
         self.shout_events.clear();
         self.player_dash = None;
+        self.acting = Default::default();
         self.knocks.clear();
         self.knockdowns.clear();
         self.player_knock = None;
@@ -612,7 +616,7 @@ pub fn cast_start_event(item: &MagicItem, left: bool) -> &'static str {
 }
 
 /// How far a spell reaches along the caster's aim.
-fn reach_of_spell(rt: &Runtime, item: &MagicItem) -> f32 {
+pub(super) fn reach_of_spell(rt: &Runtime, item: &MagicItem) -> f32 {
     let proj = item.projectile().and_then(|p| rt.spell_projectile(p));
     let ok = |r: f32| r.is_finite() && r > 0.0;
     let r = match item.delivery {
@@ -639,7 +643,9 @@ fn distance_to_body(p: Vec3, feet: Vec3, height: f32) -> f32 {
 impl Combat {
     /// The spell `actor` is casting, if any.
     pub fn casting(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
-        self.spells.npc.get(&actor).map(|c| c.item.id)
+        self.npc_casts()
+            .find(|c| c.0 == actor)
+            .map(|(_, item, ..)| item.id)
     }
 
     /// The NPCs casting and what (shouts included).
@@ -651,6 +657,7 @@ impl Combat {
             .npc
             .iter()
             .map(|(&id, c)| (id, &*c.item, c.dual, c.at))
+            .chain(self.spells.acting.casts())
     }
 
     /// The spell the player charges or keeps up in a hand.
@@ -1499,7 +1506,7 @@ impl Combat {
     /// `range`, and where the ray ends (on it, on the world, or at its
     /// range).
     #[allow(clippy::too_many_arguments)]
-    fn first_along(
+    pub(super) fn first_along(
         ai: &Ai,
         rt: &Runtime,
         player: (GlobalFormId, Vec3),
@@ -1660,6 +1667,10 @@ impl Combat {
                 let (hit, at) = Self::first_along(
                     ai, rt, player, collision, d.from, d.dir, range, d.caster, object,
                 );
+                // What breaks on the way takes the spell too.
+                for thing in super::objects::Things::of(rt, collision).touched(d.from, at) {
+                    self.spell_on_thing(rt, thing, d.caster, item);
+                }
                 if hit.is_some() || (d.seconds.is_none() && item.area() > 0) {
                     self.land(ai, rt, player, &d, hit, at);
                 }

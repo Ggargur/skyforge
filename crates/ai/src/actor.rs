@@ -58,6 +58,7 @@
 //! strafing).
 
 use std::collections::HashMap;
+use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -68,6 +69,7 @@ use sky_physics::{
     CollisionWorld, Hull, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP, Speeds,
 };
 
+use crate::act::Act;
 use crate::flight::{FlightSpeeds, Wish};
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
 use crate::greet::Greet;
@@ -95,6 +97,8 @@ pub const AVOID_MARGIN: f32 = 48.0;
 
 /// How far furniture is looked for around an "in cell" location's point.
 pub const IN_CELL_AREA: f32 = 4096.0;
+/// How near to its aim an actor turns before its act (radians).
+const ACT_AIM: f32 = 0.2;
 
 /// How far furniture is looked for around a package's place, at least.
 pub const MIN_AREA: f32 = 256.0;
@@ -442,8 +446,9 @@ pub struct AiActor {
     ended: Option<GlobalFormId>,
     /// The end of the package that runs was told ([`AiEvent::End`]).
     finished: bool,
-    /// The package that runs greets ([`crate::greet`]): it is done when
-    /// its greeting is, whatever its procedure does.
+    /// The package that runs greets ([`crate::greet`]) or acts
+    /// ([`crate::act`]): it is done when the game says so, whatever its
+    /// procedure does.
     greets: bool,
     greeted: bool,
     /// Root motion still to apply ([`Ai::shove`]).
@@ -513,6 +518,13 @@ impl AiActor {
     /// it was entered from, and whether it is a bedroll.
     pub fn pose(&self) -> Option<(MarkerUse, crate::furniture::Side, bool)> {
         self.pose
+    }
+
+    fn act_pending(&self) -> Option<(GlobalFormId, Act)> {
+        let p = self.package()?;
+        let pending = self.greets && !self.finished && !self.greeted && !self.rebound;
+        let act = p.act?;
+        pending.then_some((p.id, act))
     }
 
     /// [`Procedure::finished`] of what it runs.
@@ -1351,8 +1363,11 @@ impl Ai {
         if !a.scene_package || a.current != Some(0) || a.rebound {
             return None;
         }
-        // One that greets is on its way until it has.
-        if a.greets && !a.finished && !a.greeted {
+        // One that greets is on its way until it has, and one with an act
+        // until that is done. A fight or a flight puts an act off for
+        // good as far as a scene can tell: it does not wait for one.
+        let off = (a.combat.is_some() || a.flying) && a.package().is_some_and(|p| p.act.is_some());
+        if a.greets && !a.finished && !a.greeted && !off {
             return a.procedure.as_ref().map(|_| Activity::Going);
         }
         a.activity()
@@ -1363,6 +1378,32 @@ impl Ai {
         let a = self.actor(reference)?;
         let pending = a.greets && !a.finished && !a.greeted && !a.rebound;
         a.package()?.greet.as_ref().filter(|_| pending)
+    }
+
+    /// The act `reference`'s package still owes, with the package.
+    pub fn act_pending(&self, reference: GlobalFormId) -> Option<(GlobalFormId, Act)> {
+        self.actor(reference)?.act_pending()
+    }
+
+    /// Those that stand at their place turned to what their act is aimed
+    /// at, ready for the game to do it: the actor, its package, the act
+    /// and where its target is.
+    pub fn ready_acts(&self) -> impl Iterator<Item = (GlobalFormId, GlobalFormId, Act, Vec3)> {
+        self.actors.iter().filter_map(|a| {
+            let (package, act) = a.act_pending()?;
+            let at = a.target.filter(|t| t.is_finite())?;
+            let there = a.activity() == Some(Activity::Standing) && a.combat.is_none();
+            let turned = !a.short_of_place() && faces(a.yaw, a.feet(), at);
+            (there && turned && a.talking.is_none()).then_some((a.reference, package, act, at))
+        })
+    }
+
+    /// `reference` has done its act: its package is done at its next
+    /// tick. It stays where the act left it.
+    pub fn acted(&mut self, reference: GlobalFormId) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.greeted = a.greets;
+        }
     }
 
     /// `reference` has said its greeting and the player has left the
@@ -1819,6 +1860,19 @@ fn end_detour(a: &mut AiActor, furniture: &mut FurnitureSet) {
     }
 }
 
+/// The heading from `at` to `to` on the ground plane, if they are apart.
+fn bearing(at: Vec3, to: Vec3) -> Option<f32> {
+    let d = (to - at).truncate();
+    (d.length_squared() > 1.0).then(|| d.y.atan2(d.x))
+}
+
+/// Whether one at `at` with heading `yaw` looks at `to`, within
+/// [`ACT_AIM`].
+fn faces(yaw: f32, at: Vec3, to: Vec3) -> bool {
+    let turn = |h: f32| (h - yaw + PI).rem_euclid(TAU) - PI;
+    bearing(at, to).is_none_or(|h| turn(h).abs() <= ACT_AIM)
+}
+
 /// Takes back what `a` was doing in a save (see [`ActorMemory`]): its
 /// heading, random generator and next evaluation, and the furniture
 /// marker its procedure holds or heads for (when still free).
@@ -1947,7 +2001,7 @@ fn evaluate_package(
                 furniture.release(actor);
             }
             if let Some(p) = next.and_then(|i| a.packages.get(i)) {
-                a.greets = p.greet.is_some();
+                a.greets = p.greet.is_some() || p.act.is_some();
                 let seed = match &memory {
                     Some(m) => m.seed,
                     None if rebound => a.seed,
@@ -2203,7 +2257,9 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
         (Some(c), Some(p)) => (c.location.map_or(0.0, |l| l.radius), p.gait, c.allow),
         _ => (0.0, sky_physics::Gait::Walk, Allow::default()),
     };
-    let target = a.choice.as_ref().and_then(|c| c.target);
+    // One with an act looks at what it is aimed at.
+    let act = a.act_pending().map(|(_, act)| act.target);
+    let target = act.or_else(|| a.choice.as_ref().and_then(|c| c.target));
     a.target = target.and_then(|target| resolve_target(a, target, t.host));
 
     // 2. Procedure.
@@ -2239,6 +2295,12 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
             dt: t.dt,
         }),
         None => Order::Stand,
+    };
+    let order = match (order, a.target.filter(|_| act.is_some())) {
+        (Order::Stand, Some(to)) if a.activity() == Some(Activity::Standing) => {
+            Order::Face(bearing(at, to).unwrap_or(a.yaw))
+        }
+        (order, _) => order,
     };
     let order = match (a.combat, a.detour) {
         (Some(c), _) => c,

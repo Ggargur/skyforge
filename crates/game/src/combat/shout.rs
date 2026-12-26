@@ -122,6 +122,11 @@ const SPRINTS: [&str; 3] = [
     "ShoutSprintLongestStart",
 ];
 
+/// Whether `event` is a Whirlwind Sprint's ([`SPRINTS`]).
+pub(super) fn is_sprint(event: &str) -> bool {
+    SPRINTS.contains(&event)
+}
+
 /// The clips those events play, whose root motion is the way gone.
 const SPRINT_CLIPS: [&str; 3] = ["medium", "long", "longest"];
 
@@ -497,8 +502,8 @@ impl Combat {
         if sprints(shouted.spell) {
             let words = shouted.words.clamp(1, SPRINTS.len());
             self.spells.owe(shouter, SPRINTS[words - 1]);
-            // TODO(unverified): an NPC's is not moved; none shouts it
-            // yet but by the `Shout` package procedure, which only stands.
+            // An NPC is moved by the clip its event starts
+            // ([`Combat::send_pending`]).
             if shouter == rt.player() {
                 let (sin, cos) = self.player.yaw.sin_cos();
                 self.spells.player_dash = Some(Dash {

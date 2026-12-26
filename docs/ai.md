@@ -306,6 +306,63 @@ stays done while it is the one chosen. Not done: actors on horseback (the
 player does not ride), "Once Per Day", the CK wiki's notes on topics of more
 than four lines and on actors with an alpha below 1.
 
+## Shouts by order
+
+A package whose main procedure is `Shout` (CK wiki
+[Shout (Procedure)](https://ck.uesp.net/wiki/Shout_(Procedure)): go to the
+location, use the shout at the target, done when it is over) has its actor
+walk there and turn to the target (`sky_ai::act`); the game then draws
+breath, shouts and ends the package (`sky_game::combat`). The scene that gave
+the package waits for that. The actor uses the shout the package names
+whether it has it or not: in the masters no NPC but test ones is given
+`MQ105PhantomFormShout`, and none Clear Skies or `MQ105WhirlwindSprintShout`,
+which these packages name. All its words are used, its voice must have
+recovered, and with `HoldWhenBlocked` it waits while someone else stands in
+front of it, nearer than the target. A fight, death, paralysis, a talk or
+another package breaks it off, and it starts over after; once the shout went, the
+package is done instead. A save made before the package's end starts it over.
+
+This is what `MQ105` needs: the phantoms Einarth, Borri and Wulfgar shout up
+(`0002F2D9` to `DB`), Arngeir's Clear Skies (`0007A4CC`) and Wulfgar's
+Whirlwind Sprint (`000C3A12`).
+
+TODO(unverified): that the breath takes `fAIShoutMinAimSeconds`, that the
+package is over one second after the shout, and that the order waits for the
+voice. Not done: the dragons' trees that shout from a hover, an orbit, a perch
+or between two walks (`ShoutFromHover` and others, whose main procedure is
+not the shout), `JustHeadtrack`.
+
+## Casts by order
+
+A package whose main procedure is `UseMagic` (CK wiki
+[UseMagic (Procedure)](https://ck.uesp.net/wiki/UseMagic_(Procedure))) goes the
+same way: to the location, turned to the target, then the spell for the cast
+time, the cool down, and so on until it has cast as often as asked. The package
+is then done; the `UseMagicRepeat` template never is. A spell named as a form is
+cast whether the actor has it or not, and no magicka is spent. The actor raises
+its hands for magic first and lowers them after.
+
+With `HoldWhenBlocked`, no cast begins, and a stream stops, while someone else
+than the target is in the line of the cast or within 10 degrees of it, as far
+as the spell reaches (`fAIAimBlockedToleranceDegrees`, CK wiki
+[FAIAimBlockedToleranceDegrees](https://ck.uesp.net/wiki/FAIAimBlockedToleranceDegrees)).
+This is how practice stays practice. The College's students cast real Flames,
+Sparks and Frostbite at a marker, and their packages set `HoldWhenBlocked`;
+`MG01`'s teaching spell is a copy of Firebolt whose effect lacks the Hostile
+flag. No crime comes of a cast, since none is the player's.
+
+The casts made are not saved: after a load or a break (the same as a shout's)
+the count starts over. A package already done stays done.
+
+TODO(unverified): that the cast time is the charge of a spell that is let go
+(never less than the spell's own) and the whole of a stream (an NPC's usual
+stream when 0); that a most below the least means the least, and 0 casts one;
+that a broken-off stream does not count; how long raising and lowering the
+hands takes (one second here); and what becomes of one a spell already flying
+meets (it is a hit like any other). Not done: a spell given as a type ("Spells:
+Range Target", 4 of the masters' 74 `UseMagic` packages: J'zargo's practice,
+Ancano at the Eye, Ildari, a College change-of-location one), and `UseWeapon` out of a fight.
+
 ## Riders and horses
 
 A placed actor's `XHOR` link is its horse (xEdit names it "Horse"; three of
@@ -713,6 +770,10 @@ and a script `MoveTo` moves the AI.
 
 The load doors between spaces form a graph, read from door references
 (`XTEL`). A route is the list of legs with the fewest doors, up to 6.
+Of several doors to the same space it takes the nearest, but for the last
+one it adds the walk from where the door lets out to the goal (straight
+lines, TODO(unverified)): Helgen's keep has a front door for each side, into
+two halves of one cell.
 
 | Situation | What the actor does |
 |---|---|

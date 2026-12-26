@@ -163,10 +163,12 @@ pub mod comer;
 mod hull;
 pub use blast::WentOff;
 pub mod detection;
+pub mod hazards;
 pub mod killmove;
 mod magic;
 mod object_magic;
 mod objects;
+mod package_act;
 pub mod player_turn;
 pub mod shout;
 pub mod style;
@@ -1700,6 +1702,10 @@ pub struct Combat {
     arrows: Arrows,
     /// Who casts what ([`magic`]).
     spells: magic::Spells,
+    /// What stays on the ground ([`hazards`]).
+    hazards: hazards::Hazards,
+    /// The spells on things that break now ([`objects`]).
+    on_things: objects::OnThings,
     pub player: PlayerFight,
     stealth: Stealth,
     /// Guards that reached the player to arrest it, with their faction.
@@ -1776,6 +1782,8 @@ impl Combat {
             impacts: Vec::new(),
             arrows: Arrows::default(),
             spells: Default::default(),
+            hazards: Default::default(),
+            on_things: Default::default(),
             player: PlayerFight::default(),
             stealth: Stealth::default(),
             arrests: Vec::new(),
@@ -2211,6 +2219,8 @@ impl Combat {
         self.world_blows.clear();
         // What was about to go off stays where it was.
         self.spells.blasts.clear();
+        self.hazards.clear();
+        self.on_things.clear();
     }
 
     /// A saved game was loaded: arrows in the air or stuck belong to the
@@ -3883,6 +3893,8 @@ impl Combat {
         self.magic(ai, scales, rt, (player_id, player), collision, dt);
         self.fly(ai, scales, rt, (player_id, player), collision, dt);
         self.explosions(ai, scales, rt, (player_id, player), collision);
+        self.hazard_step(ai, rt, (player_id, player), collision, dt);
+        self.on_things.pass(dt);
         self.last_time += t0.elapsed();
     }
 
@@ -4033,6 +4045,16 @@ impl Combat {
                 let radius = PLAYER_RADIUS + a.flight.radius;
                 let t = archery::segment_hits_cylinder(from, to, player.1, radius, PLAYER_HEIGHT);
                 consider(player.0, t);
+            }
+            // A spell's missile meets what breaks on the way to whoever
+            // or whatever stops it.
+            if let Some(item) = &a.spell {
+                let until = (best.map(|b| b.0).into_iter())
+                    .chain(wall.map(|w| w + SAME_HIT))
+                    .fold(1.0_f32, f32::min);
+                for thing in things.touched(from, from + seg * until) {
+                    self.spell_on_thing(rt, thing, a.shooter, item);
+                }
             }
             // A thing that breaks, met before anyone and before the
             // wall, which its own collision is part of: hence the slack.
@@ -5514,9 +5536,39 @@ impl Combat {
         for (id, event) in std::mem::take(&mut self.spells.shout_events) {
             if let Some(a) = animators.get_mut(&id) {
                 let drawn = self.fighters.get(&id).is_some_and(|f| f.drawn);
+                by_order(a, event);
                 shout::send_owed(a, event, drawn);
+                if shout::is_sprint(event) {
+                    a.follow_root_motion(event);
+                }
             }
         }
+    }
+}
+
+/// What one that casts by order owes its graph beside the event: its
+/// hands up for magic and down again, and what it casts with, as the
+/// player's graph is told (`docs/actors.md`).
+fn by_order(a: &mut Animator, event: &str) {
+    match event {
+        "Magic_Equip" => {
+            let magic = crate::player_graph::HAND_MAGIC;
+            let hands = crate::player_graph::Hands {
+                right: magic,
+                left: magic,
+            };
+            a.set_variable("iRightHandType", f32::from(magic));
+            a.set_variable("iLeftHandType", f32::from(magic));
+            crate::player_graph::hold_weapon(a, Some(hands));
+        }
+        "BeginCastRight" => a.set_variable("bWantCastRight", 1.0),
+        "BeginCastLeft" => a.set_variable("bWantCastLeft", 1.0),
+        "CastStop" => {
+            a.set_variable("bWantCastRight", 0.0);
+            a.set_variable("bWantCastLeft", 0.0);
+        }
+        "Unequip" => crate::player_graph::hold_weapon(a, None),
+        _ => {}
     }
 }
 

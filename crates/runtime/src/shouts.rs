@@ -552,13 +552,24 @@ impl State {
         shout: GlobalFormId,
         words: usize,
     ) -> Result<Shouted, NoShout> {
-        let def = self.shout_def(shout).ok_or(NoShout::NoShout)?;
         let has = self
             .peek_state(actor)
             .is_some_and(|a| a.spells.contains(&shout));
         if !has {
             return Err(NoShout::NoShout);
         }
+        self.shout_by_order(actor, shout, words)
+    }
+
+    /// [`Runtime::shout`] of one `actor` need not have: a package's
+    /// `Shout` names it.
+    pub fn shout_by_order(
+        &mut self,
+        actor: GlobalFormId,
+        shout: GlobalFormId,
+        words: usize,
+    ) -> Result<Shouted, NoShout> {
+        let def = self.shout_def(shout).ok_or(NoShout::NoShout)?;
         if self.voice_recovery(actor) > 0.0 {
             return Err(NoShout::Recovering);
         }
