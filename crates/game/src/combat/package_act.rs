@@ -139,8 +139,11 @@ impl Combat {
         !rt.is_dead(id)
             && !rt.is_disabled(id)
             && !rt.magic_flags(id).paralyzed
+            && !ai.is_held(id)
             && ai.combat(id).is_none()
-            && self.fighters.get(&id).is_none_or(|f| f.target.is_none())
+            // One whose package ignores a fight still counts as in it.
+            && (ai.actor(id).and_then(|a| a.package()).is_some_and(|p| p.ignore_combat)
+                || self.fighters.get(&id).is_none_or(|f| f.target.is_none()))
     }
 
     /// Whether someone else stands in front of `id`, nearer than its

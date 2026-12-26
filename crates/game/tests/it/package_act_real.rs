@@ -20,6 +20,13 @@ fn skyrim(id: u32) -> GlobalFormId {
     GlobalFormId::new(0, id)
 }
 
+/// Who has summoned a creature that is still up.
+fn summoners(r: &Headless) -> Vec<GlobalFormId> {
+    let ai = r.session.ai().expect("ai");
+    let summons = ai.driver.combat.summons();
+    summons.iter().map(|s| s.caster).collect()
+}
+
 /// Where the phantom of the summon under way stands.
 fn phantom(r: &Headless) -> Option<Vec3> {
     let ai = r.session.ai()?;
@@ -87,20 +94,45 @@ fn the_greybeards_shout_their_phantoms_up() {
     });
 }
 
+/// A quicksave while the first phantom's shout is drawing breath, loaded
+/// over the running game: the shout starts over and all three still come.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_while_a_greybeard_draws_breath_has_him_shout_again() {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+        return;
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    let mq105 = skyrim(0x0002_42BA);
+    assert!(rt.set_stage(mq105, 5));
+    assert!(rt.set_stage(mq105, 80));
+    r.until("the first at his mark", 90, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.ready_acts().count() > 0)
+    });
+    r.wait(30);
+    r.quicksave();
+    r.wait(300);
+    r.quickload();
+    assert_eq!(summoners(&r), [], "no phantom in the save");
+    let mut seen = BTreeSet::new();
+    r.until("three phantoms", 150, |s, _| {
+        let ai = s.ai().expect("ai");
+        let summons = ai.driver.combat.summons();
+        assert!(summons.len() <= 1, "{summons:?}");
+        seen.extend(summons.iter().map(|s| s.caster));
+        seen.len() == 3
+    });
+}
+
 /// Before the gate of the sprint trial, on the mountain.
 const TRIAL_START: Vec3 = Vec3::new(55373.0, -34904.0, 23460.0);
 const TRIAL_GATE: GlobalFormId = GlobalFormId(0x0003_FAFB);
 
-/// Wulfgar shows Whirlwind Sprint: his package (`000C3A12`) has him walk
-/// to the start, turn to the marker past the gate and shout, and the
-/// shout's clip carries him there.
-#[test]
-#[ignore = "needs SKYRIM_DATA"]
-fn wulfgar_sprints_by_his_package() {
-    let feet = TRIAL_START + Vec3::new(250.0, 0.0, 0.0);
-    let Some(mut r) = start(Place::Spot("Tamriel", feet), |_| {}) else {
-        return;
-    };
+/// A game at `feet` on the mountain, the trial's gate open and Wulfgar at
+/// the start with his demonstration's package (`000C3A12`).
+fn wulfgar_with_his_package(feet: Vec3) -> Option<(Headless, GlobalFormId)> {
+    let mut r = start(Place::Spot("Tamriel", feet), |_| {})?;
     let rt = r.session.runtime_mut().expect("runtime");
     let mq105 = skyrim(0x0002_42BA);
     assert!(rt.set_stage(mq105, 5));
@@ -116,6 +148,20 @@ fn wulfgar_sprints_by_his_package() {
     let package = sky_game::ai::load_package(r.session.world(), skyrim(0x000C_3A12));
     let ai = r.session.ai_mut().expect("ai");
     assert!(ai.driver.ai.set_scene_package(wulfgar, package));
+    Some((r, wulfgar))
+}
+
+/// Wulfgar shows Whirlwind Sprint: his package (`000C3A12`) has him walk
+/// to the start, turn to the marker past the gate and shout, and the
+/// shout's clip carries him there.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn wulfgar_sprints_by_his_package() {
+    let feet = TRIAL_START + Vec3::new(250.0, 0.0, 0.0);
+    let Some((mut r, wulfgar)) = wulfgar_with_his_package(feet) else {
+        return;
+    };
+    let ai = r.session.ai().expect("ai");
     let from = ai.driver.ai.actor(wulfgar).expect("there").feet();
     r.until("the shout", 60, |s, _| {
         s.runtime().is_some_and(|rt| rt.voice_recovery(wulfgar) > 0.0)
@@ -128,4 +174,27 @@ fn wulfgar_sprints_by_his_package() {
     assert!(shouted.distance(at) > 600.0, "carried: {}", shouted.distance(at));
     assert!(at.y > -34_100.0, "past the gate: {at}");
     assert!(ai.driver.ai.act_pending(wulfgar).is_none(), "done");
+}
+
+/// One killed while he draws breath shouts nothing and goes nowhere.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_shouter_killed_drawing_breath_does_not_shout() {
+    let feet = TRIAL_START + Vec3::new(250.0, 0.0, 0.0);
+    let Some((mut r, wulfgar)) = wulfgar_with_his_package(feet) else {
+        return;
+    };
+    r.until("him at his mark", 60, |s, _| {
+        let ai = s.ai().expect("ai");
+        ai.driver.ai.ready_acts().count() > 0
+    });
+    r.wait(60);
+    let rt = r.session.runtime_mut().expect("runtime");
+    // A Greybeard is essential.
+    rt.set_essential(wulfgar, false);
+    assert!(rt.kill(wulfgar, None));
+    r.wait(240);
+    let rt = r.session.runtime().expect("runtime");
+    assert!(rt.is_dead(wulfgar));
+    assert_eq!(rt.voice_recovery(wulfgar), 0.0);
 }

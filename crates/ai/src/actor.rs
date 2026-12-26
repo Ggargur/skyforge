@@ -1357,8 +1357,11 @@ impl Ai {
         if !a.scene_package || a.current != Some(0) || a.rebound {
             return None;
         }
-        // One that greets is on its way until it has.
-        if a.greets && !a.finished && !a.greeted {
+        // One that greets is on its way until it has, and one with an act
+        // until that is done. A fight or a flight puts an act off for
+        // good as far as a scene can tell: it does not wait for one.
+        let off = (a.combat.is_some() || a.flying) && a.package().is_some_and(|p| p.act.is_some());
+        if a.greets && !a.finished && !a.greeted && !off {
             return a.procedure.as_ref().map(|_| Activity::Going);
         }
         a.activity()

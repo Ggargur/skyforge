@@ -3,7 +3,7 @@
 
 use glam::Vec3;
 use sky_ai::package::Target;
-use sky_ai::{Act, Activity, Ai, AiConfig, AiEvent, Deed, ProcedureKind};
+use sky_ai::{Act, Activity, Ai, AiConfig, AiEvent, Deed, Order, ProcedureKind};
 
 use crate::actors::{BAR, floor_nav, gid, spec, tick_noon, travel_to};
 
@@ -60,4 +60,24 @@ fn an_act_is_ready_at_its_place_and_ends_its_package_when_done() {
     let events = tick_noon(&mut loaded, &nav, player, 60 * 3);
     assert_eq!(ends(&events), 0, "{events:?}");
     assert!(loaded.act_pending(actor).is_none());
+}
+
+/// A fight keeps the act from being done: a scene does not wait for it.
+#[test]
+fn a_fighter_s_act_is_not_waited_for() {
+    let nav = floor_nav();
+    let (mut ai, mut s) = shouting(Vec3::new(200.0, 200.0, 0.0));
+    let package = s.packages.remove(0);
+    ai.add(s);
+    let actor = gid(0x50);
+    assert!(ai.set_scene_package(actor, Some(package)));
+    let player = Vec3::new(1200.0, 1200.0, 0.0);
+    tick_noon(&mut ai, &nav, player, 60 * 30);
+    ai.set_combat(actor, Some(Order::Stand));
+    tick_noon(&mut ai, &nav, player, 60);
+    assert_eq!(ai.ready_acts().count(), 0);
+    assert_ne!(ai.scene_package_activity(actor), Some(Activity::Going));
+    ai.set_combat(actor, None);
+    tick_noon(&mut ai, &nav, player, 1);
+    assert_eq!(ai.scene_package_activity(actor), Some(Activity::Going));
 }
