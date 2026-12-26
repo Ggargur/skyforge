@@ -1241,32 +1241,66 @@ impl State {
 
     /// Keywords (`KWDA`) of a form; a reference has its base's.
     pub fn keywords(&mut self, id: GlobalFormId) -> Vec<GlobalFormId> {
+        self.keywords_ref(id).to_vec()
+    }
+
+    fn keywords_ref(&mut self, id: GlobalFormId) -> &[GlobalFormId] {
         let id = match self.reference(id).map(|r| r.base) {
             Some(Some(base)) => base,
             _ => id,
         };
         // An item enchanted at play has its base's keywords.
         let id = self.base_item(id);
-        if let Some(k) = self.keywords.get(&id) {
-            return k.clone();
+        let world = &self.world;
+        self.keywords.entry(id).or_insert_with(|| {
+            let order = world.load_order();
+            world
+                .with_record(id, |info, body| {
+                    Subrecords::new(body.data())
+                        .filter_map(Result::ok)
+                        .find(|s| s.signature.0 == *b"KWDA")
+                        .and_then(|s| decode_form_array(s.data).ok())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|f| f.resolve(order, info.plugin).ok())
+                        .collect::<Vec<_>>()
+                })
+                .and_then(|r| r.ok())
+                .unwrap_or_default()
+        })
+    }
+
+    /// `HasKeyword`, for scripts, conditions and the engine: the form's own
+    /// (a reference has its base's), an actor's race's, and a spell's
+    /// effects'.
+    ///
+    /// The CK wiki's "Race" page gives its keywords to all actors of the
+    /// race, but does not name `HasKeyword`, whose pages speak of the base
+    /// object. TODO(unverified): that it sees the race's is read off the
+    /// masters, where scripts and conditions ask the player for `Vampire`,
+    /// which vampire races carry and the player's base lacks.
+    ///
+    /// "`HasKeyword` - Form" (CK wiki): run on a spell it checks all the
+    /// attached magic effects, on a potion or an ingredient it does not.
+    /// TODO(unverified): any effect counts, not only the one being applied.
+    pub fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
+        if self.keywords_ref(form).contains(&keyword) {
+            return true;
         }
-        let order = self.world.load_order();
-        let k = self
-            .world
-            .with_record(id, |info, body| {
-                Subrecords::new(body.data())
-                    .filter_map(Result::ok)
-                    .find(|s| s.signature.0 == *b"KWDA")
-                    .and_then(|s| decode_form_array(s.data).ok())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|f| f.resolve(order, info.plugin).ok())
-                    .collect::<Vec<_>>()
-            })
-            .and_then(|r| r.ok())
-            .unwrap_or_default();
-        self.keywords.insert(id, k.clone());
-        k
+        if let Some(race) = self.actor_race(form) {
+            return self.keywords_ref(race).contains(&keyword);
+        }
+        self.form_type(form) == "Spell" && self.effects_have_keyword(form, keyword)
+    }
+
+    /// Whether any effect of the magic item `form` has `keyword`.
+    pub(crate) fn effects_have_keyword(
+        &mut self,
+        form: GlobalFormId,
+        keyword: GlobalFormId,
+    ) -> bool {
+        self.magic_item(form)
+            .is_some_and(|i| i.effects.iter().any(|e| e.def.keywords.contains(&keyword)))
     }
 
     // --------------------------------------------------------- messages

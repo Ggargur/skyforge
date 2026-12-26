@@ -36,7 +36,7 @@ fn count_arg(c: &NativeCall<'_>, i: usize) -> u32 {
 
 /// The base items `form` stands for (a form list's forms), with the
 /// count each is for.
-fn items_of(st: &mut State, form: GlobalFormId) -> Vec<GlobalFormId> {
+pub(crate) fn items_of(st: &mut State, form: GlobalFormId) -> Vec<GlobalFormId> {
     if st.form_type(form) == "FormList" {
         let mut v = st.form_list(form).unwrap_or_default();
         v.truncate(MAX_LIST);
@@ -127,8 +127,7 @@ fn get_item_count(st: &mut State, c: &NativeCall<'_>) -> Res {
     };
     // A read moves nothing in: it decides no level (see
     // [`sky_world::leveling`]).
-    let forms = items_of(st, form);
-    let n = st.peek_count(holder, &forms);
+    let n = st.count_in(holder, form);
     Ok(Value::Int(n.min(i32::MAX as u64) as i32))
 }
 

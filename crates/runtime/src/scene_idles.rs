@@ -168,13 +168,9 @@ impl Runtime {
         lock(&self.shared).scene_idles.held.remove(&actor);
     }
 
-    /// Whether `actor` (or its base or race) has `keyword`, as the
-    /// condition `HasKeyword` answers.
+    /// Whether `actor` (or its base or race) has `keyword`, as
+    /// `HasKeyword` answers.
     pub fn actor_has_keyword(&self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
-        let mut st = lock(&self.shared);
-        st.keywords(actor).contains(&keyword)
-            || st
-                .actor_race(actor)
-                .is_some_and(|r| st.keywords(r).contains(&keyword))
+        lock(&self.shared).has_keyword(actor, keyword)
     }
 }

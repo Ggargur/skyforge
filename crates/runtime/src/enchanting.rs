@@ -593,11 +593,7 @@ impl State {
     /// is black.
     pub fn soul_of(&mut self, actor: GlobalFormId) -> (u8, bool) {
         let npc = GlobalFormId::new(0, KW_ACTOR_TYPE_NPC);
-        let person = self.keywords(actor).contains(&npc)
-            || self
-                .actor_race(actor)
-                .is_some_and(|r| self.keywords(r).contains(&npc));
-        if person {
+        if self.has_keyword(actor, npc) {
             return (5, true);
         }
         let level = self.actor_level(actor).unwrap_or(1);

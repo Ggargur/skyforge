@@ -269,13 +269,9 @@ impl State {
     /// The player killed `actor`: its kill counter goes up.
     pub(crate) fn count_kill(&mut self, actor: GlobalFormId) {
         let kinds = self.kill_keywords();
-        let mut have: Vec<GlobalFormId> = self.keywords(actor);
-        if let Some(race) = self.actor_race(actor) {
-            have.extend(self.keywords(race));
-        }
         let names: Vec<&str> = kinds
             .iter()
-            .filter(|(id, _)| have.contains(id))
+            .filter(|&&(id, _)| self.has_keyword(actor, id))
             .map(|(_, n)| *n)
             .collect();
         if let Some(stat) = kill_stat(names.iter().copied()) {
