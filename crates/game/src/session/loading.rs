@@ -83,6 +83,7 @@ impl<A: AudioOut> Session<A> {
     fn waiting_for_world(&self) -> bool {
         self.opening_wanted
             || self.covered
+            || self.saves.load_next.is_some()
             || self.saves.loading.is_some()
             || self.travel.is_waiting()
             || self.loading.settling.is_some()

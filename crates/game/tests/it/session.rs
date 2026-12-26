@@ -216,6 +216,48 @@ fn a_save_still_waiting_for_its_picture_is_written_when_a_load_is_asked() {
     assert!(asked.elapsed() < Duration::from_secs(8), "it waited out");
 }
 
+/// A quickload takes the quicksave asked for before it, also one still
+/// waiting for its picture, over an older file or none.
+#[test]
+fn a_quickload_takes_the_quicksave_still_waiting_for_its_picture() {
+    // A frame with something still loading: no picture is taken.
+    let frame = |r: &mut common::Headless, input: &Input| {
+        let mut render = sky_game::sink::NoRender;
+        r.session.step(DT, input, &mut r.scene, &mut render);
+        r.session.presented(sky_game::sink::LoadStats {
+            drawn_pending: 1,
+            ..Default::default()
+        });
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    for older in [true, false] {
+        let mut r = boot();
+        r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+        let me = r.session.runtime().expect("runtime").player();
+        if older {
+            r.quicksave();
+        }
+        frame(&mut r, &Input::default());
+        for (health, code) in [(222.0, KeyCode::F5), (55.0, KeyCode::F9)] {
+            let rt = r.session.runtime_mut().expect("runtime");
+            rt.set_actor_value(me, "Health", health);
+            frame(&mut r, &key(code));
+        }
+        let asked = Instant::now();
+        let health = loop {
+            // Under the time a save waits for its picture.
+            assert!(asked.elapsed() < Duration::from_secs(8), "no load");
+            frame(&mut r, &Input::default());
+            let rt = r.session.runtime().expect("runtime");
+            match rt.actor_value(me, "Health") {
+                Some(55.0) => {}
+                h => break h,
+            }
+        };
+        assert_eq!(health, Some(222.0), "older file: {older}");
+    }
+}
+
 /// The harness's acts over the mouse and the movement keys. The player
 /// flies, the fixture's inn having no floor.
 #[test]

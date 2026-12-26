@@ -213,7 +213,8 @@ impl<A: AudioOut> Session<A> {
     /// Starts loading the quicksave on a worker.
     pub(super) fn quickload(&mut self) {
         let path = saves::quicksave_path(&self.saves.dir);
-        if !path.exists() {
+        // The first one may still be waiting for its picture.
+        if !path.exists() && !self.saves.flow.is_writing() {
             eprintln!("load: no quicksave at {}", path.display());
             self.say_load_refused("there is no quicksave");
             return;
@@ -329,23 +330,36 @@ impl<A: AudioOut> Session<A> {
         } else {
             ""
         };
-        let Some(sc) = self.scripts.as_ref().filter(|_| why.is_empty()) else {
+        if !why.is_empty() {
             eprintln!("load: not started: {why}");
             return Err(why);
-        };
-        let (world, vfs) = (self.world.clone(), self.vfs.clone());
+        }
         if !self.saves.flow.start_load() {
             return Err("a load is in progress");
         }
-        let warm = sc.host.reference_ids();
         // A load asked for takes the place of the one after a death.
         self.saves.after_death = None;
         self.saves.death_older = None;
         // A save still waiting for its picture is written now, for the
         // load asked for may be of it.
         self.saves.shutters.clear();
-        self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
+        self.saves.load_next = Some(path);
+        self.start_next_load();
         Ok(())
+    }
+
+    /// Reads the save asked for, once no other is still being written.
+    fn start_next_load(&mut self) {
+        if self.saves.flow.is_writing() {
+            return;
+        }
+        if let Some(sc) = self.scripts.as_ref()
+            && let Some(path) = self.saves.load_next.take()
+        {
+            let (world, vfs) = (self.world.clone(), self.vfs.clone());
+            let warm = sc.host.reference_ids();
+            self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
+        }
     }
 
     /// Takes finished saves and loads from their workers.
@@ -382,6 +396,7 @@ impl<A: AudioOut> Session<A> {
                 self.write_save(next, world);
             }
         }
+        self.start_next_load();
         let travelling = self.travel.is_waiting();
         if let Some(l) = self.saves.flow.ready(travelling) {
             self.apply_load(l, scene);

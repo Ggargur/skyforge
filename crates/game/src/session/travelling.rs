@@ -51,6 +51,8 @@ impl<A: AudioOut> Session<A> {
             self.rig.teleport(a.spawn.position - Vec3::Z * EYE_HEIGHT);
         }
         self.await_ground(a.spawn.position);
+        // What is drawn where he lands may not be asked for yet.
+        self.saves.settled = 0;
         // The blood and sprays stay with the space left behind.
         self.hit_effects.arrived(a.switched);
         // So do the arrows, the spell art and the hit shaders.
@@ -68,7 +70,6 @@ impl<A: AudioOut> Session<A> {
             }
             return;
         }
-        self.saves.settled = 0;
         self.leave_sky();
         match a.space {
             SpaceKey::Interior(_) => {

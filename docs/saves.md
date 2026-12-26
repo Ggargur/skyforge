@@ -42,7 +42,8 @@ while the save's writer waits for it, 10 seconds at most. A save made under a
 loading screen, or on arriving through a door, gets the first frame that
 shows that place with everything it draws loaded (10 frames in a row). A
 save gets none if the player leaves the place first, asks for a load, or no
-such frame comes in time. A load without a picture, or with one that cannot
+such frame comes in time. A load reads its file only once every save asked for
+before it is written. A save without a picture, or with one that cannot
 be read, loads as any other; the card is then left without it.
 
 The time played is the frames' time in the game, menus included, loading

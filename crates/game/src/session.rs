@@ -399,6 +399,9 @@ struct Saves {
     autosave: bool,
     /// A save being written on a worker.
     writing: Option<Receiver<Result<crate::saves::Written, String>>>,
+    /// The save to load once those still being written are: it may be one
+    /// of them. The flow counts it as loading.
+    load_next: Option<PathBuf>,
     /// A save being loaded on a worker.
     loading: Option<Receiver<Result<crate::saves::Loaded, String>>>,
     /// What may run when (see [`crate::saves::Flow`]).
@@ -1015,6 +1018,7 @@ impl<A: AudioOut> Session<A> {
                 dir: config.saves.dir,
                 autosave: config.saves.autosave,
                 writing: None,
+                load_next: None,
                 loading: None,
                 flow: Flow::default(),
                 reshow: None,
