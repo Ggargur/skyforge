@@ -530,11 +530,7 @@ its own height, and sent `Open` once the dragon sits there
 (TODO(unverified): the source of that event in the game). The wall's script
 takes it from there. The dragon stays on it until its package asks for
 something else, and a scene's package counts as arrived. Other perches are
-landed at as any place, on the ground under them, along a line laid on the
-heading the dragon has when told. A flier can circle beside such a line
-without ever getting onto it (Alduin beside the wall past Helgen's ruined
-house), so after 20 s of flying the line is laid again from where the dragon
-is (the 20 s are ours).
+landed at as any place, on the ground under them.
 
 A package whose tree hovers and waits between shouts
 (`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; the

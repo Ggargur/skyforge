@@ -31,10 +31,7 @@
 //!   on the ground ends with a landing there, and the flier stays down.
 //!   After a fight a chain not yet ended starts again at its first marker;
 //! - one without either, in the air, comes down: at the perch its package
-//!   sits at, or where it is. The line to a perch that does not open is
-//!   laid on its heading, and laid again from where it is when it is still
-//!   flying after `APPROACH_PATIENCE` seconds: it can circle beside a
-//!   line for ever;
+//!   sits at, or where it is;
 //! - one that may not fly (Dragonrend, `SetAllowFlying`) does so whatever
 //!   else it has, and does not take off until it may.
 //!
@@ -100,10 +97,6 @@ pub struct Route {
     /// The last marker links back to the first.
     pub looped: bool,
 }
-
-/// Seconds of flying to a perch after which the landing line is laid again
-/// from where the dragon is. Ours.
-const APPROACH_PATIENCE: f32 = 20.0;
 
 /// What [`Flights::drive`] asks about patrols.
 pub struct Patrols<'a> {
@@ -492,10 +485,7 @@ impl Flights {
                         let to = (at - f.flier.pos()).truncate();
                         let far = to.length() > f.flier.turn_radius();
                         let coming = f.flier.phase() == Phase::Flying;
-                        // Long in coming: the line it was given is one it
-                        // circles beside.
-                        let lost = f.flier.state().time > APPROACH_PATIENCE;
-                        ((on.is_some() || lost) && coming && far).then(|| to.y.atan2(to.x))
+                        (on.is_some() && coming && far).then(|| to.y.atan2(to.x))
                     });
                     if straight.is_some() || !self.flights.get(&r).is_some_and(|f| there(&f.order))
                     {
@@ -1278,32 +1268,6 @@ mod tests {
         assert!(fl.is_empty());
         assert!(!ai.is_flying(id(0x50)));
         assert!(ai.actor(id(0x50)).unwrap().feet().z.abs() < 5.0);
-    }
-
-    /// Alduin's perch on the wall past Helgen's ruined house does not
-    /// open: a line laid once, on his heading, is one he can circle beside
-    /// for ever. From wherever he comes, he gets down.
-    #[test]
-    fn a_dragon_circling_beside_a_perch_that_does_not_open_lays_a_new_line() {
-        let perch = glam::Vec2::new(3000.0, 0.0);
-        let mut circling = Vec::new();
-        for k in 0..64 {
-            let (mut ai, mut fl) = wall_dragon();
-            let f = fl.flights.get_mut(&id(0x50)).unwrap();
-            let bearing = (k / 8) as f32 * std::f32::consts::FRAC_PI_4;
-            let from = perch + glam::Vec2::new(bearing.cos(), bearing.sin()) * 2000.0;
-            let mut state = f.flier.state();
-            state.yaw = (k % 8) as f32 * std::f32::consts::FRAC_PI_4;
-            state.phase = Phase::Flying;
-            state.time = 0.0;
-            f.flier = Flier::resume(from.extend(2000.0), FlightSpeeds::default(), state);
-            perch_on_a_wall(&mut fl, &mut ai, 90.0, false);
-            let flying = fl.flier(id(0x50)).map(|f| f.phase());
-            if flying == Some(Phase::Flying) {
-                circling.push(k);
-            }
-        }
-        assert!(circling.is_empty(), "still circling: {circling:?}");
     }
 
     /// Alduin's perch on Helgen's tower ignores combat: the archers he
