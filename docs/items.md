@@ -376,6 +376,21 @@ while the player carries it.
 
 A save made before this keeps such an item lying where it was.
 
+## Initially Disabled
+
+A reference an alias with this flag creates starts disabled (CK wiki "Quest
+Alias Tab"; only created references have the flag) and waits for a script's
+`Enable`: `MQ101`'s soldiers and prisoners of the side not chosen stay away,
+and Jurgen's horn is not in the tomb. 64 quests of the five masters have 114
+such aliases. Made "in" an inventory, the item is there all the same:
+disabling does not work in one (CK wiki "Using the Vanilla Courier").
+
+No script of the game enables these, so nobody is there: `MQ101`'s aliases
+68, 153 and 154 (torture room), `MQ104`'s soldiers 5 and 6 (their `Enable` is
+commented out) and `MS06Start`'s note (the same).
+
+A save made before this keeps them enabled.
+
 ## Barter
 
 A vendor's barter line runs `ShowBarterMenu` in its fragment (109 vanilla
