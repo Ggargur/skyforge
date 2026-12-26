@@ -161,18 +161,24 @@ fn each_item_stands_at_one_place_beside_the_list_and_goes_with_it() {
     for sig in [*b"WEAP", *b"ARMO", *b"BOOK", *b"MISC"] {
         ids.extend(world.ids_with_signature(sig).into_iter().take(100));
     }
-    let mut worst = Duration::ZERO;
+    let mut times = Vec::new();
     for id in ids {
         let start = Instant::now();
         let model = items.model(&world, id).cloned();
         sky_game::sink::SceneSink::set_item_view(&mut v.scene, model.as_ref());
         v.scene.update(&mut v.renderer, 8 << 20);
         let _ = v.scene.frame_plan(Vec3::ZERO);
-        worst = worst.max(start.elapsed());
+        times.push(start.elapsed());
         std::thread::sleep(Duration::from_millis(16));
     }
-    println!("worst frame's share over 400 items: {worst:?}");
-    assert!(worst < Duration::from_millis(100), "{worst:?}");
+    times.sort_unstable();
+    let (most, worst) = (times[times.len() * 95 / 100], times[times.len() - 1]);
+    println!("a frame's share over 400 items: 95th {most:?}, worst {worst:?}");
+    // Not the worst: on a loaded machine one frame may wait for anything.
+    assert!(
+        most < Duration::from_millis(50),
+        "{most:?}, worst {worst:?}"
+    );
 }
 
 /// The session hands the scene the highlighted item's model and takes it
