@@ -243,7 +243,12 @@ fn a_guide_who_set_out_alone_waits_once_the_player_has_caught_up() {
     let from = ralof(&r.session).expect("Ralof").2;
     r.wait(300);
     let (_, kind, at, _) = ralof(&r.session).expect("Ralof");
-    assert_eq!(kind, ProcedureKind::Travel, "the player is {} off", apart(&r));
+    assert_eq!(
+        kind,
+        ProcedureKind::Travel,
+        "the player is {} off",
+        apart(&r)
+    );
     assert!(at.distance(from) > 600.0, "he set out: {from} to {at}");
 
     for stop in 0..2 {
@@ -261,7 +266,10 @@ fn a_guide_who_set_out_alone_waits_once_the_player_has_caught_up() {
         let (_, kind, still, doing) = ralof(&r.session).expect("Ralof");
         let gap = apart(&r);
         // The road bends, so he may take a few steps to stay at 600.
-        assert!(still.distance(held) < 200.0, "stop {stop}: {held} to {still}");
+        assert!(
+            still.distance(held) < 200.0,
+            "stop {stop}: {held} to {still}"
+        );
         assert!((500.0..900.0).contains(&gap), "stop {stop}: {gap} ahead");
         assert_eq!((kind, doing), (ProcedureKind::Escort, Activity::Going));
     }
@@ -270,7 +278,11 @@ fn a_guide_who_set_out_alone_waits_once_the_player_has_caught_up() {
     for _ in 0..120 {
         move_to(rt(&mut r), player, RALOF);
         r.wait(60);
-        left = ralof(&r.session).expect("Ralof").2.truncate().distance(goal.truncate());
+        left = ralof(&r.session)
+            .expect("Ralof")
+            .2
+            .truncate()
+            .distance(goal.truncate());
         if left <= 200.0 {
             break;
         }

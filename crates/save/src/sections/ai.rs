@@ -382,6 +382,9 @@ mod tests {
         let [m] = &save.world.ai[..] else {
             panic!("{:?}", save.world.ai);
         };
-        assert_eq!((m.side, m.unseated, m.told), (Some(Side::Left), false, false));
+        assert_eq!(
+            (m.side, m.unseated, m.told),
+            (Some(Side::Left), false, false)
+        );
     }
 }

@@ -87,10 +87,7 @@ fn guide() -> Package {
             (TreeBranch::Procedure("Escort"), vec![cond]),
             (TreeBranch::Procedure("Travel"), Vec::new()),
         ],
-        vec![
-            choice(ProcedureKind::Escort),
-            choice(ProcedureKind::Travel),
-        ],
+        vec![choice(ProcedureKind::Escort), choice(ProcedureKind::Travel)],
     )
     .expect("a tree");
     Package {
@@ -297,9 +294,13 @@ fn a_random_branch_keeps_its_child() {
             (TreeBranch::Procedure("Sandbox"), vec![cond(2)]),
             (TreeBranch::Procedure("Sleep"), vec![cond(3)]),
         ],
-        [ProcedureKind::Sit, ProcedureKind::Sandbox, ProcedureKind::Sleep]
-            .map(choice)
-            .to_vec(),
+        [
+            ProcedureKind::Sit,
+            ProcedureKind::Sandbox,
+            ProcedureKind::Sleep,
+        ]
+        .map(choice)
+        .to_vec(),
     )
     .expect("a tree");
     let package = Package {
