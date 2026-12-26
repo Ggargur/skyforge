@@ -14,10 +14,10 @@
 //!   apart.
 //! - A dead actor, or creature, is searched: `sSearch` and its name. One
 //!   whose `NPC_` uses a template's base data has the template's name
-//!   (the leveled bandits). TODO(unverified): that "Use Base Data" covers
-//!   the name; living actors' prompts do not follow it. The `(Empty)`
-//!   the original may add to a corpse or container with nothing in it
-//!   is not written here.
+//!   (the leveled bandits; UESP "Skyrim Mod:Mod File Format/NPC" lists
+//!   the name under "Use Base Data"); living actors' prompts do not
+//!   follow it. The `(Empty)` the original may add to a corpse or
+//!   container with nothing in it is not written here.
 //! - A load door shows the name of the cell it leads to, falling back to
 //!   the worldspace's name for exterior cells without one.
 //! - Lock level names: Novice up to 1, Apprentice up to 25, Adept up to 50,
