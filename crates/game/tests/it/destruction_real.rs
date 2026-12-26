@@ -3,18 +3,16 @@
 //! sky-game --test it destruction_real:: -- --ignored --nocapture`.
 
 use glam::{Vec2, Vec3};
-use sky_game::adapt::{EYE_HEIGHT, model_matrix};
-use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::GameLog;
+use sky_game::adapt::model_matrix;
 use sky_game::combat::Difficulty;
-use sky_game::exterior::open_worldspace;
 use sky_game::player::Act;
-use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::form_handle;
 use sky_world::Transform;
 
+use crate::common::real::{self, Place};
 use crate::live_real::data_dir;
 use crate::traps_real::Walker;
 
@@ -58,7 +56,7 @@ fn before(cell: &str, web: u32, side: f32, aside: f32) -> Option<Before> {
     let start = (middle.truncate() + across * BACK + across.perp() * aside).extend(middle.z + 40.0);
     // The session takes its look in degrees.
     let yaw = way.y.atan2(way.x).to_degrees();
-    let mut w = Walker::cell(&data, cell, start, yaw, 60, Difficulty::Adept);
+    let mut w = Walker::cell(cell, start, yaw, 60, Difficulty::Adept)?;
     let rt = w.r.session.runtime_mut().expect("scripts");
     let me = rt.player();
     rt.add_item(me, IRON_SWORD, 1);
@@ -296,21 +294,12 @@ fn lands(w: &mut Walker, foe: GlobalFormId, yaw: f32) -> usize {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_swing_inside_the_sawmills_box_lands_on_hod() {
-    let Some(data) = data_dir() else { return };
     let at = Vec3::new(19815.0, -44029.0, 95.0);
-    let setup = open_worldspace(&data, None, None, "Tamriel", (4, -11)).expect("Riverwood");
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = SessionConfig::<FakeAudio>::default();
-    config.saves.dir = dir.path().to_path_buf();
-    config.saves.autosave = false;
-    config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
-    config.ui.on = false;
-    config.lod = false;
-    config.start_pos = Some(at + Vec3::Z * EYE_HEIGHT);
-    config.look = Some((45.0, 0.0));
-    let session = Session::exterior(setup, config);
-    let mut w = Walker::of(session, dir, 60);
+    let look = Some((45.0, 0.0));
+    let Some(r) = real::start(Place::Spot("Tamriel", at), |c| c.look = look) else {
+        return;
+    };
+    let mut w = Walker::of(r, 60);
     // He is called over from wherever his day has him.
     move_before(&mut w, HOD, 45.0);
     w.r.until("Hod", 180, |s, _| {
@@ -326,10 +315,11 @@ fn a_swing_inside_the_sawmills_box_lands_on_hod() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_swing_inside_an_ore_veins_box_lands_on_a_draugr() {
-    let Some(data) = data_dir() else { return };
     let at = Vec3::new(-1757.0, 1834.0, 678.0);
     let cell = "SoljundsSinkhole01";
-    let mut w = Walker::cell(&data, cell, at, 180.0, 60, Difficulty::Adept);
+    let Some(mut w) = Walker::cell(cell, at, 180.0, 60, Difficulty::Adept) else {
+        return;
+    };
     armed(&mut w);
     assert_eq!(lands(&mut w, DRAUGR, 180.0), 4);
 }
@@ -339,11 +329,12 @@ fn a_swing_inside_an_ore_veins_box_lands_on_a_draugr() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn neither_a_sword_nor_an_arrow_meets_the_gas() {
-    let Some(data) = data_dir() else { return };
     let at = Vec3::new(1185.0, 6946.0, 6600.0);
     let gas = GlobalFormId(0x000a_6606);
     let cell = "KnifepointRidge01";
-    let mut w = Walker::cell(&data, cell, at, 0.0, 60, Difficulty::Adept);
+    let Some(mut w) = Walker::cell(cell, at, 0.0, 60, Difficulty::Adept) else {
+        return;
+    };
     let stage = |w: &Walker| {
         let rt = w.r.session.runtime().expect("scripts");
         rt.destruction_stage(gas)

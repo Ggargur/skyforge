@@ -1368,6 +1368,11 @@ impl<A: AudioOut> Session<A> {
         &self.camera
     }
 
+    /// The mouse's settings: how far a motion turns the view, and which way.
+    pub fn controls(&self) -> ControlSettings {
+        self.controls
+    }
+
     /// Whether the player stands on something: off the ground its body
     /// falls and its steps are not heard.
     pub fn player_grounded(&self) -> bool {
