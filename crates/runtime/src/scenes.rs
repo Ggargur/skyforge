@@ -1887,6 +1887,7 @@ mod tests {
             face_target: face,
             show_all_text: true,
             dying: false,
+            cuts: None,
         };
         assert_eq!(
             stages,
