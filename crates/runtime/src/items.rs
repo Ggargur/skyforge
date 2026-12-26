@@ -500,15 +500,7 @@ impl State {
         let (taken, stolen) = self.take(holder, form, 1, how);
         let at = self.reference(holder).map(|s| (s.position, s.angle));
         let cell = self.parent_cell(holder);
-        if let Some(s) = self.reference(r) {
-            if let Some((p, a)) = at {
-                s.position = p;
-                s.angle = [0.0, 0.0, a[2]];
-            }
-            s.cell = cell.or(s.cell);
-            s.disabled = !to_world;
-            s.enable_parent = None;
-        }
+        self.set_down(r, at, cell);
         if to_world {
             self.lie(r, 1, stolen);
             self.queue_inventory_event(InventoryEvent::ContainerChanged {
@@ -517,12 +509,45 @@ impl State {
                 old: Some(holder),
             });
         } else {
+            if let Some(s) = self.reference(r) {
+                s.disabled = true;
+            }
             self.crafting.popped.clear();
             self.inventories.stacks.remove(&r);
             self.inventories.dropped.remove(&r);
         }
         self.note_enable_flip(r);
         Some(taken)
+    }
+
+    /// The held reference `r` leaves `holder` for the world, its scripts
+    /// told.
+    fn let_go(&mut self, r: GlobalFormId, holder: GlobalFormId) {
+        self.inventories.held.remove(&r);
+        self.queue_inventory_event(InventoryEvent::ContainerChanged {
+            item_ref: r,
+            new: None,
+            old: Some(holder),
+        });
+    }
+
+    /// Stands `r` at `at` (a holder's position and angle) in `cell`,
+    /// enabled.
+    fn set_down(
+        &mut self,
+        r: GlobalFormId,
+        at: Option<([f32; 3], [f32; 3])>,
+        cell: Option<GlobalFormId>,
+    ) {
+        if let Some(s) = self.reference(r) {
+            if let Some((p, a)) = at {
+                s.position = p;
+                s.angle = [0.0, 0.0, a[2]];
+            }
+            s.cell = cell.or(s.cell);
+            s.disabled = false;
+            s.enable_parent = None;
+        }
     }
 
     /// Notes that `r` lies in the world standing for `count` items,
@@ -566,33 +591,29 @@ impl State {
         }
         let at = self.reference(holder).map(|s| (s.position, s.angle));
         let cell = self.parent_cell(holder);
-        // A quest's reference stands for a whole stack: it does not stay
-        // behind in an inventory that has none.
-        let quest = held.filter(|&r| {
-            !self.alias_table.holding(r).is_empty() && self.item_count(holder, form) == 0
-        });
-        let r = match quest.or(held.filter(|_| taken == 1)) {
+        // Quest references of the form that no item is left for go down
+        // with these: the first stands for the stack, each other one for
+        // itself.
+        let mut going = self.held_alias_refs(holder, form);
+        let left = self.item_count(holder, form) as usize;
+        going.truncate(going.len().saturating_sub(left).min(taken as usize));
+        let r = match going.first().copied().or(held.filter(|_| taken == 1)) {
             Some(r) => {
-                self.inventories.held.remove(&r);
-                self.queue_inventory_event(InventoryEvent::ContainerChanged {
-                    item_ref: r,
-                    new: None,
-                    old: Some(holder),
-                });
+                self.let_go(r, holder);
                 r
             }
             None => self.create_ref(form, Some(holder)),
         };
-        if let Some(s) = self.reference(r) {
-            if let Some((p, a)) = at {
-                s.position = p;
-                s.angle = [0.0, 0.0, a[2]];
-            }
-            s.cell = cell.or(s.cell);
-            s.disabled = false;
-            s.enable_parent = None;
+        let others = going.get(1..).unwrap_or_default();
+        let apart = u32::try_from(others.len()).unwrap_or(0);
+        self.set_down(r, at, cell);
+        self.lie(r, taken - apart, stolen.saturating_sub(apart));
+        for (i, &other) in others.iter().enumerate() {
+            self.let_go(other, holder);
+            self.set_down(other, at, cell);
+            self.lie(other, 1, u32::from((i as u32) < stolen));
+            self.note_enable_flip(other);
         }
-        self.lie(r, taken, stolen);
         self.note_enable_flip(r);
         Some(r)
     }

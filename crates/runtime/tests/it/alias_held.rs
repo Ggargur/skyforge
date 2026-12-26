@@ -354,3 +354,40 @@ fn a_script_moves_disables_and_deletes_a_held_reference() {
     assert_eq!(rt.item_count(gid(GUARD), item), 0);
     assert!(!rt.is_held(other) && is_disabled(&mut rt, other));
 }
+
+#[test]
+fn two_quest_references_dropped_in_one_stack_both_lie_down() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let other = rt.alias_ref(gid(QUEST), 3).expect("filled");
+    let player = rt.player();
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    assert_eq!(rt.transfer(gid(GUARD), player, item, 1), 1);
+    rt.add_item(player, item, 1);
+    // Two of three: one item is left, for one of the references.
+    assert_eq!(rt.drop_item(player, item, 2), Some(made));
+    assert!(!rt.is_held(made) && rt.is_held(other));
+    assert_eq!(rt.stack_size(made), 2);
+    assert!(rt.pick_up(made, player).is_some());
+    // All of them: each reference lies there, three items between them.
+    assert_eq!(rt.drop_item(player, item, 3), Some(made));
+    assert!(!rt.is_held(other));
+    assert_eq!(rt.stack_size(made), 2);
+    assert_eq!(rt.stack_size(other), 1);
+    assert_eq!(rt.loose_item(other).expect("lies there").base, item);
+    assert!(rt.pick_up(made, player).is_some() && rt.pick_up(other, player).is_some());
+    assert_eq!(rt.item_count(player, item), 3);
+}
+
+#[test]
+fn a_spent_item_does_not_come_back_when_its_holder_is_deleted() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let holder = rt.place_at(gid(GUARD_BASE), gid(GUARD), 1).expect("placed");
+    assert_eq!(rt.transfer(gid(CHEST), holder, item, 1), 1);
+    assert_eq!(rt.remove_item(holder, item, 1), 1);
+    assert!(rt.delete_reference(holder));
+    assert!(is_disabled(&mut rt, made), "gone with what spent it");
+}

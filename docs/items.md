@@ -366,9 +366,11 @@ for good (TODO(unverified): the CK wiki only says a delete waits while an
 alias holds the reference).
 
 While an alias holds it, the reference goes with the last item of its form
-that leaves an inventory, and with a stack dropped whole; a drop of one out
+that leaves an inventory, and with a stack dropped whole (the first such
+reference stands for the stack, any other lies beside it). A drop of one out
 of several puts the alias's reference down first. A reset holder keeps
-it, and a deleted one leaves it lying where it stood. The marker of a quest
+it, and a deleted one leaves it lying where it stood (a spent one goes with
+it). The marker of a quest
 target somebody or something carries is on the carrier, and there is none
 while the player carries it.
 
