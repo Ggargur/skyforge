@@ -2656,14 +2656,15 @@ impl Scene {
                 if s.effect && !effects {
                     continue;
                 }
-                let local = match (&swing, posed) {
-                    (Some(p), _) => p.shape(s.block, s.local),
-                    (None, Some(p)) => p
-                        .iter()
-                        .find(|&&(block, _)| block == s.block)
-                        .map_or(s.local, |&(_, delta)| delta * s.local),
-                    (None, None) => s.local,
+                let by_clips = || {
+                    let mut moved = posed?.iter();
+                    let &(_, delta) = moved.find(|&&(block, _)| block == s.block)?;
+                    Some(delta * s.local)
                 };
+                let local = (swing.as_ref())
+                    .and_then(|p| p.moved(s.block, s.local))
+                    .or_else(by_clips)
+                    .unwrap_or(s.local);
                 out.push(DrawItem {
                     mesh: s.mesh,
                     material: s.material,

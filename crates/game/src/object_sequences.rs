@@ -164,7 +164,10 @@ impl Clock {
 
     /// Whether one has yet to run once.
     pub(crate) fn running(&self, all: &[Sequence]) -> bool {
-        let short = |r: &Running| all.get(r.sequence).is_some_and(|s| r.at < s.length);
+        // One of no length still has its keys to raise.
+        let short = |r: &Running| {
+            (all.get(r.sequence)).is_some_and(|s| r.fresh || r.at < s.length)
+        };
         self.running.iter().any(short)
     }
 

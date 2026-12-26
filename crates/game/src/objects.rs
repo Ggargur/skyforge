@@ -469,6 +469,12 @@ impl ObjectGraphs {
         self.objects.get(&id).is_some_and(|o| o.model.bench)
     }
 
+    /// Whether `id` has anything to tell the scene to play.
+    pub fn plays(&self, id: GlobalFormId) -> bool {
+        let can = |o: &Object| o.model.bench || !o.model.sequences.is_empty();
+        self.objects.get(&id).is_some_and(can)
+    }
+
     /// What the scene is to play for `id`: None while it plays what it
     /// started with, and for a bench nothing was sent to.
     pub fn playing(&self, id: GlobalFormId) -> Option<Arc<Playing>> {
@@ -866,6 +872,13 @@ mod tests {
 
     #[test]
     fn hostile_sequence_times_end() {
+        // One of no length still raises its key.
+        let all = [Sequence::new("s", 0.0, false, [(0.0, "a".into())])];
+        let (mut clock, mut out) = (Clock::default(), Vec::new());
+        clock.follow(&all, &["s".to_owned()]);
+        assert!(clock.running(&all));
+        clock.advance(&all, 0.1, &mut out);
+        assert_eq!(out, ["a"]);
         let keys = [(f32::NAN, "a".to_owned()), (1e30, "b".to_owned())];
         for seconds in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e-40] {
             for loops in [false, true] {

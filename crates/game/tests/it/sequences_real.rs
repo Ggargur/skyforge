@@ -77,8 +77,8 @@ fn a_word_on_the_floor_teaches_even_when_saved_as_it_appears() {
     });
 }
 
-/// A session with the player set down `out` units from the wall's marker,
-/// once the scripts run, so that the trigger sees it come in.
+/// A session with the player in the air `out` units from the wall's
+/// marker, the scripts running, outside what the trigger sees.
 fn before_the_wall(out: f32) -> Option<Headless> {
     let feet = (MARKER + AWAY * out).with_z(FLOOR);
     let mut r = start(Place::Cell("BleakFallsBarrow02"), |c| {
@@ -86,9 +86,13 @@ fn before_the_wall(out: f32) -> Option<Headless> {
         c.start_pos = Some(feet + Vec3::Z * EYE_HEIGHT);
     })?;
     r.wait(120);
-    r.step(&Input::action(KeyAction::ToggleFly));
-    face(&mut r, MARKER);
     Some(r)
+}
+
+/// Sets the player down, so that the trigger sees it come in.
+fn come_in(r: &mut Headless) {
+    r.step(&Input::action(KeyAction::ToggleFly));
+    face(r, MARKER);
 }
 
 fn until_wall_plays(r: &mut Headless, sequence: &str) {
@@ -102,11 +106,20 @@ fn until_wall_plays(r: &mut Headless, sequence: &str) {
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn the_word_wall_of_bleak_falls_barrow_is_lit_from_afar() {
+fn the_word_wall_of_bleak_falls_barrow_is_lit_from_afar_and_a_load_puts_it_out() {
     let Some(mut r) = before_the_wall(1500.0) else {
         return;
     };
+    let save = r.save_path();
+    r.step(&Input::action(KeyAction::QuickSave));
+    r.until("the save", 60, |_, _| save.exists());
+    come_in(&mut r);
     until_wall_plays(&mut r, "Dark1Loop");
+    r.step(&Input::action(KeyAction::QuickLoad));
+    r.until("the dark wall", 40, |_, scene| {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        !scene.playing.contains_key(WALL)
+    });
 }
 
 #[test]
@@ -115,6 +128,7 @@ fn the_word_wall_of_bleak_falls_barrow_lights_up_and_goes_dark_once_learned() {
     let Some(mut r) = before_the_wall(180.0) else {
         return;
     };
+    come_in(&mut r);
     r.until("the word", 40, |s, _| {
         std::thread::sleep(std::time::Duration::from_millis(2));
         s.runtime().is_some_and(|rt| rt.is_word_known(WORD_FUS))
