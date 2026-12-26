@@ -2162,13 +2162,7 @@ impl AiDriver {
         self.unasked.clear();
         self.footsteps.clear();
         self.sleepers.clear();
-        // Who the save has on a marker sat down before it was made.
-        self.seats_told.clear();
-        for m in &memories {
-            if let sky_ai::procedure::Phase::Using { seat, .. } = m.procedure.phase {
-                self.seats_told.restored(m.reference, seat.furniture);
-            }
-        }
+        self.seats_told.loaded(&memories);
         self.flights.clear(&mut self.ai);
         self.opened.clear();
         self.crashes.clear();
