@@ -482,8 +482,6 @@ pub struct Session<A: AudioOut> {
     keys: KeyRouter,
     /// The mouse cursor in window pixels.
     cursor: (f64, f64),
-    /// Space pressed while walking, until the next physics frame.
-    jump: bool,
     torch: bool,
     /// The player sneaks (as the fight has it).
     sneaking: bool,
@@ -545,13 +543,9 @@ pub struct Session<A: AudioOut> {
     settings: crate::settings::Settings,
     /// The sound categories of the settings, once read.
     sound_sliders: Option<Vec<settings::SoundSlider>>,
-    /// When the activate key was pressed, until handled.
-    activate: Option<Instant>,
     /// What the HUD says of bounties (the game settings' texts, read with
     /// the string tables).
     crime_texts: crate::crime::CrimeTexts,
-    /// Bounty notices raised before the string tables were read.
-    held_notices: crate::crime::HeldNotices,
     /// The impacts blows resolve to, read on first use.
     impacts: Option<crate::impacts::Impacts>,
     water: water::Water,
@@ -612,16 +606,10 @@ pub struct Session<A: AudioOut> {
     scripted: Vec<talk::Scripted>,
     /// The actors whose face or head the dialogue moves now.
     face_keys: std::collections::HashSet<String>,
-    /// The follower's favour as the host carries it out (`favor`).
-    favor_run: Option<favor::Run>,
     /// The `fFavorRequest*` settings, read once.
     favor_limits: Option<favor::Limits>,
     /// The player's items: pickups, the item menus, carry weight.
     items: crate::item_menus::ItemsView,
-    /// I was pressed: the inventory menu opens.
-    inventory_request: bool,
-    /// P was pressed: the magic menu opens.
-    magic_request: bool,
     /// The sleep and wait menu's question or the hours passing
     /// ([`sleeping`]).
     rest: Option<sleeping::Rest>,
@@ -657,9 +645,6 @@ pub struct Session<A: AudioOut> {
     crafting: Option<crate::crafting_menu::CraftingSession>,
     /// The crafting menu's texts, read once.
     craft_texts: Option<crate::crafting_menu::MenuTexts>,
-    /// The player is put at the bench when its menu opens
-    /// ([`Session::use_bench`]).
-    craft_flag: bool,
     /// Lockpicking's texts and the lock's and pick's models, read once.
     lock_texts: Option<crate::lockpicking::LockTexts>,
     lock_models: Option<(String, String)>,
@@ -892,7 +877,6 @@ impl<A: AudioOut> Session<A> {
             controls: config.controls,
             keys: KeyRouter::new(controlmap),
             cursor: (0.0, 0.0),
-            jump: false,
             torch: false,
             sneaking: false,
             stealth_words: None,
@@ -936,9 +920,7 @@ impl<A: AudioOut> Session<A> {
             difficulty: config.difficulty,
             settings: config.settings,
             sound_sliders: None,
-            activate: None,
             crime_texts: crate::crime::CrimeTexts::default(),
-            held_notices: Default::default(),
             impacts: None,
             hit_effects: Default::default(),
             water: Default::default(),
@@ -992,13 +974,10 @@ impl<A: AudioOut> Session<A> {
             ui: None,
             ui_config: config.ui,
             talk: None,
-            favor_run: None,
             favor_limits: None,
             scripted: Vec::new(),
             face_keys: Default::default(),
             items: Default::default(),
-            inventory_request: false,
-            magic_request: false,
             rest: None,
             journeys: (0, 0.0),
             travel_flag: None,
@@ -1015,7 +994,6 @@ impl<A: AudioOut> Session<A> {
             sky_models: None,
             map: Default::default(),
             lockpicking: None,
-            craft_flag: false,
             crafting: None,
             craft_texts: None,
             lock_texts: None,
@@ -1200,7 +1178,7 @@ impl<A: AudioOut> Session<A> {
         self.menu_clock += f64::from(dt);
         let work = Instant::now();
         if paused {
-            self.jump = false;
+            self.play.jump = false;
         } else {
             self.move_player(dt);
         }
@@ -1259,7 +1237,7 @@ impl<A: AudioOut> Session<A> {
             self.finish_scripted();
             self.end_talk(scene);
             self.play.talk_request = None;
-            self.activate = None;
+            self.play.activate = None;
         }
         if std::mem::take(&mut self.play.reload_after_death) {
             self.load_last_save();

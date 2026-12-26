@@ -191,7 +191,7 @@ impl<A: AudioOut> Session<A> {
             .runtime()
             .is_none_or(|rt| rt.player_controls().activate);
         if !may_activate {
-            self.activate = None;
+            self.play.activate = None;
             self.prompt = None;
             self.prompt_view = None;
         }
@@ -200,7 +200,7 @@ impl<A: AudioOut> Session<A> {
         let limits = *self
             .favor_limits
             .get_or_insert_with(|| favor::Limits::of(&self.world));
-        if let Some(pressed) = self.activate.take()
+        if let Some(pressed) = self.play.activate.take()
             && !paused
             && !waiting
             && !self.turn.is_dead()

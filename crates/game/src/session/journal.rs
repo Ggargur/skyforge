@@ -84,8 +84,8 @@ impl<A: AudioOut> Session<A> {
             );
             self.play.pause_asked = None;
             // A menu asked for in the same frame does not wait behind it.
-            self.inventory_request = false;
-            self.magic_request = false;
+            self.play.inventory_request = false;
+            self.play.magic_request = false;
             self.play.skills_request = false;
             self.play.tween_request = false;
             self.journal.rows.clear();
