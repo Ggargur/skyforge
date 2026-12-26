@@ -58,7 +58,7 @@ pub struct Census {
 pub struct Whereabouts {
     pub here: Arc<[GlobalFormId]>,
     pub was: Option<Arc<[GlobalFormId]>>,
-    /// Actors asked for by name ([`super::sent`]), and spaces whose doors
+    /// Actors asked for by name (`live/sent.rs`), and spaces whose doors
     /// are: with any of either, no cell's people are read.
     pub named: Arc<[GlobalFormId]>,
     pub doors: Arc<[SpaceKey]>,
