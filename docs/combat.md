@@ -845,7 +845,7 @@ on the floor there (the navmesh says which floor, the collision how high),
 and not at the height of its lowest body: a limb may hang off a ledge or
 pass through the ground. Where a capsule has no room there, it gets up at the
 nearest free spot of the navmesh within 144 units. A save made while one is
-down has it on that floor too. TODO(unverified): where the original has one
+down has it on that floor too, without the look for room. TODO(unverified): where the original has one
 get up is not documented; these rules are ours.
 
 A corpse is picked, looted and named where its ragdoll lies: the crosshair's
