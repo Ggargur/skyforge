@@ -685,7 +685,7 @@ impl State {
         let cell = self.parent_cell(at);
         let angle = self.reference(at).map_or([0.0; 3], |s| s.angle);
         let position = self.reference(at).map(|s| s.position);
-        let blast = self.form_type(form) == "Explosion";
+        let blast = matches!(self.form_type(form), "Explosion" | "Hazard");
         let mut last = None;
         for _ in 0..refs {
             let r = self.create_ref(form, Some(at));
