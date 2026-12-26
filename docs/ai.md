@@ -80,6 +80,10 @@ that are object types or lists, the other functions run on an input, and input
 parameters of the other functions (`GetDetected`,
 `GetWithinPackageLocation`...), and inputs that name "Self" as a parameter.
 
+A branch is chosen when its package starts and not asked about again: a
+guide who started with the player near escorts her (the template
+`EscortPlayerWhenNear`), one who started without her travels on.
+
 ### Where an actor stands when its cell loads
 
 The place is that of the branch the tree runs, not of the main procedure: an
@@ -175,7 +179,8 @@ the space they are in has been read).
 | Activate | Walk up to the target and activate it, once (below) |
 | Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable. With "Static Pathing?", straight from marker to marker (below) |
 | Wait and others | Go to the location and stand |
-| Escort, Flee, UseItemAt, Dialogue | Minimal |
+| Escort | Walk to the place, turning to wait while the one escorted is far behind (fixed distances, not the package's; TODO(unverified)); waiting does not count as arriving, and once there he stays |
+| Flee, UseItemAt, Dialogue | Minimal |
 
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree
 the 58 whose main procedure it is, the others run a later one) walks the actor to
