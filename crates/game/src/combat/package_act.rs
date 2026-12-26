@@ -12,7 +12,7 @@
 //! `HoldWhenBlocked`, no cast begins, and a stream stops, while another
 //! than the target is in the line of the cast, or within
 //! [`BLOCKED_DEGREES`] of it (`fAIAimBlockedToleranceDegrees`, CK wiki
-//! "Settings",
+//! "FAIAimBlockedToleranceDegrees",
 //! <https://ck.uesp.net/wiki/FAIAimBlockedToleranceDegrees>). That is what
 //! keeps practice casts from being taken for attacks: the College's
 //! students cast real flames at a marker and hold for whoever steps in,
