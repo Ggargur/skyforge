@@ -2738,6 +2738,21 @@ impl Runtime {
         lock(&self.shared).location_cleared(location)
     }
 
+    /// Whether the player does not animate on the furniture `furniture`:
+    /// its base has the keyword of the default object `AFNP` (xEdit's
+    /// `DOBJ`: "Keyword - Activator Furniture No Player"), as levers and
+    /// pull chains do. Others still use it.
+    pub fn player_stays_off(&mut self, furniture: GlobalFormId) -> bool {
+        let Some(keyword) = self.world().default_object(*b"AFNP") else {
+            return false;
+        };
+        let mut st = lock(&self.shared);
+        let Some(base) = st.reference(furniture).and_then(|r| r.base) else {
+            return false;
+        };
+        st.has_keyword(base, keyword)
+    }
+
     /// Whether the actor's record keeps it off the stealth meter
     /// ("Doesn't affect stealth meter"): foxes, rabbits, deer.
     pub fn base_off_stealth_meter(&self, actor: GlobalFormId) -> bool {

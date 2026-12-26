@@ -85,6 +85,7 @@ mod local_map;
 mod lockpicking_real;
 mod locomotion_real;
 mod lod_real;
+mod lever_no_anim_real;
 mod looted_real;
 mod made_items_real;
 mod magic;

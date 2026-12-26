@@ -534,6 +534,12 @@ the data and unverified. The victim's idle has an enter and no exit; such a
 pose is left with `IdleForceDefaultState`. The player takes no marker that
 asks a keyword.
 
+**Furniture the player does not animate on.** A base with the keyword of the
+default object `AFNP` (xEdit's `DOBJ`: "Keyword - Activator Furniture No
+Player"; the masters have 7 such bases, levers and pull chains) does not take
+the player: activating it runs its scripts and activate children, and he stays
+as he is. Actors use it as any furniture.
+
 **Sitting down does things.** An actor on its marker activates the furniture,
 so its scripts get `OnActivate`. A clip that raises `KillActor` kills the
 actor playing it, with no killer, and one that raises `Decapitate` takes its
