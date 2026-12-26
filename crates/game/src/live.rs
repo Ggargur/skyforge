@@ -307,7 +307,16 @@ struct Known {
     gear: crate::combat::Gear,
 }
 
-/// A package a quest alias gives an actor.
+impl Known {
+    /// Whether any package it may run guides `who`.
+    fn may_lead(&self, who: GlobalFormId) -> bool {
+        let given = self.scene.iter().map(|s| &s.given).chain(&self.aliased);
+        let mut all = given.map(|a| &a.package).chain(&self.spec.packages);
+        all.any(|p| p.leads(who))
+    }
+}
+
+/// A package a quest alias or a scene gives an actor.
 #[derive(Debug, Clone)]
 struct Aliased {
     quest: GlobalFormId,
@@ -3199,16 +3208,18 @@ impl LiveAi {
         let Some(here) = self.here.filter(|h| *h != w.space) else {
             return false;
         };
+        // Only a guide pays for the doors and the conditions below.
+        let player = rt.player();
+        let Some(k) = self.known.get(&id).filter(|k| k.may_lead(player)) else {
+            return false;
+        };
         let reach = self.cfg.door_reach;
         let doors = self.graph.exits_to(here, w.space);
         if !doors.iter().any(|d| d.arrival.distance(w.at) <= reach) {
             return false;
         }
-        self.known
-            .get(&id)
-            .and_then(|k| Self::chosen_package(k, id, Some(rt), time))
-            .is_some_and(|(p, place, _)| {
-                p.leads(rt.player()) && place.is_some_and(|pl| pl.space != here)
+        Self::chosen_package(k, id, Some(rt), time).is_some_and(|(p, place, _)| {
+                p.leads(player) && place.is_some_and(|pl| pl.space != here)
             })
     }
 

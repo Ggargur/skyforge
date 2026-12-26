@@ -101,6 +101,8 @@ impl LiveAi {
             let k = self.known.get(&actor)?;
             let given = &k.scene.as_ref()?.given;
             (given.package.procedure == ProcedureKind::Travel).then_some(())?;
+            rt.package_conditions_pass(Some(given.quest), actor, &given.package.conditions)
+                .then_some(())?;
             let place = given.places.at(&given.package, given.package.location)?;
             let w = self.away.get(&actor)?;
             let reach = place.radius + self.cfg.load_snap;

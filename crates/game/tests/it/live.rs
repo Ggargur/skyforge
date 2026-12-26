@@ -3060,3 +3060,16 @@ fn a_guide_who_went_through_a_door_first_waits_on_the_other_side() {
     assert_eq!(a.package().map(|p| p.id), Some(gid(0x1003)));
     assert!(a.feet().distance(waits) < 160.0, "from where she waited");
 }
+
+/// The player right behind her, the door's far side not read yet: she
+/// runs there all the same, not walking on offstage.
+#[test]
+fn a_guide_followed_at_once_runs_on_the_other_side() {
+    let mut g = Game::with(10.0, guide_reader());
+    g.player = BAR;
+    g.until(|g| !g.running() && g.ai.away(gid(ACTOR)).is_some());
+    let out = g.ai.away(gid(ACTOR)).expect("away").at;
+    g.go_to_town();
+    g.player = out;
+    g.until(|g| g.running());
+}
