@@ -531,6 +531,18 @@ fn set_allow_flying(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+fn set_forced_landing_marker(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    st.force_landing(id, form_arg(c, 0));
+    Ok(Value::None)
+}
+
+fn get_forced_landing_marker(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let marker = st.forced_landing_marker(id);
+    Ok(marker.map_or(Value::None, |m| st.form_value(m)))
+}
+
 fn is_allowed_to_fly(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     Ok(Value::Bool(st.allowed_to_fly(id)))
@@ -1229,6 +1241,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "IsGhost") => is_ghost,
         ("Actor", "GetLeveledActorBase") => get_leveled_actor_base,
         ("Actor", "SetAllowFlying") | ("Actor", "SetAllowFlyingEx") => set_allow_flying,
+        ("Actor", "SetForcedLandingMarker") => set_forced_landing_marker,
+        ("Actor", "GetForcedLandingMarker") => get_forced_landing_marker,
         ("Actor", "IsAllowedToFly") => is_allowed_to_fly,
         ("Actor", "CanFlyHere") => can_fly_here,
         ("Actor", "SetRace") => set_race,

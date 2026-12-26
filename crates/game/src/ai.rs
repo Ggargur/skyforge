@@ -2722,6 +2722,15 @@ impl AiDriver {
                 w.ground_below(p, GROUND_REACH).map(|_| true)
             },
             opens: &|r| rt.graph_knows(r, "Open"),
+            landing: &|r| {
+                let marker = rt.forced_landing_marker(r)?;
+                if !rt.same_space(marker, r) {
+                    return None;
+                }
+                let p = rt.placement(marker)?;
+                let (at, yaw) = (Vec3::from(p.position), yaw_of(p.angle));
+                (at.is_finite() && yaw.is_finite()).then_some((at, yaw))
+            },
             terrain: &|start, p| {
                 let world = rt.world();
                 let cell = world.reference_home_cell(start)?;

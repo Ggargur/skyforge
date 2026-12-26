@@ -335,3 +335,32 @@ fn knock_area_effect_asks_the_game_to_knock_around() {
     );
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
+
+/// CK wiki "SetForcedLandingMarker - Actor" and "GetForcedLandingMarker -
+/// Actor": kept until set to None, through a save.
+#[test]
+fn a_forced_landing_marker_is_kept_until_cleared_and_saved() {
+    let (mut rt, log) = booted();
+    let (p, dragon) = (rt.player(), gid(GUARD));
+    let set = |rt: &mut Runtime, to: Value| {
+        call(rt, actor(dragon), "SetForcedLandingMarker", vec![to]);
+    };
+    set(&mut rt, Value::Object(actor(p)));
+    assert_eq!(rt.forced_landing_marker(dragon), Some(p));
+    let got = call(&mut rt, actor(dragon), "GetForcedLandingMarker", vec![]);
+    assert!(matches!(got, Value::Object(o) if o.handle == actor(p).handle));
+    let snap = rt.snapshot();
+    assert_eq!(snap.forced_landing, [(dragon, p)]);
+    set(&mut rt, Value::None);
+    assert_eq!(rt.forced_landing_marker(dragon), None);
+    let got = call(&mut rt, actor(dragon), "GetForcedLandingMarker", vec![]);
+    assert!(matches!(got, Value::None));
+    rt.restore(&snap);
+    assert_eq!(rt.forced_landing_marker(dragon), Some(p));
+    // A save from before has none, over a running game too.
+    let mut old = snap.clone();
+    old.forced_landing.clear();
+    rt.restore(&old);
+    assert_eq!(rt.forced_landing_marker(dragon), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}

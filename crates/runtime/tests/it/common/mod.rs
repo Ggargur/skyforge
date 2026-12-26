@@ -999,6 +999,12 @@ pub fn library() -> Vec<Script> {
             .func("", "SetGhost", nat("None", &[b]))
             .func("", "SetNotShowOnStealthMeter", nat("None", &[b]))
             .func("", "SetAllowFlying", nat("None", &[b]))
+            .func(
+                "",
+                "SetForcedLandingMarker",
+                nat("None", &[("m", "ObjectReference")]),
+            )
+            .func("", "GetForcedLandingMarker", nat("ObjectReference", &[]))
             .func("", "IsAllowedToFly", nat("Bool", &[]))
             .func("", "CanFlyHere", nat("Bool", &[]))
             .func("", "AllowPCDialogue", nat("None", &[b]))

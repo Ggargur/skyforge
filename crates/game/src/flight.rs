@@ -112,6 +112,9 @@ pub struct Patrols<'a> {
     /// Whether a `Sit` on this furniture holds the dragon at its height
     /// and opens it: a perch with a graph that knows `Open`.
     pub opens: &'a dyn Fn(GlobalFormId) -> bool,
+    /// Where a script obliges a flier to land, and the heading there
+    /// (`SetForcedLandingMarker`).
+    pub landing: &'a dyn Fn(GlobalFormId) -> Option<(Vec3, f32)>,
 }
 
 /// Whether the flier has got to `goal`: within a turn radius, or past it
@@ -442,6 +445,20 @@ impl Flights {
             let Some(a) = ai.actor(r) else {
                 continue;
             };
+            // Obliged to a marker (CK wiki "SetForcedLandingMarker -
+            // Actor"): whatever had it land, the landing is there, and
+            // nothing sends it elsewhere on the way. TODO(unverified):
+            // that the marker does not call it down by itself.
+            if let Some(f) = self.flights.get_mut(&r)
+                && f.flier.airborne()
+                && (f.land_here || matches!(f.order, Order::Land { .. }))
+                && allowed(r)
+                && let Some((at, heading)) = (patrols.landing)(r)
+            {
+                f.order = Order::Land { at, heading };
+                f.land_here = false;
+                continue;
+            }
             let wish = a.flight_wish();
             let flier = self.flights.get(&r).map(|f| &f.flier);
             let feet = flier.map_or_else(|| a.feet(), Flier::pos);
@@ -961,6 +978,7 @@ mod tests {
 
     fn no_patrols() -> Patrols<'static> {
         Patrols {
+            landing: &|_| None,
             route: &|_| Route::default(),
             high: &|_| Some(false),
             opens: &|_| false,
@@ -1187,6 +1205,35 @@ mod tests {
         // In the air on its package, it comes down.
         at_hour_as(&mut fl, &mut ai, 8.0, 90.0, false);
         assert!(fl.is_empty(), "{:?}", fl.flier(id(0x50)));
+    }
+
+    #[test]
+    fn a_forced_landing_marker_takes_the_next_landing() {
+        let marker = Vec3::new(2500.0, -2500.0, 0.0);
+        let patrols = Patrols {
+            landing: &|_| Some((marker, 0.0)),
+            ..no_patrols()
+        };
+        // A fight's ground attack, and one that only lost its foe.
+        for (ground, foe) in [(1.0, Some(foe())), (0.0, None)] {
+            let (mut ai, mut fl) = driven();
+            let air = style(0.0, 0.0, 0.0);
+            fight(&mut fl, &mut ai, 25.0, Some(self::foe()), air);
+            assert!(fl.flier(id(0x50)).unwrap().pos().z > 800.0);
+            let s = style(0.0, 0.0, ground);
+            let foes: HashMap<_, _> = foe.map(|f| (id(0x50), f)).into_iter().collect();
+            let mut t = 0.0;
+            while fl.flier(id(0x50)).is_some_and(|f| f.airborne()) {
+                fl.drive(DT, &mut ai, &foes, &|_| s, &patrols, &|_| true);
+                fl.step(DT, &mut ai, &mut HashMap::new(), None);
+                t += DT;
+                assert!(t < 120.0, "never down: {:?}", fl.flier(id(0x50)));
+            }
+            let at = fl
+                .flier(id(0x50))
+                .map_or_else(|| ai.actor(id(0x50)).unwrap().feet(), Flier::pos);
+            assert!(at.distance(marker) < 200.0, "ground {ground}: {at:?}");
+        }
     }
 
     #[test]
@@ -1459,6 +1506,7 @@ mod tests {
         let mut animators = HashMap::new();
         let time = sky_ai::GameTime::from_days_since_start(0.0);
         let patrols = Patrols {
+            landing: &|_| None,
             route: &|_| Route::default(),
             high: &|_| Some(false),
             opens: &|_| opens,
@@ -1662,6 +1710,7 @@ mod tests {
         let time = sky_ai::GameTime::from_days_since_start(0.0);
         let foes = HashMap::new();
         let patrols = Patrols {
+            landing: &|_| None,
             route: &|_| route.clone(),
             high: &|_| Some(high),
             opens: &|_| false,
@@ -1784,6 +1833,7 @@ mod tests {
             looped: false,
         };
         let patrols = Patrols {
+            landing: &|_| None,
             route: &|_| route.clone(),
             high: &|p| Some(p.z > AIR_MARKER),
             opens: &|_| false,
@@ -1908,6 +1958,7 @@ mod tests {
         for (terrain, over) in cases {
             let (mut ai, mut fl) = patrolling_dragon();
             let patrols = Patrols {
+                landing: &|_| None,
                 route: &|_| route.clone(),
                 high: &|p| (p == points[0]).then_some(true),
                 opens: &|_| false,

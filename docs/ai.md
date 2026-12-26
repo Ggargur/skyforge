@@ -713,6 +713,15 @@ counts as arrived. A fight that would have it on foot does not take it down
   off the line goes out again (the line and its numbers are ours). Until the
   perch's cell is loaded the dragon flies as to any place.
 
+**A forced landing marker** (`Actor.SetForcedLandingMarker`, CK wiki
+"SetForcedLandingMarker - Actor": the place at which the actor must land from
+flight) takes the next landing, whoever asked for it: a fight's ground attack,
+a patrol's end, a perch or coming down with nothing to fly to. It does not
+call the flier down by itself (TODO(unverified)), and `SetAllowFlying(false)`
+or Dragonrend still brings it down where it is. It is kept (saved in `NATV`)
+until set to None; a reset or a delete clears it. A marker in another space
+is not used.
+
 A package whose tree hovers and waits between shouts
 (`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; the
 shouts themselves are not done.

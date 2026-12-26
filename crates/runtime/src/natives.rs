@@ -767,6 +767,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SetVoiceRecoveryTime"),
     ("ObjectReference", "PushActorAway"),
     ("ObjectReference", "KnockAreaEffect"),
+    ("Actor", "SetForcedLandingMarker"),
+    ("Actor", "GetForcedLandingMarker"),
     ("ObjectReference", "TetherToHorse"),
     ("Actor", "SetVehicle"),
     ("ObjectReference", "SetMotionType"),

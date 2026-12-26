@@ -1927,6 +1927,11 @@ impl Runtime {
         lock(&self.shared).allowed_to_fly(actor)
     }
 
+    /// The marker `actor` is obliged to land at (`SetForcedLandingMarker`).
+    pub fn forced_landing_marker(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).forced_landing_marker(actor)
+    }
+
     /// `Game.TeachWord`.
     pub fn teach_word(&mut self, word: GlobalFormId) -> bool {
         lock(&self.shared).teach_word(word)

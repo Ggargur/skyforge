@@ -2,6 +2,7 @@
 //! that nothing else holds.
 
 use sky_loadorder::GlobalFormId;
+use sky_runtime::MAX_FORCED_LANDINGS;
 
 use super::common::*;
 use crate::SaveGame;
@@ -27,8 +28,16 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         });
     }
     // Appended, and only when there is one: a build before it skips it.
-    if !s.off_stealth_meter.is_empty() {
+    // The forced landing markers come after, so the list before them is
+    // then written empty or not.
+    if !s.off_stealth_meter.is_empty() || !s.forced_landing.is_empty() {
         w.list(&s.off_stealth_meter, |w, &id| w.form(id));
+    }
+    if !s.forced_landing.is_empty() {
+        w.list(&s.forced_landing, |w, &(actor, marker)| {
+            w.form(actor);
+            w.form(marker);
+        });
     }
 }
 
@@ -60,6 +69,19 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         list.sort_unstable();
         if list.windows(2).any(|w| w[0] == w[1]) {
             return Err(corrupt("a form twice in NATV"));
+        }
+    }
+    if !r.at_end() {
+        // One whose actor or marker is of a plugin that is gone is dropped.
+        let list = &mut s.forced_landing;
+        *list = r.list_some(|r| {
+            let actor = r.form()?;
+            let marker = r.form()?;
+            Ok(actor.zip(marker))
+        })?;
+        list.sort_unstable();
+        if list.len() > MAX_FORCED_LANDINGS || list.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(corrupt("bad forced landings in NATV"));
         }
     }
     Ok(())
@@ -97,6 +119,30 @@ mod tests {
         // Five empty lists, a byte each.
         assert_eq!(old.len(), 5);
         assert_eq!(load(&old).expect("reads"), []);
+    }
+
+    #[test]
+    fn the_forced_landing_markers_come_back_and_one_actor_twice_is_refused() {
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let id = |n| GlobalFormId::new(0, n);
+        let load = |pairs: Vec<(GlobalFormId, GlobalFormId)>| {
+            let mut strings = Strings::default();
+            let mut w = Writer::new(&mut strings);
+            let mut save = SaveGame::default();
+            save.runtime.forced_landing = pairs;
+            write(&mut w, &save);
+            let mut save = SaveGame::default();
+            read(&mut Reader::new(&w.buf, &[], &plugins), &mut save)
+                .map(|()| save.runtime.forced_landing)
+        };
+        let kept = vec![(id(1), id(9)), (id(2), id(9))];
+        assert_eq!(load(kept.clone()).expect("reads"), kept);
+        assert!(load(vec![(id(1), id(8)), (id(1), id(9))]).is_err());
+        let many = (0..=MAX_FORCED_LANDINGS as u32).map(|n| (id(n + 1), id(9)));
+        assert!(load(many.collect()).is_err());
     }
 
     #[test]
