@@ -246,6 +246,40 @@ TODO(unverified): that this is what the input does (the CK wiki's "Patrol
 (Procedure)" lists it without a description), and what a blocked one does in
 the original.
 
+## Actors that come up and talk
+
+A `ForceGreet` package (CK wiki
+[ForceGreet (Procedure)](https://ck.uesp.net/wiki/ForceGreet_(Procedure)),
+[ForceGreet (Package Template)](https://ck.uesp.net/wiki/ForceGreet_(Package_Template));
+454 packages) has its actor wait as the rest of its tree says until the player
+is in the trigger location, walk up and open the conversation with the
+package's topic. It is done when that line was said and the player has left
+the talk. The rule is read off the template's branch conditions
+(`sky_game::force_greet`): where the player must be, how close the actor
+comes, whether it must have detected the player, and the branch's other
+conditions. A tree without them (the Orc strongholds' guards) takes the
+procedure's own topic and trigger inputs.
+
+The talk opens the way an arrest's does (`Runtime::set_opening`,
+`Session::update_greetings`). One actor comes at a time, the nearest, so no
+crowd stops the player. It does not come while the player talks, is in a fight
+or in the air, is moved by a cart or a script, or is under arrest; nor does a
+dead, bleeding, sleeping or fighting actor, nor one a playing scene holds
+(unless the scene gave it the package). It gives up when the player leaves the
+trigger. An actor with nothing to say for the topic does not come, and its
+package stays. A talk the player starts finishes the package too when the
+topic was in it. An end already told is in the AI's saved memory, so a load
+does not greet again; who is on the way is not saved. A scene that gave such a
+package waits for the greeting. After a talk the actor waits 3 seconds before
+it may come again (`fAIForceGreetingTimer`).
+
+TODO(unverified): the states above in which nobody comes, which of several
+comes first, the distance where a tree names none (200 units), how far above
+or below the player one speaks (128 units), and that a package once greeted
+stays done while it is the one chosen. Not done: actors on horseback (the
+player does not ride), "Once Per Day", the CK wiki's notes on topics of more
+than four lines and on actors with an alpha below 1.
+
 ## Riders and horses
 
 A placed actor's `XHOR` link is its horse (xEdit names it "Horse"; three of

@@ -22,7 +22,8 @@ runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter
 ([Items](items.md#barter)).
 
 The menu opens only when there is something to discuss
-(`Runtime::dialogue_opens_menu`): the speaker arrests the player, or its greeting is not
+(`Runtime::dialogue_opens_menu`): the speaker arrests the player or came to greet it
+([a `ForceGreet`](ai.md#actors-that-come-up-and-talk)), or its greeting is not
 flagged goodbye and has links, is a blocking branch's starting topic with a prompt, or
 there are topics. Otherwise the greeting is said as a line of the actor's own, turned to
 the player: the player keeps movement and look, no goodbye line follows, and activating
