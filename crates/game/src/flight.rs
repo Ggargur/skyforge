@@ -667,7 +667,12 @@ impl Flights {
     /// Whether the end of the chain from `start` is in the air by the
     /// terrain's record, read once for each chain: the player may be far
     /// from where it ends.
-    fn over_terrain(&mut self, start: GlobalFormId, end: Vec3, patrols: &Patrols<'_>) -> Option<bool> {
+    fn over_terrain(
+        &mut self,
+        start: GlobalFormId,
+        end: Vec3,
+        patrols: &Patrols<'_>,
+    ) -> Option<bool> {
         let ground = *(self.terrain.entry(start)).or_insert_with(|| (patrols.terrain)(start, end));
         Some(end.z - ground? > AIR_MARKER)
     }
@@ -1456,7 +1461,7 @@ mod tests {
             route: &|_| Route::default(),
             high: &|_| Some(false),
             opens: &|_| opens,
-    terrain: &|_, _| None,
+            terrain: &|_, _| None,
         };
         let mut told = Vec::new();
         for _ in 0..(seconds / DT) as usize {

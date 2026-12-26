@@ -34,7 +34,9 @@ fn alduin_flies_to_the_end_of_his_patrol_and_leaves() {
     let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
     let runtime = rt(&mut r);
     let enable = vec![Value::Bool(false)];
-    runtime.vm_mut().call_method(object(alduin), "Enable", enable);
+    runtime
+        .vm_mut()
+        .call_method(object(alduin), "Enable", enable);
     let mut to = vec![Value::Object(object(FROM))];
     to.extend([0.0; 3].map(Value::Float));
     to.push(Value::Bool(true));

@@ -383,10 +383,7 @@ impl LiveAi {
         };
         let kept: HashSet<GlobalFormId> = self.people.values().flatten().copied().collect();
         for id in gone {
-            if !kept.contains(&id)
-                && !self.sent.followed.contains(&id)
-                && self.unseen.remove(&id)
-            {
+            if !kept.contains(&id) && !self.sent.followed.contains(&id) && self.unseen.remove(&id) {
                 self.away.remove(&id);
                 self.forget_known(id);
             }

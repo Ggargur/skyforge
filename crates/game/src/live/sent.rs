@@ -98,8 +98,7 @@ impl LiveAi {
     /// No alias gives `actor` a package: unless a scene still does, one the
     /// runtime was never told of, and whom no shown cell lists, goes home.
     pub(super) fn release_sent(&mut self, rt: &Runtime, actor: GlobalFormId) {
-        if !self.sent.followed.contains(&actor)
-            || rt.scene_packages().iter().any(|s| s.0 == actor)
+        if !self.sent.followed.contains(&actor) || rt.scene_packages().iter().any(|s| s.0 == actor)
         {
             return;
         }
