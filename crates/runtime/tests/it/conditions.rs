@@ -90,7 +90,8 @@ fn a_refused_quest_stays_stopped_with_empty_aliases() {
     assert!(!rt.quest(q).expect("quest").running);
     assert_eq!(rt.alias_ref(q, 0), None);
     assert!(!rt.start_quest(q));
-    assert_eq!(rt.refused_quests().len(), 2);
+    // Listed once, however often it is tried.
+    assert_eq!(rt.refused_quests().len(), 1);
 }
 
 #[test]

@@ -942,8 +942,7 @@ impl State {
         let known = self.lookups.base_factions.get(&actor);
         if known.is_none_or(|k| k.0 != level) {
             let factions = self.actor_base(actor).and_then(|base| {
-                let seed = u64::from(actor.0);
-                sky_world::actor_stats::base_factions(&*self.world, base, seed).ok()
+                sky_world::actor_stats::base_factions(&*self.world, base, actor.0).ok()
             });
             let factions = factions.unwrap_or_default();
             self.lookups.base_factions.insert(actor, (level, factions));

@@ -257,12 +257,11 @@ impl Runtime {
                 continue;
             };
             if def.data.start_game_enabled() {
-                let refused_before = lock(&self.shared).refused_quests.len();
                 if lock(&self.shared).start_quest(q, false) {
                     report.started += 1;
                 } else {
                     report.not_started += 1;
-                    if lock(&self.shared).refused_quests.len() > refused_before {
+                    if lock(&self.shared).refused_quests.contains(&q) {
                         report.refused += 1;
                     }
                     // Like any quest that is not running: scripts attached.
