@@ -34,7 +34,12 @@
 //! - **Package** (an actor runs packages): the first package becomes the
 //!   actor's package until the end of the action's end phase
 //!   ([`crate::Runtime::scene_packages`]; the host puts it first in the
-//!   actor's list). It holds the end phase back until the actor has
+//!   actor's list). Its conditions are asked once, as the action starts,
+//!   and it stays when they stop holding (CK wiki "Scenes Tab";
+//!   [`crate::Runtime::scene_package_holds`]): Hadvar's package to pull a
+//!   lever holds while the gate is shut, and he does not turn to his own
+//!   patrol once it opens. Which of a stack of several is given is still
+//!   the first. It holds the end phase back until the actor has
 //!   arrived ([`crate::Runtime::scene_package_arrived`]), at most
 //!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
 //!   package being done.
@@ -398,6 +403,9 @@ pub(crate) struct Playing {
     /// Aliases of "Optional" actors another scene had when this one started:
     /// it plays without them. Ascending.
     pub without: Vec<i32>,
+    /// The last phase whose actions had begun in the save this was
+    /// loaded from.
+    resumed: Option<u32>,
 }
 
 impl Playing {
@@ -409,6 +417,7 @@ impl Playing {
             acts: vec![Act::Idle; def.actions.len()],
             after: None,
             without: Vec::new(),
+            resumed: None,
         }
     }
 
@@ -419,6 +428,7 @@ impl Playing {
         p.began = true;
         p.phase = phase;
         p.begun = true;
+        p.resumed = Some(phase);
         for &i in done {
             if let Some(a) = p.acts.get_mut(i as usize) {
                 *a = Act::Done;
@@ -500,6 +510,8 @@ pub(crate) enum Effect {
         action: usize,
         actor: GlobalFormId,
         package: GlobalFormId,
+        /// The action had begun before the save loaded.
+        resumed: bool,
     },
     /// The package of action `action` is no more the actor's.
     LetGo { action: usize },
@@ -680,6 +692,7 @@ fn begin_actions(
                     action: i,
                     actor,
                     package: *package,
+                    resumed: p.resumed.is_some_and(|phase| a.start <= phase),
                 });
                 Act::Package {
                     held: 0.0,
@@ -732,6 +745,9 @@ pub(crate) struct Scenes {
     /// The package each actor in a scene runs, and the scene and action
     /// that gave it.
     pub packages: BTreeMap<GlobalFormId, (GlobalFormId, usize, GlobalFormId)>,
+    /// Whether the conditions of an actor's package held when first
+    /// asked, or true for one given again after a load.
+    verdicts: BTreeMap<GlobalFormId, bool>,
     /// The packages' owner quests read so far.
     owners: HashMap<GlobalFormId, Option<GlobalFormId>>,
     /// Scenes to start if their conditions pass once the scripts have
@@ -761,8 +777,15 @@ impl Scenes {
         self.playing.clear();
         self.lines.clear();
         self.packages.clear();
+        self.verdicts.clear();
         self.starting.clear();
         self.work.clear();
+    }
+
+    /// Drops the verdicts of the packages no more given.
+    fn keep_verdicts(&mut self) {
+        let given = &self.packages;
+        self.verdicts.retain(|a, _| given.contains_key(a));
     }
 }
 
@@ -1168,15 +1191,21 @@ impl State {
                     action,
                     actor,
                     package,
+                    resumed,
                 } => {
                     if self.scenes.packages.len() < MAX_PLAYING * 8 {
                         self.scenes.packages.insert(actor, (id, action, package));
+                        match resumed {
+                            true => self.scenes.verdicts.insert(actor, true),
+                            false => self.scenes.verdicts.remove(&actor),
+                        };
                     }
                 }
                 Effect::LetGo { action } => {
                     self.scenes
                         .packages
                         .retain(|_, (s, a, _)| !(*s == id && *a == action));
+                    self.scenes.keep_verdicts();
                 }
                 Effect::Fragment(f) => self.scenes.work.push(SceneWork::Fragment(id, f, None)),
                 Effect::Completion(f) => self.scenes.work.push(SceneWork::Completion(id, f)),
@@ -1433,6 +1462,9 @@ impl State {
             let mut p = Playing::restored(&def, s.phase, &s.done, &s.timers);
             p.began = s.began;
             p.begun = s.begun;
+            if !s.begun {
+                p.resumed = s.phase.checked_sub(1);
+            }
             p.without = (s.without.iter())
                 .filter_map(|&a| i32::try_from(a).ok())
                 .collect();
@@ -1559,6 +1591,33 @@ impl crate::Runtime {
             Some(q) => Some(q),
             None => st.scene_def(scene)?.quest,
         }
+    }
+
+    /// Whether the `conditions` of the scene package `actor` was given let
+    /// it run: asked the first time, and kept while the action has it (CK
+    /// wiki "Scenes Tab": "the conditions on the packages in this stack are
+    /// only checked when the package action starts"). One given again after
+    /// a load had begun, and runs. None when no scene gave `actor` this
+    /// package.
+    pub fn scene_package_holds(
+        &self,
+        quest: Option<GlobalFormId>,
+        actor: GlobalFormId,
+        package: GlobalFormId,
+        conditions: &[Cond],
+    ) -> Option<bool> {
+        let mut st = crate::natives::lock(&self.shared);
+        let &(_, _, given) = st.scenes.packages.get(&actor)?;
+        if given != package {
+            return None;
+        }
+        if let Some(&held) = st.scenes.verdicts.get(&actor) {
+            return Some(held);
+        }
+        let quest = quest.unwrap_or(GlobalFormId::NULL);
+        let held = st.evaluate(quest, conditions, Some(actor), Some(&self.vm));
+        st.scenes.verdicts.insert(actor, held);
+        Some(held)
     }
 
     /// The host says `actor` reached its scene package (it is where the
@@ -1876,7 +1935,8 @@ mod tests {
         assert!(out.contains(&Effect::Package {
             action: 2,
             actor: gid(4),
-            package: pack
+            package: pack,
+            resumed: false
         }));
         assert_eq!(p.acts[0], Act::Done);
         assert_eq!(p.acts[1], Act::Done);
@@ -1907,7 +1967,8 @@ mod tests {
         assert!(out.contains(&Effect::Package {
             action: 0,
             actor: gid(4),
-            package: pack
+            package: pack,
+            resumed: false
         }));
         // It does not hold phase 0: the timer alone ends it.
         run(&def, &mut p, 1.5, &mut f);

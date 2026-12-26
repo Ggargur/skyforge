@@ -1378,8 +1378,11 @@ impl AiHost for GameHost<'_, '_> {
             return true;
         }
         let quest = self.owner(actor, package.id);
-        self.runtime
-            .is_some_and(|rt| rt.package_conditions_pass(quest, actor, &package.conditions))
+        self.runtime.is_some_and(|rt| {
+            // A scene's package is asked once, as its action starts.
+            rt.scene_package_holds(quest, actor, package.id, &package.conditions)
+                .unwrap_or_else(|| rt.package_conditions_pass(quest, actor, &package.conditions))
+        })
     }
 
     fn position_of(&mut self, reference: GlobalFormId) -> Option<Vec3> {
@@ -3551,7 +3554,10 @@ mod tests {
         };
         let taken = |from: f32, goal: f32| {
             let at = |x: f32| Some(Vec3::new(x, 0.0, 0.0));
-            ways.door_to(hall, at(from), at(goal)).expect("a door").door.x
+            ways.door_to(hall, at(from), at(goal))
+                .expect("a door")
+                .door
+                .x
         };
         assert_eq!(taken(0.0, 100.0), 600.0);
         assert_eq!(taken(0.0, 2900.0), 100.0);

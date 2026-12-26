@@ -56,6 +56,9 @@ const S_WANTS: u32 = 0x0100_0E0B;
 const S_SPARE: u32 = 0x0100_0E0C;
 /// With `A`: repeats, and ends at its death or its combat.
 const S_ROUND: u32 = 0x0100_0E0F;
+/// One package action for `A`, of `Q_CAST`.
+const S_PACK: u32 = 0x0100_0E10;
+const PACKAGE: u32 = 0x0100_0F00;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -283,6 +286,7 @@ fn scene(
             b.extend(sub(b"FNAM", &u32b(a.flags)));
         }
         match a.kind {
+            1 => b.extend(sub(b"PNAM", &u32b(a.topic))),
             0 => {
                 b.extend(sub(b"DATA", &u32b(a.topic)));
                 b.extend(sub(b"HTID", &u32b(a.target)));
@@ -505,10 +509,26 @@ fn scene_plugin() -> Vec<u8> {
         None,
         &[go_not_set],
     );
+    let package = Act {
+        kind: 1,
+        topic: PACKAGE,
+        ..timer(0, 0.0)
+    };
+    let pack = scene(
+        S_PACK,
+        Q_CAST,
+        0,
+        &[(vec![], vec![])],
+        &[0],
+        &[package],
+        None,
+        &[],
+    );
     f.extend(group(
         *b"SCEN",
         0,
         &[
+            pack,
             talk,
             gated,
             later,
@@ -1260,4 +1280,55 @@ fn a_repeating_scene_its_actor_would_end_at_once_waits_to_repeat() {
     rt.set_combat_target(a, None);
     secs(&mut rt, 1.0);
     assert!(rt.scene_playing(own(S_ROUND)));
+}
+
+/// `GetStageDone(Q_GATE, 20) == 0`.
+fn gate_not_reached() -> sky_conditions::Cond {
+    let mut ctda = [0u8; 32];
+    ctda[8..10].copy_from_slice(&GET_STAGE_DONE.to_le_bytes());
+    ctda[12..16].copy_from_slice(&1u32.to_le_bytes());
+    ctda[16..20].copy_from_slice(&20u32.to_le_bytes());
+    let c = sky_records::condition::Condition::decode(&ctda).expect("ctda");
+    sky_conditions::Cond::resolve(&c, |f| (f.0 == 1).then(|| own(Q_GATE)))
+}
+
+/// The CK wiki's "Scenes Tab": a package action's conditions are asked
+/// when it starts, and it does not switch after.
+#[test]
+fn a_scene_package_stays_after_its_conditions_stop_holding() {
+    let (a, b, pack) = (own(A), own(B), own(PACKAGE));
+    let conds = [gate_not_reached()];
+    let holds = |rt: &Runtime, who, what| rt.scene_package_holds(None, who, what, &conds);
+    let start = |rt: &mut Runtime| {
+        rt.start_quest(own(Q_CAST));
+        rt.run_ops(1_000_000);
+        call(rt, S_PACK, "ForceStart", vec![]);
+        secs(rt, 0.1);
+        assert_eq!(rt.scene_packages(), [(a, pack)]);
+    };
+    let mut rt = fresh();
+    start(&mut rt);
+    assert_eq!(holds(&rt, b, pack), None);
+    assert_eq!(holds(&rt, a, own(S_PACK)), None);
+    assert_eq!(holds(&rt, a, pack), Some(true));
+    rt.set_stage(own(Q_GATE), 20);
+    rt.run_ops(1_000_000);
+    assert!(!rt.package_conditions_pass(None, a, &conds));
+    assert_eq!(holds(&rt, a, pack), Some(true), "it began");
+
+    // Given again after a load: it had begun.
+    let snap = rt.snapshot();
+    let mut copy = fresh();
+    copy.restore(&snap);
+    copy.run_ops(1_000_000);
+    secs(&mut copy, 0.1);
+    assert_eq!(copy.scene_packages(), [(a, pack)]);
+    assert_eq!(holds(&copy, a, pack), Some(true), "after a load");
+
+    // One whose conditions fail as it starts does not run.
+    let mut rt = fresh();
+    rt.set_stage(own(Q_GATE), 20);
+    rt.run_ops(1_000_000);
+    start(&mut rt);
+    assert_eq!(holds(&rt, a, pack), Some(false));
 }
