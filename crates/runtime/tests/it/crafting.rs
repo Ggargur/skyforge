@@ -75,6 +75,8 @@ const DARK_GEM: u32 = 0x875;
 const PAINTED_GEM: u32 = 0x876;
 
 const CHEST: u32 = 0x8F0;
+const QUEST: u32 = 0x8E0;
+const QUEST_OBJECTS: [u32; 5] = [FIRE_SWORD, SWORD, PETTY_FILLED, BLUE, LEATHER];
 
 const POWER_MAGNITUDE: u32 = 0x0020_0000;
 const POWER_DURATION: u32 = 0x0040_0000;
@@ -519,6 +521,22 @@ fn plugin() -> Vec<u8> {
         ]
         .concat(),
     ));
+    // A quest whose Quest Object aliases put one of each in the player.
+    let mut quest = [
+        sub(b"EDID", &zstr("Objects")),
+        sub(b"DNAM", &common::dnam(0)),
+        common::alias(0, "Player", b"ALFR", 0x14),
+    ]
+    .concat();
+    for (id, form) in (1u32..).zip(QUEST_OBJECTS) {
+        quest.extend(sub(b"ALST", &id.to_le_bytes()));
+        quest.extend(sub(b"ALID", &zstr("Object")));
+        quest.extend(sub(b"FNAM", &4u32.to_le_bytes()));
+        quest.extend(sub(b"ALCO", &form.to_le_bytes()));
+        quest.extend(sub(b"ALCA", &0x8000_0000u32.to_le_bytes()));
+        quest.extend(sub(b"ALED", &[]));
+    }
+    f.extend(group(*b"QUST", 0, &record(b"QUST", 0, QUEST, &quest)));
     f
 }
 
@@ -1504,4 +1522,29 @@ fn a_black_soul_gem_is_told_by_its_record_flag() {
     let rt = runtime();
     assert!(rt.soul_gem(g(DARK_GEM)).expect("a gem").black);
     assert!(!rt.soul_gem(g(PAINTED_GEM)).expect("a gem").black);
+}
+
+/// A quest object used up at a bench is gone: the next one of its form is
+/// not the quest's.
+#[test]
+fn a_quest_object_used_up_does_not_make_the_next_one_the_quests() {
+    let mut rt = runtime();
+    let me = rt.player();
+    assert!(rt.start_quest(g(QUEST)));
+    rt.run_ops(100_000);
+    assert_eq!(rt.inventory(me).quest.len(), QUEST_OBJECTS.len());
+    let fire = rt.disenchant(g(FIRE_SWORD)).expect("learned");
+    rt.enchant(g(SWORD), &[fire], g(PETTY_FILLED), 0.0, "")
+        .expect("enchanted");
+    rt.add_item(me, g(WHEAT), 1);
+    rt.mix(&[g(BLUE), g(WHEAT)]).expect("mixed");
+    rt.add_perk(me, g(STEEL_PERK));
+    rt.add_item(me, g(INGOT), 2);
+    let recipe = rt.smithing_recipes(&[g(KW_FORGE)])[0].clone();
+    assert_eq!(rt.craft(&recipe), 1);
+    for f in QUEST_OBJECTS {
+        rt.add_item(me, g(f), 1);
+        assert_eq!(rt.inventory(me).quest.get(&g(f)), None, "{f:x}");
+        assert_eq!(rt.player_may_part(g(f), 1, None), 1, "{f:x}");
+    }
 }

@@ -67,6 +67,8 @@ mod perks_real;
 mod player_controls;
 mod progression;
 mod progression_real;
+mod quest_objects;
+mod quest_objects_real;
 mod quest_restart;
 mod ragdoll;
 mod real_data;

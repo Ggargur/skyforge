@@ -1306,7 +1306,10 @@ impl State {
         let mut worn = Vec::new();
         for (&form, &count) in &held.items {
             let stolen = held.stolen_count(form);
-            let clean = count - stolen;
+            // A quest object stays with him, and a stolen mark on its
+            // stack is its own ([`crate::quest_objects`]).
+            let free = held.unbound(form, count);
+            let clean = (count - stolen).min(free);
             let was_worn = held.equipped.contains(&form);
             // The ones that are not stolen first (what a transfer takes).
             if let Some(c) =
@@ -1327,8 +1330,9 @@ impl State {
                     continue;
                 }
                 // Everything goes, then what is not stolen comes back.
-                let moved = self.transfer(me, to, form, have);
-                let back = moved.saturating_sub(left_stolen);
+                let kept = count - free;
+                let moved = self.transfer(me, to, form, have.saturating_sub(kept));
+                let back = moved.min(have - left_stolen);
                 if back > 0 {
                     self.transfer(to, me, form, back);
                     if was_worn {
