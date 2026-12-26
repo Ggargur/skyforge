@@ -492,6 +492,7 @@ mod time_skip;
 pub mod training;
 pub mod traps;
 pub mod triggers;
+pub mod use_events;
 pub mod vehicle;
 mod weather;
 
