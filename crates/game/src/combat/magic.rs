@@ -308,6 +308,9 @@ pub(super) struct Spells {
     /// A Whirlwind Sprint of the player's not yet handed to the host
     /// ([`Combat::take_player_dash`]).
     pub(super) player_dash: Option<super::shout::Dash>,
+    /// What actors do because a package says so
+    /// ([`super::package_act`]).
+    pub(super) acting: super::package_act::Acting,
     /// Pushes to give the actors at the next think (it moves them).
     pub(super) knocks: Vec<(GlobalFormId, Vec3)>,
     /// Who the runtime holds as dual casting ([`Runtime::set_dual_casting`]).
@@ -366,6 +369,7 @@ impl Spells {
         self.books.clear();
         self.shout_events.clear();
         self.player_dash = None;
+        self.acting = Default::default();
         self.knocks.clear();
         self.knockdowns.clear();
         self.player_knock = None;

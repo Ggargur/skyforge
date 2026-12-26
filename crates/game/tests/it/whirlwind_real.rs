@@ -150,6 +150,28 @@ fn the_trials_gate_stops_the_shout_shut_and_lets_it_through_open() {
     }
 }
 
+/// One word from a stand carries the player the way its clip says (1000
+/// units for `whirlwindsprint_medium`).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_word_carries_the_player_about_a_thousand_units() {
+    let Some(mut r) = start(Place::Spot("Tamriel", TRIAL_START), |_| {}) else {
+        return;
+    };
+    learn(&mut r, 1);
+    r.wait(60);
+    let eye = r.session.camera().position.z;
+    // Away from the gate.
+    let back = r.feet() * 2.0 - TRIAL_GATE;
+    r.face(back.truncate().extend(eye));
+    let from = r.feet();
+    r.tap(KeyCode::KeyZ);
+    r.wait(120);
+    let gone = (r.feet() - from).truncate().length();
+    eprintln!("one word: {gone:.0}");
+    assert!((gone - 1000.0).abs() < 40.0, "{gone}");
+}
+
 /// A quickload in the middle of the dash: the player is where the save
 /// has it, and stays there.
 #[test]

@@ -159,6 +159,7 @@ fn innkeeper() -> Vec<Package> {
             combat_style: None,
             default_list: false,
             greet: None,
+            act: None,
         },
         Package {
             id: gid(0x201),
@@ -178,6 +179,7 @@ fn innkeeper() -> Vec<Package> {
             combat_style: None,
             default_list: false,
             greet: None,
+            act: None,
         },
     ]
 }
@@ -414,6 +416,7 @@ fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
         combat_style: None,
         default_list: false,
         greet: None,
+        act: None,
     }];
     ai.add(s);
     // The bar is behind the wall; a game hour is plenty at time scale 20.
@@ -488,6 +491,7 @@ fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
         combat_style: None,
         default_list: false,
         greet: None,
+        act: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -584,6 +588,7 @@ fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
             combat_style: None,
             default_list: false,
             greet: None,
+            act: None,
         },
     );
     // The bed package first: at 23:00 the actor heads for the door.
@@ -659,6 +664,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
         combat_style: None,
         default_list: false,
         greet: None,
+        act: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -851,6 +857,7 @@ fn a_held_actor_stands_still_until_let_go() {
         combat_style: None,
         default_list: false,
         greet: None,
+        act: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -933,6 +940,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
         combat_style: None,
         default_list: false,
         greet: None,
+        act: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -1008,6 +1016,7 @@ pub(crate) fn travel_to(place: u32) -> Vec<Package> {
         combat_style: None,
         default_list: false,
         greet: None,
+        act: None,
     }]
 }
 
@@ -1320,6 +1329,7 @@ pub(crate) fn chair_ai() -> (Ai, ActorSpec, Vec3) {
             combat_style: None,
             default_list: false,
             greet: None,
+            act: None,
         },
         innkeeper().remove(1),
     ];
@@ -2272,6 +2282,7 @@ fn dragon_packages() -> Vec<Package> {
             combat_style: None,
             default_list: false,
             greet: None,
+            act: None,
         };
     vec![
         pack(
