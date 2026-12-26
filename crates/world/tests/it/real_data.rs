@@ -753,7 +753,7 @@ fn every_actor_with_an_activate_parent_is_its_child() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_fort_soldier_has_the_level_and_the_voice_of_its_pick() {
-    let world = World::open(&data_dir(), &MASTERS).expect("world");
+    let world = World::open(data_dir(), &MASTERS).expect("world");
     world.leveling().set_player_level(10);
     // 0001B695, a `CWFortSoldierSons` (00037B67) at Fort Greymoor.
     let reference = GlobalFormId::new(0, 0x01_B695);
