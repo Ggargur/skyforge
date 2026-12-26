@@ -501,6 +501,7 @@ fn alias_force(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let i = this_alias(st, c)?;
     let r = form_arg(c, 0).filter(|&r| st.exists(r));
     st.fill_slot(i, r);
+    st.give_alias_items(i);
     Ok(Value::None)
 }
 

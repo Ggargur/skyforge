@@ -13,6 +13,8 @@ const CHEST_BASE: u32 = 0x811;
 const GUARD_BASE: u32 = 0x812;
 const CHEST: u32 = 0xA10;
 const GUARD: u32 = 0xA11;
+/// An item placed loose by its record.
+const PLACED: u32 = 0xA12;
 const QUEST: u32 = 0xD20;
 /// A quest that refuses to start after making its item.
 const REFUSED: u32 = 0xD21;
@@ -110,6 +112,7 @@ fn booted() -> (Runtime, MemoryLog) {
             None,
             None,
         ),
+        placed(b"REFR", PLACED, 0x400, ITEM, [30.0, 0.0, 0.0], None, None),
     ]
     .concat();
     let cell = [
@@ -461,4 +464,63 @@ fn an_initially_disabled_alias_makes_its_reference_disabled() {
     assert_eq!(rt.transfer(gid(CHEST), holder, item, 2), 2);
     assert!(rt.delete_reference(holder));
     assert!(!is_disabled(&mut rt, inside));
+}
+
+fn move_to(rt: &mut Runtime, what: sky_loadorder::GlobalFormId) {
+    let args = vec![
+        object(gid(GUARD)),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        true.into(),
+    ];
+    on(rt, what, "MoveTo", args);
+}
+
+#[test]
+fn a_spent_item_is_not_brought_back_by_a_move() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    assert_eq!(rt.remove_item(gid(CHEST), item, 1), 1);
+    move_to(&mut rt, made);
+    assert!(!rt.is_held(made));
+    assert!(is_disabled(&mut rt, made), "gone for good");
+}
+
+#[test]
+fn a_deleted_holder_puts_down_only_what_it_still_has() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let other = rt.alias_ref(gid(QUEST), 3).expect("filled");
+    let holder = rt.place_at(gid(GUARD_BASE), gid(GUARD), 1).expect("placed");
+    assert_eq!(rt.transfer(gid(CHEST), holder, item, 1), 1);
+    assert_eq!(rt.transfer(gid(GUARD), holder, item, 1), 1);
+    assert_eq!(rt.remove_item(holder, item, 1), 1);
+    assert!(rt.delete_reference(holder));
+    let lying = [made, other].map(|r| !is_disabled(&mut rt, r));
+    assert_eq!(
+        lying.iter().filter(|&&l| l).count(),
+        1,
+        "one item, one lies"
+    );
+}
+
+/// TODO(unverified): no page says `MoveToMyEditorLocation` leaves an
+/// inventory; this pins that it does, as `MoveTo`. One made at play has no
+/// place of its record's, and stays held.
+#[test]
+fn a_move_to_the_editor_location_takes_a_held_reference_out() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let player = rt.player();
+    assert!(rt.pick_up(gid(PLACED), player).is_some());
+    on(&mut rt, gid(PLACED), "MoveToMyEditorLocation", vec![]);
+    assert!(!rt.is_held(gid(PLACED)));
+    assert_eq!(rt.item_count(player, item), 0);
+    assert_eq!(rt.loose_item(gid(PLACED)).expect("home").base, item);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    on(&mut rt, made, "MoveToMyEditorLocation", vec![]);
+    assert!(rt.is_held(made));
 }

@@ -72,6 +72,14 @@ impl Fall {
         }
     }
 
+    /// The character is carried through the air at height `z` (a dash):
+    /// it falls from there.
+    pub(crate) fn carried(&mut self, z: f32) {
+        if self.settled {
+            self.top = Some(z);
+        }
+    }
+
     pub(crate) fn take(&mut self) -> Option<f32> {
         self.landed.take()
     }

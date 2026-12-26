@@ -178,7 +178,9 @@ not change it, and paid for in the runtime
 - the player and the actors walking in the collision world by their
   capsules; those thrown down (a shout) by their ragdolls;
 - the height is from the top of the way down (TODO(unverified): or from
-  where the ground was left);
+  where the ground was left); a dash
+  ([Whirlwind Sprint](magic.md#whirlwind-sprint)) falls nothing while it
+  lasts, so its fall starts where it ends;
 - nothing falls that was put somewhere and has not stood since (a door,
   fast travel, `MoveTo`, a load, a killmove), is carried (the cart,
   furniture, a scene's walk), flies (the free camera, a race with a flying

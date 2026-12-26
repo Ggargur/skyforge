@@ -13,7 +13,7 @@
 //! as it is, temporary ones counted, so that a deleted or unsaved id never
 //! names a reference of a later game.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use sky_loadorder::GlobalFormId;
 use sky_world::CellSpace;
@@ -307,11 +307,18 @@ impl State {
         }
         let at = self.reference(holder).map(|s| s.position);
         let cell = self.parent_cell(holder);
+        // How many of each form are left to lie: one a reference.
+        let mut left = HashMap::new();
         for r in kept {
             self.inventories.held.remove(&r);
             // A spent one is gone for good, not lying there again.
             let form = self.reference(r).and_then(|s| s.base);
-            let spent = form.is_none_or(|f| self.item_count(holder, f) == 0);
+            let spent = form.is_none_or(|f| {
+                let n = left.entry(f).or_insert_with(|| self.item_count(holder, f));
+                let spent = *n == 0;
+                *n = n.saturating_sub(1);
+                spent
+            });
             if let Some(s) = self.reference(r) {
                 s.disabled |= spent;
                 s.position = at.unwrap_or(s.position);

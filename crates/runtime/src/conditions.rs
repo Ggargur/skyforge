@@ -16,6 +16,7 @@ use sky_records::quest::{
 use sky_records::{Lctn, RecordView};
 
 use crate::handle::form_handle;
+use crate::inventory::MAX_HELD;
 use crate::quest::{AliasDef, AliasFill, QuestDef};
 use crate::state::{RefState, State};
 
@@ -450,6 +451,9 @@ impl Queries for StateQueries<'_> {
     }
     fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
         self.st.reference(reference).map(|r| r.position)
+    }
+    fn distance(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<f32> {
+        self.st.distance(a, b)
     }
     fn player_in_region(&mut self, region: GlobalFormId) -> Option<bool> {
         let cell = self.st.parent_cell(self.st.player);
@@ -1077,6 +1081,11 @@ impl State {
             // Only once the quest is sure to start: a refused one leaves
             // nothing in anyone's inventory.
             self.put_made_inside(quest, def, &slots, made_before);
+            // Forced-into targets too: every slot, with what it ended up
+            // holding.
+            for &s in slots.iter().flatten() {
+                self.give_alias_items_of(s, def);
+            }
             return true;
         }
         self.unfilled_aliases += failed.len();
@@ -1134,7 +1143,11 @@ impl State {
                 object, at_alias, ..
             } => {
                 let at = self.alias_filled(quest, i32::from(at_alias));
-                let r = self.create_ref(object?, at);
+                let (object, count) = self.object_to_create(object?, at)?;
+                let r = self.create_ref(object, at);
+                if count > 1 && self.inventories.stacks.len() < MAX_HELD {
+                    self.inventories.stacks.insert(r, (count, 0));
+                }
                 // CK wiki "Quest Alias Tab": only a created reference has
                 // the flag.
                 if a.flags & ALIAS_INITIALLY_DISABLED != 0

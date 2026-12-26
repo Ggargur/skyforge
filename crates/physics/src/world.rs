@@ -3242,7 +3242,7 @@ impl CollisionWorld {
 pub const PLAYER: u64 = 0;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::layers::LayerMask;
     use crate::testutil::{Body, NifWriter, rigid_body};

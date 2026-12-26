@@ -55,6 +55,7 @@ use sky_records::quest::AliasKind;
 use crate::activation::Teleport;
 use crate::actor_values::{ActorValues, AvState, CombatData};
 use crate::actors::ActorState;
+use crate::alias_items::AliasGift;
 use crate::conditions::CREATED_PLUGIN;
 use crate::forms::{EventKind, LeveledAddition};
 use crate::handle::form_handle;
@@ -173,6 +174,9 @@ pub struct RuntimeSnapshot {
     pub actor_values: Vec<ActorValuesSnapshot>,
     pub actors: Vec<ActorSnapshot>,
     pub aliases: Vec<AliasSnapshot>,
+    /// The aliases whose reference had their items, and what
+    /// ([`crate::alias_items`]), by quest and id.
+    pub aliases_gave: Vec<AliasGift>,
     /// `PlayAnimationAndWait` stacks: a load ends them with false.
     pub anim_waiting: Vec<u64>,
     /// `RegisterForAnimationEvent`s, in the order made.
@@ -741,6 +745,17 @@ impl Runtime {
         let earlier_runs = earlier_runs.iter().map(|(&q, r)| (q, r.clone())).collect();
         let mut started_once: Vec<_> = started_once.iter().copied().collect();
         started_once.sort_unstable();
+        let mut aliases_gave: Vec<_> = aliases
+            .iter()
+            .filter_map(|a| {
+                Some(AliasGift {
+                    quest: a.quest,
+                    alias: a.id,
+                    items: a.gave.clone()?,
+                })
+            })
+            .collect();
+        aliases_gave.sort_unstable_by_key(|g| (g.quest, g.alias));
         let aliases = aliases
             .iter()
             .map(|a| AliasSnapshot {
@@ -923,6 +938,7 @@ impl Runtime {
             actor_values,
             actors,
             aliases,
+            aliases_gave,
             anim_registrations: anim.registrations(),
             anim_waiting: anim.waiting_stacks(),
             attached,
@@ -1076,6 +1092,7 @@ impl Runtime {
                 name: a.name.clone(),
                 flags: a.flags,
                 filled: None,
+                gave: None,
             });
             st.alias_index.entry((a.quest, a.id)).or_insert(i);
             st.alias_table.add_slot(a.quest, i);
@@ -1365,6 +1382,7 @@ impl Runtime {
         // The quests run again by now: the scenes of those that do play on.
         st.restore_scenes(&snap.scenes);
         st.restore_story(&snap.story);
+        st.restore_alias_items(&snap.aliases_gave);
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();

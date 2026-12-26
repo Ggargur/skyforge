@@ -206,6 +206,9 @@ pub(crate) struct AliasSlot {
     /// `FNAM` flags.
     pub flags: u32,
     pub filled: Option<GlobalFormId>,
+    /// What the reference filling it was given, if it had the alias's
+    /// items ([`crate::alias_items`]).
+    pub gave: Option<Vec<(GlobalFormId, u32)>>,
 }
 
 /// Work for the runtime, which owns the VM.
@@ -922,6 +925,7 @@ impl State {
             name: a.name.clone(),
             flags: a.flags,
             filled: None,
+            gave: None,
         });
         self.alias_index.insert((quest, alias), i);
         self.alias_table.add_slot(quest, i);
@@ -969,6 +973,36 @@ impl State {
     pub fn parent_cell(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
         let moved = self.reference(id)?.cell;
         moved.or_else(|| self.world.reference_cell(id))
+    }
+
+    /// How far apart two references are, for a script's `GetDistance` and
+    /// the conditions alike; None when one of them is no reference. CK wiki
+    /// "GetDistance - ObjectReference": two that are not in one interior or
+    /// one worldspace give "a very large number". One whose space is not
+    /// known is measured by its coordinates alone.
+    /// TODO(unverified): which number (the largest float is given); that
+    /// the condition answers as the script function (CK wiki "GetDistance"
+    /// names it, and says nothing of spaces); that a city's own worldspace
+    /// is not one with the worldspace around it.
+    pub(crate) fn distance(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<f32> {
+        let from = self.reference(a)?.position;
+        let to = self.reference(b)?.position;
+        if let (Some(a), Some(b)) = (self.space_of(a), self.space_of(b))
+            && a != b
+        {
+            return Some(f32::MAX);
+        }
+        let square: f32 = (0..3).map(|i| (from[i] - to[i]).powi(2)).sum();
+        Some(square.sqrt())
+    }
+
+    /// The interior cell a reference is in, or its worldspace.
+    fn space_of(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let cell = self.parent_cell(id)?;
+        match self.world.cell_space(cell)? {
+            CellSpace::Exterior { world, .. } => Some(world),
+            CellSpace::Interior => Some(cell),
+        }
     }
 
     /// The cell a reference is in now, for whoever asks where someone is:
