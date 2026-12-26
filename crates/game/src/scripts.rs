@@ -717,8 +717,9 @@ impl Table {
                 && let Some(pose) = self.objects.pose(id)
             {
                 scene.set_posed(id.0, &d.model, at, pose);
-                // Benches alone: each call walks the placed instances.
-                if self.objects.is_bench(id) {
+                // Only those that can play: each call walks the placed
+                // instances. None too: a load leaves the scene as it was.
+                if self.objects.plays(id) {
                     scene.set_playing(&d.model, at, self.objects.playing(id));
                 }
             }
@@ -1147,7 +1148,7 @@ impl ScriptHost {
             cell_ids,
             away,
         } = table;
-        *objects = ObjectGraphs::default();
+        objects.clear();
         posed.clear();
         gone_objects.clear();
         // Who left their cell is the save's to say (the AI marks them as it

@@ -317,9 +317,10 @@ taught their word when the player was put on a spot before them, in a run
 over the game's data with scripts on (the one in the `DLC2KolbjornBarrow01`
 cell behind its enable parent, loaded after that was enabled). The cell
 `LabyrinthianMaze` holds a second copy of the maze's wall with its markers
-behind the collision; no load door leads there. Not done: the glyphs'
-animations (`PlayAnimation` on an activator returns false) and any message
-on screen (no source for one was found).
+behind the collision; no load door leads there. The word lights up as the
+player comes near and goes dark once learned: its graph plays the model's
+own sequences ([Scripting](scripting.md)). Not done: any message on screen
+(no source for one was found).
 
 `SHOU` has up to three words (`SNAM`): the word of power (`WOOP`), the spell
 shouting up to it casts and the seconds the voice then needs. The player uses
