@@ -118,11 +118,7 @@ impl DoorPose {
         seconds: f64,
     ) -> Option<DoorPose> {
         let moves = |seq: usize| {
-            let tracks = graph
-                .sequences
-                .get(seq)
-                .into_iter()
-                .flat_map(|s| &s.tracks);
+            let tracks = graph.sequences.get(seq).into_iter().flat_map(|s| &s.tracks);
             tracks
                 .into_iter()
                 .any(|t| matches!(t.target, Target::Node(_)))

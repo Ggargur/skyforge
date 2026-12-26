@@ -412,7 +412,8 @@ impl EffectGraph {
             .map(|n| (n.translation, n.rotation, n.scale))
             .collect();
         let mut pose = EffectPose::default();
-        for (s, seconds) in (seqs.iter()).filter_map(|&(i, at)| Some((self.sequences.get(i)?, at))) {
+        for (s, seconds) in (seqs.iter()).filter_map(|&(i, at)| Some((self.sequences.get(i)?, at)))
+        {
             let t = s.timing.local(seconds);
             for tr in &s.tracks {
                 match (&tr.target, &tr.value) {

@@ -53,7 +53,9 @@ impl Sequence {
             .into_iter()
             .flat_map(|(t, text)| {
                 let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-                lines.map(move |l| (sane(t), l.to_owned())).collect::<Vec<_>>()
+                lines
+                    .map(move |l| (sane(t), l.to_owned()))
+                    .collect::<Vec<_>>()
             })
             .take(MOST_KEYS)
             .collect();
@@ -165,9 +167,7 @@ impl Clock {
     /// Whether one has yet to run once.
     pub(crate) fn running(&self, all: &[Sequence]) -> bool {
         // One of no length still has its keys to raise.
-        let short = |r: &Running| {
-            (all.get(r.sequence)).is_some_and(|s| r.fresh || r.at < s.length)
-        };
+        let short = |r: &Running| (all.get(r.sequence)).is_some_and(|s| r.fresh || r.at < s.length);
         self.running.iter().any(short)
     }
 

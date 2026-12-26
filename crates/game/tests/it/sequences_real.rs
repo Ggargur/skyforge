@@ -9,9 +9,9 @@ use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 
 use crate::common::Headless;
+use crate::common::real::{Place, start};
 use sky_game::adapt::EYE_HEIGHT;
 use winit::keyboard::KeyCode;
-use crate::common::real::{Place, start};
 
 const MQ105: GlobalFormId = GlobalFormId(0x0002_42BA);
 /// The word "Ro" on the floor and the trigger its script enables once its
