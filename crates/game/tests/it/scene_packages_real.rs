@@ -217,8 +217,6 @@ fn a_guide_waits_for_the_player_he_escorts() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_guide_who_set_out_alone_waits_once_the_player_has_caught_up() {
-    // `MQ102RalofTravelToGerdur`: what he does once she is in Riverwood.
-    const TO_GERDUR: GlobalFormId = GlobalFormId(0x0003_E08F);
     let spot = Vec3::new(13548.0, -50786.0, 275.0);
     let Some(mut r) = start(Place::Spot("Tamriel", spot), |_| {}) else {
         return;
