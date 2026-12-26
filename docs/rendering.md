@@ -826,6 +826,10 @@ A bench that was used plays what its graph's state says instead
 on the nodes of the reference itself where a sequence moves them.
 Activating a reference does not move its effects on to another state yet.
 
+An activator sent an event plays what its graph's state plays from then on,
+each sequence from when the state took it up (`Scene::set_playing`,
+[Scripting](scripting.md)).
+
 **Particles.** `NiParticleSystem`s are simulated on the CPU, at most 512 a
 system and 8192 a frame, and 512 effects playing at most (addon children and
 lingering ones included; a new one is refused when full), a particle living

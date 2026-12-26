@@ -292,6 +292,8 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.bool(m.unseated);
         // Version 4: the package told its end.
         w.bool(m.told);
+        // Version 5: the branch of its tree that ran.
+        w.opt(&m.branch, |w, &b| w.u32(b));
     });
 }
 
@@ -314,6 +316,12 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         let unseated = !r.at_end() && r.bool()?;
         // Version 4: likewise.
         let told = !r.at_end() && r.bool()?;
+        // Version 5: likewise.
+        let branch = if r.at_end() {
+            None
+        } else {
+            r.opt(|r| r.u32())?
+        };
         Ok((|| {
             Some(ActorMemory {
                 reference: reference?,
@@ -326,6 +334,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
                 side,
                 unseated,
                 told,
+                branch,
             })
         })())
     })?;

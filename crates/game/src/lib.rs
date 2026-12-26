@@ -50,6 +50,7 @@ pub mod main_menu;
 pub mod map_markers;
 pub mod movement_types;
 pub mod names;
+mod object_sequences;
 pub mod objects;
 pub mod pelvis;
 pub mod physics;
