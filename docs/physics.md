@@ -65,6 +65,21 @@ its feet are where the controller is, as they are once a shake is over. This
 costs no extra shape casts. `shake_real` compares walks with and without
 this.
 
+The controller can also be left with no way at all. Its shape casts report a
+hit at once for a capsule that starts within the skin's width (0.7 units) of a
+face or inside a mesh, even along the face or away from it: between a few faces,
+on a capsule it overlaps, or inside clutter, every direction is then refused,
+and it stays there for good. So a move that got nowhere (under 2% of its wish,
+or a fall that does not fall) takes the capsule out to twice the skin from what
+it touches or overlaps, loose clutter only when overlapped, and tries again
+from there (`player/unwedge.rs`). That is kept if the capsule was inside
+something or the second try gains a quarter of the step. It goes no further than
+two radii, and never where a ray from its axis meets a wall. One blocked for
+good (square into a wall) is tried for again after 15 steps, or at once in
+another direction. `stuck_real` wanders among walls and people at Whiterun's
+gate, in Riverwood, Helgen's keep and Bleak Falls Barrow, and asks eight ways
+out of 150 resting places in each.
+
 After a spawn or a load door the player is held until the collision within
 2048 units is resident, so it never falls through a floor that is still
 loading.

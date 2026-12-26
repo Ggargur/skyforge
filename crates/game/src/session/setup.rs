@@ -315,8 +315,8 @@ impl<A: AudioOut> Session<A> {
         ready
     }
 
-    /// Puts a player too far from `speaker` to talk in front of it: the
-    /// conversation would end as walked away from.
+    /// Puts a player too far from `speaker` to talk in front of it, where
+    /// there is room: the conversation would end as walked away from.
     fn stand_by(&mut self, speaker: GlobalFormId) {
         let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
         let Some(p) = rt.and_then(|rt| rt.placement(speaker)) else {
@@ -327,11 +327,26 @@ impl<A: AudioOut> Session<A> {
         if !super::talk::out_of_range(feet, at) || !at.is_finite() || !p.angle[2].is_finite() {
             return;
         }
-        let ahead = Vec3::new(p.angle[2].sin(), p.angle[2].cos(), 0.0);
-        let feet = at + ahead * 100.0;
+        // Straight ahead of it, or else the first way round with room:
+        // a brazier may stand before a guard.
+        let cfg = self.rig.player().config();
+        let spot = |turn: f32| {
+            let angle = p.angle[2] + turn;
+            at + Vec3::new(angle.sin(), angle.cos(), 0.0) * 100.0
+        };
+        let (radius, height, step) = (cfg.radius, cfg.height, cfg.step_height);
+        let feet = [0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]
+            .into_iter()
+            .map(|turn: f32| spot(turn.to_radians()))
+            .find(|&f| {
+                let world = &self.rig.world;
+                world.has_room(f, radius, height, step, Some(sky_physics::PLAYER))
+            })
+            .unwrap_or_else(|| spot(0.0));
         self.rig.teleport(feet);
         self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
-        self.camera.yaw = (-ahead.y).atan2(-ahead.x);
+        let back = at - feet;
+        self.camera.yaw = back.y.atan2(back.x);
         self.camera.pitch = 0.0;
     }
 

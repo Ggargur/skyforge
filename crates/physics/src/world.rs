@@ -2795,6 +2795,24 @@ impl CollisionWorld {
         )
     }
 
+    /// Whether a character of `radius` and `height` can be put with its
+    /// feet at `feet` (game units) without being inside anything solid or
+    /// another character's capsule. The lowest `step` over the feet is not
+    /// looked at: the ground there may rise. The capsule of `me` does not
+    /// count.
+    pub fn has_room(
+        &self,
+        feet: Vec3,
+        radius: f32,
+        height: f32,
+        step: f32,
+        me: Option<u64>,
+    ) -> bool {
+        let (shape, pose) = capsule(feet + Vec3::Z * step, radius, height - step);
+        let queries = self.character_queries(me);
+        queries.intersect_shape(pose, &*shape).next().is_none()
+    }
+
     /// The scene queries for moving the character `me`: the world and the
     /// other characters' capsules (sensors, disabled colliders and `me`'s
     /// own capsule excluded).
