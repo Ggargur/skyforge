@@ -2687,6 +2687,31 @@ fn a_relationship_decides_whom_an_actor_attacks() {
     }
 }
 
+/// An enemy behind a wall is not attacked on sight (CK wiki "AI Data
+/// Tab": "Will attack Enemies on sight"), one that nothing hides is.
+#[test]
+fn an_aggressive_actor_does_not_start_on_one_a_wall_hides() {
+    for (wall, attacks) in [(true, false), (false, true)] {
+        let (mut a, other) = with_teammate();
+        let npc = a.npc;
+        a.rt.set_player_teammate(npc, false);
+        a.rt.set_actor_value(npc, "Aggression", 1.0);
+        a.rt.set_relationship_rank(npc, other, -4);
+        let player = a.rt.player();
+        a.rt.set_relationship_rank(npc, player, 3);
+        let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+        let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+        w.insert_box(Vec3::new(0.0, 0.0, -10.0), Vec3::new(4000.0, 4000.0, 10.0));
+        if wall {
+            w.insert_box(Vec3::new(100.0, 75.0, 100.0), Vec3::new(200.0, 5.0, 100.0));
+        }
+        assert!(w.settle(std::time::Duration::from_secs(5)));
+        a.collision = Some(w);
+        a.run(3.0, |a, _| a.rt.combat_target(npc).is_some());
+        assert_eq!(a.rt.combat_target(npc) == Some(other), attacks, "wall {wall}");
+    }
+}
+
 /// The ranks are saved; the counted blows are not, and a load over a
 /// running game drops them.
 #[test]
