@@ -112,19 +112,20 @@ impl DoorPose {
         playing: &Playing,
         seconds: f64,
     ) -> Option<DoorPose> {
-        let moves = |seq: &usize| {
+        let moves = |seq: usize| {
             let tracks = graph
                 .sequences
-                .get(*seq)
+                .get(seq)
                 .into_iter()
                 .flat_map(|s| &s.tracks);
             tracks
                 .into_iter()
                 .any(|t| matches!(t.target, Target::Node(_)))
         };
-        let mut named = playing.sequences.iter().filter_map(|n| graph.sequence(n));
-        let seq = named.find(moves)?;
-        Some(DoorPose::of(graph, seq, seconds.max(0.0)))
+        let mut named = (playing.sequences.iter().enumerate())
+            .filter_map(|(i, n)| Some((i, graph.sequence(n)?)));
+        let (i, seq) = named.find(|&(_, s)| moves(s))?;
+        Some(DoorPose::of(graph, seq, playing.seconds(i, seconds)))
     }
 
     /// The pose of a moving instance held `seconds` into the sequence
@@ -186,7 +187,7 @@ impl Scene {
         }
     }
 
-    /// Has the bench placed as `model` at `transform` play `playing`: its
+    /// Has the object placed as `model` at `transform` play `playing`: its
     /// effect's particles and shaders, and the nodes the sequences move.
     /// A new [`Playing::cue`] starts them from now. None puts it back as
     /// its graph starts.

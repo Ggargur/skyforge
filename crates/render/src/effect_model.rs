@@ -400,13 +400,19 @@ impl EffectGraph {
     /// [`pose`](Self::pose) of several sequences playing at once; where two
     /// move one thing, the later one has it.
     pub fn pose_all(&self, seqs: &[usize], seconds: f64, model: Mat4, eye: Vec3) -> EffectPose {
+        let at: Vec<(usize, f64)> = seqs.iter().map(|&s| (s, seconds)).collect();
+        self.pose_each(&at, model, eye)
+    }
+
+    /// [`pose_all`](Self::pose_all), each at its own seconds.
+    pub fn pose_each(&self, seqs: &[(usize, f64)], model: Mat4, eye: Vec3) -> EffectPose {
         let mut local: Vec<(Vec3, Quat, f32)> = self
             .nodes
             .iter()
             .map(|n| (n.translation, n.rotation, n.scale))
             .collect();
         let mut pose = EffectPose::default();
-        for s in seqs.iter().filter_map(|&i| self.sequences.get(i)) {
+        for (s, seconds) in (seqs.iter()).filter_map(|&(i, at)| Some((self.sequences.get(i)?, at))) {
             let t = s.timing.local(seconds);
             for tr in &s.tracks {
                 match (&tr.target, &tr.value) {

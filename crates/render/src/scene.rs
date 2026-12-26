@@ -86,13 +86,24 @@ pub use lod::LOD_UPLOADS_PER_UPDATE;
 /// Per NIF block of a shape, how far it has moved in model space.
 pub type NodePoses = Arc<Vec<(u32, Mat4)>>;
 
-/// The model sequences a placed bench plays ([`Scene::set_playing`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The model sequences a placed object plays ([`Scene::set_playing`]).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Playing {
     /// Their names; none plays nothing.
     pub sequences: Vec<String>,
-    /// Changed each time they start over.
+    /// Seconds each had run when told, by the same index; none for one
+    /// that starts now.
+    pub at: Vec<f32>,
+    /// Changed each time what plays does.
     pub cue: u32,
+}
+
+impl Playing {
+    /// The seconds into sequence `i`, `since` seconds after it was told.
+    pub(crate) fn seconds(&self, i: usize, since: f64) -> f64 {
+        let at = self.at.get(i).copied().filter(|a| a.is_finite());
+        f64::from(at.unwrap_or(0.0).max(0.0)) + since.max(0.0)
+    }
 }
 
 /// Animated actors farther than this from the camera (game units, about
