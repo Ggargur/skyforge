@@ -21,13 +21,8 @@ const STATE_EVENTS: [&str; 2] = ["onbeginstate", "onendstate"];
 /// The events handled by some script and sent by nothing, in lower case
 /// (#514). A change that sends one takes it off.
 const NOT_SENT: &[&str] = &[
-    "onattachedtocell",
-    "ondetachedfromcell",
-    "ongetup",
     "ongrab",
     "onplayerbowshot",
-    "onplayerloadgame",
-    "onsit",
     "onstoryaddtoplayer",
     "onstoryassaultactor",
     "onstorychangelocation",

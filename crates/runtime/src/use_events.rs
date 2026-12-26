@@ -22,6 +22,18 @@
 //!
 //! It goes to the caster's scripts, the aliases holding it, then the
 //! scripts of the magic effects on it.
+//!
+//! `OnSit(akFurniture)` and `OnGetUp(akFurniture)`: an actor is on a
+//! piece of furniture, or off it (CK wiki "OnSit - Actor", "OnGetUp -
+//! Actor"), in the same order. The host says when: it sits once it holds
+//! the marker's pose, and gets up as it leaves it.
+//!
+//! `OnPlayerLoadGame()`: a save was loaded (CK wiki "OnPlayerLoadGame -
+//! Actor": to the player alone, not for a new game), in the same order.
+//!
+//! A potion, food or ingredient the player uses is also equipped
+//! (`OnObjectEquipped` with no reference; "OnObjectEquipped - Actor"
+//! counts consumables).
 
 use sky_loadorder::GlobalFormId;
 
@@ -36,6 +48,8 @@ impl Runtime {
 
     /// The menu of `container`, which `by` had open, has closed.
     pub fn container_closed(&mut self, container: GlobalFormId, by: GlobalFormId) -> usize {
+        // What was taken or left in it is told before: the menu was open.
+        self.sync_inventory();
         self.container_event(container, by, "OnClose")
     }
 
@@ -44,6 +58,32 @@ impl Runtime {
     pub fn spell_was_cast(&mut self, caster: GlobalFormId, spell: GlobalFormId) {
         let spell = self.activator_value(Some(spell));
         self.send_to_actor(caster, "OnSpellCast", vec![spell]);
+    }
+
+    /// `actor` is on `furniture` now.
+    pub fn actor_sat(&mut self, actor: GlobalFormId, furniture: GlobalFormId) {
+        let on = self.activator_value(Some(furniture));
+        self.send_to_actor(actor, "OnSit", vec![on]);
+    }
+
+    /// `actor` is off `furniture`, which it was on.
+    pub fn actor_got_up(&mut self, actor: GlobalFormId, furniture: GlobalFormId) {
+        let off = self.activator_value(Some(furniture));
+        self.send_to_actor(actor, "OnGetUp", vec![off]);
+    }
+
+    /// A save has been loaded into this runtime.
+    pub fn player_loaded_game(&mut self) {
+        let me = self.player();
+        self.send_to_actor(me, "OnPlayerLoadGame", Vec::new());
+    }
+
+    /// The player has used up one `item`, a potion, food or ingredient:
+    /// cast, and equipped.
+    pub fn player_consumed(&mut self, item: GlobalFormId) {
+        let me = self.player();
+        self.spell_was_cast(me, item);
+        lock(&self.shared).note_consumed(me, item);
     }
 
     fn container_event(&mut self, container: GlobalFormId, by: GlobalFormId, name: &str) -> usize {
