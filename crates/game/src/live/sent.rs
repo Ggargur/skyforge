@@ -163,7 +163,9 @@ impl LiveAi {
         host: Option<&mut ScriptHost>,
         time: &GameTime,
     ) {
-        let Some(h) = host else {
+        // Not while cells are read: one may stand in such a cell, without
+        // its floor yet.
+        let Some(h) = host.filter(|_| self.pending.is_empty()) else {
             return;
         };
         for _ in 0..TAKEN_PER_FRAME {

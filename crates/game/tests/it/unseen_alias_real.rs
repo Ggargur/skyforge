@@ -14,10 +14,8 @@ use super::common::real::{Place, start};
 const IDDRA: GlobalFormId = GlobalFormId(0x0001_B085);
 const MQ106: GlobalFormId = GlobalFormId(0x0003_2926);
 const ROAD: GlobalFormId = GlobalFormId(0x000C_7036);
-/// Eola waits outside Reachcliff Cave at `DA11` 10; her own packages keep
-/// her in Markarth's Hall of the Dead.
-const DA11: GlobalFormId = GlobalFormId(0x0002_C358);
-const CAVE: GlobalFormId = GlobalFormId(0x0008_19E7);
+const T03: GlobalFormId = GlobalFormId(0x0001_C48E);
+const TREE: GlobalFormId = GlobalFormId(0x0002_158F);
 const KARTHWASTEN: GlobalFormId = GlobalFormId(0x0006_22E8);
 const SCENE: GlobalFormId = GlobalFormId(0x0006_383F);
 const OUTSIDE: GlobalFormId = GlobalFormId(0x0006_3840);
@@ -101,22 +99,28 @@ fn iddra_is_on_the_road_at_kynesgrove_her_inn_never_entered() {
     finds(&mut r, IDDRA, ROAD);
 }
 
-/// Another quest's, and one whose quest stops before she is seen.
+/// Another quest's, and one whose quest stops before she is seen: Danica
+/// waits by the Gildergreen, out of her temple.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn eola_waits_outside_reachcliff_and_goes_home_with_the_quest() {
-    let Some(mut r) = sent(DA11, 10) else { return };
-    let eola = rt(&mut r).alias_holders();
-    let cave = marker(&mut r, CAVE);
-    let eola = eola
+fn danica_waits_by_the_tree_and_goes_home_with_the_quest() {
+    let Some(mut r) = start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    assert!(rt(&mut r).start_quest(T03));
+    all_read(&mut r);
+    let tree = marker(&mut r, TREE);
+    let danica = rt(&mut r)
+        .alias_holders()
         .into_iter()
-        .find(|&a| unseen_at(&r, a).is_some_and(|at| at.distance(cave) < 256.0))
-        .expect("one of DA11 at the cave");
-    assert_eq!(rt(&mut r).moved_actor(eola), None);
-    rt(&mut r).stop_quest(DA11);
+        .find(|&a| unseen_at(&r, a).is_some_and(|at| at.distance(tree) < 256.0))
+        .expect("one of T03 by the tree");
+    assert_eq!(rt(&mut r).moved_actor(danica), None);
+    rt(&mut r).stop_quest(T03);
     r.wait(10);
-    let ai = r.session.ai().expect("ai");
-    assert!(!ai.is_unseen(eola) && ai.offstage(eola).is_none());
+    let at = r.session.ai().expect("ai").offstage(danica).map(|w| w.at);
+    // Forgotten, or kept by another quest's alias: no longer by the tree.
+    assert!(at.is_none_or(|at| at.distance(tree) > 256.0), "{at:?}");
 }
 
 /// The quarrel at Karthwasten brings Ainethach out of his hall; his alias

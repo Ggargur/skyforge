@@ -203,7 +203,8 @@ impl LiveAi {
     /// Takes in `a`, read from elsewhere, unless known: where the runtime
     /// has him if it was told of him, else at the place of his package of
     /// now, in the AI's books only. With `watched`, one sent where the
-    /// player looks is left at home instead. Whether he was taken in.
+    /// player looks, or disabled, is left at home instead: his turn
+    /// offstage takes him there. Whether he was taken in.
     pub(super) fn take_in(
         &mut self,
         world: &World<'_>,
@@ -272,7 +273,9 @@ impl LiveAi {
         };
         let w = match chosen {
             Some((_, Some(place)))
-                if watched && self.here == Some(place.space) && self.in_view(place.at) =>
+                if watched
+                    && (still(rt, id)
+                        || (self.here == Some(place.space) && self.in_view(place.at))) =>
             {
                 record
             }

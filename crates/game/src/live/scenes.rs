@@ -42,8 +42,14 @@ impl LiveAi {
             }
         }
         for (actor, package) in wanted {
-            if actor != rt.player() {
+            // Asked for once: one who cannot be read (dead, or made at
+            // play) is not asked for again on every frame.
+            if actor != rt.player() && !self.sent.followed.contains(&actor) {
                 self.follow_sent(actor);
+            }
+            // Released with its scene, read or not.
+            if !self.known.contains_key(&actor) {
+                self.directed.push(actor);
             }
             self.direct(world, rt, actor, package);
             if self.got_there_offstage(rt, actor) {

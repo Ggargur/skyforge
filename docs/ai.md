@@ -199,8 +199,9 @@ in Kynesgrove's inn, stands on the road at `MQ106` 50 without the inn being
 entered. Only who entered or left an alias since the last frame is looked at,
 all of them once after a load; they are read on a worker and taken in four a
 frame. The runtime, and so a save, hears of one only once he is in a shown
-cell. One no alias and no scene gives a package any more, whom the runtime was
-never told of, goes home.
+cell. One disabled, or sent where the player looks, stays at home until his
+turn offstage takes him there. One no alias and no scene gives a package any
+more, whom the runtime was never told of, goes home.
 
 ### Aliases of a scene's package
 
