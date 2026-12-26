@@ -44,6 +44,36 @@
 //!   dialogue, package and timer types occur), so there is nothing to
 //!   play; a mod's are skipped.
 //!
+//! # Actors
+//!
+//! Each actor of a scene (an alias) says how the scene takes its states
+//! (`DNAM`; CK wiki "Scenes Tab", "Edit Actor Behavior"): at its death the
+//! scene ends (at its start too, for one dead already) or goes on; while
+//! it is in combat, searching included, or in a conversation with the
+//! player, the scene ends, waits, or goes on. A scene that waits keeps its
+//! phase: no timer, line wait or package wait runs, no phase ends and no
+//! action begins (its packages are given again after a load). A line
+//! already begun is said to its end and packages already given stay the
+//! actors', whom their fight or talk holds meanwhile. A scene ended by an
+//! actor ends as `Scene.Stop` ends one, its end fragment and "Stop quest on
+//! end" included, and a repeating one is not started again while that would
+//! end it at once. TODO(unverified): all of this beyond the flags' own
+//! words, and that a fight or talk already going when the scene starts
+//! counts like one that begins then. The "Observe Combat" flags are not
+//! read: nobody here observes a fight. A talk is the dialogue menu's
+//! ([`crate::Runtime::dialogue_with`]); a greeting said with the player
+//! left free is not one (TODO(unverified)).
+//!
+//! An actor flagged "Optional" who is in another playing scene when this
+//! one starts is left out of it: his actions are done and his states are
+//! not this scene's (CK wiki "Scenes Tab", "Edit Actor Flags").
+//! `ForceStart` leaves nobody out, as the original stops the other scenes
+//! (CK wiki "ForceStart - Scene"). TODO(#514): that stop, the wait of a
+//! scene for an actor that is not "Optional", and the "Interruptible"
+//! flag: here two scenes can have one actor. "No Player Activation": while
+//! the scene that has it plays, the actor cannot be activated
+//! ([`crate::Runtime::scene_bars_activation`]).
+//!
 //! The scene's script fragments run at its beginning and end and at the
 //! start and completion of the phases that have one; `OnBegin` and
 //! `OnEnd` go to the scene's scripts.
@@ -85,7 +115,11 @@ use std::sync::Arc;
 use sky_conditions::{Cond, Subjects};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value, Vm};
-use sky_records::scene::{ACTION_DIALOGUE, ACTION_PACKAGE, ACTION_TIMER};
+use sky_records::scene::{
+    ACTION_DIALOGUE, ACTION_PACKAGE, ACTION_TIMER, ACTOR_NO_PLAYER_ACTIVATION, ACTOR_OPTIONAL,
+    BEHAVIOUR_COMBAT_END, BEHAVIOUR_COMBAT_PAUSE, BEHAVIOUR_DEATH_END, BEHAVIOUR_DIALOGUE_END,
+    BEHAVIOUR_DIALOGUE_PAUSE,
+};
 use sky_records::vmad::Fragments;
 use sky_records::{Pack, RecordView, Scen};
 
@@ -99,6 +133,11 @@ pub const MAX_PLAYING: usize = 64;
 pub const MAX_PHASES: usize = 256;
 /// Actions of a scene kept.
 pub const MAX_ACTIONS: usize = 1024;
+/// Actors of a scene kept.
+pub const MAX_ACTORS: usize = 256;
+/// The behaviour flags that end a scene, and those it waits for.
+const ENDS: u32 = BEHAVIOUR_DEATH_END | BEHAVIOUR_COMBAT_END | BEHAVIOUR_DIALOGUE_END;
+const PAUSES: u32 = BEHAVIOUR_COMBAT_PAUSE | BEHAVIOUR_DIALOGUE_PAUSE;
 /// The longest a timer can last, seconds.
 const MAX_TIMER: f32 = 3600.0;
 /// Seconds a package action holds its end phase for an actor that has not
@@ -151,6 +190,14 @@ pub(crate) struct ActionDef {
     pub end: u32,
 }
 
+/// An actor of a scene: its alias, `LNAM` and `DNAM`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct ActorDef {
+    pub alias: i32,
+    pub flags: u32,
+    pub behaviour: u32,
+}
+
 /// A scene as the runtime plays it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct SceneDef {
@@ -161,6 +208,7 @@ pub(crate) struct SceneDef {
     pub repeats: bool,
     /// "Show All Text": the subtitles show at any distance.
     pub show_all_text: bool,
+    pub actors: Vec<ActorDef>,
     pub conditions: Vec<Cond>,
     pub phases: Vec<PhaseDef>,
     pub actions: Vec<ActionDef>,
@@ -274,6 +322,18 @@ impl SceneDef {
                 stops_quest_on_end: s.stops_quest_on_end(),
                 repeats: s.repeats(),
                 show_all_text: s.shows_all_text(),
+                actors: s
+                    .actors
+                    .iter()
+                    .take(MAX_ACTORS)
+                    .filter_map(|a| {
+                        Some(ActorDef {
+                            alias: i32::try_from(a.alias).ok()?,
+                            flags: a.flags,
+                            behaviour: a.behaviour,
+                        })
+                    })
+                    .collect(),
                 conditions: conds(&s.conditions),
                 phases,
                 actions,
@@ -335,6 +395,9 @@ pub(crate) struct Playing {
     /// The completion fragment of the phase before has not finished: its
     /// stacks, none until the VM was given it.
     after: Option<Vec<u64>>,
+    /// Aliases of "Optional" actors another scene had when this one started:
+    /// it plays without them. Ascending.
+    pub without: Vec<i32>,
 }
 
 impl Playing {
@@ -345,6 +408,7 @@ impl Playing {
             begun: false,
             acts: vec![Act::Idle; def.actions.len()],
             after: None,
+            without: Vec::new(),
         }
     }
 
@@ -414,6 +478,8 @@ pub(crate) trait Stage {
     /// The actor that fills `alias` of the scene's quest, if it is there
     /// to act.
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId>;
+    /// The behaviour flags that apply to what fills `alias` now.
+    fn doing(&mut self, alias: i32) -> u32;
     /// Who fills `alias` as the one a speaker talks to: any living thing
     /// the alias holds, the player included.
     fn target(&mut self, alias: i32) -> Option<GlobalFormId>;
@@ -457,6 +523,23 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
         out.push(Effect::Event("OnBegin"));
         out.extend(def.begin.clone().map(Effect::Fragment));
     }
+    let now = def
+        .actors
+        .iter()
+        .filter(|a| a.behaviour & (ENDS | PAUSES) != 0 && !p.without.contains(&a.alias))
+        .fold(0, |n, a| n | (stage.doing(a.alias) & a.behaviour));
+    if now & ENDS != 0 {
+        finish(def, p, &mut out);
+        return out;
+    }
+    if now & PAUSES != 0 {
+        // Nothing goes on. After a load the phase's packages are the
+        // actors' again all the same.
+        if p.begun {
+            begin_actions(def, p, stage, &mut out, true);
+        }
+        return out;
+    }
     if p.after.is_some() {
         // What runs on from earlier phases keeps its time.
         run_actions(p, dt);
@@ -482,7 +565,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
             p.begun = true;
             out.extend(ph.on_start.iter().cloned().map(Effect::Fragment));
         }
-        begin_actions(def, p, stage, &mut out);
+        begin_actions(def, p, stage, &mut out, false);
         run_actions(p, dt);
         // The time passed once: a phase that begins in the same step
         // gets none of it.
@@ -554,10 +637,24 @@ pub(crate) fn stop(p: &mut Playing, out: &mut Vec<Effect>) {
 }
 
 /// The actions that begin in the running phase begin (those a save left
-/// not done begin again).
-fn begin_actions(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage, out: &mut Vec<Effect>) {
+/// not done begin again). `packages`: only the package actions.
+fn begin_actions(
+    def: &SceneDef,
+    p: &mut Playing,
+    stage: &mut dyn Stage,
+    out: &mut Vec<Effect>,
+    packages: bool,
+) {
     for (i, a) in def.actions.iter().enumerate() {
         if p.acts[i] != Act::Idle || a.start > p.phase || a.end < p.phase {
+            continue;
+        }
+        if packages && !matches!(a.kind, ActionKind::Package(_)) {
+            continue;
+        }
+        // An actor the scene began without (a timer has none).
+        if !matches!(a.kind, ActionKind::Timer(_)) && p.without.contains(&a.alias) {
+            p.acts[i] = Act::Done;
             continue;
         }
         let who = stage.actor(a.alias);
@@ -715,6 +812,11 @@ impl Stage for Here<'_> {
         (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true)).then_some(actor)
     }
 
+    fn doing(&mut self, alias: i32) -> u32 {
+        self.filled(alias)
+            .map_or(0, |actor| self.st.scene_doing(actor))
+    }
+
     fn target(&mut self, alias: i32) -> Option<GlobalFormId> {
         let t = self.filled(alias)?;
         // The player is a target too; a dead one is not looked at.
@@ -736,6 +838,82 @@ impl State {
             self.scenes.defs.insert(id, d.clone());
         }
         d
+    }
+
+    /// The behaviour flags that apply to `actor` now: a dead one is only
+    /// dead, whatever its combat was left at.
+    fn scene_doing(&mut self, actor: GlobalFormId) -> u32 {
+        if self.is_dead(actor) == Some(true) {
+            return BEHAVIOUR_DEATH_END;
+        }
+        let mut now = 0;
+        if self.combat_target(actor).is_some() {
+            now |= BEHAVIOUR_COMBAT_PAUSE | BEHAVIOUR_COMBAT_END;
+        }
+        if self.dialogue.with == Some(actor) {
+            now |= BEHAVIOUR_DIALOGUE_PAUSE | BEHAVIOUR_DIALOGUE_END;
+        }
+        now
+    }
+
+    /// Who fills the roles of `def`, with each role.
+    fn scene_cast(&mut self, def: &SceneDef) -> Vec<(ActorDef, GlobalFormId)> {
+        let Some(quest) = def.quest else {
+            return Vec::new();
+        };
+        def.actors
+            .iter()
+            .filter_map(|a| {
+                let slot = self.alias_slot(quest, u32::try_from(a.alias).ok()?)?;
+                Some((*a, self.aliases[slot].filled?))
+            })
+            .collect()
+    }
+
+    /// Who the playing scenes have: each role and the actor in it.
+    fn scene_roles(&mut self) -> Vec<(ActorDef, GlobalFormId)> {
+        let playing: Vec<_> = (self.scenes.playing.iter())
+            .map(|(&s, p)| (s, p.without.clone()))
+            .collect();
+        let mut out = Vec::new();
+        for (scene, without) in playing {
+            if let Some(def) = self.scene_def(scene) {
+                let cast = self.scene_cast(&def).into_iter();
+                out.extend(cast.filter(|(a, _)| !without.contains(&a.alias)));
+            }
+        }
+        out
+    }
+
+    /// Whether the living `actor` may not be activated: a scene it plays in
+    /// says so.
+    pub(crate) fn scene_bars_activation(&mut self, actor: GlobalFormId) -> bool {
+        self.is_dead(actor) != Some(true)
+            && (self.scene_roles().iter())
+                .any(|(a, who)| *who == actor && a.flags & ACTOR_NO_PLAYER_ACTIVATION != 0)
+    }
+
+    /// The aliases scene `def`, about to start, does without: the
+    /// "Optional" actors another scene has.
+    fn scene_leaves_out(&mut self, def: &SceneDef) -> Vec<i32> {
+        let cast = self.scene_cast(def);
+        if cast.iter().all(|(a, _)| a.flags & ACTOR_OPTIONAL == 0) {
+            return Vec::new();
+        }
+        let taken = self.scene_roles();
+        let player = self.player;
+        let mut out: Vec<i32> = cast
+            .into_iter()
+            .filter(|(a, who)| {
+                a.flags & ACTOR_OPTIONAL != 0
+                    && *who != player
+                    && taken.iter().any(|(_, t)| t == who)
+            })
+            .map(|(a, _)| a.alias)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The quest a package belongs to (`QNAM`), read once.
@@ -870,7 +1048,26 @@ impl State {
         if !force && !self.evaluate(quest, &def.conditions, None, vm) {
             return false;
         }
-        self.scenes.playing.insert(id, Playing::new(&def));
+        if !force && def.repeats {
+            // One its actors would end at once waits to repeat, rather
+            // than starting and ending at every update; with one of them
+            // dead it does not repeat.
+            let cast = self.scene_cast(&def);
+            let ends = cast.into_iter().fold(0, |n, (role, a)| {
+                n | (self.scene_doing(a) & role.behaviour & ENDS)
+            });
+            if ends != 0 {
+                if ends & BEHAVIOUR_DEATH_END == 0 {
+                    self.start_again(id);
+                }
+                return false;
+            }
+        }
+        let mut p = Playing::new(&def);
+        if !force {
+            p.without = self.scene_leaves_out(&def);
+        }
+        self.scenes.playing.insert(id, p);
         true
     }
 
@@ -1103,6 +1300,8 @@ pub struct PlayingSnapshot {
     pub timers: Vec<(u32, f32)>,
     /// The stacks of the completion fragment the phase waits for.
     pub after: Vec<u64>,
+    /// The aliases it began without ("Optional"), ascending.
+    pub without: Vec<u32>,
 }
 
 /// What a save keeps of scenes ([`crate::RuntimeSnapshot::scenes`]).
@@ -1149,6 +1348,12 @@ impl SceneSnapshot {
             if p.after.len() > MAX_HELD {
                 return Err(format!("{} fragments waited for", p.after.len()));
             }
+            if p.without.len() > MAX_ACTORS || p.without.windows(2).any(|w| w[0] >= w[1]) {
+                return Err("actors left out: too many or out of order".into());
+            }
+            if p.without.iter().any(|&a| i32::try_from(a).is_err()) {
+                return Err("an actor left out out of range".into());
+            }
             if p.phase as usize >= MAX_PHASES {
                 return Err(format!("phase {}", p.phase));
             }
@@ -1194,6 +1399,11 @@ impl Scenes {
                         })
                         .collect(),
                     after: p.after.clone().unwrap_or_default(),
+                    without: p
+                        .without
+                        .iter()
+                        .filter_map(|&a| u32::try_from(a).ok())
+                        .collect(),
                 })
                 .collect(),
         }
@@ -1223,6 +1433,9 @@ impl State {
             let mut p = Playing::restored(&def, s.phase, &s.done, &s.timers);
             p.began = s.began;
             p.begun = s.begun;
+            p.without = (s.without.iter())
+                .filter_map(|&a| i32::try_from(a).ok())
+                .collect();
             // A fragment the VM does not have any more lets go of the
             // scene at the next update.
             p.after = (!s.after.is_empty()).then(|| s.after.clone());
@@ -1287,6 +1500,12 @@ pub(crate) fn scene_is_action_complete(
 // --------------------------------------------------------------- runtime
 
 impl crate::Runtime {
+    /// Whether activating the living `actor` is barred by a scene it plays
+    /// in ("No Player Activation").
+    pub fn scene_bars_activation(&self, actor: GlobalFormId) -> bool {
+        crate::natives::lock(&self.shared).scene_bars_activation(actor)
+    }
+
     /// Starts scene `scene` (`force`: without looking at its conditions).
     /// False when it does not play (see `State::play_scene`).
     pub fn start_scene(&mut self, scene: GlobalFormId, force: bool) -> bool {
@@ -1421,6 +1640,8 @@ mod tests {
         gates_open: bool,
         /// Actors by alias.
         actors: Vec<(i32, GlobalFormId)>,
+        /// What each alias is doing, as behaviour flags.
+        doing: Vec<(i32, u32)>,
     }
 
     impl Stage for Fake {
@@ -1432,6 +1653,9 @@ mod tests {
         }
         fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
             self.actors.iter().find(|a| a.0 == alias).map(|a| a.1)
+        }
+        fn doing(&mut self, alias: i32) -> u32 {
+            self.doing.iter().find(|a| a.0 == alias).map_or(0, |a| a.1)
         }
         fn target(&mut self, alias: i32) -> Option<GlobalFormId> {
             self.actor(alias)
@@ -1795,6 +2019,104 @@ mod tests {
         assert_eq!(out.last(), Some(&Effect::Ended));
     }
 
+    /// A scene of a line (alias 6), a package (alias 9) and a timer, whose
+    /// actor 6 has `behaviour`.
+    fn flagged(behaviour: u32) -> (SceneDef, Playing, Fake) {
+        let mut def = scene(
+            2,
+            vec![
+                action(ActionKind::Say(gid(5)), 6, 0, 0),
+                action(ActionKind::Package(gid(9)), 9, 0, 1),
+                action(ActionKind::Timer(2.0), 0, 1, 1),
+            ],
+        );
+        def.actors = vec![ActorDef {
+            alias: 6,
+            flags: 0,
+            behaviour,
+        }];
+        def.end = Some(("S".to_owned(), "End".to_owned()));
+        let f = Fake {
+            actors: vec![(6, gid(1)), (9, gid(2))],
+            ..Default::default()
+        };
+        let p = Playing::new(&def);
+        (def, p, f)
+    }
+
+    #[test]
+    fn an_actor_ends_the_scene_only_by_the_flags_it_has() {
+        for (flag, doing) in [
+            (BEHAVIOUR_DEATH_END, BEHAVIOUR_DEATH_END),
+            (BEHAVIOUR_COMBAT_END, BEHAVIOUR_COMBAT_END),
+            (BEHAVIOUR_DIALOGUE_END, BEHAVIOUR_DIALOGUE_END),
+        ] {
+            let (def, mut p, mut f) = flagged(flag);
+            run(&def, &mut p, 0.0, &mut f);
+            f.doing = vec![(6, doing)];
+            let out = run(&def, &mut p, 0.0, &mut f);
+            assert!(out.contains(&Effect::LetGo { action: 1 }), "{out:?}");
+            assert!(out.contains(&Effect::Fragment(def.end.clone().unwrap())));
+            assert_eq!(out.last(), Some(&Effect::Ended));
+            // Without the flag it goes on; a dead one at the start of a
+            // scene with it ends it there.
+            let (def, mut p, mut f) = flagged(0);
+            f.doing = vec![(6, doing)];
+            let out = run(&def, &mut p, 0.0, &mut f);
+            assert!(!out.contains(&Effect::Ended), "{out:?}");
+            let (def, mut p, mut f) = flagged(flag);
+            f.doing = vec![(6, doing)];
+            let out = run(&def, &mut p, 0.0, &mut f);
+            assert!(!out.iter().any(|e| matches!(e, Effect::Say { .. })));
+            assert_eq!(out.last(), Some(&Effect::Ended));
+        }
+    }
+
+    #[test]
+    fn a_fight_or_a_talk_holds_the_scene_until_it_is_over() {
+        for flag in [BEHAVIOUR_COMBAT_PAUSE, BEHAVIOUR_DIALOGUE_PAUSE] {
+            let (def, mut p, mut f) = flagged(flag);
+            run(&def, &mut p, 0.0, &mut f);
+            p.said(0);
+            p.arrived(1);
+            f.doing = vec![(6, flag)];
+            // Nothing goes on, however long.
+            assert!(run(&def, &mut p, 500.0, &mut f).is_empty());
+            assert_eq!(p.phase, 0);
+            f.doing.clear();
+            run(&def, &mut p, 0.0, &mut f);
+            assert_eq!((p.phase, p.acts[2]), (1, Act::Timer(2.0)));
+            // A timer keeps its time.
+            f.doing = vec![(6, flag)];
+            run(&def, &mut p, 500.0, &mut f);
+            assert_eq!(p.acts[2], Act::Timer(2.0));
+        }
+    }
+
+    #[test]
+    fn a_scene_loaded_while_it_waits_gives_its_packages_and_no_lines() {
+        let (def, _, mut f) = flagged(BEHAVIOUR_COMBAT_PAUSE);
+        f.doing = vec![(6, BEHAVIOUR_COMBAT_PAUSE)];
+        let mut p = Playing::restored(&def, 0, &[], &[]);
+        let out = run(&def, &mut p, 1.0, &mut f);
+        assert!(matches!(out[..], [Effect::Package { action: 1, .. }]));
+        assert!(run(&def, &mut p, 1.0, &mut f).is_empty());
+        f.doing.clear();
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert!(matches!(out[..], [Effect::Say { action: 0, .. }]));
+    }
+
+    #[test]
+    fn an_actor_left_out_has_its_actions_done() {
+        let (def, mut p, mut f) = flagged(BEHAVIOUR_COMBAT_END);
+        p.without = vec![6];
+        // Its state is not this scene's either.
+        f.doing = vec![(6, BEHAVIOUR_COMBAT_END)];
+        let out = run(&def, &mut p, 0.0, &mut f);
+        assert!(!out.iter().any(|e| matches!(e, Effect::Say { .. })));
+        assert_eq!((p.phase, p.acts[0]), (1, Act::Done));
+    }
+
     #[test]
     fn the_snapshot_check_refuses_hostile_values() {
         let ok = PlayingSnapshot {
@@ -1805,6 +2127,7 @@ mod tests {
             done: vec![0, 2],
             timers: vec![(1, 4.0)],
             after: Vec::new(),
+            without: vec![3],
         };
         let snap = |p: PlayingSnapshot| SceneSnapshot {
             playing: vec![p],
@@ -1842,6 +2165,14 @@ mod tests {
             },
             PlayingSnapshot {
                 timers: vec![(2, 1.0)],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                without: vec![3, 3],
+                ..ok.clone()
+            },
+            PlayingSnapshot {
+                without: vec![u32::MAX],
                 ..ok.clone()
             },
         ];

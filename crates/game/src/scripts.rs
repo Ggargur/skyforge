@@ -2220,6 +2220,14 @@ impl ScriptHost {
         // An ash pile is searched as the body it stands for.
         let target = rt.behind_pile(picked);
         let player = rt.player();
+        if rt.scene_bars_activation(target) {
+            return Some(Activation {
+                target,
+                distance,
+                handlers: 0,
+                action: DefaultAction::Busy,
+            });
+        }
         let a = rt.activate(target, Some(player));
         self.stats.activations += 1;
         Some(Activation {

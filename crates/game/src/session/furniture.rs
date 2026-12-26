@@ -317,6 +317,30 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// `OnSit` once the player is on its furniture, `OnGetUp` once it is
+    /// up: when the exit clip has ended, or when it is moved off.
+    pub(super) fn tell_player_seat(&mut self) {
+        let f = &self.furniture;
+        let settled = f.seated.filter(|_| f.getting_on.is_none());
+        let on = settled.map(|s| s.seat.furniture).or_else(|| {
+            // Still on it while it gets up.
+            f.getting_up.and(self.play.player_seat)
+        });
+        if on == self.play.player_seat {
+            return;
+        }
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let me = rt.player();
+        if let Some(off) = std::mem::replace(&mut self.play.player_seat, on) {
+            rt.actor_got_up(me, off);
+        }
+        if let Some(sat) = on {
+            rt.actor_sat(me, sat);
+        }
+    }
+
     /// The player was moved off its furniture (a load, a door, a scripted
     /// move) or died: no seat held, no request pending, nothing held in
     /// place.
