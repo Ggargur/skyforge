@@ -101,6 +101,7 @@ how often the original asks is not said (TODO(unverified)).
 - The same branch goes on as it was: its phase, seat and patrol trail.
 - A `Random` branch keeps the child it runs while that one can run.
 - When no branch can run, what runs goes on (TODO(unverified)).
+- A load asks the tree the same way: the save names the branch that ran.
 - A package that told its end does not tell it again.
 - TODO(unverified): a `Sequence` is still read as its main procedure, not
   run step by step.
@@ -108,14 +109,20 @@ how often the original asks is not said (TODO(unverified)).
 So a guide (`EscortPlayerWhenNear`: escort while the player is within "Travel
 if player is outside this radius", else travel) who sets out without the
 player waits for her once she has caught up. In the masters 138 trees have
-branch conditions; with the functions evaluated here, 25 of them can turn to
+branch conditions; with the functions evaluated here, 44 of them can turn to
 another branch: guides, followers told to wait, the default master package
 (a link, a dead leader), group movement, `FollowAndKeepDistance`, use-weapon
-range, hold-position by distance and the civil war's packages by global. The
-others depend on inputs that do not change or on functions not evaluated.
+range, hold-position by distance, patrols and hide-and-seek, and the civil
+war's packages (by global, and its hold positions). The others depend on
+inputs that do not change or on functions not evaluated.
 
-A travel that stands short of its place (no way found) looks again when its
-actor is put elsewhere (a script's `MoveTo`).
+A walk that fails on the way (the navmesh there not loaded) is asked again by
+a travel and an escort: a travel after 2 to 4 seconds, twice as long after each
+failure, up to 8 to 16 (TODO(unverified)). Meanwhile it is still on its way: a
+scene that waits for the package goes on waiting, at most its 60 seconds
+(see [Scenes](dialogue.md#scenes)), and no `OnPackageEnd` goes out. One that stands
+short of its place (at the door on the way to it) looks again when its actor is
+put elsewhere (a script's `MoveTo`).
 
 ### Where an actor stands when its cell loads
 
@@ -147,7 +154,7 @@ Packages are re-evaluated every real second, staggered, and on
 
 A change sends `OnPackageChange` and `OnPackageStart` to the actor's
 scripts, and `GetCurrentPackage` answers. `OnPackageEnd` goes out once when a
-travel arrives (the actor stands at the package's own place, not at a door on
+travel or an escort arrives (the actor stands at the package's own place, not at a door on
 the way to it nor where it gave up) or a patrol that does not repeat reaches
 the end of its chain; a package of another procedure, whose end is not told
 apart, ends when it is changed (unverified). "Once" holds while the actor is
@@ -212,7 +219,7 @@ the space they are in has been read).
 | Activate | Walk up to the target and activate it, once (below) |
 | Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable. With "Static Pathing?", straight from marker to marker (below) |
 | Wait and others | Go to the location and stand |
-| Escort | Walk to the place, turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays |
+| Escort | Go to the place at the package's preferred speed (CK wiki "Package Flags": it holds for the whole package; a walk without the flag), turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays. Arriving completes it (the same page): `OnPackageEnd` goes out then, and none when it is taken away on the way. One that fights by its place arrives when the fight is over |
 | Flee, UseItemAt, Dialogue | Minimal |
 
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree
@@ -550,14 +557,21 @@ brings a dragon in the air down where it is. A `Sit` (or an idle marker)
 lands it at the place the package names; on the ground the AI walks it to
 the marker. The graph's perch events (`FlyStopPerch`) are not used.
 
-A dragon perch is a `FURN` whose marker flags have "Is Perch" (xEdit). One
-whose model's behaviour graph knows `Open` (in `Skyrim.esm` the wall of
-Helgen's tower alone) is flown to straight from where the dragon is, held at
-its own height, and sent `Open` once the dragon sits there
-(TODO(unverified): the source of that event in the game). The wall's script
-takes it from there. The dragon stays on it until its package asks for
-something else, and a scene's package counts as arrived. Other perches are
-landed at as any place, on the ground under them.
+A dragon perch is a `FURN` whose marker flags have "Is Perch" (xEdit). A
+dragon told to sit on one comes down on the marker itself, at its height,
+and stays there until its package asks for something else; a scene's package
+counts as arrived. A fight that would have it on foot does not take it down
+(ours; TODO(unverified): what a perched dragon does in a fight).
+
+- A perch whose model's behaviour graph knows `Open` (in `Skyrim.esm` the
+  wall of Helgen's tower alone) is flown to straight from where the dragon
+  is, and sent `Open` once the dragon sits there (TODO(unverified): the
+  source of that event in the game). The wall's script takes it from there.
+- Any other is come to along the marker's heading: out to a point 6 turn
+  radii behind it, then slowly along that line, the glide starting between
+  6 and 1.5 radii out and only on the line; one that gets nearer than that
+  off the line goes out again (the line and its numbers are ours). Until the
+  perch's cell is loaded the dragon flies as to any place.
 
 A package whose tree hovers and waits between shouts
 (`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; the

@@ -13,6 +13,14 @@
 //! cannot be tighter than `speed / turn rate` (see
 //! [`Flier::turn_radius`]).
 //!
+//! # Perches
+//!
+//! Told to land on a perch ([`Flier::set_perch`]) a flier ends on the
+//! place itself, at its height and by the order's heading: it goes out to
+//! a point far behind the perch, flies the line slowly, and starts the
+//! glide only once it is on it; near the perch and off the line, it goes
+//! out again. The glide ends on the point with no slide.
+//!
 //! # Phases and the graph
 //!
 //! The vanilla dragon graph (`dragonbehavior.hkx`) has a state per phase
@@ -146,6 +154,20 @@ pub const HOVER_REACH: f32 = 96.0;
 /// A landing begins this many turn radii from the landing place.
 /// TODO(unverified).
 pub const APPROACH_RADII: f32 = 4.0;
+/// The line to a perch ([`Flier::set_perch`]) is joined from at least this
+/// many turn radii behind it...
+const PERCH_JOIN: f32 = 4.0;
+/// ...by flying to the point this many behind it.
+const PERCH_ENTRY: f32 = 6.0;
+/// The glide onto a perch starts no nearer than this many turn radii. A
+/// flier that is not on the line by then has missed it.
+const PERCH_SHORT: f32 = 1.5;
+/// How far beside the line, in turn radii, and how far in radians from its
+/// heading the glide onto a perch may start.
+const PERCH_ACROSS: f32 = 0.2;
+const PERCH_YAW: f32 = 0.3;
+/// How far above or below the glide slope it may start, units.
+const PERCH_HEIGHT: f32 = 500.0;
 
 /// What the flier is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -295,8 +317,12 @@ pub struct Flier {
     /// `BeginLand` was sent in this landing.
     begun: bool,
     /// The last landing's place and heading: the dragon turns to it as it
-    /// touches down.
-    touch_down: Option<(Vec3, f32)>,
+    /// touches down. Onto a perch (`true`) it ends on the place itself.
+    touch_down: Option<(Vec3, f32, bool)>,
+    /// Its landing order is to a perch ([`Flier::set_perch`]).
+    perch: bool,
+    /// It has gone far enough behind a perch and flies its line.
+    inbound: bool,
     speeds: FlightSpeeds,
 }
 
@@ -339,6 +365,8 @@ impl Flier {
             turning: 0.0,
             begun: false,
             touch_down: None,
+            perch: false,
+            inbound: false,
             speeds: speeds.sanitized(),
         }
     }
@@ -440,6 +468,12 @@ impl Flier {
     /// The smallest circle it can fly at the cruise.
     pub fn turn_radius(&self) -> f32 {
         self.speeds.cruise / self.speeds.turn.max(0.01)
+    }
+
+    /// Whether its landing order is to a perch: the place is a point to
+    /// come to by the order's heading, at its height, and nowhere else.
+    pub fn set_perch(&mut self, perch: bool) {
+        self.perch = perch;
     }
 
     /// Puts it down at `pos` facing `yaw`, on the ground.
@@ -603,14 +637,15 @@ impl Flier {
         // Negative before the place, along the heading.
         let along = rel.dot(forward);
         let across = forward.perp_dot(rel).abs();
+        if self.perch {
+            self.approach_perch(dt, at, heading, along, across, ground, cues);
+            return;
+        }
         let lined_up = (-(APPROACH_RADII * r)..=-0.5 * r).contains(&along)
             && across < r * 0.6
             && wrap_pi(self.yaw - heading).abs() < 0.6;
         if lined_up {
-            self.touch_down = Some((at, heading));
-            self.begun = false;
-            self.enter(Phase::Landing);
-            cues.push(Cue::Land);
+            self.start_landing(at, heading, false, cues);
             return;
         }
         // Aim at the line a turn radius ahead; past the place, fly out
@@ -623,6 +658,107 @@ impl Flier {
         let height = at.z + (-aim).max(0.0) * GLIDE.tan();
         let goal = (at.truncate() + forward * aim).extend(height);
         self.steer(dt, goal, self.speeds.cruise, self.speeds.turn, ground);
+    }
+
+    fn start_landing(&mut self, at: Vec3, heading: f32, perch: bool, cues: &mut Vec<Cue>) {
+        self.touch_down = Some((at, heading, perch));
+        self.begun = false;
+        self.enter(Phase::Landing);
+        cues.push(Cue::Land);
+    }
+
+    /// The way onto a perch: out to a point far behind it on its line,
+    /// then slowly along the line until the glide may start. One that gets
+    /// near without being on the line goes out again, so no flier circles
+    /// beside it for ever.
+    #[allow(clippy::too_many_arguments)]
+    fn approach_perch(
+        &mut self,
+        dt: f32,
+        at: Vec3,
+        heading: f32,
+        along: f32,
+        across: f32,
+        ground: &dyn Fn(Vec2) -> Option<f32>,
+        cues: &mut Vec<Cue>,
+    ) {
+        // Room to line up at the speed the line is flown at, also for one
+        // whose cruise is slower than that.
+        let r = self
+            .turn_radius()
+            .max(LAND_SPEED / self.speeds.turn.max(0.01));
+        let forward = unit(heading);
+        if along > -PERCH_SHORT * r {
+            self.inbound = false;
+        } else if along <= -PERCH_JOIN * r && across < 2.0 * r {
+            self.inbound = true;
+        }
+        let slope = at.z - along * GLIDE.tan();
+        if self.inbound
+            && along >= -PERCH_ENTRY * r
+            && across < PERCH_ACROSS * r
+            && wrap_pi(self.yaw - heading).abs() < PERCH_YAW
+            && (self.pos.z - slope).abs() < PERCH_HEIGHT
+        {
+            self.inbound = false;
+            self.start_landing(at, heading, true, cues);
+            return;
+        }
+        let (aim, height, want) = if self.inbound {
+            (along + r, slope, LAND_SPEED)
+        } else {
+            let height = at.z + PERCH_JOIN * r * GLIDE.tan();
+            (-PERCH_ENTRY * r, height, self.speeds.cruise)
+        };
+        let goal = (at.truncate() + forward * aim).extend(height);
+        self.steer(dt, goal, want, self.speeds.turn, ground);
+    }
+
+    /// The glide onto a perch: at the place itself, and it ends there
+    /// facing the perch's way, with no slide.
+    fn land_on_perch(
+        &mut self,
+        dt: f32,
+        place: Vec3,
+        heading: f32,
+        pose: Option<GraphPose>,
+        cues: &mut Vec<Cue>,
+    ) {
+        if self.pos != place {
+            let to = (place - self.pos).truncate();
+            let left = to.length();
+            let down = ((place.z - self.pos.z) / left.max(1.0)).atan();
+            self.pitch = approach(self.pitch, down, PITCH_RATE * dt);
+            let want = (DECELERATION * 0.5 * left)
+                .sqrt()
+                .clamp(LAND_SPEED * 0.4, LAND_SPEED);
+            self.speed = approach(self.speed, want, DECELERATION * dt);
+            self.turn_toward(dt, place, self.speeds.turn);
+            // There, or past it: on it.
+            if left <= (self.speed * dt).max(TOUCH_DOWN_HEIGHT) || to.dot(unit(heading)) <= 0.0 {
+                self.pos = place;
+            } else {
+                self.advance(dt);
+            }
+            if !self.begun && self.pos.z - place.z <= BEGIN_LAND_HEIGHT {
+                self.begun = true;
+                cues.push(Cue::BeginLand);
+            }
+        }
+        if self.pos != place {
+            return;
+        }
+        (self.speed, self.pitch) = (0.0, 0.0);
+        let delta = wrap_pi(heading - self.yaw);
+        self.yaw += delta.clamp(-self.speeds.turn * dt, self.speeds.turn * dt);
+        let over = match pose {
+            Some(p) => p == GraphPose::Ground && self.time > 0.2,
+            None => self.time >= TOUCH_DOWN_TIME,
+        };
+        let turned = wrap_pi(heading - self.yaw).abs() < 0.01;
+        if (over && turned) || self.time >= TOUCH_DOWN_TIMEOUT {
+            self.enter(Phase::Grounded);
+        }
     }
 
     fn hover(
@@ -667,7 +803,11 @@ impl Flier {
         pose: Option<GraphPose>,
         cues: &mut Vec<Cue>,
     ) {
-        let (place, heading) = self.touch_down.unwrap_or((self.pos, self.yaw));
+        let (place, heading, perch) = self.touch_down.unwrap_or((self.pos, self.yaw, false));
+        if perch {
+            self.land_on_perch(dt, place, heading, pose, cues);
+            return;
+        }
         let floor = |at: Vec3| ground(at.truncate()).unwrap_or(place.z);
         if self.pos.z - floor(self.pos) > TOUCH_DOWN_HEIGHT {
             // Down the glide slope onto the place, along the landing line.
@@ -818,6 +958,83 @@ mod tests {
             cues.extend(f.step(DT, order, FLAT, None));
         }
         cues
+    }
+
+    /// From wherever it is, however it heads, by the graph or without,
+    /// a flier told to a perch comes down on it, by its heading, and on
+    /// nothing beside it: here the ground is 500 units below the perch.
+    #[test]
+    fn a_flier_comes_down_on_its_perch_from_anywhere() {
+        let at = Vec3::new(3000.0, 0.0, 500.0);
+        let eighth = std::f32::consts::FRAC_PI_4;
+        let order = Order::Land { at, heading: 1.0 };
+        let mut missed = Vec::new();
+        for far in [0.0, 300.0, 2000.0, 6000.0, 15_000.0] {
+            for k in 0..64 {
+                let (bearing, yaw) = ((k / 8) as f32 * eighth, (k % 8) as f32 * eighth);
+                let from = at.truncate() + unit(bearing) * far;
+                let high = if k % 2 == 0 { 2000.0 } else { 200.0 };
+                let mut f = Flier::new(from.extend(high), yaw, FlightSpeeds::default());
+                (f.phase, f.speed) = (Phase::Flying, 2000.0);
+                f.set_perch(true);
+                run(&mut f, &order, 60.0);
+                if f.phase() != Phase::Grounded || f.pos() != at || (f.yaw() - 1.0).abs() > 0.01 {
+                    missed.push((far, k, f.phase(), f.pos()));
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{}: {missed:?}", missed.len());
+    }
+
+    /// A modded flier's numbers: slow ones get there too, and absurd
+    /// ones leave a finite flier.
+    #[test]
+    fn slow_and_absurd_fliers_told_to_a_perch() {
+        let at = Vec3::new(3000.0, 0.0, 500.0);
+        let order = Order::Land { at, heading: 1.0 };
+        for (cruise, turn) in [(300.0, 1.5), (900.0, 0.5), (1e30, 1e-38), (1e-30, 30.0)] {
+            let speeds = FlightSpeeds {
+                cruise,
+                turn,
+                ..FlightSpeeds::default()
+            };
+            let mut f = Flier::new(Vec3::new(0.0, 0.0, 800.0), 2.0, speeds);
+            f.phase = Phase::Flying;
+            f.set_perch(true);
+            run(&mut f, &order, 300.0);
+            assert!(
+                f.pos().is_finite() && f.yaw().is_finite(),
+                "{cruise} {turn}"
+            );
+            if (100.0..5000.0).contains(&cruise) {
+                assert_eq!((f.phase(), f.pos()), (Phase::Grounded, at), "{cruise}");
+            }
+        }
+    }
+
+    /// The glide under way ends on the perch whatever it is told then.
+    #[test]
+    fn a_glide_onto_a_perch_ends_on_it() {
+        let at = Vec3::new(0.0, 0.0, 500.0);
+        let mut f = Flier::new(
+            Vec3::new(-12_000.0, 0.0, 1500.0),
+            0.0,
+            FlightSpeeds::default(),
+        );
+        (f.phase, f.speed) = (Phase::Flying, 2000.0);
+        f.set_perch(true);
+        let order = Order::Land { at, heading: 0.0 };
+        while f.phase() != Phase::Landing {
+            f.step(DT, &order, FLAT, None);
+        }
+        f.set_perch(false);
+        run(&mut f, &circle(), 20.0);
+        assert!(f.phase() != Phase::Landing);
+        assert!(
+            f.phase() != Phase::Flying || f.pos().z > at.z,
+            "{:?}",
+            f.pos()
+        );
     }
 
     #[test]

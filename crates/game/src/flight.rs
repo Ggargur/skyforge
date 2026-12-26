@@ -31,7 +31,9 @@
 //!   on the ground ends with a landing there, and the flier stays down.
 //!   After a fight a chain not yet ended starts again at its first marker;
 //! - one without either, in the air, comes down: at the perch its package
-//!   sits at, or where it is;
+//!   sits at, or where it is. A marker with "Is Perch" is come to from
+//!   behind along its own heading, and the flier stays on it, also while
+//!   a fight would have it on foot;
 //! - one that may not fly (Dragonrend, `SetAllowFlying`) does so whatever
 //!   else it has, and does not take off until it may.
 //!
@@ -40,8 +42,7 @@
 //! A flight lasts from [`Flights::fly`] until the flier is back on the
 //! ground with an order that does not fly (landing, or [`Order::Stay`]):
 //! then the actor is handed back to the AI, which puts its capsule where
-//! it stands. On a perch that opens ([`Patrols::opens`]) the flight goes on
-//! while its package sits there. A flight ends early when its actor is
+//! it stands. On a perch the flight goes on while its package sits there. A flight ends early when its actor is
 //! gone from the AI (its cell unloaded, a script deleted it), or no longer
 //! flies under the AI.
 //! A flier that dies or is thrown down in the air leaves the flight
@@ -141,10 +142,15 @@ struct Flight {
     /// Its landing is the end of its patrol: the AI is told when it is
     /// down. Not saved: [`Flights::drive`] sets it each frame.
     ends_patrol: bool,
-    /// The furniture it perches on, one that opens ([`Patrols::opens`]):
-    /// it lands at that height, not on the ground under it, and stays.
-    /// Not saved: [`Flights::drive`] sets it each frame.
+    /// The perch it lands on: it comes down at that height, not on the
+    /// ground under it, and stays. Not saved: [`Flights::drive`] sets it
+    /// each frame.
     perch: Option<GlobalFormId>,
+    /// That perch opens ([`Patrols::opens`]). Not saved, as the perch.
+    opens: bool,
+    /// It sits on a perch with a fight that would have it on foot: it
+    /// stays up there. Not saved: [`Flights::drive`] sets it each frame.
+    held: bool,
     /// The perch was told to open. Each new order forgets it. Not saved:
     /// told again after a load, which an open one ignores.
     told: bool,
@@ -191,6 +197,7 @@ impl Flights {
                 f.land_here = false;
                 f.grounding = false;
                 f.perch = None;
+                f.held = false;
                 f.told = false;
             }
             return true;
@@ -214,6 +221,8 @@ impl Flights {
                 grounding: false,
                 ends_patrol: false,
                 perch: None,
+                opens: false,
+                held: false,
                 told: false,
                 floor,
                 owed: Owed::default(),
@@ -390,6 +399,8 @@ impl Flights {
                 grounding: false,
                 ends_patrol: false,
                 perch: None,
+                opens: false,
+                held: false,
                 told: false,
                 floor: None,
             },
@@ -420,6 +431,7 @@ impl Flights {
             if let Some(f) = self.flights.get_mut(&r) {
                 f.ends_patrol = false;
                 f.perch = None;
+                f.held = false;
             }
             let Some(a) = ai.actor(r) else {
                 continue;
@@ -453,8 +465,12 @@ impl Flights {
                         self.fly_as(ai, r, order, Source::Combat);
                     }
                     // On foot: the combat has it; a flight still waiting
-                    // on the ground is not one.
-                    None => self.release(ai, r),
+                    // on the ground is not one. One sitting on a perch
+                    // does not climb down to fight.
+                    None => match self.flights.get_mut(&r) {
+                        Some(f) if sits(f) => f.held = true,
+                        _ => self.release(ai, r),
+                    },
                 }
                 continue;
             }
@@ -475,27 +491,34 @@ impl Flights {
                     self.fly_as(ai, r, order, Source::Package);
                 }
                 Some(Wish::Perch { at, on }) if airborne || self.perched(r, at) => {
-                    // The heading is the one it comes in with, kept. To
-                    // a perch that opens it comes straight from where it
-                    // is: a line laid any other way it can circle beside
-                    // for ever. Laid anew only from far off.
-                    let on = on.filter(|&o| (patrols.opens)(o));
-                    let there = |o: &Order| matches!(o, Order::Land { at: a, .. } if *a == at);
+                    // To a perch that opens it comes straight from where
+                    // it is: a line laid any other way it can circle
+                    // beside for ever. Laid anew only from far off. To
+                    // any other perch it comes by the perch's own
+                    // heading, and the flier sees that it gets onto it.
+                    // Anywhere else it keeps the heading it came in with.
+                    let opens = on.is_some_and(|o| (patrols.opens)(o));
+                    let facing = on.filter(|_| !opens).and_then(|o| perch_facing(ai, o));
+                    let there = |o: &Order| {
+                        matches!(o, Order::Land { at: a, heading }
+                            if *a == at && facing.is_none_or(|y| y == *heading))
+                    };
                     let straight = self.flights.get(&r).and_then(|f| {
                         let to = (at - f.flier.pos()).truncate();
                         let far = to.length() > f.flier.turn_radius();
                         let coming = f.flier.phase() == Phase::Flying;
-                        (on.is_some() && coming && far).then(|| to.y.atan2(to.x))
+                        (opens && coming && far).then(|| to.y.atan2(to.x))
                     });
                     if straight.is_some() || !self.flights.get(&r).is_some_and(|f| there(&f.order))
                     {
                         let yaw = ai.actor(r).map_or(0.0, |a| a.yaw());
-                        let heading = straight.unwrap_or(yaw);
+                        let heading = straight.or(facing).unwrap_or(yaw);
                         let order = Order::Land { at, heading };
                         self.fly_as(ai, r, order, Source::Package);
                     }
                     if let Some(f) = self.flights.get_mut(&r) {
-                        f.perch = on;
+                        f.perch = on.filter(|_| opens || facing.is_some());
+                        f.opens = opens;
                     }
                 }
                 Some(Wish::Patrol { start }) => {
@@ -666,18 +689,26 @@ impl Flights {
             let mut animator = animators.get_mut(&r);
             let pose: Option<GraphPose> = animator.as_deref().and_then(Animator::flight_pose);
             let probe = flight.flier.pos().z + PROBE_LIFT;
-            // A perch is its own ground: a wall's is over the ground.
+            // A perch is its own ground: a wall's is over the ground. Far
+            // out on the way to it, ground higher than it is flown over.
             let perch = flight.perch.and(match flight.order {
                 Order::Land { at, .. } => Some(at),
                 _ => None,
             });
+            flight.flier.set_perch(perch.is_some() && !flight.opens);
+            let far = APPROACH_RADII * flight.flier.turn_radius();
             let ground = |p: glam::Vec2| {
-                if let Some(at) = perch {
-                    return Some(at.z);
+                let under = || {
+                    let w = collision.as_deref()?;
+                    w.ground_below(Vec3::new(p.x, p.y, probe), probe + GROUND_REACH)
+                };
+                match perch {
+                    Some(at) if p.distance(at.truncate()) > far => {
+                        Some(under().map_or(at.z, |z| z.max(at.z)))
+                    }
+                    Some(at) => Some(at.z),
+                    None => under(),
                 }
-                collision
-                    .as_deref()
-                    .and_then(|w| w.ground_below(Vec3::new(p.x, p.y, probe), probe + GROUND_REACH))
             };
             if std::mem::take(&mut flight.land_here) {
                 let mut p = flight.flier.pos();
@@ -722,13 +753,16 @@ impl Flights {
                 w.move_actor(r.0, f.pos());
             }
             if let Some(on) = flight.perch
+                && flight.opens
                 && f.phase() == Phase::Grounded
                 && !std::mem::replace(&mut flight.told, true)
             {
                 opened.push(on);
             }
-            let down =
-                f.phase() == Phase::Grounded && !wants_air(&flight.order) && flight.perch.is_none();
+            let down = f.phase() == Phase::Grounded
+                && !wants_air(&flight.order)
+                && flight.perch.is_none()
+                && !flight.held;
             if let Some(a) = &mut animator {
                 // A grounded flier is on foot again, taking off or not.
                 a.set_flight((f.phase() != Phase::Grounded).then_some(FlightFeed {
@@ -748,6 +782,22 @@ impl Flights {
         });
         opened
     }
+}
+
+/// The way a dragon on the perch `on` faces: its marker's heading; none
+/// when `on` is not a perch the AI knows.
+fn perch_facing(ai: &Ai, on: GlobalFormId) -> Option<f32> {
+    let f = ai.furniture.get(on).filter(|f| f.perch)?;
+    let yaw = f.markers.first()?.yaw;
+    yaw.is_finite().then_some(yaw)
+}
+
+/// Whether a flight is one sitting on a perch: a package's landing that
+/// is over and was not ended ([`Flights::step`] ends every other).
+fn sits(f: &Flight) -> bool {
+    f.source == Source::Package
+        && f.flier.phase() == Phase::Grounded
+        && matches!(f.order, Order::Land { .. })
 }
 
 fn memory(reference: GlobalFormId, f: &Flight) -> FlightMemory {
@@ -1428,12 +1478,106 @@ mod tests {
         assert_eq!(told, vec![id(0x900)], "at its second landing");
     }
 
+    /// Sitting on a marker that is no perch: it lands on the ground
+    /// under the place, and is on foot again.
     #[test]
-    fn a_perch_that_does_not_open_leaves_the_dragon_on_the_ground_as_before() {
+    fn a_dragon_sitting_on_what_is_no_perch_comes_down_to_the_ground() {
         let (mut ai, mut fl) = wall_dragon();
         assert!(perch_on_a_wall(&mut fl, &mut ai, 150.0, false).is_empty());
         assert!(fl.is_empty());
         assert!(!ai.is_flying(id(0x50)));
+    }
+
+    /// The perch `0x900` at (3000, 0, 800) as the AI knows it, facing
+    /// north (stored rotation 0).
+    fn wall_is_a_perch(ai: &mut Ai) {
+        let marker = sky_ai::furniture::ModelMarker {
+            offset: Vec3::ZERO,
+            heading: 0.0,
+            animation_type: 1,
+            entry_bits: 1,
+        };
+        let at = Vec3::new(3000.0, 0.0, 800.0);
+        let mut f = sky_ai::furniture::Furniture::place(id(0x900), at, [0.0; 3], 1.0, &[marker]);
+        f.perch = true;
+        ai.furniture.set_cell(id(0x800), vec![f]);
+    }
+
+    /// Alduin's perch on the wall past Helgen's ruined house does not
+    /// open: from wherever he comes, he gets onto it, facing its way, and
+    /// stays.
+    #[test]
+    fn a_dragon_gets_onto_a_perch_that_does_not_open_from_anywhere() {
+        let perch = Vec3::new(3000.0, 0.0, 800.0);
+        let north = std::f32::consts::FRAC_PI_2;
+        let mut off = Vec::new();
+        for k in 0..64 {
+            let (mut ai, mut fl) = wall_dragon();
+            wall_is_a_perch(&mut ai);
+            let f = fl.flights.get_mut(&id(0x50)).unwrap();
+            let bearing = (k / 8) as f32 * std::f32::consts::FRAC_PI_4;
+            let from = perch.truncate() + glam::Vec2::new(bearing.cos(), bearing.sin()) * 2000.0;
+            let mut state = f.flier.state();
+            state.yaw = (k % 8) as f32 * std::f32::consts::FRAC_PI_4;
+            state.phase = Phase::Flying;
+            state.time = 0.0;
+            f.flier = Flier::resume(from.extend(2000.0), FlightSpeeds::default(), state);
+            perch_on_a_wall(&mut fl, &mut ai, 60.0, false);
+            let flier = fl.flier(id(0x50));
+            let on_it = flier.is_some_and(|f| {
+                f.phase() == Phase::Grounded && f.pos() == perch && (f.yaw() - north).abs() < 0.01
+            });
+            if !(on_it && fl.on_perch(id(0x50))) {
+                off.push((k, flier.map(|f| (f.phase(), f.pos()))));
+            }
+        }
+        assert!(off.is_empty(), "{} off the perch: {off:?}", off.len());
+    }
+
+    /// Its foe under the wall, by a style that would have it on foot: it
+    /// stays on the perch, a load included.
+    #[test]
+    fn a_fight_does_not_take_a_dragon_down_from_its_perch() {
+        let (mut ai, mut fl) = wall_dragon();
+        wall_is_a_perch(&mut ai);
+        perch_on_a_wall(&mut fl, &mut ai, 60.0, false);
+        assert!(fl.on_perch(id(0x50)));
+        let foe = Some(Vec3::new(3000.0, 400.0, 0.0));
+        let on_foot = style(0.0, 0.0, 1.0);
+        fight(&mut fl, &mut ai, 1.0, foe, on_foot);
+        assert!(ai.is_flying(id(0x50)), "still up");
+        let kept = fl.memories();
+        let mut fl = Flights::default();
+        fl.restore(kept);
+        ai.set_flying(id(0x50), false);
+        fl.added(&mut ai, id(0x50));
+        fight(&mut fl, &mut ai, 1.0, foe, on_foot);
+        assert!(ai.is_flying(id(0x50)), "still up after a load");
+        assert_eq!(fl.flier(id(0x50)).unwrap().pos().z, 800.0);
+        // Taken over and landed by hand, the flight ends as any other.
+        let at = Vec3::new(2000.0, 0.0, 0.0);
+        assert!(fl.fly(&mut ai, id(0x50), Order::Land { at, heading: 0.0 }));
+        run(&mut fl, &mut ai, 60.0);
+        assert!(fl.is_empty());
+    }
+
+    /// A load on the way down to it: he goes on to the perch.
+    #[test]
+    fn a_saved_landing_on_a_perch_goes_on_to_it() {
+        let perch = Vec3::new(3000.0, 0.0, 800.0);
+        for seconds in [1.0, 4.0, 8.0, 12.0] {
+            let (mut ai, mut fl) = wall_dragon();
+            wall_is_a_perch(&mut ai);
+            perch_on_a_wall(&mut fl, &mut ai, seconds, false);
+            let kept = fl.memories();
+            let mut fl = Flights::default();
+            fl.restore(kept);
+            ai.set_flying(id(0x50), false);
+            fl.added(&mut ai, id(0x50));
+            perch_on_a_wall(&mut fl, &mut ai, 60.0, false);
+            assert!(fl.on_perch(id(0x50)), "saved after {seconds} s");
+            assert_eq!(fl.flier(id(0x50)).unwrap().pos(), perch);
+        }
     }
 
     /// A dragon with a patrol package over `route`, run for `seconds`.

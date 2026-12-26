@@ -953,9 +953,13 @@ impl Scene {
             let rests = e.placed && id & (ACTOR_BIT | ATTACH_BIT) == 0;
             let pose = graph.as_ref().map(|g| {
                 if let Some((playing, since)) = self.fx.playing.get(&id) {
-                    let named = playing.sequences.iter().filter_map(|n| g.sequence(n));
-                    let named: Vec<usize> = named.collect();
-                    return g.pose_all(&named, now - since, e.transform, eye);
+                    let named = playing.sequences.iter().enumerate();
+                    let named: Vec<(usize, f64)> = named
+                        .filter_map(|(i, n)| {
+                            Some((g.sequence(n)?, playing.seconds(i, now - since)))
+                        })
+                        .collect();
+                    return g.pose_each(&named, e.transform, eye);
                 }
                 if rests && let Some((seqs, at)) = g.at_rest(t) {
                     return g.pose_all(seqs, at, e.transform, eye);

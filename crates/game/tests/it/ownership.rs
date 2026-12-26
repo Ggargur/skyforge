@@ -46,6 +46,7 @@ fn seat(r: u32, kind: MarkerUse) -> PlayerSeat {
         reference: iid(r),
         markers: vec![Marker::new(Vec3::ZERO, 0.0, kind, Side::Front)],
         bedroll: false,
+        perch: false,
         keywords: Vec::new(),
         wait: 0.0,
     };

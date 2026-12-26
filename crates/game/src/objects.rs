@@ -14,9 +14,10 @@
 //! ([`sky_runtime::object_state`]) is run on until it rests before it is
 //! first posed.
 //!
-//! Models whose graph plays the NIF's own sequences instead (word walls,
-//! dwemer astrolabes) get their graph, and their events reach scripts;
-//! the sequences are not played, except a bench's.
+//! A state may play one of the NIF's own sequences instead (word walls,
+//! the words on High Hrothgar's floor): the sequence runs while the state
+//! is played and raises its text keys (`object_sequences`), and
+//! the scene is told what to show ([`Playing`]).
 //!
 //! A bench is sent the events its user's graph raises
 //! ([`crate::bench_use`]) and shows what its states play ([`Playing`]):
@@ -33,6 +34,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::furniture::FurnitureRecord;
+use crate::object_sequences::{self, Clock, Sequence};
 use glam::Mat4;
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, Instance, Project};
@@ -77,6 +79,8 @@ pub struct ObjectModel {
     skeleton: Skeleton,
     rig: Option<Rig>,
     clips: Vec<Option<AnimationContainer>>,
+    /// The NIF's own.
+    sequences: Vec<Sequence>,
     /// NIF block → the skeleton node it hangs from.
     blocks: Vec<(u32, usize)>,
     /// The machine states of a graph nothing was sent to.
@@ -147,6 +151,7 @@ impl ObjectModel {
             skeleton,
             rig,
             clips,
+            sequences: object_sequences::read(&nif),
             blocks,
         })
     }
@@ -190,7 +195,7 @@ impl ObjectModel {
 
 /// "Is Perch" among a `FURN`'s `MNAM` flags (xEdit's
 /// `wbDefinitionsTES5.pas`).
-const IS_PERCH: u32 = 0x0400_0000;
+pub(crate) const IS_PERCH: u32 = 0x0400_0000;
 
 /// The keyword of the sawmill's furniture, which is no workbench
 /// (`FurnitureResourceObjectSawmill`).
@@ -265,7 +270,11 @@ struct Object {
     held: Vec<String>,
     /// Updates the held events have waited.
     waited: u8,
-    /// What a bench that was sent something plays.
+    /// How far the sequences are; not a bench's, which starts them over
+    /// by its user's events.
+    clock: Clock,
+    /// What the scene was last told to play: a bench that was sent
+    /// something, or another object no longer playing as it started.
     playing: Option<Arc<Playing>>,
     /// A bench whose user is gone: the seconds it is still stepped, to
     /// finish its way back.
@@ -301,8 +310,28 @@ impl Object {
             return false;
         }
         let cue = old.map_or(0, |p| p.cue.wrapping_add(1));
-        self.playing = Some(Arc::new(Playing { sequences, cue }));
+        self.playing = Some(Arc::new(Playing {
+            sequences,
+            at: Vec::new(),
+            cue,
+        }));
         true
+    }
+
+    /// Has the clock follow the state; whether what plays changed.
+    fn follow(&mut self) -> bool {
+        if self.model.bench || self.model.sequences.is_empty() {
+            return false;
+        }
+        let names = self.graph.sequences(&self.model.project);
+        self.clock.follow(&self.model.sequences, &names)
+    }
+
+    /// Tells of what the clock runs; `cues` is [`ObjectGraphs::cues`].
+    fn retell(&mut self, cues: &mut u32) {
+        *cues = cues.wrapping_add(1);
+        let cue = *cues;
+        self.playing = Some(self.clock.playing(&self.model.sequences, cue));
     }
 
     fn raised(&self) -> Vec<String> {
@@ -341,9 +370,21 @@ pub struct ObjectGraphs {
     scratch: PoseScratch,
     /// Benches whose sequence started over since the last step.
     replayed: Vec<GlobalFormId>,
+    /// The last [`Playing::cue`] told of an object other than a bench.
+    cues: u32,
 }
 
 impl ObjectGraphs {
+    /// Drops every graph, for a load. The cues go on: the scene keeps its
+    /// instances, and would take a sequence that starts over in the loaded
+    /// game for the one it is playing.
+    pub fn clear(&mut self) {
+        *self = ObjectGraphs {
+            cues: self.cues,
+            ..ObjectGraphs::default()
+        };
+    }
+
     /// Starts the graph of `id`: in its project's start state, or, where
     /// it was left (`kept`, a [`Stepped::states`]), standing as it did
     /// then. Returns its pose.
@@ -356,6 +397,7 @@ impl ObjectGraphs {
         // A bench starts over: a load finds nobody at it.
         let kept = kept.filter(|_| !model.bench);
         let mut o = Object {
+            clock: Clock::default(),
             playing: None,
             leaving: None,
             scripted: false,
@@ -391,6 +433,17 @@ impl ObjectGraphs {
                 o.still + SETTLE_STEP
             };
             settling = o.still < REST_SECONDS;
+        }
+        o.follow();
+        if kept.is_some() {
+            let (graph, model) = (&o.graph, &o.model);
+            let awaits = |key: &str| graph.would_take(&model.project, key);
+            o.clock.resume(&model.sequences, awaits);
+            // On its way again, so that what it awaits comes.
+            settling |= o.clock.running(&model.sequences);
+            if o.states != o.model.start && !o.model.sequences.is_empty() {
+                o.retell(&mut self.cues);
+            }
         }
         o.pose = o.model.pose(&o.clips, &mut self.scratch);
         let pose = Arc::clone(&o.pose);
@@ -429,9 +482,23 @@ impl ObjectGraphs {
         self.objects.get(&id).is_some_and(|o| o.model.bench)
     }
 
-    /// What the bench `id` plays; None until it is sent something.
+    /// Whether `id` has anything to tell the scene to play.
+    pub fn plays(&self, id: GlobalFormId) -> bool {
+        let can = |o: &Object| o.model.bench || !o.model.sequences.is_empty();
+        self.objects.get(&id).is_some_and(can)
+    }
+
+    /// What the scene is to play for `id`: None while it plays what it
+    /// started with, and for a bench nothing was sent to.
     pub fn playing(&self, id: GlobalFormId) -> Option<Arc<Playing>> {
-        self.objects.get(&id).and_then(|o| o.playing.clone())
+        let o = self.objects.get(&id)?;
+        let told = o.playing.as_ref()?;
+        Some(if o.model.bench {
+            Arc::clone(told)
+        } else {
+            // As far as they are now: the scene may have just got it.
+            o.clock.playing(&o.model.sequences, told.cue)
+        })
     }
 
     /// Hands the bench `id` an event its user's graph raised. One that
@@ -551,12 +618,23 @@ impl ObjectGraphs {
                 continue;
             };
             o.still = if o.update(dt) { 0.0 } else { o.still + dt };
+            let model = Arc::clone(&o.model);
+            let changed = o.follow();
+            let mut keys = Vec::new();
+            o.clock.advance(&model.sequences, dt, &mut keys);
+            // A sequence longer than the wait is not at rest.
+            if o.clock.running(&model.sequences) {
+                o.still = 0.0;
+            }
+            if changed {
+                o.retell(&mut self.cues);
+            }
             if let Some(left) = &mut o.leaving {
                 *left -= dt;
             }
             // A bench left alone stands, though its idle clip goes on.
             let rested = o.still >= REST_SECONDS || o.leaving.is_some_and(|l| l <= 0.0);
-            let played = o.play(false) || replayed.contains(&id);
+            let played = o.play(false) || changed || replayed.contains(&id);
             // Left and back: nothing is computed for it any more.
             let left = rested && o.leaving.is_some() && o.playing.take().is_some();
             let played = played || left;
@@ -577,7 +655,24 @@ impl ObjectGraphs {
                     o.states.clone()
                 }
             });
-            let events = o.raised();
+            let mut events = o.raised();
+            for key in keys {
+                let Some(e) = model.project.event(key) else {
+                    continue;
+                };
+                let Some(name) = model.project.events.get(usize::from(e)) else {
+                    continue;
+                };
+                if events.contains(name) {
+                    continue;
+                }
+                events.push(name.clone());
+                // Given to the graph only where its state takes it: a
+                // loop's key every turn would hold back what scripts send.
+                if o.graph.would_take(&model.project, key) {
+                    o.graph.send(e);
+                }
+            }
             o.owes = !o.graph.raised().is_empty();
             // Held while the graph has its own still to take: behind one
             // its state takes, this one would be lost.
@@ -683,7 +778,140 @@ mod tests {
             skeleton: Skeleton::default(),
             rig: None,
             clips: Vec::new(),
+            sequences: Vec::new(),
             blocks: Vec::new(),
+        }
+    }
+
+    /// A word on the floor: `Go` plays `Play` once, whose key `Done` leads
+    /// to the loop `Idle`, which `Back` leaves.
+    fn word() -> ObjectModel {
+        let mut model = wall();
+        let mut graph = model.project.graphs[0].clone();
+        let names = ["Wait", "Play", "Idle"];
+        let NodeKind::StateMachine(sm) = &mut graph.nodes[0].kind else {
+            unreachable!()
+        };
+        sm.states.truncate(3);
+        for (i, state) in sm.states.iter_mut().enumerate() {
+            state.generator = Some(1 + i as u32);
+            state.enter_events.clear();
+            // `Go`, `Done`, `Back`.
+            state.transitions[0].event = [0, 1, 3][i];
+            state.transitions[0].to_state = [1, 2, 0][i];
+        }
+        for name in names {
+            graph.nodes.push(Node {
+                class: "BGSGamebryoSequenceGenerator".into(),
+                name: name.into(),
+                bindings: Vec::new(),
+                kind: NodeKind::Sequence {
+                    sequence: name.into(),
+                },
+            });
+        }
+        let character = model.project.character.clone();
+        model.project = Arc::new(Project::new(character, vec![("Wall.hkx".into(), graph)]));
+        let mut first = Instance::new(&model.project);
+        first.update(&model.project, 0.0);
+        model.start = first.machine_states();
+        let keys = |end: f32, text: &str| [(0.0, "start".into()), (end, text.into())];
+        model.sequences = vec![
+            Sequence::new("Wait", 0.03, false, keys(0.03, "end")),
+            // Longer than a graph waits before it rests.
+            Sequence::new("Play", 30.0, false, keys(30.0, "Done\r\nSoundPlay.Word")),
+            Sequence::new("Idle", 5.0, true, keys(5.0, "Trans")),
+        ];
+        model
+    }
+
+    /// The events `graphs` raises in `steps` updates of a tenth.
+    fn run(graphs: &mut ObjectGraphs, steps: usize) -> Vec<String> {
+        (0..steps)
+            .flat_map(|_| graphs.step(0.1))
+            .flat_map(|s| s.events)
+            .collect()
+    }
+
+    fn names(graphs: &ObjectGraphs, id: GlobalFormId) -> Vec<String> {
+        graphs
+            .playing(id)
+            .map_or_else(Vec::new, |p| p.sequences.clone())
+    }
+
+    #[test]
+    fn a_sequence_runs_with_its_state_and_its_keys_move_the_graph_on() {
+        let id = GlobalFormId(1);
+        let mut graphs = ObjectGraphs::default();
+        graphs.insert(id, Arc::new(word()), None);
+        assert!(graphs.playing(id).is_none(), "as it started");
+        graphs.send(id, "Go");
+        assert_eq!(run(&mut graphs, 280), Vec::<String>::new());
+        assert_eq!(names(&graphs, id), ["Play"]);
+        assert!(graphs.is_active(id), "not at rest halfway");
+        assert_eq!(run(&mut graphs, 30), ["Done"]);
+        assert_eq!(names(&graphs, id), ["Idle"]);
+        // The loop's key, once a turn, and then it rests.
+        assert_eq!(run(&mut graphs, 52), ["Trans"]);
+        run(&mut graphs, 200);
+        assert!(!graphs.is_active(id), "a loop does not keep it stepped");
+        assert!(graphs.send(id, "Back"), "nothing holds it back");
+        run(&mut graphs, 2);
+        assert_eq!(names(&graphs, id), ["Wait"]);
+    }
+
+    #[test]
+    fn a_word_left_while_it_plays_is_played_again_and_still_tells() {
+        let id = GlobalFormId(1);
+        let model = Arc::new(word());
+        let mut graphs = ObjectGraphs::default();
+        graphs.insert(id, Arc::clone(&model), None);
+        graphs.send(id, "Go");
+        let states = |graphs: &mut ObjectGraphs| {
+            let out: Vec<Stepped> = (0..10).flat_map(|_| graphs.step(0.1)).collect();
+            out.into_iter().filter_map(|s| s.states).next_back()
+        };
+        let halfway = states(&mut graphs).expect("playing");
+        // Over a load too, where the scene still plays the old one.
+        let mut other = ObjectGraphs::default();
+        other.insert(id, Arc::clone(&model), Some(&halfway));
+        let old = other.playing(id).expect("told");
+        other.clear();
+        assert!(other.is_empty() && other.active() == 0);
+        other.insert(id, Arc::clone(&model), Some(&halfway));
+        assert_ne!(other.playing(id), Some(old), "starts over");
+        graphs.insert(id, Arc::clone(&model), Some(&halfway));
+        let told = graphs.playing(id).expect("told");
+        assert_eq!((told.sequences[0].as_str(), told.at[0]), ("Play", 0.0));
+        assert!(graphs.is_active(id));
+        assert_eq!(run(&mut graphs, 310), ["Done"]);
+        // Left in the loop: it stands there, on no way anywhere.
+        graphs.insert(id, model, Some(&[(halfway[0].0, 2)]));
+        assert_eq!(names(&graphs, id), ["Idle"]);
+        assert!(!graphs.is_active(id));
+    }
+
+    #[test]
+    fn hostile_sequence_times_end() {
+        // One of no length still raises its key.
+        let all = [Sequence::new("s", 0.0, false, [(0.0, "a".into())])];
+        let (mut clock, mut out) = (Clock::default(), Vec::new());
+        clock.follow(&all, &["s".to_owned()]);
+        assert!(clock.running(&all));
+        clock.advance(&all, 0.1, &mut out);
+        assert_eq!(out, ["a"]);
+        let keys = [(f32::NAN, "a".to_owned()), (1e30, "b".to_owned())];
+        for seconds in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1e-40] {
+            for loops in [false, true] {
+                let all = [Sequence::new("s", seconds, loops, keys.clone())];
+                let mut clock = Clock::default();
+                clock.follow(&all, &["s".to_owned()]);
+                let mut out = Vec::new();
+                for dt in [0.0, 1e30, 1e30] {
+                    clock.advance(&all, dt, &mut out);
+                }
+                assert!(!clock.running(&all), "{seconds} {loops}");
+            }
         }
     }
 

@@ -34,7 +34,12 @@ fn floor_nav_with(blocked: impl Fn(u32, u32) -> bool) -> NavWorld {
 
 /// An `n` × `n` floor of 100-unit cells from `origin`, without the
 /// `blocked` cells.
-fn floor_mesh(id: u32, origin: Vec3, n: u32, blocked: impl Fn(u32, u32) -> bool) -> NavMeshData {
+pub(crate) fn floor_mesh(
+    id: u32,
+    origin: Vec3,
+    n: u32,
+    blocked: impl Fn(u32, u32) -> bool,
+) -> NavMeshData {
     let mut vertices = Vec::new();
     for y in 0..=n {
         for x in 0..=n {
@@ -620,6 +625,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
             reference: gid(0x300),
             markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }],
@@ -809,6 +815,7 @@ fn a_held_actor_stands_still_until_let_go() {
             reference: gid(0x300),
             markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }],
@@ -888,6 +895,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
             reference: gid(0x300),
             markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }],
@@ -1269,6 +1277,7 @@ fn chair_ai() -> (Ai, ActorSpec, Vec3) {
             reference: gid(0x300),
             markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }],
@@ -2587,7 +2596,8 @@ fn a_travel_with_no_way_there_does_not_end() {
     let nav = floor_nav_with(|x, _| x == 20);
     let mut ai = walker(travel_to(BAR));
     only_started(&noon_events(&mut ai, &nav, &mut bar_host(), 1500));
-    assert_eq!(ai.actors()[0].activity(), Some(Activity::Standing));
+    // It asks again for its way, and is still on it.
+    assert_eq!(ai.actors()[0].activity(), Some(Activity::Going));
 }
 
 #[test]
@@ -2828,6 +2838,7 @@ fn a_new_package_for_the_same_seat_leaves_the_actor_on_it() {
             reference: gid(0x300),
             markers: vec![m],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }],

@@ -1188,6 +1188,7 @@ fn an_actor_in_bed_sleeps_for_the_runtime() {
             reference: bed,
             markers: vec![marker],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }],

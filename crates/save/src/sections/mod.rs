@@ -126,7 +126,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // Version 2 added the side a marker is entered from, 3 whether a
     // script's move keeps a rider off its horse, 4 whether the package
     // told its end.
-    section!(b"AIPR", 4, ai),
+    section!(b"AIPR", 5, ai),
     section!(b"ANRG", 1, anim_registrations),
     section!(b"ASKS", 1, questions),
     // Version 2 added the actors held down and the protected bases.

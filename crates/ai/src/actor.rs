@@ -330,6 +330,9 @@ pub struct ActorMemory {
     /// The package told its end ([`AiEvent::End`]): another of its
     /// branches running since does not tell it again.
     pub told: bool,
+    /// Which of the procedure tree's branches ran
+    /// ([`Package::saved_choice`]).
+    pub branch: Option<u32>,
 }
 
 /// Counters of one actor.
@@ -514,13 +517,12 @@ impl AiActor {
     }
 
     /// Whether the package's procedure got done with the actor where it is
-    /// to be. A travel that only stands (no way there, a place not found,
+    /// to be. A travel or an escort that only stands (a place not found,
     /// a door on the way) has not arrived.
     fn done_now(&self) -> bool {
-        let travel = |p: &Procedure| p.kind == ProcedureKind::Travel;
         self.finished_now() == Some(true)
             && self.combat.is_none()
-            && (!self.procedure.as_ref().is_some_and(travel) || self.at_own_place())
+            && (!self.procedure.as_ref().is_some_and(goes_to_place) || self.at_own_place())
             && (!self.activates() || self.at_target())
     }
 
@@ -537,16 +539,19 @@ impl AiActor {
     }
 
     fn at_own_place(&self) -> bool {
+        self.at_place && self.centre.is_some() && !self.short_of_place()
+    }
+
+    /// Farther than it counts as there from the point it was sent to.
+    fn short_of_place(&self) -> bool {
         let radius = self
             .choice
             .as_ref()
             .and_then(|c| c.location)
             .map_or(0.0, |l| l.radius);
         let feet = self.feet();
-        self.at_place
-            && self
-                .centre
-                .is_some_and(|c| within(feet, c, arrival_tolerance(radius)))
+        self.centre
+            .is_some_and(|c| !within(feet, c, arrival_tolerance(radius)))
     }
 
     /// The hull others meet in place of its capsule ([`sky_physics::Hull`]).
@@ -783,6 +788,7 @@ impl Ai {
                     // A scene's package given again and not looked at
                     // yet has its end still to tell.
                     told: a.finished && !a.rebound,
+                    branch: (a.choice.as_ref()).and_then(|c| a.package()?.branch_of(c)),
                 })
             })
             .chain(
@@ -1365,13 +1371,12 @@ impl Ai {
             {
                 m.procedure = Procedure::new(m.procedure.kind.clone());
             }
-            // A travel that stands short of its place (no way found
-            // from where it was) looks again from where it is now.
-            let stopped = |p: &Procedure| {
-                p.kind == ProcedureKind::Travel && matches!(p.phase, Phase::Standing)
-            };
-            if !a.finished && a.procedure.as_ref().is_some_and(stopped) {
-                a.procedure = Some(Procedure::new(ProcedureKind::Travel));
+            // One that stands short of its place (at the door on the way
+            // to it), or waits to ask for its way again, looks at once
+            // from where it is now.
+            let waits = |p: &Procedure| goes_to_place(p) && matches!(p.phase, Phase::Idle { .. });
+            if !a.finished && (a.procedure.as_ref()).is_some_and(|p| stands_to_go(p) || waits(p)) {
+                a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
             }
         }
     }
@@ -1608,6 +1613,17 @@ impl Ai {
         stats.time = t0.elapsed();
         (events, stats)
     }
+}
+
+/// Whether the procedure is one that takes the actor to the package's
+/// place and is then done.
+fn goes_to_place(p: &Procedure) -> bool {
+    matches!(p.kind, ProcedureKind::Travel | ProcedureKind::Escort)
+}
+
+/// Such a one, standing.
+fn stands_to_go(p: &Procedure) -> bool {
+    goes_to_place(p) && p.phase == Phase::Standing
 }
 
 /// What path searching may still do this frame.
@@ -1851,12 +1867,22 @@ fn evaluate_package(
                     }
                 };
                 a.seed = seed;
-                let choice = p.resolve(
-                    &mut |conds| host.branch_conditions_pass(actor, p.id, conds),
-                    seed,
-                );
+                let mut pass = |conds: &[Cond]| host.branch_conditions_pass(actor, p.id, conds);
+                // A load asks the branches as the run did: a `Random` one
+                // keeps its child, and with none able to run what ran
+                // goes on.
+                let ran = memory
+                    .as_ref()
+                    .and_then(|m| p.saved_choice(m.branch, &m.procedure.kind));
+                let choice = match &ran {
+                    Some(ran) => p
+                        .resolve_again(&mut pass, seed, ran)
+                        .unwrap_or_else(|| ran.clone()),
+                    None => p.resolve(&mut pass, seed),
+                };
+                let turned = ran.is_some_and(|ran| turns(&ran, &choice));
                 a.procedure = Some(match memory {
-                    Some(m) if m.procedure.kind == choice.procedure => {
+                    Some(m) if m.procedure.kind == choice.procedure && !turned => {
                         resume(a, &m, furniture);
                         m.procedure
                     }
@@ -1865,6 +1891,15 @@ fn evaluate_package(
                 place(a, &choice, host);
                 a.target_ref = target_reference(a, &choice, host);
                 a.choice = Some(choice);
+                // A save may hold one that gave up short of its place:
+                // it sets out again. So does an escort that arrived in a
+                // save from before escorts told their end: it tells it now.
+                let again = |p: &Procedure| {
+                    stands_to_go(p) && (p.kind == ProcedureKind::Escort || a.short_of_place())
+                };
+                if !told && a.procedure.as_ref().is_some_and(again) {
+                    a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
+                }
                 // One resumed from a save where it was done told it then.
                 // An activation says so itself ([`Procedure::tries`]): he
                 // also stands where he found no way, and one moved off
@@ -1899,8 +1934,7 @@ fn branch_again(a: &mut AiActor, host: &mut dyn AiHost, furniture: &mut Furnitur
         return;
     };
     let moves = choice.location != old.location;
-    // What only allows something else goes on as it is.
-    if !moves && choice.procedure == old.procedure && choice.target == old.target {
+    if !turns(old, &choice) {
         a.choice = Some(choice);
         return;
     }
@@ -1918,6 +1952,12 @@ fn branch_again(a: &mut AiActor, host: &mut dyn AiHost, furniture: &mut Furnitur
     }
     a.target_ref = target_reference(a, &choice, host);
     a.choice = Some(choice);
+}
+
+/// Whether `new` is another thing to do than `old`: what only allows
+/// something else goes on as it is.
+fn turns(old: &Choice, new: &Choice) -> bool {
+    new.location != old.location || new.procedure != old.procedure || new.target != old.target
 }
 
 /// Takes the place a choice names: its point, the reference and the area.
@@ -2074,7 +2114,11 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
     a.target = target.and_then(|target| resolve_target(a, target, t.host));
 
     // 2. Procedure.
+    let fights = a.combat.is_some();
     let order = match a.procedure.as_mut() {
+        // An escort judges by where it stands whether it is there: a fight
+        // that leads over its place, and on, is not its arrival.
+        Some(p) if fights && p.kind == ProcedureKind::Escort => Order::Stand,
         Some(proc_) => proc_.update(&mut ProcInput {
             actor: a.reference,
             at,
