@@ -830,7 +830,7 @@ mod tests {
             r.animation.map(|a| a.project).as_deref(),
             Some("meshes/actors/character/defaultfemale.hkx")
         );
-    
+
         // A shield, its parts the only worn ones nothing hides from the
         // shield's slot, makes way for the bow (slot 1), and for a melee
         // weapon of both hands (slot 0).

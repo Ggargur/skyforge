@@ -483,8 +483,7 @@ impl Scene {
         let now = self.anim_time;
         for (_, i) in near {
             let c = self.candidate(i);
-            let (id, key, transform, part) =
-                (c.id, c.key.clone(), self.stands(c), c.part.clone());
+            let (id, key, transform, part) = (c.id, c.key.clone(), self.stands(c), c.part.clone());
             if self.fx.placed.active.contains_key(&id) {
                 continue;
             }
@@ -1782,7 +1781,11 @@ mod tests {
         rearm(&mut s, "actors/a", Vec::new());
         assert_eq!(worn_at(&mut s), []);
         // Put on again.
-        rearm(&mut s, "actors/a", vec![sword(WeaponAttach::for_animation_type(1))]);
+        rearm(
+            &mut s,
+            "actors/a",
+            vec![sword(WeaponAttach::for_animation_type(1))],
+        );
         assert_eq!(worn_at(&mut s), [Some(1.0)]);
     }
 
