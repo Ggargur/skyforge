@@ -47,7 +47,23 @@ before it is written. A save without a picture, or with one that cannot
 be read, loads as any other; the card is then left without it.
 
 The time played is the frames' time in the game, menus included, loading
-screens left out. A load takes up the save's. It is stored but not shown yet.
+screens left out. A load takes up the save's.
+
+The list reads headers only. A row's line is the place, with "Quicksave - "
+or "Autosave - " before it for those (the movie cuts the line at 20
+characters). The card of the selected save gets the character's name (the
+movie cuts one over 20 characters to 17 and dots), the race, the level, the
+time played as hours.minutes.seconds and the real date and time of saving,
+local, as `2026-12-24 20:34`. A save that holds no name gets "Prisoner", the
+name of the game's `Player` record: the movie shows no line at all without a
+name. A save without race or time played leaves those blank.
+
+The header of the original's saves holds the time played in that form, in
+the field UESP calls `gameDate` (seen in saves the game wrote), and the real
+time of saving; no date of the game is in it. TODO(unverified): that the
+card's date is the real one, how it writes it and the time played (the game
+has the word "Play Time", `sMenuDisplayPlayTime`, which is not shown), and
+how the row's line puts a quicksave and its place together.
 
 ## What is saved
 

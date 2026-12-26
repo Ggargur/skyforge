@@ -45,6 +45,8 @@ winit = "0.30.13"
 glam = "0.34.3"
 pollster = "0.4"
 anyhow = "1"
+# The local time of a save, for its card.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]

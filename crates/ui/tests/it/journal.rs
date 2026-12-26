@@ -232,6 +232,7 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
     let rows: Vec<_> = (0..200)
         .map(|n| SaveRow {
             text: format!("save {n}"),
+            name: format!("hero {n}"),
             number: Some(n),
             ..Default::default()
         })
@@ -251,7 +252,7 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
     m.show_screenshot(None);
     settle(&mut m);
     let card = format!("{SYSTEM}.SaveLoadListHolder.PlayerInfoText.textField.text");
-    assert_eq!(text(&mut m, &card), "save 1");
+    assert_eq!(text(&mut m, &card), "hero 1");
     tap(&mut m, UiKey::Enter);
     tap(&mut m, UiKey::Enter);
     assert_eq!(m.take_events(), [JournalEvent::Load(1)]);
@@ -262,6 +263,62 @@ fn the_system_page_lists_200_saves_and_backs_out_of_a_load() {
         tap(&mut m, UiKey::Escape);
     }
     assert!(!m.is_open(), "{:?}", m.take_events());
+    assert_eq!(m.menu_mut().stopped(), None);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_saves_card_says_who_what_race_how_long_played_and_when() {
+    let mut m = open(JournalPage::System, data());
+    // LOAD.
+    for _ in 0..2 {
+        tap(&mut m, UiKey::Down);
+    }
+    tap(&mut m, UiKey::Enter);
+    assert_eq!(m.take_events(), [JournalEvent::ListSaves]);
+    m.set_saves(&[
+        SaveRow {
+            text: "Riverwood".into(),
+            name: "Abcdefghijklmnopqrstuvwxy".into(),
+            race: "Wood Elf".into(),
+            play_time: "012.34.56".into(),
+            date: "2026-12-24 20:34".into(),
+            level: 7,
+            ..SaveRow::default()
+        },
+        // A save from before these were kept.
+        SaveRow {
+            text: "Whiterun".into(),
+            name: "Ashe".into(),
+            ..SaveRow::default()
+        },
+        SaveRow {
+            text: "save-3 (damaged)".into(),
+            corrupt: true,
+            ..SaveRow::default()
+        },
+    ]);
+    settle(&mut m);
+    let mut card = |m: &mut JournalMenu, row: usize| {
+        assert_eq!(m.take_events().last(), Some(&JournalEvent::Screenshot(row)));
+        m.show_screenshot(None);
+        settle(m);
+        let info = format!("{SYSTEM}.SaveLoadListHolder.PlayerInfoText");
+        ["textField", "PlayTimeText", "DateText"].map(|f| text(m, &format!("{info}.{f}.text")))
+    };
+    let [who, played, date] = card(&mut m, 0);
+    assert!(who.starts_with("Abcdefghijklmnopq..., Wood Elf, "), "{who}");
+    assert!(who.ends_with(" 7"), "{who}");
+    assert_eq!(
+        (played.as_str(), date.as_str()),
+        ("012.34.56", "2026-12-24 20:34")
+    );
+    tap(&mut m, UiKey::Down);
+    assert_eq!(card(&mut m, 1), ["Ashe", " ", " "]);
+    tap(&mut m, UiKey::Down);
+    let [who, played, date] = card(&mut m, 2);
+    assert!(!who.contains("undefined") && who.len() > 4, "{who}");
+    assert_eq!([played, date], [" ", " "]);
     assert_eq!(m.menu_mut().stopped(), None);
 }
 

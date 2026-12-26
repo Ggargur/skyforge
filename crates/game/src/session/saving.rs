@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
+use sky_loadorder::GlobalFormId;
 
 use sky_save::Screenshot;
 
@@ -99,6 +100,14 @@ impl<A: AudioOut> Session<A> {
         save.info.place = place;
         save.info.play_seconds = self.saves.played as u64;
         save.info.race = self.race_name().unwrap_or_default();
+        // Before character creation the character is the `Player` record's.
+        if save.info.name.is_empty() {
+            let player = GlobalFormId(crate::player_body::PLAYER_BASE.into());
+            let names = self.names.as_ref();
+            save.info.name = names
+                .and_then(|n| n.full(&self.world, player))
+                .unwrap_or_default();
+        }
         let (shutter, picture) = Shutter::pair();
         // As many as can be waiting to be written.
         if self.saves.shutters.len() > saves::MAX_QUEUED_SAVES {

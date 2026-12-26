@@ -162,6 +162,13 @@ fn a_save_holds_the_picture_taken_and_the_time_played() {
     shutter.take(rgb.clone());
     let info = saved_info(&mut r, &path);
     assert_eq!(info.screenshot.expect("a picture").rgb, rgb);
+    // Before character creation the save names the `Player` record.
+    assert!(
+        !info.name.is_empty() && !info.race.is_empty(),
+        "{:?} {:?}",
+        info.name,
+        info.race
+    );
     let played = info.play_seconds;
     assert!(played >= 3, "{played}");
 
