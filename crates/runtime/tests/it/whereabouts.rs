@@ -9,28 +9,28 @@ use sky_runtime::{Message, Runtime, form_handle};
 
 use crate::common::*;
 
-const QUEST: u32 = 0xD10;
-const WORLD: u32 = 0xE00;
+pub(crate) const QUEST: u32 = 0xD10;
+pub(crate) const WORLD: u32 = 0xE00;
 const PERSISTENT_CELL: u32 = 0xE01;
 /// Grid cell (0, 0), with a location of its own.
-const FARM: u32 = 0xE02;
+pub(crate) const FARM: u32 = 0xE02;
 /// Grid cell (1, 0), with none: the worldspace's.
 const FIELD: u32 = 0xE03;
 /// An interior with a location.
-const HOUSE: u32 = 0xE04;
+pub(crate) const HOUSE: u32 = 0xE04;
 /// An interior whose `XLCN` names no location.
 const SHED: u32 = 0xE05;
 const NAIL: u32 = 0xE33;
-const WORLD_LOC: u32 = 0xE10;
-const FARM_LOC: u32 = 0xE11;
-const HOUSE_LOC: u32 = 0xE12;
+pub(crate) const WORLD_LOC: u32 = 0xE10;
+pub(crate) const FARM_LOC: u32 = 0xE11;
+pub(crate) const HOUSE_LOC: u32 = 0xE12;
 /// The location the man persists with.
 const PERSIST_LOC: u32 = 0xE13;
 const PERSISTENT: u32 = 0x400;
 const NPC: u32 = 0xE20;
 const THING: u32 = 0xE21;
 /// A persistent actor of the worldspace, standing in the farm's cell.
-const MAN: u32 = 0xE30;
+pub(crate) const MAN: u32 = 0xE30;
 /// A thing in the field, and one in the house.
 const STONE: u32 = 0xE31;
 const CUP: u32 = 0xE32;
@@ -53,7 +53,7 @@ fn grid(x: i32, y: i32) -> Vec<u8> {
     )
 }
 
-fn plugin() -> Vec<u8> {
+pub(crate) fn plugin() -> Vec<u8> {
     let mut f = tes4(1, 0, &[], None);
     let locs: Vec<u8> = [WORLD_LOC, FARM_LOC, HOUSE_LOC, PERSIST_LOC]
         .iter()
