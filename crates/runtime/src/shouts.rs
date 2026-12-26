@@ -358,7 +358,7 @@ impl State {
         {
             return false;
         }
-        self.shouts.equipped.insert(actor, power);
+        self.set_voice(actor, Some(power));
         true
     }
 
@@ -443,7 +443,7 @@ impl State {
             self.forget_favorite(shout);
         }
         if self.shouts.equipped.get(&actor) == Some(&shout) {
-            self.shouts.equipped.remove(&actor);
+            self.set_voice(actor, None);
         }
         had
     }
@@ -471,17 +471,34 @@ impl State {
         {
             return false;
         }
-        self.shouts.equipped.insert(actor, shout);
+        self.set_voice(actor, Some(shout));
         true
     }
 
     /// `UnequipShout`.
     pub fn unequip_shout(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> bool {
         if self.shouts.equipped.get(&actor) == Some(&shout) {
-            self.shouts.equipped.remove(&actor);
+            self.set_voice(actor, None);
             true
         } else {
             false
+        }
+    }
+
+    /// Fills or empties the voice slot, and tells scripts of a change.
+    pub(crate) fn set_voice(&mut self, actor: GlobalFormId, held: Option<GlobalFormId>) {
+        let before = match held {
+            Some(h) => self.shouts.equipped.insert(actor, h),
+            None => self.shouts.equipped.remove(&actor),
+        };
+        if before == held {
+            return;
+        }
+        if let Some(old) = before {
+            self.note_readied(actor, old, false);
+        }
+        if let Some(new) = held {
+            self.note_readied(actor, new, true);
         }
     }
 

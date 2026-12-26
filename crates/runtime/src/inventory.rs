@@ -948,6 +948,30 @@ impl State {
         push_bounded(&mut self.inventories.events, e);
     }
 
+    /// `actor` has a spell, power or shout in hand (`on`) or has put it
+    /// away: `OnObjectEquipped` or `OnObjectUnequipped`, with no
+    /// reference. Nothing when the event still waiting for that actor and
+    /// form says the same (a spell of both hands, put in each).
+    pub(crate) fn note_readied(&mut self, actor: GlobalFormId, form: GlobalFormId, on: bool) {
+        let last = self.inventories.events.iter().rev().find_map(|e| match *e {
+            InventoryEvent::Equipped {
+                actor: a,
+                form: f,
+                on,
+                ..
+            } if a == actor && f == form => Some(on),
+            _ => None,
+        });
+        if last != Some(on) {
+            self.queue_inventory_event(InventoryEvent::Equipped {
+                actor,
+                form,
+                item_ref: None,
+                on,
+            });
+        }
+    }
+
     pub(crate) fn note_item(&mut self, form: GlobalFormId, count: u32, added: bool) {
         if count > 0 {
             push_bounded(&mut self.inventories.notes, ItemNote { form, count, added });
