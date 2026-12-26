@@ -2,7 +2,7 @@
 //! (CK wiki "OnLocationChange - Actor"; either may be None: most of the
 //! wilderness has none).
 //!
-//! The location is that of [`State::current_location`]. It is sent for the
+//! The location is that of `GetCurrentLocation`. It is sent for the
 //! player, when the host tells of another cell
 //! ([`crate::Runtime::set_player_cell`]), and for an actor whose place the
 //! host reports ([`crate::Runtime::set_reference_location`],
