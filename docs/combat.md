@@ -439,7 +439,8 @@ left hand.
 
 ## Combat styles
 
-Each NPC fights by the combat style (`CSTY`) of its base or class. The
+Each NPC fights by the combat style (`CSTY`, `ZNAM`) of its base, or of its
+template under "Use AI Data" ([actors](actors.md#who-governs-what)). The
 fields are documented (CK wiki "CombatStyle", UESP), but how the engine uses
 them is not, so each one scales the brain's own rhythm. The default style
 (offensive and defensive 0.5, every melee multiplier 1) fights exactly as an
