@@ -1834,6 +1834,14 @@ impl Runtime {
         lock(&self.shared).combat_style(actor)
     }
 
+    /// The combat style (`CSTY`) `style`.
+    pub fn combat_style_record(
+        &self,
+        style: GlobalFormId,
+    ) -> Option<sky_records::magic::CombatStyle> {
+        lock(&self.shared).combat_style_record(style)
+    }
+
     /// The `AIDT` of `actor`'s base, or of the template that gives it its
     /// AI data.
     pub fn ai_data(&self, actor: GlobalFormId) -> Option<sky_records::actors::AiData> {

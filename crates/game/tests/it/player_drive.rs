@@ -85,6 +85,7 @@ fn travel() -> Package {
         allow: Allow::default(),
         tree: None,
         ignore_combat: false,
+        combat_style: None,
         default_list: false,
     }
 }

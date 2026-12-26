@@ -440,7 +440,13 @@ left hand.
 ## Combat styles
 
 Each NPC fights by the combat style (`CSTY`, `ZNAM`) of its base, or of its
-template under "Use AI Data" ([actors](actors.md#who-governs-what)). The
+template under "Use AI Data" ([actors](actors.md#who-governs-what)). While
+it runs a package that names a combat style (`CNAM`; CK wiki "Package
+(Form)": the style it uses while the package is active), that one stands in:
+in its attacks, its spells and, for a dragon, its flight, which starts
+over under the new one. The package's own again afterwards. 142 packages of
+the masters name a style. Which weapons it carries in two hands still goes
+by its own. The
 fields are documented (CK wiki "CombatStyle", UESP), but how the engine uses
 them is not, so each one scales the brain's own rhythm. The default style
 (offensive and defensive 0.5, every melee multiplier 1) fights exactly as an

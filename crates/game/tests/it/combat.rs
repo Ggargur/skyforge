@@ -104,6 +104,8 @@ const BURSTING: u32 = 0x831;
 const BANG: u32 = 0x832;
 const BURSTING_BOLT: u32 = 0x833;
 const WEB: u32 = 0x834;
+/// A combat style that only ever fights from the air.
+const AIR_STYLE: u32 = 0x0a77;
 
 fn bursting_bolt() -> Vec<u8> {
     let mut data = BURSTING.to_le_bytes().to_vec();
@@ -189,6 +191,12 @@ fn gear_plugin() -> Vec<u8> {
     let mut web = sub(b"DEST", &[10, 0, 0, 0, 1, 0, 0, 0]);
     web.extend(sub(b"DSTD", &[&[0, 0, 1, 0][..], &[0; 16]].concat()));
     f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, WEB, &web)));
+    let flight: Vec<u8> = [1.0f32, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let style = record(b"CSTY", 0, AIR_STYLE, &sub(b"CSFL", &flight));
+    f.extend(group(*b"CSTY", 0, &style));
     f
 }
 
@@ -456,33 +464,62 @@ fn the_player_fights_with_what_it_equips() {
     assert_eq!(a.rt.combat_target(a.npc), Some(player));
 }
 
+/// CK wiki "Package (Form)", "Combat Style": the style the actor uses while
+/// the package is active.
+#[test]
+fn a_package_that_names_a_combat_style_is_fought_by_it_while_it_runs() {
+    let styled = sky_ai::Package {
+        combat_style: Some(gear_id(AIR_STYLE)),
+        ..waiting(false)
+    };
+    let mut a = arena_running(Gear::default(), Vec3::new(100.0, 0.0, 0.0), vec![styled]);
+    let (npc, player) = (a.npc, a.rt.player());
+    a.tick();
+    a.driver.combat.start(npc, player);
+    a.tick();
+    a.tick();
+    assert_eq!(a.driver.combat.flight_style(npc).hover_chance, 1.0);
+    assert_eq!(a.driver.combat.flight_style(npc).hover_time, 0.25);
+    // Another package: its own style again.
+    a.driver.ai.set_scene_package(npc, Some(waiting(true)));
+    a.tick();
+    a.tick();
+    assert_eq!(a.driver.combat.flight_style(npc).hover_chance, 0.5);
+}
+
+/// A package that stands, ignoring combat or not.
+fn waiting(ignore_combat: bool) -> sky_ai::Package {
+    sky_ai::Package {
+        id: fx::gid(if ignore_combat { 0x998 } else { 0x999 }),
+        edid: "Wait".to_owned(),
+        procedure: sky_ai::ProcedureKind::Other(String::new()),
+        schedule: sky_records::package::PackageSchedule {
+            month: -1,
+            day_of_week: -1,
+            date: 0,
+            hour: -1,
+            minute: -1,
+            unused: [0; 3],
+            duration: 0,
+        },
+        conditions: Vec::new(),
+        location: None,
+        target: None,
+        gait: sky_physics::Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+        ignore_combat,
+        combat_style: None,
+        default_list: false,
+    }
+}
+
 /// CK wiki "Package Flags", "Ignore Combat": no fighting, though the
 /// actor is still in combat.
 #[test]
 fn a_package_that_ignores_combat_keeps_the_foe_and_does_not_fight_it() {
     for ignore_combat in [true, false] {
-        let wait = sky_ai::Package {
-            id: fx::gid(0x999),
-            edid: "Wait".to_owned(),
-            procedure: sky_ai::ProcedureKind::Other(String::new()),
-            schedule: sky_records::package::PackageSchedule {
-                month: -1,
-                day_of_week: -1,
-                date: 0,
-                hour: -1,
-                minute: -1,
-                unused: [0; 3],
-                duration: 0,
-            },
-            conditions: Vec::new(),
-            location: None,
-            target: None,
-            gait: sky_physics::Gait::Walk,
-            allow: Default::default(),
-            tree: None,
-            ignore_combat,
-            default_list: false,
-        };
+        let wait = waiting(ignore_combat);
         let sword = weapon(&world(), SWORD);
         let gear = Gear {
             weapon: Some(sword),

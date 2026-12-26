@@ -456,10 +456,16 @@ impl Flights {
                     hovering: flier.is_some_and(|f| f.phase() == Phase::Hovering),
                     foe,
                 };
+                // One made for another style (another package's) starts
+                // over.
+                let style = style(r);
+                if self.brains.get(&r).is_some_and(|b| !b.fights_by(&style)) {
+                    self.brains.remove(&r);
+                }
                 let brain = self
                     .brains
                     .entry(r)
-                    .or_insert_with(|| Brain::new(style(r), r.0, airborne));
+                    .or_insert_with(|| Brain::new(style, r.0, airborne));
                 match brain.think(dt, &view) {
                     Some(order) => {
                         self.fly_as(ai, r, order, Source::Combat);
@@ -1237,6 +1243,7 @@ mod tests {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            combat_style: None,
             default_list: false,
         }
     }
@@ -1318,6 +1325,25 @@ mod tests {
         assert!(fl.is_empty());
         assert!(!ai.is_flying(id(0x50)));
         assert!(ai.actor(id(0x50)).unwrap().feet().z.abs() < 5.0);
+    }
+
+    /// A package's style stands in for the dragon's: the fight under the
+    /// old one is not carried on.
+    #[test]
+    fn a_dragon_on_foot_takes_off_when_its_style_stops_fighting_on_foot() {
+        let mut ai = Ai::new(sky_ai::AiConfig::default());
+        ai.add(spec(0x50, Vec3::ZERO, Vec::new(), true));
+        let mut fl = Flights::default();
+        fl.added(&mut ai, id(0x50));
+        let foes: HashMap<GlobalFormId, Vec3> = [(id(0x50), Vec3::new(500.0, 0.0, 0.0))]
+            .into_iter()
+            .collect();
+        let lands = style(0.0, 0.0, 1.0);
+        fl.drive(DT, &mut ai, &foes, &|_| lands, &no_patrols(), &|_| true);
+        assert!(!fl.is_flying(id(0x50)), "on foot");
+        let never = style(1.0, 0.0, 0.0);
+        fl.drive(DT, &mut ai, &foes, &|_| never, &no_patrols(), &|_| true);
+        assert_eq!(fl.source(id(0x50)), Some(Source::Combat));
     }
 
     /// Alduin's perch on Helgen's tower ignores combat: the archers he

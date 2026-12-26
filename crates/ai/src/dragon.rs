@@ -141,6 +141,12 @@ impl Brain {
         }
     }
 
+    /// Whether it was made for `style`: one that changed (another
+    /// package's) starts the fight over.
+    pub fn fights_by(&self, style: &CombatStyleFlight) -> bool {
+        self.style == *style
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
