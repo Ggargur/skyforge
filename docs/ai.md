@@ -363,7 +363,42 @@ that a broken-off stream does not count; how long raising and lowering the
 hands takes (one second here); and what becomes of one a spell already flying
 meets (it is a hit like any other). Not done: a spell given as a type ("Spells:
 Range Target", 4 of the masters' 74 `UseMagic` packages: J'zargo's practice,
-Ancano at the Eye, Ildari, a College change-of-location one), and `UseWeapon` out of a fight.
+Ancano at the Eye, Ildari, a College change-of-location one).
+
+## Attacks by order
+
+A package with a `UseWeapon` procedure (CK wiki
+[UseWeapon (Procedure)](https://ck.uesp.net/wiki/UseWeapon_(Procedure))) goes
+the same way. In the masters' templates it sits beside a `Travel` to the same
+location, which says where to stand. The actor draws the weapon it holds that
+fits (melee, ranged, any, or the one named; without that one, whatever it
+holds) and swings or shoots at the target,
+in volleys of the number asked, with the pause between them when the package
+sets `VolleyFire`, for good (`RepeatFire`, or a branch of the tree that repeats
+when complete, as in `UseWeaponMultiTarget`) or for so many volleys, after which
+the package is done and the weapon put away. A dead target ends it too. A
+weapon stays out if a fight breaks the practice off. NPCs use up no arrows.
+
+Practice is no attack and no crime. With `DoNoDamage` (91 of 116 packages) the
+blow or arrow takes nothing off and starts no fight, an arrow passes everyone
+but the target, and the target hears `OnHit`. Without it the blow is as any
+other; the target fights back only with `AllowCombatStart`. With `AlwaysHit`
+the target is hit even if the arrow stops elsewhere. None of it is the
+player's, so no crime comes of it. With `HoldWhenBlocked` (82) nobody walks
+into it: the actor waits while another than the target is in the line to it,
+within 10 degrees (`fAIAimBlockedToleranceDegrees`), or in the half circle
+before the actor of radius 250 (`fAIAimBlockedHalfCircleDistance`, CK wiki
+[FAIAimBlockedHalfCircleDistance](https://ck.uesp.net/wiki/FAIAimBlockedHalfCircleDistance)).
+
+TODO(unverified): that 0 shots or volleys mean one; the seconds a swing takes
+(the blow is timed, not read from the clip); that the line and the half circle
+are judged on the ground, among those within a body's height with no wall
+between; how far a blow reaches a thing; that a dead target ends the package.
+Not done: a creature's own weapons ("Weapons: None": wolves, Dwarven spiders,
+the dragons), `AimWithoutFiring` (one package), `CrouchReload` (set by none),
+`BlockPercent`, the headtracking, the other targets of `UseWeaponMultiTarget`
+(the first is used), and the templates' `Find` and `Acquire` of a weapon the
+actor does not hold.
 
 ## Lines by order
 

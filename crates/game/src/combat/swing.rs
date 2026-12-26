@@ -335,6 +335,7 @@ impl Combat {
                     power: false,
                     blocking: false,
                     kind: BlowKind::Bash,
+                    quiet: false,
                 },
             ));
         }
