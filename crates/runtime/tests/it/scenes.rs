@@ -47,6 +47,15 @@ const IS_SCENE_ACTION_COMPLETE: u16 = 550;
 const S_AGAIN: u32 = 0x0100_0E08;
 /// Begins with `Q_VARS` while `::go_var` is 0.
 const S_BEGINS: u32 = 0x0100_0E09;
+/// The quest of the scenes about who has an actor.
+const Q_CAST: u32 = 0x0100_0D23;
+/// With `A`: waits out its combat, and keeps it from being activated.
+const S_KEEPS: u32 = 0x0100_0E0A;
+/// With `A`, who is "Optional" in the second.
+const S_WANTS: u32 = 0x0100_0E0B;
+const S_SPARE: u32 = 0x0100_0E0C;
+/// With `A`: repeats, and ends at its death or its combat.
+const S_ROUND: u32 = 0x0100_0E0F;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -298,6 +307,27 @@ fn go_is_set() -> Vec<u8> {
     c
 }
 
+/// A scene of one actor (`LNAM`, `DNAM`) and a long timer.
+fn cast_scene(id: u32, flags: u32, alias: u32, lnam: u32, dnam: u32) -> Vec<u8> {
+    let b = [
+        sub(b"EDID", &zstr("CastScene")),
+        sub(b"FNAM", &u32b(flags)),
+        sub(b"ALID", &u32b(alias)),
+        sub(b"LNAM", &u32b(lnam)),
+        sub(b"DNAM", &u32b(dnam)),
+        sub(b"ANAM", &2u16.to_le_bytes()),
+        sub(b"ALID", &u32b(0)),
+        sub(b"INAM", &u32b(1)),
+        sub(b"SNAM", &u32b(0)),
+        sub(b"ENAM", &u32b(0)),
+        sub(b"SNAM", &100f32.to_le_bytes()),
+        sub(b"ANAM", &[]),
+        sub(b"PNAM", &u32b(Q_CAST)),
+    ]
+    .concat();
+    record(b"SCEN", 0, id, &b)
+}
+
 fn scene_plugin() -> Vec<u8> {
     let mut f = tes4(0, 0, &["Test.esm"], None);
     f.extend(group(
@@ -332,6 +362,14 @@ fn scene_plugin() -> Vec<u8> {
     vars.extend(sub(b"NEXT", &[]));
     vars.extend(alias(0, "First", b"ALFR", A));
     quests.extend(record(b"QUST", 0, Q_VARS, &vars));
+    quests.extend(quest(
+        Q_CAST,
+        "CastQuest",
+        &[
+            alias(0, "First", b"ALFR", A),
+            alias(1, "Second", b"ALFR", B),
+        ],
+    ));
     f.extend(group(*b"QUST", 0, &quests));
 
     let mut topics = topic(T_A, "SceneTopicA", Q_SCENES, I_A, "Did you see that?");
@@ -471,7 +509,20 @@ fn scene_plugin() -> Vec<u8> {
         *b"SCEN",
         0,
         &[
-            talk, gated, later, staged, after, waits, ready, first, again, begins,
+            talk,
+            gated,
+            later,
+            staged,
+            after,
+            waits,
+            ready,
+            first,
+            again,
+            begins,
+            cast_scene(S_KEEPS, 0, 0, 1, 4),
+            cast_scene(S_WANTS, 0, 0, 0, 0),
+            cast_scene(S_SPARE, 0, 0, 2, 0),
+            cast_scene(S_ROUND, 8, 0, 0, 0xA),
         ]
         .concat(),
     ));
@@ -1139,4 +1190,74 @@ fn a_missing_completion_fragment_does_not_hold_the_scene() {
     // Phase 1 is skipped (nothing set stage 20), phase 2 says its line.
     assert_eq!(rt.scene_phase(own(S_AFTER)), Some(2));
     assert_eq!(rt.take_say_requests().len(), 1);
+}
+
+/// A runtime with the cast's quest running.
+fn cast() -> Runtime {
+    let mut rt = fresh();
+    rt.start_quest(own(Q_CAST));
+    rt.run_ops(1_000_000);
+    rt
+}
+
+#[test]
+fn a_scene_starts_without_an_optional_actor_another_has() {
+    let mut rt = cast();
+    assert!(rt.start_scene(own(S_KEEPS), false));
+    assert!(rt.start_scene(own(S_WANTS), false));
+    assert!(rt.start_scene(own(S_SPARE), false));
+    let without = |rt: &mut Runtime, s| {
+        let snap = rt.snapshot().scenes;
+        let p = snap.playing.into_iter().find(|p| p.scene == own(s));
+        p.expect("playing").without
+    };
+    assert!(without(&mut rt, S_WANTS).is_empty());
+    assert_eq!(without(&mut rt, S_SPARE), [0]);
+    // A save keeps it.
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    assert_eq!(rt.snapshot().scenes, snap.scenes);
+    // `ForceStart` leaves nobody out.
+    rt.stop_scene(own(S_SPARE));
+    assert!(rt.start_scene(own(S_SPARE), true));
+    assert!(without(&mut rt, S_SPARE).is_empty());
+}
+
+#[test]
+fn an_actor_kept_by_a_scene_is_not_activated_and_its_fight_holds_the_scene() {
+    let mut rt = cast();
+    let (a, b) = (own(A), own(B));
+    assert!(!rt.scene_bars_activation(a));
+    assert!(rt.start_scene(own(S_KEEPS), false));
+    secs(&mut rt, 1.0);
+    assert!(rt.scene_bars_activation(a));
+    assert!(!rt.scene_bars_activation(b));
+    rt.set_combat_target(a, Some(b));
+    let left = |rt: &mut Runtime| rt.snapshot().scenes.playing[0].timers.clone();
+    let before = left(&mut rt);
+    secs(&mut rt, 50.0);
+    assert_eq!(left(&mut rt), before);
+    rt.set_combat_target(a, None);
+    secs(&mut rt, 10.0);
+    assert_ne!(left(&mut rt), before);
+    rt.stop_scene(own(S_KEEPS));
+    assert!(!rt.scene_bars_activation(a));
+}
+
+#[test]
+fn a_repeating_scene_its_actor_would_end_at_once_waits_to_repeat() {
+    let mut rt = cast();
+    let (a, b) = (own(A), own(B));
+    assert!(rt.start_scene(own(S_ROUND), false));
+    secs(&mut rt, 1.0);
+    rt.set_combat_target(a, Some(b));
+    // It ends, and is not begun again at every update.
+    for _ in 0..3 {
+        secs(&mut rt, 1.0);
+        assert!(!rt.scene_playing(own(S_ROUND)));
+        assert_eq!(rt.snapshot().scenes.starting, [own(S_ROUND)]);
+    }
+    rt.set_combat_target(a, None);
+    secs(&mut rt, 1.0);
+    assert!(rt.scene_playing(own(S_ROUND)));
 }

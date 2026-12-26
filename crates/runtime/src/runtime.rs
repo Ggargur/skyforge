@@ -840,6 +840,10 @@ impl Runtime {
                 Command::LocationChanged { actor, from, to } => {
                     self.send_location_change(actor, from, to);
                 }
+                Command::CellMoved {
+                    reference,
+                    attached,
+                } => self.send_cell_moved(reference, attached),
                 Command::StageSet { quest, stage } => match &mut self.deferred {
                     Some(d) => d.stages.push((quest, stage)),
                     None => self.stage_set(quest, stage),

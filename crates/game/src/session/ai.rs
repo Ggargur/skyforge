@@ -747,6 +747,7 @@ impl<A: AudioOut> Session<A> {
             ai.driver.player_put(feet);
         }
         self.package_furniture(dt);
+        self.tell_player_seat();
         let bench = self.furniture.in_use();
         let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
             return;

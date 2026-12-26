@@ -1717,6 +1717,7 @@ fn hostile_scenes_are_refused() {
         done: vec![0, 4],
         timers: vec![(2, 3.0)],
         after: Vec::new(),
+        without: vec![2],
     };
     let one = |p: PlayingSnapshot| SceneSnapshot {
         playing: vec![p],

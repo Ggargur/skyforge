@@ -51,13 +51,16 @@ impl State {
         let square = |p: [f32; 3]| sky_world::grid_of(p[0], p[1]);
         let stays =
             cell.is_none_or(|c| r.cell == Some(c)) && square(r.position) == square(position);
-        let before = (told && !stays).then(|| self.location_before(id)).flatten();
+        let moves = told && !stays;
+        let before = moves.then(|| self.location_before(id)).flatten();
+        let attached = moves.then(|| self.attached_before(id)).flatten();
         if let Some(r) = self.reference(id) {
             r.position = position;
             r.angle = angle;
             r.cell = cell.or(r.cell);
         }
         self.location_after(id, before);
+        self.attached_after(id, attached);
         true
     }
 
@@ -163,8 +166,13 @@ impl crate::Runtime {
     /// Sends event `name` to the scripts of `actor`, then the aliases
     /// holding it ([`crate::Runtime::send_event`]), then the scripts of the
     /// magic effects on it.
-    pub(crate) fn send_to_actor(&mut self, actor: GlobalFormId, name: &str, args: Vec<Value>) {
-        self.send_event(actor, name, args.clone());
+    pub(crate) fn send_to_actor(
+        &mut self,
+        actor: GlobalFormId,
+        name: &str,
+        args: Vec<Value>,
+    ) -> usize {
+        let mut n = self.send_event(actor, name, args.clone());
         let mut effects: Vec<u32> = {
             let st = crate::natives::lock(&self.shared);
             st.magic
@@ -177,7 +185,8 @@ impl crate::Runtime {
         };
         effects.sort_unstable();
         for id in effects {
-            self.vm.send_event(effect_handle(id), name, args.clone());
+            n += self.vm.send_event(effect_handle(id), name, args.clone());
         }
+        n
     }
 }
