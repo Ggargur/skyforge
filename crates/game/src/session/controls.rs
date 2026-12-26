@@ -58,7 +58,7 @@ impl<A: AudioOut> Session<A> {
 
     /// The black a script's fade, or a new game not started yet, asks for.
     pub(super) fn script_fade(&self) -> f32 {
-        if self.opening_wanted {
+        if self.play.opening_wanted {
             return 1.0;
         }
         let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
@@ -88,7 +88,7 @@ impl<A: AudioOut> Session<A> {
             self.let_go();
         }
         if !now.movement || now.ai_driven {
-            self.auto_move = false;
+            self.play.auto_move = false;
         }
         if !now.sneaking && self.sneaking {
             self.sneaking = false;
@@ -97,7 +97,7 @@ impl<A: AudioOut> Session<A> {
             }
         }
         // A destination loading: its fade and its heading come after.
-        if self.travel.is_waiting() || self.teleport.is_some() {
+        if self.travel.is_waiting() || self.play.teleport.is_some() {
             return;
         }
         self.take_forced_view();

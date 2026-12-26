@@ -203,7 +203,8 @@ impl<A: AudioOut> Session<A> {
         if self.turn.is_dead() || !self.player_controls().saving {
             return;
         }
-        if self.travel.is_waiting() || self.teleport.is_some() || self.holds_an_unsaved_pose() {
+        if self.travel.is_waiting() || self.play.teleport.is_some() || self.holds_an_unsaved_pose()
+        {
             return;
         }
         if matches!(self.saves.flow.check_save(), saves::SaveCheck::Refuse(_)) {
@@ -480,18 +481,18 @@ impl<A: AudioOut> Session<A> {
         // and draw belong to the game left behind.
         self.end_talk(scene);
         self.heads.clear(scene);
-        self.talk_request = None;
-        self.prepared_talk = None;
-        self.acts.clear();
+        self.play.talk_request = None;
+        self.play.prepared_talk = None;
+        self.play.acts.clear();
         self.turn.save_loading();
         self.saves.after_death = None;
         self.saves.death_older = None;
         // A release decided on the frame of the load is of the game left
         // behind: it must not pass days over, nor move, the loaded one.
-        self.released = None;
+        self.play.released = None;
         // So is the door it was about to go through (the jail's, the
         // release's): it would take the loaded game through it.
-        self.teleport = None;
+        self.play.teleport = None;
         // The blood and sprays of the game left behind go.
         self.hit_effects.clear();
         self.water.forget();
@@ -513,17 +514,17 @@ impl<A: AudioOut> Session<A> {
             m.close();
         }
         self.items = Default::default();
-        self.item_activation = None;
-        self.pickpocket_request = None;
-        self.read_request = None;
-        self.favorites_request = false;
-        self.hotkey_requests.clear();
+        self.play.item_activation = None;
+        self.play.pickpocket_request = None;
+        self.play.read_request = None;
+        self.play.favorites_request = false;
+        self.play.hotkey_requests.clear();
         self.close_book(scene);
         self.close_race_menu();
         self.help = Default::default();
         self.update_help(0.0);
-        self.lock_activation = None;
-        self.bench_activation = None;
+        self.play.lock_activation = None;
+        self.play.bench_activation = None;
         // The skills, training and tween menus show the old game's
         // numbers; a confirmation waiting is for its skills.
         self.progression.reset(self.ui.as_mut());
@@ -531,10 +532,10 @@ impl<A: AudioOut> Session<A> {
         if let Some(ui) = self.ui.as_mut() {
             ui.drop_map();
         }
-        self.answers.clear();
-        self.train_request = None;
-        self.tween_request = false;
-        self.skills_request = false;
+        self.play.answers.clear();
+        self.play.train_request = None;
+        self.play.tween_request = false;
+        self.play.skills_request = false;
         // The journal shows the old game's quests.
         self.reset_journal();
         // A save keeps no crouch: up at once, the HUD's eye with it, or
@@ -594,7 +595,7 @@ impl<A: AudioOut> Session<A> {
         }
         // A new game still starting, or its opening waiting for it, never
         // comes over the loaded one.
-        self.opening_wanted = false;
+        self.play.opening_wanted = false;
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
@@ -613,10 +614,10 @@ impl<A: AudioOut> Session<A> {
             self.turn.save_loaded(rt);
         }
         // Nothing asked of the game left behind carries over.
-        self.acts.clear();
-        self.journey = None;
-        self.auto_move = false;
-        self.pause_asked = None;
+        self.play.acts.clear();
+        self.play.journey = None;
+        self.play.auto_move = false;
+        self.play.pause_asked = None;
         // The new runtime is told the sky's place again.
         self.weather_view.place = None;
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;

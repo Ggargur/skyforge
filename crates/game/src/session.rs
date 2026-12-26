@@ -39,6 +39,7 @@ mod fast_travel;
 mod favor;
 mod furniture;
 mod heads;
+mod in_play;
 mod input;
 mod items;
 mod jail;
@@ -77,7 +78,7 @@ use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_render::{FlyCamera, LightSelector, Lighting, MoveInput, PointLight};
-use sky_runtime::{Runtime, Teleport};
+use sky_runtime::Runtime;
 use sky_ui::{UiLayer, UiOptions};
 use sky_vfs::Vfs;
 use sky_world::World;
@@ -93,7 +94,6 @@ use crate::keys::Binds;
 use crate::live::LiveAi;
 use crate::names::Names;
 use crate::physics::{Mode, PhysicsData, PhysicsSink, Rig, vfs_source};
-use crate::player::Act;
 use crate::saves::Flow;
 use crate::saves::Shutter;
 use crate::scripts::{CellKey, HostConfig, ScriptHost};
@@ -109,6 +109,7 @@ pub use input::{Input, Key, Pointer, PointerButton};
 pub use setup::Gifts;
 
 use ai::{AiPerf, PlayerBodyView};
+use in_play::GameInPlay;
 use sky::{SkySlot, WeatherView};
 use talk::Talk;
 use travelling::LodView;
@@ -471,10 +472,6 @@ pub struct Session<A: AudioOut> {
     binds: Binds,
     /// The mouse's settings.
     controls: ControlSettings,
-    /// Walking on without the key (Auto-Move).
-    auto_move: bool,
-    /// When the pause key last asked whether to quit ([`anim_clock`]).
-    pause_asked: Option<f64>,
     /// Which keys the menus have, until released.
     keys: KeyRouter,
     /// The mouse cursor in window pixels.
@@ -506,11 +503,6 @@ pub struct Session<A: AudioOut> {
     rig: Rig,
     /// The space the camera is in and the load doors out of it.
     travel: Travel,
-    /// A load door to go through this frame.
-    teleport: Option<(Teleport, Instant)>,
-    /// A sentence served, to be carried out at the start of the next frame
-    /// ([`Session::release_from_jail`]).
-    released: Option<crate::combat::player_turn::Released>,
     trip: Option<TripLog>,
     grid_logged: bool,
     failures_logged_cells: usize,
@@ -549,11 +541,6 @@ pub struct Session<A: AudioOut> {
     sound_sliders: Option<Vec<settings::SoundSlider>>,
     /// When the activate key was pressed, until handled.
     activate: Option<Instant>,
-    /// What the fight keys (and a scripted run's acts) asked for, until
-    /// handled.
-    acts: Vec<Act>,
-    /// The wait after the death is over: load the last save this frame.
-    reload_after_death: bool,
     /// What the HUD says of bounties (the game settings' texts, read with
     /// the string tables).
     crime_texts: crate::crime::CrimeTexts,
@@ -619,37 +606,23 @@ pub struct Session<A: AudioOut> {
     scripted: Vec<talk::Scripted>,
     /// The actors whose face or head the dialogue moves now.
     face_keys: std::collections::HashSet<String>,
-    /// The actor the crosshair was on last, whose dialogue was prepared.
-    prepared_talk: Option<GlobalFormId>,
-    /// The actor the player activated this frame, to talk to.
-    talk_request: Option<GlobalFormId>,
     /// The follower's favour as the host carries it out (`favor`).
     favor_run: Option<favor::Run>,
     /// The `fFavorRequest*` settings, read once.
     favor_limits: Option<favor::Limits>,
     /// The player's items: pickups, the item menus, carry weight.
     items: crate::item_menus::ItemsView,
-    /// What the player activated this frame that is an item, a
-    /// container or a body.
-    item_activation: Option<(GlobalFormId, sky_runtime::DefaultAction)>,
     /// I was pressed: the inventory menu opens.
     inventory_request: bool,
     /// P was pressed: the magic menu opens.
     magic_request: bool,
-    /// Q pressed, and the hotkeys pressed, this frame.
-    favorites_request: bool,
-    /// T was pressed: the wait menu opens.
-    wait_request: bool,
     /// The sleep and wait menu's question or the hours passing
     /// ([`sleeping`]).
     rest: Option<sleeping::Rest>,
-    /// The hours of the fast travel under way.
-    journey: Option<f64>,
     /// Fast travels ended in this run, and the last one's hours.
     journeys: (u32, f64),
     /// `--fast-travel`: the marker to go to once the player stands.
     travel_flag: Option<GlobalFormId>,
-    opening_wanted: bool,
     /// The save chosen in the main menu, until the scripts are up to take
     /// it; the picture is black until it is in.
     menu_load: Option<PathBuf>,
@@ -660,12 +633,8 @@ pub struct Session<A: AudioOut> {
     main_menu_asked: bool,
     /// The controls of the last frame, to see one taken.
     had_controls: sky_runtime::player_controls::PlayerControls,
-    /// A bed or bedroll the player activated (furniture whose marker
-    /// sleeps), until its marker is looked at.
-    bed_activation: Option<GlobalFormId>,
     /// The start date, read on first use.
     rest_date: Option<crate::calendar::StartDate>,
-    hotkey_requests: Vec<u8>,
     /// The skills and level-up menus.
     progression: crate::progression_menus::ProgressionMenus,
     /// The skills menu's camera ([`crate::constellation`]) and the frame
@@ -676,22 +645,8 @@ pub struct Session<A: AudioOut> {
     /// The sky's models are in the data (the movie then draws no flat
     /// stars); read once.
     sky_models: Option<bool>,
-    /// K was pressed: the skills menu opens.
-    skills_request: bool,
-    /// Tab: the tween menu is asked for.
-    tween_request: bool,
-    /// Message box answers the menus have not seen yet (the progression
-    /// menus take theirs first, then the crafting menu).
-    answers: Vec<sky_ui::MessageAnswer>,
-    /// `--train-with`: the actor whose training menu is asked for.
-    train_request: Option<GlobalFormId>,
-    /// A locked door or container the player activated: its key opens
-    /// it, or the lockpicking menu.
-    lock_activation: Option<GlobalFormId>,
     /// The lock being picked ([`crate::lockpicking`]).
     lockpicking: Option<crate::lockpicking::Lockpicking>,
-    /// A workbench the player activated: its crafting menu opens.
-    bench_activation: Option<GlobalFormId>,
     /// The bench whose crafting menu is open ([`crate::crafting_menu`]).
     crafting: Option<crate::crafting_menu::CraftingSession>,
     /// The crafting menu's texts, read once.
@@ -704,8 +659,6 @@ pub struct Session<A: AudioOut> {
     lock_models: Option<(String, String)>,
     /// The generator that places sweet spots.
     lock_random: u64,
-    /// A book to read once the menus are up ([`Session::read_book`]).
-    read_request: Option<GlobalFormId>,
     /// Character creation ([`race_menu`]).
     race_menu: race_menu::RaceMenu,
     /// Scripts' help messages, and the one on screen.
@@ -718,10 +671,10 @@ pub struct Session<A: AudioOut> {
     /// Reading's texts, read once, and the books' animations and paper.
     book_texts: Option<crate::books::BookTexts>,
     book_art: crate::books::BookArt,
-    /// A living actor the player activated sneaking: its pockets open.
-    pickpocket_request: Option<GlobalFormId>,
     /// Who the debug acts are about.
     act_target: ActTarget,
+    /// What is the game being played's alone.
+    play: GameInPlay,
 }
 
 /// The script runtime's side of a session.
@@ -931,8 +884,6 @@ impl<A: AudioOut> Session<A> {
             input: MoveInput::default(),
             binds: Binds::new(Arc::clone(&controlmap)),
             controls: config.controls,
-            auto_move: false,
-            pause_asked: None,
             keys: KeyRouter::new(controlmap),
             cursor: (0.0, 0.0),
             jump: false,
@@ -953,8 +904,6 @@ impl<A: AudioOut> Session<A> {
             auto_doors: Default::default(),
             rig,
             travel,
-            teleport: None,
-            released: None,
             trip: None,
             grid_logged: false,
             failures_logged_cells: 0,
@@ -982,8 +931,6 @@ impl<A: AudioOut> Session<A> {
             settings: config.settings,
             sound_sliders: None,
             activate: None,
-            acts: Vec::new(),
-            reload_after_death: false,
             crime_texts: crate::crime::CrimeTexts::default(),
             held_notices: Default::default(),
             impacts: None,
@@ -1039,45 +986,30 @@ impl<A: AudioOut> Session<A> {
             ui: None,
             ui_config: config.ui,
             talk: None,
-            talk_request: None,
             favor_run: None,
             favor_limits: None,
             scripted: Vec::new(),
             face_keys: Default::default(),
-            prepared_talk: None,
             items: Default::default(),
-            item_activation: None,
             inventory_request: false,
             magic_request: false,
-            favorites_request: false,
-            wait_request: false,
             rest: None,
-            journey: None,
             journeys: (0, 0.0),
             travel_flag: None,
-            opening_wanted: false,
             menu_load: None,
             covered: false,
             loading: Default::default(),
             main_menu_asked: false,
             had_controls: Default::default(),
-            bed_activation: None,
             rest_date: None,
-            hotkey_requests: Vec::new(),
             progression: Default::default(),
             constellation: Default::default(),
             sky_menu: None,
             sky_menu_was_open: false,
             sky_models: None,
-            skills_request: false,
-            tween_request: false,
             map: Default::default(),
-            answers: Vec::new(),
-            train_request: None,
-            lock_activation: None,
             lockpicking: None,
             craft_flag: false,
-            bench_activation: None,
             crafting: None,
             craft_texts: None,
             lock_texts: None,
@@ -1086,15 +1018,14 @@ impl<A: AudioOut> Session<A> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0x9E37_79B9_7F4A_7C15, |d| d.as_nanos() as u64)
                 | 1,
-            read_request: None,
             race_menu: Default::default(),
             help: Default::default(),
             help_shown: None,
             name_opener: None,
             reading: None,
             book_texts: None,
-            pickpocket_request: None,
             act_target: config.act_target,
+            play: Default::default(),
         }
     }
 }
@@ -1320,10 +1251,10 @@ impl<A: AudioOut> Session<A> {
             // a line go on.
             self.finish_scripted();
             self.end_talk(scene);
-            self.talk_request = None;
+            self.play.talk_request = None;
             self.activate = None;
         }
-        if std::mem::take(&mut self.reload_after_death) {
+        if std::mem::take(&mut self.play.reload_after_death) {
             self.load_last_save();
         }
         // Spoken lines wait under what stops the world, the loading screen

@@ -141,7 +141,10 @@ fn nothing_asked_of_the_old_game_reaches_the_loaded_one() {
     }
     assert!(!r.session.loading_screen_up(), "it would prove nothing");
     r.session.pause_world(false);
-    assert!(!r.step(&Input::press(KeyCode::Escape)).quit, "it asks again");
+    assert!(
+        !r.step(&Input::press(KeyCode::Escape)).quit,
+        "it asks again"
+    );
     r.step(&Input::release(KeyCode::Escape));
     r.let_the_player_go();
     r.wait(30);

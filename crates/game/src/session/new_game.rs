@@ -21,7 +21,7 @@ pub const OPENING_QUEST: GlobalFormId = GlobalFormId(0x0003_372B);
 impl<A: AudioOut> Session<A> {
     /// Starts the opening as soon as the scripts are up.
     pub fn start_opening_when_ready(&mut self) {
-        self.opening_wanted = true;
+        self.play.opening_wanted = true;
     }
 
     /// Loads the save at `path` as soon as the scripts are up (the main
@@ -64,19 +64,19 @@ impl<A: AudioOut> Session<A> {
     }
 
     pub(super) fn start_wanted_opening(&mut self) {
-        if !self.opening_wanted {
+        if !self.play.opening_wanted {
             return;
         }
         let booting = self.scripts.as_ref().is_some_and(|s| s.boot.is_some());
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             if !booting {
                 // No scripts will come: nothing would end the wait.
-                self.opening_wanted = false;
+                self.play.opening_wanted = false;
                 eprintln!("new game: no scripts, no opening");
             }
             return;
         };
-        self.opening_wanted = false;
+        self.play.opening_wanted = false;
         if rt.start_quest(OPENING_QUEST) {
             // Black until its stage 10 fades in.
             rt.hold_black();
