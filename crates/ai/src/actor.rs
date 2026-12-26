@@ -447,6 +447,11 @@ impl AiActor {
         self.yaw
     }
 
+    /// [`Ai::is_flying`] of this one.
+    pub fn flying(&self) -> bool {
+        self.flying
+    }
+
     /// The way left of the walk under way, along its path; None without
     /// one.
     pub fn way_left(&self) -> Option<f32> {

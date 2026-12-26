@@ -245,6 +245,13 @@ pub(crate) enum Command {
     /// A script moved the player (`MoveTo`): the host makes the trip.
     /// Not saved: applied in the update that queued it.
     PlayerMoved(crate::activation::Teleport),
+    /// An actor is in another location ([`crate::location_events`]).
+    /// Not saved, as a hit is not.
+    LocationChanged {
+        actor: GlobalFormId,
+        from: Option<GlobalFormId>,
+        to: Option<GlobalFormId>,
+    },
     /// A stage was set: find its passing log entries (conditions may read
     /// script variables, so the runtime does it), apply their flags and run
     /// their fragments.
@@ -372,6 +379,9 @@ pub(crate) struct State {
     /// The cell the player is in, as the host tells it (not saved: told
     /// again every frame).
     pub(crate) player_cell: Option<GlobalFormId>,
+    /// Actors in the air and the location each took off from
+    /// ([`crate::location_events`]).
+    pub(crate) in_flight: std::collections::HashMap<GlobalFormId, Option<GlobalFormId>>,
     /// Unpaused real seconds and game hours since startup.
     pub(crate) clock_real: f64,
     pub(crate) clock_game: f64,
@@ -538,6 +548,7 @@ impl State {
             timers: Vec::new(),
             game_updates_held: false,
             player_cell: None,
+            in_flight: Default::default(),
             clock_real: 0.0,
             clock_game: 0.0,
             actors: ActorData::default(),

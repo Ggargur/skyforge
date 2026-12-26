@@ -42,6 +42,7 @@ mod level_decisions_real;
 mod line_of_sight;
 mod load_screens;
 mod load_screens_real;
+mod location_events;
 mod location_merge;
 mod magic;
 mod magic_real;
