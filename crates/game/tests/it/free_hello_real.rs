@@ -15,6 +15,7 @@ use crate::common::Headless;
 use crate::common::real::{Place, start};
 
 const VEX: GlobalFormId = GlobalFormId(0x0002_8938);
+
 /// The voice files played so far (others in the room talk too).
 fn voices(r: &Headless) -> Vec<String> {
     let audio = r.session.audio().expect("audio");
