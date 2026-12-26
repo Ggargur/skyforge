@@ -63,6 +63,10 @@ pub struct ActorPart {
     pub attach: Option<WeaponAttach>,
     /// Ammunition: see [`Ammunition`].
     pub ammo: Option<Ammunition>,
+    /// A shield: the weapons that take both hands (bit `n`: the one of
+    /// [`WeaponAttach::slot`] `n`). While one of them is in hand the part
+    /// is not drawn.
+    pub stowed_for: u8,
 }
 
 /// What an ammunition model holds: its quiver, which hangs on the

@@ -492,6 +492,7 @@ fn npc_stats_ai_data_and_combat_style() {
             sub(b"DNAM", &dnam),
             sub(b"AIDT", &aidt),
             sub(b"ZNAM", &id(0x55)),
+            sub(b"VTCK", &id(0x66)),
         ],
     );
     let n = Npc::decode(body(&n), false).unwrap();
@@ -508,11 +509,16 @@ fn npc_stats_ai_data_and_combat_style() {
     assert!(a.aggro_radius_behavior);
     assert_eq!((a.warn, a.warn_attack, a.attack), (100, 200, 300));
     assert_eq!(n.combat_style, Some(FormRef(0x55)));
+    assert_eq!(n.voice, Some(FormRef(0x66)));
     // Wrong sizes are errors.
     let short = rec(b"NPC_", 1, &[sub(b"DNAM", &[0; 51])]);
     assert!(Npc::decode(body(&short), false).is_err());
     let short = rec(b"NPC_", 1, &[sub(b"AIDT", &[0; 19])]);
     assert!(Npc::decode(body(&short), false).is_err());
+    for wrong in [&[0; 3][..], &[0; 5]] {
+        let n = rec(b"NPC_", 1, &[sub(b"VTCK", wrong)]);
+        assert!(Npc::decode(body(&n), false).is_err());
+    }
 }
 
 #[test]

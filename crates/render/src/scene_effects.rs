@@ -13,6 +13,7 @@ use glam::{Mat4, Vec3};
 
 use super::ResidentShape;
 use super::Scene;
+use crate::actor::ActorPart;
 
 #[path = "scene_shaded.rs"]
 pub(super) mod shaded;
@@ -89,6 +90,12 @@ pub(super) struct EffectInst {
     fade: f32,
     /// The actor and node it hangs from ([`Scene::hang_effect`]).
     hung: Option<Hung>,
+    /// A weapon's or ammunition's model on an actor: drawn whole, so its
+    /// skinned shapes too, but not its scabbard or single arrow.
+    whole: bool,
+    /// Where it hangs now shows nothing (a left hand's weapon sheathed, a
+    /// shield beside a bow).
+    unseen: bool,
     /// Shapes not drawn, by node name ([`Scene::set_effect_hidden`]).
     hidden: Vec<String>,
 }
@@ -104,7 +111,29 @@ impl EffectInst {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Hung {
     key: String,
+    /// Empty: not drawn.
     node: String,
+    /// The node instead while one of these weapons is in hand (bit `n`:
+    /// [`crate::WeaponAttach::slot`] `n`).
+    swap: Option<(u8, String)>,
+}
+
+impl Hung {
+    fn to(key: &str, node: &str) -> Hung {
+        Hung {
+            key: key.to_owned(),
+            node: node.to_owned(),
+            swap: None,
+        }
+    }
+}
+
+/// The part of an actor an effect belongs to.
+struct PartOf {
+    key: String,
+    hung: Option<Hung>,
+    whole: bool,
+    view_model: bool,
 }
 
 /// A membrane over an actor.
@@ -121,8 +150,8 @@ struct PlacedCandidate {
     id: u64,
     key: String,
     transform: Mat4,
-    /// The actor whose part it is (the effect follows it).
-    actor: Option<String>,
+    /// The actor's part it is (the effect follows it).
+    part: Option<std::sync::Arc<PartOf>>,
 }
 
 /// The placed references and actors' parts that play their effects. The
@@ -166,12 +195,15 @@ pub(super) fn attached_effect_id(uid: u64) -> u64 {
     PLACED_TAG | ATTACH_BIT | (uid & (ATTACH_BIT - 1))
 }
 
-/// The effect id of the part `model` of the actor `key`.
-fn actor_effect_id(key: &str, model: &str) -> u64 {
+/// The effect id of the part `model` of the actor `key` hung as `how`
+/// says: one weapon in each hand is two effects.
+fn actor_effect_id(key: &str, model: &str, how: Option<&Hung>) -> u64 {
+    let how = how.map_or(String::new(), |h| format!("{}{:?}", h.node, h.swap));
     let h = key
         .bytes()
         .chain([0])
         .chain(model.bytes())
+        .chain(how.bytes())
         .fold(0xCBF2_9CE4_8422_2325u64, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3)
         });
@@ -233,6 +265,11 @@ impl EffectState {
             .map(|m| (m.material, m.textures.as_slice()));
         effects.chain(membranes).chain(self.skin.materials())
     }
+}
+
+/// The bit of the weapon slot `slot` in a mask of them.
+pub(super) fn slot_bit(slot: u8) -> u8 {
+    1u8.checked_shl(slot.into()).unwrap_or(0)
 }
 
 /// The effect id of the `k`th addon node of the effect `parent`.
@@ -359,6 +396,8 @@ impl Scene {
                 view_model: false,
                 faded: false,
                 hung: None,
+                whole: false,
+                unseen: false,
                 fade: 1.0,
                 hidden: Vec::new(),
             },
@@ -415,7 +454,7 @@ impl Scene {
             .chain(&self.fx.placed.actor_candidates)
             .enumerate()
         {
-            let d = eye.map_or(0.0, |e| e.distance(c.transform.w_axis.truncate()));
+            let d = eye.map_or(0.0, |e| e.distance(self.stands(c).w_axis.truncate()));
             let reach = PLACED_EFFECT_DISTANCE
                 + if self.fx.placed.active.contains_key(&c.id) {
                     PLACED_EFFECT_SLACK
@@ -444,7 +483,7 @@ impl Scene {
         let now = self.anim_time;
         for (_, i) in near {
             let c = self.candidate(i);
-            let (id, key, transform, actor) = (c.id, c.key.clone(), c.transform, c.actor.clone());
+            let (id, key, transform, part) = (c.id, c.key.clone(), self.stands(c), c.part.clone());
             if self.fx.placed.active.contains_key(&id) {
                 continue;
             }
@@ -452,27 +491,27 @@ impl Scene {
                 self.fx.placed.starved = true;
                 break;
             }
-            let part = actor.as_deref().map(|a| self.part_place(a, &key));
+            let actor = part.as_ref().map(|p| p.key.clone());
             self.fx.placed.active.insert(id, actor);
             self.insert_effect(id, key, transform, None, now - placed_phase(id), true);
             if let (Some(p), Some(e)) = (part, self.fx.effects.get_mut(&id)) {
-                (e.hung, e.view_model) = p;
+                e.hung = p.hung.clone();
+                e.view_model = p.view_model;
+                e.whole = p.whole;
+                // Its own materials: an actor drawn see-through fades it.
+                e.faded = true;
             }
         }
     }
 
-    /// Where the effect of the part `model` of the actor `key` hangs, as the
-    /// model's other shapes do ([`crate::Model::hangs_from`]; at the actor
-    /// without that node), and whether the actor is the first person view
-    /// model, which has a pass of its own.
-    fn part_place(&self, key: &str, model: &str) -> (Option<Hung>, bool) {
-        let shape = self.resident.get(model).and_then(|s| s.first());
-        let hung = shape.and_then(|s| s.hangs_from.as_deref()).map(|n| Hung {
-            key: key.to_owned(),
-            node: n.to_owned(),
+    /// Where the candidate is now: a part is where its actor was last
+    /// posed, however far it has walked since the candidates were found.
+    fn stands(&self, c: &PlacedCandidate) -> Mat4 {
+        let posed = c.part.as_ref().and_then(|p| {
+            let i = *self.posed_index.get(&p.key)?;
+            self.posed.get(i)
         });
-        let mut actors = self.actors.iter();
-        (hung, actors.any(|(k, _, r)| k == key && r.view_model))
+        posed.map_or(c.transform, |a| a.transform)
     }
 
     /// Moves the effects of actors' parts with their actors; one whose
@@ -534,7 +573,7 @@ impl Scene {
                     id: placed_effect_id(p.uid),
                     key: p.key.clone(),
                     transform: p.transform,
-                    actor: None,
+                    part: None,
                 });
             }
             // What is attached to an instance (enchantment art on a weapon
@@ -546,7 +585,7 @@ impl Scene {
                     id: attached_effect_id(p.uid),
                     key: key.to_owned(),
                     transform: p.transform,
-                    actor: None,
+                    part: None,
                 });
             }
         }
@@ -554,7 +593,7 @@ impl Scene {
     }
 
     /// The parts of the drawn actors whose resident models have effect
-    /// content, at their actors.
+    /// content, at their actors: what each wears, holds and carries.
     fn find_actor_candidates(&self) -> Vec<PlacedCandidate> {
         let mut found = Vec::new();
         for (key, _, recipe) in &self.actors {
@@ -567,18 +606,58 @@ impl Scene {
             else {
                 continue;
             };
-            for part in recipe.parts.iter().filter(|p| p.attach.is_none()) {
-                if self.has_content(&part.model) {
-                    found.push(PlacedCandidate {
-                        id: actor_effect_id(key, &part.model),
-                        key: part.model.clone(),
-                        transform: at,
-                        actor: Some(key.clone()),
-                    });
+            for part in &recipe.parts {
+                let whole = part.attach.is_some() || part.ammo.is_some();
+                let content = if whole {
+                    self.has_own_content(&part.model)
+                } else {
+                    self.has_content(&part.model)
+                };
+                if !content {
+                    continue;
                 }
+                let hung = self.part_hung(key, part, recipe.view_model);
+                found.push(PlacedCandidate {
+                    id: actor_effect_id(key, &part.model, hung.as_ref()),
+                    key: part.model.clone(),
+                    transform: at,
+                    part: Some(std::sync::Arc::new(PartOf {
+                        key: key.clone(),
+                        hung,
+                        whole,
+                        view_model: recipe.view_model,
+                    })),
+                });
             }
         }
         found
+    }
+
+    /// [`has_content`](Self::has_content) of a model drawn whole: its
+    /// skinned shapes count, its scabbard and single arrow do not.
+    fn has_own_content(&self, key: &str) -> bool {
+        let shapes = self.resident.get(key);
+        let graph = self.effect_graphs.get(key).and_then(|g| g.as_deref());
+        shapes.is_some_and(|s| s.iter().any(|s| s.effect && !s.scabbard && !s.arrow))
+            || graph.is_some_and(|g| !g.systems.is_empty())
+    }
+
+    /// Where the effect of `part` of the actor `key` hangs, as the model's
+    /// other shapes do (`rebuild_actors`); None stays at the actor.
+    fn part_hung(&self, key: &str, part: &ActorPart, view_model: bool) -> Option<Hung> {
+        if let Some(a) = &part.attach {
+            let mut hung = Hung::to(key, &a.sheathed);
+            hung.swap = Some((slot_bit(a.slot), a.drawn.clone()));
+            return Some(hung);
+        }
+        if part.ammo.is_some() {
+            // The first person's back is behind its eye.
+            return Some(Hung::to(key, if view_model { "" } else { "quiver" }));
+        }
+        let shape = self.resident.get(&part.model).and_then(|s| s.first());
+        let mut hung = Hung::to(key, shape.and_then(|s| s.hangs_from.as_deref())?);
+        hung.swap = (part.stowed_for != 0).then(|| (part.stowed_for, String::new()));
+        Some(hung)
     }
 
     /// Effects of placed references playing.
@@ -634,10 +713,7 @@ impl Scene {
     /// each [`Scene::set_effect`], which lets go.
     pub fn hang_effect(&mut self, id: u64, key: &str, node: &str) {
         if let Some(e) = self.fx.effects.get_mut(&id) {
-            e.hung = Some(Hung {
-                key: key.to_owned(),
-                node: node.to_owned(),
-            });
+            e.hung = Some(Hung::to(key, node));
         }
     }
 
@@ -646,9 +722,20 @@ impl Scene {
     fn place_hung(&mut self) {
         let mut effects = std::mem::take(&mut self.fx.effects);
         for e in effects.values_mut() {
-            if let Some(h) = &e.hung
-                && let Some(m) = self.actor_node_world(&h.key, &h.node)
-            {
+            let Some(h) = &e.hung else {
+                e.unseen = false;
+                continue;
+            };
+            if e.placed {
+                e.fade = self.alphas.of.get(&h.key).copied().unwrap_or(1.0);
+            }
+            let held = self.weapons_drawn.get(&h.key);
+            let node = match &h.swap {
+                Some((slots, to)) if held.is_some_and(|&s| slots & slot_bit(s) != 0) => to,
+                _ => &h.node,
+            };
+            e.unseen = node.is_empty() || e.fade <= 0.0;
+            if let Some(m) = self.actor_node_world(&h.key, node) {
                 e.transform = m;
             }
         }
@@ -829,9 +916,9 @@ impl Scene {
                     .iter()
                     .map(|s| {
                         // An addon model's shapes all take their own, to fade.
-                        let anim = e.faded
-                            || ((s.effect || !e.placed)
-                                && graph.as_ref().is_some_and(|g| {
+                        let anim = (s.effect || !e.placed)
+                            && (e.faded
+                                || graph.as_ref().is_some_and(|g| {
                                     g.node_of(s.block).is_some()
                                         && (s.effect || !g.sequences.is_empty())
                                 }));
@@ -876,14 +963,20 @@ impl Scene {
                     }
                 }
             }
-            if !e.stopping {
+            if !e.stopping && !e.unseen {
                 for (i, s) in shapes.iter().enumerate() {
                     // The reference draws its own shapes.
-                    if e.placed && (!s.effect || s.skin.is_some()) {
+                    let skinned = s.skin.is_some();
+                    if e.placed && (!s.effect || (skinned && !e.whole)) {
+                        continue;
+                    }
+                    if e.whole && (s.scabbard || s.arrow) {
                         continue;
                     }
                     let own = e.materials.get(i).and_then(|m| m.as_ref());
+                    // A skinned weapon is at rest, as its other shapes are.
                     let node = graph.as_ref().and_then(|g| g.node_of(s.block));
+                    let node = node.filter(|_| !(e.whole && skinned));
                     if let (Some(g), Some(n)) = (&graph, node)
                         && g.nodes[n]
                             .name
@@ -958,7 +1051,8 @@ impl Scene {
                     }
                     sim.stopping = e.stopping;
                     sim.step(&desc_now, e.transform, dt);
-                    if frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES
+                    if e.unseen
+                        || frame.vertices.len() / 4 >= MAX_FRAME_PARTICLES
                         || self.textures_to_come(r, *mat, textures)
                     {
                         continue;
@@ -1457,6 +1551,13 @@ mod tests {
     }
 
     /// Draws an actor `key` at x = `x` with the part model `model`.
+    /// The one effect of the parts of the actor `key`.
+    fn effect_of<'a>(s: &'a Scene, key: &str) -> &'a EffectInst {
+        let mut of = s.fx.placed.active.iter();
+        let (id, _) = of.find(|(_, a)| a.as_deref() == Some(key)).unwrap();
+        &s.fx.effects[id]
+    }
+
     fn actor_at(s: &mut Scene, key: &str, model: &str, x: f32) {
         use crate::actor::{ActorPart, ActorRecipe};
         let at = Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
@@ -1559,7 +1660,7 @@ mod tests {
             s.refresh_placed_effects();
             s.place_hung();
             let glows = keys.map(|key| {
-                let e = &s.fx.effects[&actor_effect_id(key, "meshes/shield.nif")];
+                let e = effect_of(&s, key);
                 (e.transform.w_axis.x - x, e.view_model)
             });
             assert_eq!(glows, [(5.0, false), (5.0, true), (0.0, false)]);
@@ -1608,10 +1709,151 @@ mod tests {
         s.refresh_placed_effects();
         assert_eq!(s.effect_count(), 2);
         assert_ne!(
-            actor_effect_id("actors/a", "meshes/glow.nif"),
-            actor_effect_id("actors/b", "meshes/glow.nif")
+            actor_effect_id("actors/a", "meshes/glow.nif", None),
+            actor_effect_id("actors/b", "meshes/glow.nif", None)
         );
-        assert_ne!(actor_effect_id("a", "b") & ACTOR_BIT, 0);
+        assert_ne!(actor_effect_id("a", "b", None) & ACTOR_BIT, 0);
         assert_eq!(placed_effect_id(u64::MAX) & ACTOR_BIT, 0);
+    }
+
+    /// An actor `key` with the nodes of a weapon's two places and an arm,
+    /// wearing `parts`, posed with them at 1, 2 and 3.
+    fn armed(s: &mut Scene, key: &str, parts: Vec<ActorPart>) {
+        actor_at(s, key, "meshes/rock.nif", 100.0);
+        rearm(s, key, parts);
+        let nodes = ["weaponsword", "weapon", "shield"];
+        let mut skeleton = crate::skin::Skeleton::default();
+        let mut pose = Vec::new();
+        for (i, n) in nodes.iter().enumerate() {
+            skeleton.index.insert((*n).into(), i);
+            pose.push(Mat4::from_translation(Vec3::X * (i + 1) as f32));
+        }
+        let a = s.posed.last_mut().unwrap();
+        (a.skeleton, a.pose) = (std::sync::Arc::new(skeleton), pose);
+    }
+
+    fn rearm(s: &mut Scene, key: &str, parts: Vec<ActorPart>) {
+        let a = s.actors.iter_mut().find(|a| a.0 == key).unwrap();
+        std::sync::Arc::make_mut(&mut a.2).parts = parts;
+        s.fx.placed.actors_dirty = true;
+    }
+
+    fn sword(attach: Option<crate::WeaponAttach>) -> ActorPart {
+        ActorPart {
+            model: "meshes/sword.nif".into(),
+            attach,
+            ..Default::default()
+        }
+    }
+
+    /// Where each effect of actors' parts is drawn, from the actor; None
+    /// for one not drawn.
+    fn worn_at(s: &mut Scene) -> Vec<Option<f32>> {
+        s.refresh_placed_effects();
+        s.place_hung();
+        let at = |e: &EffectInst| (!e.unseen).then(|| e.transform.w_axis.x - 100.0);
+        let mut found: Vec<_> = s.fx.effects.values().map(at).collect();
+        found.sort_by_key(|x| x.map(|x| x as i32));
+        found
+    }
+
+    /// A blade whose only shape is an effect (skinned, as the draugr bow's)
+    /// glows where the weapon is: sheathed, in either hand, and not once
+    /// it is taken off.
+    #[test]
+    fn a_weapons_glow_is_where_the_weapon_is() {
+        use crate::WeaponAttach;
+        let mut s = town();
+        let mut blade = shape(true);
+        blade.skin = Some(std::sync::Arc::new(Default::default()));
+        s.resident.insert("meshes/sword.nif".into(), vec![blade]);
+        let right = sword(WeaponAttach::for_animation_type(1));
+        let left = sword(WeaponAttach::left_hand(1));
+        armed(&mut s, "actors/a", vec![right.clone(), left]);
+        // The left hand's is not shown sheathed.
+        assert_eq!(worn_at(&mut s), [None, Some(1.0)]);
+        s.set_actor_weapon_drawn("actors/a", Some(0));
+        assert_eq!(worn_at(&mut s), [Some(2.0), Some(3.0)]);
+        s.set_actor_weapon_drawn("actors/a", None);
+        assert_eq!(worn_at(&mut s), [None, Some(1.0)]);
+        rearm(&mut s, "actors/a", vec![right]);
+        assert_eq!(worn_at(&mut s), [Some(1.0)]);
+        rearm(&mut s, "actors/a", Vec::new());
+        assert_eq!(worn_at(&mut s), []);
+        // Put on again.
+        rearm(
+            &mut s,
+            "actors/a",
+            vec![sword(WeaponAttach::for_animation_type(1))],
+        );
+        assert_eq!(worn_at(&mut s), [Some(1.0)]);
+    }
+
+    /// A shield makes way for a weapon of both hands, its glow with it.
+    #[test]
+    fn a_stowed_shields_glow_goes_with_the_shield() {
+        let mut s = town();
+        let mut glow = shape(true);
+        glow.hangs_from = Some("shield".into());
+        s.resident.insert("meshes/sword.nif".into(), vec![glow]);
+        let mut shield = sword(None);
+        shield.stowed_for = 0b10;
+        armed(&mut s, "actors/a", vec![shield]);
+        for (held, at) in [(None, Some(3.0)), (Some(0), Some(3.0)), (Some(1), None)] {
+            s.set_actor_weapon_drawn("actors/a", held);
+            assert_eq!(worn_at(&mut s), [at], "{held:?}");
+        }
+    }
+
+    /// An actor drawn see-through fades what glows on it.
+    #[test]
+    fn a_glow_fades_with_its_actor() {
+        let mut s = town();
+        s.resident
+            .insert("meshes/sword.nif".into(), vec![shape(true)]);
+        armed(&mut s, "actors/a", vec![sword(None)]);
+        s.resident.get_mut("meshes/sword.nif").unwrap()[0].hangs_from = Some("shield".into());
+        for (alpha, seen) in [(0.25, true), (0.0, false), (1.0, true)] {
+            s.set_actor_alphas(&[("actors/a".into(), alpha)]);
+            assert_eq!(worn_at(&mut s).iter().flatten().count(), usize::from(seen));
+            assert_eq!(effect_of(&s, "actors/a").fade_of(), alpha);
+        }
+    }
+
+    /// A quiver's glow is on the back; the first person's is behind its
+    /// eye.
+    #[test]
+    fn a_quivers_glow_is_on_the_back_and_not_in_first_person() {
+        let mut s = town();
+        let arrows = ActorPart {
+            ammo: Some(crate::Ammunition::QuiverOnly),
+            ..sword(None)
+        };
+        s.resident
+            .insert("meshes/sword.nif".into(), vec![shape(true)]);
+        armed(&mut s, "actors/a", vec![arrows.clone()]);
+        armed(&mut s, "actors/view", vec![arrows]);
+        std::sync::Arc::make_mut(&mut s.actors[1].2).view_model = true;
+        for a in &mut s.posed {
+            let skeleton = std::sync::Arc::make_mut(&mut a.skeleton);
+            skeleton.index.insert("quiver".into(), 1);
+        }
+        assert_eq!(worn_at(&mut s), [None, Some(2.0)]);
+    }
+
+    /// A worn glow goes on however far its wearer and the camera walk.
+    #[test]
+    fn a_worn_glow_goes_on_when_its_wearer_walks_far() {
+        let mut s = town();
+        s.resident
+            .insert("meshes/glow.nif".into(), vec![shape(true)]);
+        actor_at(&mut s, "actors/a", "meshes/glow.nif", 0.0);
+        for step in 0..=10 {
+            let at = Vec3::X * 500.0 * step as f32;
+            s.posed[0].transform = Mat4::from_translation(at);
+            s.anim_eye = Some(at);
+            s.refresh_placed_effects();
+            assert_eq!(s.effect_count(), 1, "at {at}");
+        }
     }
 }

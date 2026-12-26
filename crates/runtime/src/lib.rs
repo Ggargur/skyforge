@@ -249,11 +249,9 @@
 //!   unique base's (`ACBS` `0x20`, `ActorBase.IsUnique`) essential flag
 //!   for good and calls `Kill`. Both natives send `OnDying` then
 //!   `OnDeath(killer)` (unverified for `KillSilent`, see its native); a
-//!   death or resurrection is reported with the changed references. `GetLevel` is the `ACBS` level; with the
-//!   "PC level mult" flag (`0x80`) it is the multiplier (stored times
-//!   1000) times a player level fixed at 1, truncated, raised to the
-//!   calculated minimum, capped at the maximum when that is not 0, and at
-//!   least 1; 1 without `ACBS`.
+//!   death or resurrection is reported with the changed references. `GetLevel` of the player is
+//!   its own level ([`progression`]); of another actor the level its stats
+//!   are computed at ([`sky_world::base_facts`]).
 //! - A **ghost** (`Actor.SetGhost` of the reference, else `ACBS`
 //!   `0x20000000`): no blow or arrow touches it (no `OnHit`), and nobody
 //!   else's harmful or hostile effect lands on it or takes anything, nor
