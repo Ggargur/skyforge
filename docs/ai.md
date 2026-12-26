@@ -217,6 +217,18 @@ package is read again and its procedure starts anew, with no package events;
 an empty alias stands for the editor location, as in an alias's package (both
 TODO(unverified)). Nothing of it is saved: a load gives the package anew.
 
+The conditions of a scene's package are asked once, when the action starts,
+and it stays the actor's until the action ends (CK wiki "Scenes Tab"): in
+Helgen's keep Hadvar's package to pull a lever holds while the gate is shut,
+and he does not turn to his alias's patrol, out in the worldspace, once it
+opens. The answer is kept with the action: offstage it is the same one, it
+holds when the package is given back, and it is saved (one not asked before
+the save is asked after the load). In the masters
+617 of the 3496 package actions give a conditioned package first. Which of
+a stack of several (54 actions) is given is still the first. An actor two
+scenes gave packages runs the later one, and the earlier one again once the
+later lets go (TODO(unverified)).
+
 A scene's package leads through load doors as an actor's own does, on screen
 and off: where an actor's place is chosen, it is tried before the alias and
 own packages, at any hour, when its conditions pass. An actor offstage that
@@ -330,9 +342,16 @@ Whirlwind Sprint (`000C3A12`).
 
 TODO(unverified): that the breath takes `fAIShoutMinAimSeconds`, that the
 package is over one second after the shout, and that the order waits for the
-voice. Not done: the dragons' trees that shout from a hover, an orbit, a perch
-or between two walks (`ShoutFromHover` and others, whose main procedure is
-not the shout), `JustHeadtrack`.
+voice.
+
+A dragon's tree that hovers and shouts once (`ShoutFromHover`: Alduin over
+Sahloknir's mound in `MQ106`, and `MQResurrectDragonScene`) shouts from the
+air: it is ready once the dragon hangs over its place (`Ai::set_hovering`),
+whichever way its body looks, for the tree sets `JustHeadtrack`; the body
+turns to the target all the same (TODO(unverified)), and the package is done
+after the one shout, though the template repeats (TODO(unverified)). Not
+done: the trees that shout more than once from a hover (`MQ101`'s attack,
+`MQ206`), from an orbit, a perch or between two walks.
 
 ## Casts by order
 
@@ -381,7 +400,7 @@ weapon stays out if a fight breaks the practice off. NPCs use up no arrows.
 
 Practice is no attack and no crime. With `DoNoDamage` (91 of 116 packages) the
 blow or arrow takes nothing off and starts no fight, an arrow passes everyone
-but the target, and the target hears `OnHit`. Without it the blow is as any
+but the target (and sets off no explosion), and the target hears `OnHit`. Without it the blow is as any
 other; the target fights back only with `AllowCombatStart`. With `AlwaysHit`
 the target is hit even if the arrow stops elsewhere. None of it is the
 player's, so no crime comes of it. With `HoldWhenBlocked` (82) nobody walks
@@ -721,7 +740,9 @@ A flight has a source (`sky_ai::flight::Source`): the viewer's `--fly-actor`
 `Skyrim.esm` are `Orbit`, `Hover` and a `Sit` at a perch (the
 `DefaultDragonOrbitAndPerchTemplate` cycles orbit, wait, sit). An `Orbit`
 circles the package's place (at 1800 units above it, in its radius), a
-`Hover` hangs 900 above it, and a package on foot (travel, wait, sandbox)
+`Hover` hangs as far above it as its "Height" says (CK wiki
+[Hover (Procedure)](https://ck.uesp.net/wiki/Hover_(Procedure)); 900 where a
+tree names none, TODO(unverified)) and a package on foot (travel, wait, sandbox)
 brings a dragon in the air down where it is. A `Sit` (or an idle marker)
 lands it at the place the package names; on the ground the AI walks it to
 the marker. The graph's perch events (`FlyStopPerch`) are not used.
@@ -743,8 +764,9 @@ counts as arrived. A fight that would have it on foot does not take it down
   perch's cell is loaded the dragon flies as to any place.
 
 A package whose tree hovers and waits between shouts
-(`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; the
-shouts themselves are not done.
+(`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; its
+shouts are not done. A scene counts a hover as arrived once the dragon hangs
+there, or, where it shouts, once it has.
 
 A `Patrol` whose first marker is in the air (more than 500 units above the
 ground under it; TODO(unverified)) is flown marker by marker. One that
@@ -825,7 +847,7 @@ The load doors between spaces form a graph, read from door references
 Of several doors to the same space it takes the nearest, but for the last
 one it adds the walk from where the door lets out to the goal (straight
 lines, TODO(unverified)): Helgen's keep has a front door for each side, into
-two halves of one cell.
+two halves of one cell. An actor on screen picks its door by the same rule.
 
 | Situation | What the actor does |
 |---|---|

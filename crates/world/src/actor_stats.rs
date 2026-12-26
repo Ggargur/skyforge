@@ -22,9 +22,9 @@
 //!   `StaminaRate` 5 and `MagickaRate` 3 for the playable races).
 //! * **Weapon** (TODO(unverified): the original's choice is not
 //!   documented): of the melee weapons in the outfit and the inventory
-//!   (leveled items rolled like armor), the one with the highest base
-//!   damage, then value, then the first. Bows, crossbows and staffs are
-//!   left for archery and magic.
+//!   (leveled items rolled as the inventory is, [`resolve_items`]), the one
+//!   with the highest base damage, then value, then the lowest id. Bows,
+//!   crossbows and staffs are left for archery and magic.
 //! * **DNAM skill offsets** are added to auto-calculated skills.
 //!   TODO(unverified).
 
@@ -34,8 +34,9 @@ use sky_records::actors::{ActorBase, AiData, SKILL_COUNT};
 
 use crate::actors::{
     ActorRecords, AmmoInfo, AppearanceError, EquippedAmmo, EquippedWeapon, Form, NpcInfo,
-    WeaponInfo, items_of, spells_of, template_source,
+    WeaponInfo, spells_of, template_source,
 };
+use crate::items::resolve_items;
 
 /// A skill's value at level 1 before racial boosts (UESP "Skyrim:Classes").
 pub const SKILL_BASE: f32 = 15.0;
@@ -286,20 +287,23 @@ pub fn base_stats_with(
 }
 
 /// What an NPC whose inventory comes from `stock` carries: its outfit's
-/// items, then its inventory's, leveled items rolled by `seed`.
+/// items, then its inventory's, leveled items rolled by `seed` as its
+/// inventory is ([`resolve_items`]), counts and all: an arrow list asked
+/// for 20 times is not empty because one roll of it is. A form carried
+/// more than once comes twice.
 fn carried(db: &impl ActorRecords, stock: &NpcInfo, seed: u64) -> Vec<(GlobalFormId, Form)> {
-    let mut items = Vec::new();
+    let mut entries = Vec::new();
     if let Some(Form::Outfit(list)) = stock.outfit.and_then(|o| db.form(o)) {
-        for item in list {
-            items_of(db, item, seed, 0, &mut items);
-        }
+        entries.extend(list.into_iter().map(|i| (i, 1)));
     }
-    for &(item, count) in &stock.inventory {
-        if count > 0 {
-            items_of(db, item, seed, 0, &mut items);
-        }
-    }
-    items
+    entries.extend(stock.inventory.iter().copied());
+    let level = db.pick_level(seed);
+    resolve_items(&|id| db.leveled_items(id), &entries, level, seed)
+        .into_iter()
+        .filter_map(|(id, n)| Some((id, n, db.form(id)?)))
+        .filter(|(_, _, f)| matches!(f, Form::Armor(_) | Form::Weapon(_) | Form::Ammo(_)))
+        .flat_map(|(id, n, f)| std::iter::repeat_n((id, f), n.min(2) as usize))
+        .collect()
 }
 
 /// The bow or crossbow an NPC whose inventory comes from `stock` shoots,
@@ -470,3 +474,6 @@ mod tests {
         assert_eq!(level_of(&scaled, 40), 20);
     }
 }
+#[cfg(test)]
+#[path = "actor_stats_gear_tests.rs"]
+mod gear_tests;

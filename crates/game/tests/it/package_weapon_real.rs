@@ -310,3 +310,19 @@ fn a_bandit_shoots_at_its_linked_target() {
     assert!(first.position.distance(butt) < 200.0);
     assert_eq!(ai.driver.ai.combat(bandit), None);
 }
+
+/// The guard at Solitude's archery practice has the bow and the arrows
+/// his leveled list gives (`CWSoldierImperialGear`: twenty rolls of an
+/// arrow list that gives none one time in four).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn solitude_s_bow_guard_is_drawn_with_bow_and_arrows() {
+    let Some(r) = start(Place::Cell(GUILD), |_| {}) else {
+        return;
+    };
+    let (guard, base) = (skyrim(0x0002_E1BA), skyrim(0x000B_4C4F));
+    let a = sky_world::actors::resolve_appearance(&**r.session.world(), base, guard.0)
+        .expect("the guard");
+    let (bow, arrows) = a.ranged.expect("a bow and arrows");
+    assert!(bow.info.shoots(&arrows.info));
+}

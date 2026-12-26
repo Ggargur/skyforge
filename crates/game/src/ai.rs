@@ -46,6 +46,7 @@ use crate::flight::{AIR_MARKER, GROUND_REACH, MAX_PATROL_LEGS, Patrols, Route};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
+use crate::routes::walk_by;
 use crate::sight::{Eye, Looked};
 use crate::stream::grid_of;
 use crate::travel::SpaceKey;
@@ -405,6 +406,31 @@ fn escort_wait(reads: &[u8], chain: &[&[RawValue]]) -> Option<u16> {
     (1.0..=16384.0).contains(&number).then_some(number as u16)
 }
 
+/// A hover's "Height" (CK wiki "Hover (Procedure)", second input), in
+/// whole units. None for a number that is no height.
+fn hover_height(reads: &[u8], chain: &[&[RawValue]]) -> Option<u16> {
+    let index = *reads.get(1)?;
+    let number = chain
+        .iter()
+        .find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))?
+        .number?;
+    (0.0..=16384.0).contains(&number).then_some(number as u16)
+}
+
+/// Which procedure is the `Shout` of a tree that hovers and shouts once
+/// (the `ShoutFromHover` template): the flying is the hover's, the act the
+/// shout's. The trees that shout more than once from a hover are not done.
+fn hover_shout(procedures: &[&str]) -> Option<usize> {
+    match procedures {
+        [hover, shout]
+            if hover.eq_ignore_ascii_case("Hover") && shout.eq_ignore_ascii_case("Shout") =>
+        {
+            Some(1)
+        }
+        _ => None,
+    }
+}
+
 /// The package `id` ready to run: its schedule, conditions and inputs,
 /// the procedure from its template chain (see [`sky_ai::package`]), and
 /// the tree when a branch has conditions. None when `id` is not a
@@ -468,6 +494,10 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
                         .eq_ignore_ascii_case("Escort")
                         .then(|| escort_wait(&b.inputs, &chain_refs))
                         .flatten(),
+                    hover_height: name
+                        .eq_ignore_ascii_case("Hover")
+                        .then(|| hover_height(&b.inputs, &chain_refs))
+                        .flatten(),
                     ..allow_of(&b.inputs, &names, &chain_refs)
                 },
             }
@@ -487,6 +517,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
     // A `UseWeapon` sits beside the walk its template ends on.
     let uses = (procedures.iter()).position(|b| b.procedure.as_deref() == Some("UseWeapon"));
     let act = uses
+        .or_else(|| hover_shout(&names_of))
         .or(main)
         .and_then(|i| procedures.get(i))
         .and_then(|b| {
@@ -902,11 +933,18 @@ impl Ways {
         to == space || self.depth(space, Some(to)) < self.depth(space, self.here)
     }
 
-    /// The door toward `space` whose far side is nearest `toward` (any
-    /// door to it without a point); with no door into it, a door into
-    /// the space nearest it (fewest doors) that is nearer than this one.
-    pub fn door_to(&self, space: SpaceKey, toward: Option<Vec3>) -> Option<&WayOut> {
-        let dist = |w: &&WayOut| toward.map_or(0.0, |t| w.arrival.distance_squared(t));
+    /// The door into `space` with the shortest walk from `from` to it and
+    /// from where it lets out to `toward` ([`crate::routes::walk_by`]);
+    /// with no door into it, a door into the space nearest it (fewest
+    /// doors) that is nearer than this one, the nearest such door.
+    pub fn door_to(
+        &self,
+        space: SpaceKey,
+        from: Option<Vec3>,
+        toward: Option<Vec3>,
+    ) -> Option<&WayOut> {
+        let walk = |w: &WayOut, on: Option<Vec3>| walk_by(from, w.door, w.arrival, on);
+        let dist = |w: &&WayOut| walk(w, toward);
         let direct = self
             .doors
             .iter()
@@ -918,7 +956,10 @@ impl Ways {
                 .iter()
                 .map(|w| (self.depth(space, Some(w.to)), w))
                 .filter(|(d, _)| *d < here)
-                .min_by_key(|(d, _)| *d)
+                .min_by(|(a, x), (b, y)| {
+                    a.cmp(b)
+                        .then_with(|| walk(x, None).total_cmp(&walk(y, None)))
+                })
                 .map(|(_, w)| w)
         })
     }
@@ -1435,13 +1476,20 @@ impl GameHost<'_, '_> {
     /// The door toward `space` when it is not the actors' space: the
     /// point in front of it on the navmesh (its door triangle), else the
     /// door itself.
-    fn way_out(&self, space: Option<SpaceKey>, toward: Option<Vec3>) -> Option<Option<Vec3>> {
+    fn way_out(
+        &mut self,
+        actor: GlobalFormId,
+        space: Option<SpaceKey>,
+        toward: Option<Vec3>,
+    ) -> Option<Option<Vec3>> {
         let ways = self.ways?;
         let space = space?;
         if ways.here == Some(space) {
             return None;
         }
-        Some(ways.door_to(space, toward).map(|w| w.approach(self.nav)))
+        let from = self.position_of(actor);
+        let door = ways.door_to(space, from, toward);
+        Some(door.map(|w| w.approach(self.nav)))
     }
 }
 
@@ -1467,8 +1515,10 @@ impl AiHost for GameHost<'_, '_> {
             return true;
         }
         let quest = self.owner(actor, package.id);
-        self.runtime
-            .is_some_and(|rt| rt.package_conditions_pass(quest, actor, &package.conditions))
+        self.runtime.is_some_and(|rt| {
+            // A scene's package is asked once, as its action starts.
+            rt.scene_package_passes(quest, actor, package.id, &package.conditions)
+        })
     }
 
     fn position_of(&mut self, reference: GlobalFormId) -> Option<Vec3> {
@@ -1496,16 +1546,16 @@ impl AiHost for GameHost<'_, '_> {
 
     /// The reference, or the door toward it when it is in another space
     /// (None when no shown door leads there).
-    fn way_to(&mut self, _actor: GlobalFormId, reference: GlobalFormId) -> Option<Vec3> {
+    fn way_to(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> Option<Vec3> {
         let at = self.position_of(reference);
-        match self.way_out(space_of_reference(self.world, reference), at) {
+        match self.way_out(actor, space_of_reference(self.world, reference), at) {
             Some(door) => door,
             None => at,
         }
     }
 
-    fn way_into(&mut self, _actor: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
-        self.way_out(space_of_cell(self.world, cell), None)
+    fn way_into(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
+        self.way_out(actor, space_of_cell(self.world, cell), None)
             .flatten()
     }
 
@@ -3715,6 +3765,41 @@ mod tests {
         assert!(refs.len() >= 10);
     }
 
+    /// On screen as offstage: of two doors into the place's space, the
+    /// shorter walk, on both sides of the door together.
+    #[test]
+    fn of_two_doors_into_a_space_the_shorter_walk_is_taken() {
+        let hall = SpaceKey::Interior(GlobalFormId::new(0, 0x900));
+        let door = |at: f32, lets_out: f32| WayOut {
+            door: Vec3::new(at, 0.0, 0.0),
+            to: hall,
+            arrival: Vec3::new(lets_out, 0.0, 0.0),
+            reference: None,
+        };
+        let ways = Ways {
+            here: Some(SpaceKey::Exterior(GlobalFormId::new(0, 0x3C))),
+            doors: vec![door(100.0, 3000.0), door(600.0, 0.0)],
+            toward: HashMap::new(),
+        };
+        let taken = |from: f32, goal: f32| {
+            let at = |x: f32| Some(Vec3::new(x, 0.0, 0.0));
+            ways.door_to(hall, at(from), at(goal))
+                .expect("a door")
+                .door
+                .x
+        };
+        assert_eq!(taken(0.0, 100.0), 600.0);
+        assert_eq!(taken(0.0, 2900.0), 100.0);
+        // Both let out as near the goal: the one nearer the walker.
+        assert_eq!(taken(0.0, 1500.0), 100.0);
+        assert_eq!(taken(900.0, 1500.0), 600.0);
+        // Hostile places still pick a door.
+        for x in [f32::NAN, f32::INFINITY, 1e30] {
+            let at = Some(Vec3::splat(x));
+            assert!(ways.door_to(hall, at, at).is_some(), "{x}");
+        }
+    }
+
     /// With no shown door into a place's interior, a door into the
     /// worldspace it is reached from leads toward it.
     #[test]
@@ -3733,11 +3818,11 @@ mod tests {
             doors: vec![out],
             toward: HashMap::new(),
         };
-        assert!(ways.door_to(hall, None).is_none());
+        assert!(ways.door_to(hall, None, None).is_none());
         // The hall is one door from the worldspace, which is one from here.
         ways.toward
             .insert(hall, HashMap::from([(hall, 0), (ws, 1), (other, 2)]));
-        assert_eq!(ways.door_to(hall, None), Some(&out));
+        assert_eq!(ways.door_to(hall, None, None), Some(&out));
         assert!(ways.leads_toward(ws, hall));
         assert!(!ways.leads_toward(other, hall));
         // From a space nearer the hall than the worldspace, the door out
@@ -3746,7 +3831,7 @@ mod tests {
         ways.toward
             .get_mut(&hall)
             .map(|d| d.insert(ways.here.unwrap(), 1));
-        assert!(ways.door_to(hall, None).is_none());
+        assert!(ways.door_to(hall, None, None).is_none());
         assert!(!ways.leads_toward(ws, hall));
     }
 }

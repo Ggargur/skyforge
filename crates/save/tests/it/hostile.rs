@@ -1718,6 +1718,7 @@ fn hostile_scenes_are_refused() {
         timers: vec![(2, 3.0)],
         after: Vec::new(),
         without: vec![2],
+        asked: vec![(5, false)],
     };
     let one = |p: PlayingSnapshot| SceneSnapshot {
         playing: vec![p],
@@ -1779,6 +1780,27 @@ fn hostile_scenes_are_refused() {
             "a huge timer",
             PlayingSnapshot {
                 timers: vec![(2, 1e12)],
+                ..fine.clone()
+            },
+        ),
+        (
+            "answers out of order",
+            PlayingSnapshot {
+                asked: vec![(5, true), (3, false)],
+                ..fine.clone()
+            },
+        ),
+        (
+            "an answer past the limit",
+            PlayingSnapshot {
+                asked: vec![(MAX_ACTIONS as u32, true)],
+                ..fine.clone()
+            },
+        ),
+        (
+            "an action done and asked",
+            PlayingSnapshot {
+                asked: vec![(4, true)],
                 ..fine.clone()
             },
         ),

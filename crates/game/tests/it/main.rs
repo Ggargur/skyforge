@@ -67,6 +67,7 @@ mod grass_real;
 mod guard_real;
 mod heads_real;
 mod holes_real;
+mod hover_shout_real;
 mod hulls_real;
 mod interaction_real;
 mod interrupt_flags_real;

@@ -2356,7 +2356,13 @@ fn a_flying_actor_s_package_is_still_chosen_and_says_what_it_asks_of_a_flier() {
             radius: 1500.0
         })
     );
-    assert_eq!(at_hour(&mut ai, 12.2), Some(Wish::Hover { at: bed }));
+    assert_eq!(
+        at_hour(&mut ai, 12.2),
+        Some(Wish::Hover {
+            at: bed,
+            height: None
+        })
+    );
     assert_eq!(
         at_hour(&mut ai, 14.0),
         Some(Wish::Perch {
