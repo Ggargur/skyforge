@@ -358,6 +358,12 @@ impl State {
             && self.give_quietly(holder, form, 1, 0) > 0
         {
             self.inventories.held.insert(r, holder);
+            // Disabling what is in an inventory does not work (CK wiki
+            // "Using the Vanilla Courier"): an Initially Disabled one is
+            // made enabled there.
+            if let Some(s) = self.reference(r) {
+                s.disabled = false;
+            }
         }
     }
 
@@ -500,6 +506,88 @@ impl State {
         })
     }
 
+    /// A script takes the reference `r` out of whoever holds it, one item
+    /// with it: `to_world`, it is put where its holder is, for a move (CK
+    /// wiki "DropObject - ObjectReference", whose notes pull a reference
+    /// out of an inventory with `MoveTo`), else it is destroyed (CK wiki "RemoveItem -
+    /// ObjectReference"), its scripts told nothing. How many the holder
+    /// lost: none when the item was spent. None when nobody holds `r`.
+    pub(crate) fn take_out(&mut self, r: GlobalFormId, to_world: bool) -> Option<u32> {
+        let holder = self.inventories.held.remove(&r)?;
+        let form = self.reference(r)?.base?;
+        let how = Move {
+            item_ref: Some(r),
+            ..Move::default()
+        };
+        let (taken, stolen) = self.take(holder, form, 1, how);
+        let at = self.reference(holder).map(|s| (s.position, s.angle));
+        let cell = self.parent_cell(holder);
+        self.set_down(r, at, cell);
+        if to_world {
+            self.lie(r, 1, stolen);
+            self.queue_inventory_event(InventoryEvent::ContainerChanged {
+                item_ref: r,
+                new: None,
+                old: Some(holder),
+            });
+        } else {
+            if let Some(s) = self.reference(r) {
+                s.disabled = true;
+            }
+            self.crafting.popped.clear();
+            self.inventories.stacks.remove(&r);
+            self.inventories.dropped.remove(&r);
+        }
+        self.note_enable_flip(r);
+        Some(taken)
+    }
+
+    /// The held reference `r` leaves `holder` for the world, its scripts
+    /// told.
+    fn let_go(&mut self, r: GlobalFormId, holder: GlobalFormId) {
+        self.inventories.held.remove(&r);
+        self.queue_inventory_event(InventoryEvent::ContainerChanged {
+            item_ref: r,
+            new: None,
+            old: Some(holder),
+        });
+    }
+
+    /// Stands `r` at `at` (a holder's position and angle) in `cell`,
+    /// enabled.
+    fn set_down(
+        &mut self,
+        r: GlobalFormId,
+        at: Option<([f32; 3], [f32; 3])>,
+        cell: Option<GlobalFormId>,
+    ) {
+        if let Some(s) = self.reference(r) {
+            if let Some((p, a)) = at {
+                s.position = p;
+                s.angle = [0.0, 0.0, a[2]];
+            }
+            s.cell = cell.or(s.cell);
+            s.disabled = false;
+            s.enable_parent = None;
+        }
+    }
+
+    /// Notes that `r` lies in the world standing for `count` items,
+    /// `stolen` of them: kept for every drop, how many it stands for, and
+    /// that it was dropped (whose it is, see `owner_of`). The improvements
+    /// and used charge of the copies just taken lie with it.
+    fn lie(&mut self, r: GlobalFormId, count: u32, stolen: u32) {
+        let stacks = &mut self.inventories.stacks;
+        if stacks.len() < MAX_HELD || stacks.contains_key(&r) {
+            stacks.insert(r, (count, stolen));
+        }
+        let popped = std::mem::take(&mut self.crafting.popped);
+        self.inventories.dropped.remove(&r);
+        if !popped.is_empty() && self.inventories.dropped.len() < MAX_HELD {
+            self.inventories.dropped.insert(r, popped);
+        }
+    }
+
     /// `holder` drops `count` of `form`: a reference stands for them where
     /// the holder is (the one it picked up, for a single item it held,
     /// else a new one for the stack). None when it has none.
@@ -525,42 +613,28 @@ impl State {
         }
         let at = self.reference(holder).map(|s| (s.position, s.angle));
         let cell = self.parent_cell(holder);
-        // A quest's reference stands for a whole stack: it does not stay
-        // behind in an inventory that has none.
-        let quest = held.filter(|&r| {
-            !self.alias_table.holding(r).is_empty() && self.item_count(holder, form) == 0
-        });
-        let r = match quest.or(held.filter(|_| taken == 1)) {
+        // Quest references of the form that no item is left for go down
+        // with these: the first stands for the stack, each other one for
+        // itself.
+        let mut going = self.held_alias_refs(holder, form);
+        let left = self.item_count(holder, form) as usize;
+        going.truncate(going.len().saturating_sub(left).min(taken as usize));
+        let r = match going.first().copied().or(held.filter(|_| taken == 1)) {
             Some(r) => {
-                self.inventories.held.remove(&r);
-                self.queue_inventory_event(InventoryEvent::ContainerChanged {
-                    item_ref: r,
-                    new: None,
-                    old: Some(holder),
-                });
+                self.let_go(r, holder);
                 r
             }
             None => self.create_ref(form, Some(holder)),
         };
-        if let Some(s) = self.reference(r) {
-            if let Some((p, a)) = at {
-                s.position = p;
-                s.angle = [0.0, 0.0, a[2]];
-            }
-            s.cell = cell.or(s.cell);
-            s.disabled = false;
-            s.enable_parent = None;
-        }
-        // Kept for every drop: how many it stands for, and that it was
-        // dropped (whose it is, see `owner_of`).
-        if self.inventories.stacks.len() < MAX_HELD || self.inventories.stacks.contains_key(&r) {
-            self.inventories.stacks.insert(r, (taken, stolen));
-        }
-        // Its copies' improvements and used charge lie with it.
-        let popped = std::mem::take(&mut self.crafting.popped);
-        self.inventories.dropped.remove(&r);
-        if !popped.is_empty() && self.inventories.dropped.len() < MAX_HELD {
-            self.inventories.dropped.insert(r, popped);
+        let others = going.get(1..).unwrap_or_default();
+        let apart = u32::try_from(others.len()).unwrap_or(0);
+        self.set_down(r, at, cell);
+        self.lie(r, taken - apart, stolen.saturating_sub(apart));
+        for (i, &other) in others.iter().enumerate() {
+            self.let_go(other, holder);
+            self.set_down(other, at, cell);
+            self.lie(other, 1, u32::from((i as u32) < stolen));
+            self.note_enable_flip(other);
         }
         self.note_enable_flip(r);
         Some(r)

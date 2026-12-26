@@ -185,14 +185,27 @@ fn enable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     set_enabled(st, c, true)
 }
 
+/// Disabling what is in an inventory does not work (CK wiki "Using the
+/// Vanilla Courier").
 fn disable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_ref(st, c)?;
+    if st.is_held(id) {
+        return Ok(Value::None);
+    }
     set_enabled(st, c, false)
 }
 
-/// `Delete` disables; a body deleted takes its ash pile with it.
+/// `Delete` disables; a body deleted takes its ash pile with it, and a
+/// reference in an inventory leaves it.
+/// TODO(unverified): the CK wiki "Delete - ObjectReference" only has it
+/// wait while an alias holds the reference, and says nothing of one in an
+/// inventory.
 fn delete(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     st.forget_body(id);
+    if st.take_out(id, false).is_some() {
+        return Ok(Value::None);
+    }
     set_enabled(st, c, false)
 }
 
@@ -279,6 +292,8 @@ fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     // The cell, not the target: its record may place it elsewhere, or it
     // was made at run time.
     let position = [tp[0] + off[0], tp[1] + off[1], tp[2] + off[2]];
+    // One in an inventory leaves it first.
+    st.take_out(id, true);
     let angle = if match_rotation {
         ta
     } else {

@@ -309,7 +309,11 @@ impl State {
         let cell = self.parent_cell(holder);
         for r in kept {
             self.inventories.held.remove(&r);
+            // A spent one is gone for good, not lying there again.
+            let form = self.reference(r).and_then(|s| s.base);
+            let spent = form.is_none_or(|f| self.item_count(holder, f) == 0);
             if let Some(s) = self.reference(r) {
+                s.disabled |= spent;
                 s.position = at.unwrap_or(s.position);
                 s.cell = cell.or(s.cell);
             }

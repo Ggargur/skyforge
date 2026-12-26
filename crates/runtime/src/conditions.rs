@@ -10,8 +10,8 @@ use sky_papyrus::{Value, Vm};
 use sky_records::package::interrupt;
 use sky_records::quest::{
     ALIAS_ALLOW_DEAD, ALIAS_ALLOW_DESTROYED, ALIAS_ALLOW_DISABLED, ALIAS_ALLOW_RESERVED,
-    ALIAS_ALLOW_REUSE_IN_QUEST, ALIAS_MATCHING_CLOSEST, ALIAS_MATCHING_IN_LOADED_AREA,
-    ALIAS_OPTIONAL, ALIAS_RESERVES, AliasKind,
+    ALIAS_ALLOW_REUSE_IN_QUEST, ALIAS_INITIALLY_DISABLED, ALIAS_MATCHING_CLOSEST,
+    ALIAS_MATCHING_IN_LOADED_AREA, ALIAS_OPTIONAL, ALIAS_RESERVES, AliasKind,
 };
 use sky_records::{Lctn, RecordView};
 
@@ -1134,7 +1134,15 @@ impl State {
                 object, at_alias, ..
             } => {
                 let at = self.alias_filled(quest, i32::from(at_alias));
-                Some(self.create_ref(object?, at))
+                let r = self.create_ref(object?, at);
+                // CK wiki "Quest Alias Tab": only a created reference has
+                // the flag.
+                if a.flags & ALIAS_INITIALLY_DISABLED != 0
+                    && let Some(s) = self.reference(r)
+                {
+                    s.disabled = true;
+                }
+                Some(r)
             }
             AliasFill::LocationAliasRef { alias, ref_type } => {
                 let loc = self.alias_filled(quest, alias)?;
