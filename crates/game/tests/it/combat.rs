@@ -485,6 +485,15 @@ fn a_package_that_names_a_combat_style_is_fought_by_it_while_it_runs() {
     a.tick();
     a.tick();
     assert_eq!(a.driver.combat.flight_style(npc).hover_chance, 0.5);
+    // One naming what is no combat style: its own too.
+    let odd = sky_ai::Package {
+        combat_style: Some(gear_id(SWORD)),
+        ..waiting(false)
+    };
+    a.driver.ai.set_scene_package(npc, Some(odd));
+    a.tick();
+    a.tick();
+    assert_eq!(a.driver.combat.flight_style(npc).hover_chance, 0.5);
 }
 
 /// A package that stands, ignoring combat or not.
