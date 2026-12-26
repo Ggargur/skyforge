@@ -1579,6 +1579,7 @@ fn playing_scenes_round_trip() {
         timers: vec![(3, 1.5)],
         after: vec![11, u64::MAX],
         without: vec![0, 7],
+        asked: vec![(3, false), (4, true)],
     };
     save.runtime.scenes = SceneSnapshot {
         playing: vec![playing(a.min(b)), playing(a.max(b))],
@@ -1588,6 +1589,22 @@ fn playing_scenes_round_trip() {
     let (back, report) = sky_save::read(&bytes, world.load_order()).expect("reads");
     assert_eq!(back.runtime.scenes, save.runtime.scenes);
     assert_eq!(report.dropped_forms, 0);
+
+    // The answers without actors left out, and neither of the two tails,
+    // as in a save of before the answers.
+    for p in &mut save.runtime.scenes.playing {
+        p.without.clear();
+    }
+    let read = |save: &SaveGame| {
+        let bytes = sky_save::write(save, world.load_order());
+        let (back, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
+        back.runtime.scenes
+    };
+    assert_eq!(read(&save), save.runtime.scenes);
+    for p in &mut save.runtime.scenes.playing {
+        p.asked.clear();
+    }
+    assert_eq!(read(&save), save.runtime.scenes);
 
     let names = ["Items.esm"];
     let old = sky_save::write_without(&save, &names, &[*b"SCNE"]);
@@ -1656,6 +1673,7 @@ fn playing_scenes_of_reordered_plugins_load_sorted() {
         timers: Vec::new(),
         after: Vec::new(),
         without: Vec::new(),
+        asked: Vec::new(),
     };
     let mut save = SaveGame::default();
     save.runtime.scenes = SceneSnapshot {

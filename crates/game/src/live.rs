@@ -2259,7 +2259,8 @@ impl LiveAi {
         if let Some(a) = known.scene.as_ref().map(|s| &s.given)
             && runtime.is_some_and(|rt| {
                 // Whatever the time of day.
-                rt.package_conditions_pass(Some(a.quest), actor, &a.package.conditions)
+                let p = &a.package;
+                rt.scene_package_passes(Some(a.quest), actor, p.id, &p.conditions)
             })
         {
             let at = place(&a.package, Some(a.quest), &a.places);

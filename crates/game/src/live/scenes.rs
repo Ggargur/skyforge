@@ -101,7 +101,8 @@ impl LiveAi {
             let k = self.known.get(&actor)?;
             let given = &k.scene.as_ref()?.given;
             (given.package.procedure == ProcedureKind::Travel).then_some(())?;
-            rt.package_conditions_pass(Some(given.quest), actor, &given.package.conditions)
+            let p = &given.package;
+            rt.scene_package_passes(Some(given.quest), actor, p.id, &p.conditions)
                 .then_some(())?;
             let place = given.places.at(&given.package, given.package.location)?;
             let w = self.away.get(&actor)?;

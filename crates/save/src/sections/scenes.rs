@@ -9,7 +9,9 @@ use crate::error::{Error, Result};
 /// The `SCNE` section: each scene playing with its phase and what its
 /// actions did (the done ones, the timers' seconds left), and at the end of
 /// each the completion fragment it waits for and, where there are any, the
-/// actors it began without. After them, the scenes still
+/// actors it began without and then the answers of its package actions'
+/// conditions (the first list is written, empty, before the second).
+/// After the scenes, the scenes still
 /// to be asked whether they start, where there are any.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     w.records(&save.runtime.scenes.playing, |w, p| {
@@ -23,8 +25,14 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
             w.f32(t);
         });
         w.list(&p.after, |w, &s| w.u64(s));
-        if !p.without.is_empty() {
+        if !p.without.is_empty() || !p.asked.is_empty() {
             w.list(&p.without, |w, &a| w.u32(a));
+        }
+        if !p.asked.is_empty() {
+            w.list(&p.asked, |w, &(i, held)| {
+                w.u32(i);
+                w.bool(held);
+            });
         }
     });
     if !save.runtime.scenes.starting.is_empty() {
@@ -54,6 +62,11 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         } else {
             r.list(|r| r.u32())?
         };
+        let asked = if r.at_end() {
+            Vec::new()
+        } else {
+            r.list(|r| Ok((r.u32()?, r.bool()?)))?
+        };
         Ok(scene.map(|scene| PlayingSnapshot {
             scene,
             began,
@@ -63,6 +76,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             timers,
             after,
             without,
+            asked,
         }))
     })?;
     // A plugin order that changed since the save puts the scenes of the

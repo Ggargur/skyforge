@@ -1337,21 +1337,59 @@ fn a_scene_package_stays_after_its_conditions_stop_holding() {
     assert!(!rt.package_conditions_pass(None, a, &conds));
     assert_eq!(holds(&rt, a, pack), Some(true), "it began");
 
-    // Given again after a load: it had begun.
+    // The answer is held over a load.
+    let copy = loaded(&mut rt);
+    assert_eq!(copy.scene_packages(), [(a, pack)]);
+    assert_eq!(holds(&copy, a, pack), Some(true), "after a load");
+}
+
+/// A new runtime with `rt`'s save loaded, its scenes run once.
+fn loaded(rt: &mut Runtime) -> Runtime {
     let snap = rt.snapshot();
     let mut copy = fresh();
     copy.restore(&snap);
     copy.run_ops(1_000_000);
     secs(&mut copy, 0.1);
-    assert_eq!(copy.scene_packages(), [(a, pack)]);
-    assert_eq!(holds(&copy, a, pack), Some(true), "after a load");
+    copy
+}
 
-    // One whose conditions fail as it starts does not run.
-    let mut rt = fresh();
+/// A package refused as its action starts stays refused, over a load and
+/// when another scene's package is let go; one not asked about before the
+/// save is asked after the load.
+#[test]
+fn a_scene_package_refused_stays_refused() {
+    let (a, pack) = (own(A), own(PACKAGE));
+    let conds = [gate_not_reached()];
+    let holds = |rt: &Runtime, what| rt.scene_package_holds(None, a, what, &conds);
+    let started = |stage: bool| {
+        let mut rt = fresh();
+        if stage {
+            rt.set_stage(own(Q_GATE), 20);
+        }
+        rt.start_quest(own(Q_CAST));
+        rt.run_ops(1_000_000);
+        call(&mut rt, S_PACK, "ForceStart", vec![]);
+        secs(&mut rt, 0.1);
+        rt
+    };
+    let mut rt = started(true);
+    assert_eq!(holds(&rt, pack), Some(false));
+    assert_eq!(holds(&loaded(&mut rt), pack), Some(false), "after a load");
+
+    call(&mut rt, S_PACK_2, "ForceStart", vec![]);
+    secs(&mut rt, 0.1);
+    assert_eq!(holds(&rt, own(PACKAGE_2)), Some(false));
+    rt.stop_scene(own(S_PACK_2));
+    assert_eq!(holds(&rt, pack), Some(false), "given back");
+
+    // Not asked before the save: asked now.
+    let mut rt = started(false);
+    let mut copy = loaded(&mut rt);
+    assert_eq!(holds(&copy, pack), Some(true), "nothing changed");
     rt.set_stage(own(Q_GATE), 20);
     rt.run_ops(1_000_000);
-    start(&mut rt);
-    assert_eq!(holds(&rt, a, pack), Some(false));
+    copy = loaded(&mut rt);
+    assert_eq!(holds(&copy, pack), Some(false), "asked now");
 }
 
 /// An actor of two scenes runs the later package, and the earlier one

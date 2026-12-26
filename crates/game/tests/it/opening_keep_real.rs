@@ -1,9 +1,10 @@
 //! Helgen's keep on the real data: from the yard through a front door after
 //! Hadvar or Ralof, the hands cut free, the gear in the first room, the
 //! first fight of each side and, after Ralof, the store room and the
-//! torture room, with no stage set. The test here plays both sides with the menus from a save
-//! made at the choice, and loads at the stages on the way; the walk from a
-//! new game goes on into the keep in `opening_unbroken_real.rs`.
+//! torture room, with no stage set. The test here plays both sides with the
+//! menus from a save made at the choice, and loads at the stages on the
+//! way; the walk from a new game goes on into the keep in
+//! `opening_unbroken_real.rs`.
 
 use glam::Vec3;
 use sky_game::session::Input;

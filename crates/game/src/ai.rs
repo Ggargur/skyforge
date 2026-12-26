@@ -1406,8 +1406,7 @@ impl AiHost for GameHost<'_, '_> {
         let quest = self.owner(actor, package.id);
         self.runtime.is_some_and(|rt| {
             // A scene's package is asked once, as its action starts.
-            rt.scene_package_holds(quest, actor, package.id, &package.conditions)
-                .unwrap_or_else(|| rt.package_conditions_pass(quest, actor, &package.conditions))
+            rt.scene_package_passes(quest, actor, package.id, &package.conditions)
         })
     }
 
