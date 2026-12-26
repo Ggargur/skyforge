@@ -1565,7 +1565,7 @@ mod tests {
             perch_on_a_wall(&mut fl, &mut ai, seconds, false);
             let kept = fl.memories();
             let mut fl = Flights::default();
-        fl.restore(kept);
+            fl.restore(kept);
             ai.set_flying(id(0x50), false);
             fl.added(&mut ai, id(0x50));
             perch_on_a_wall(&mut fl, &mut ai, 60.0, false);

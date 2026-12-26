@@ -1002,7 +1002,10 @@ mod tests {
             f.phase = Phase::Flying;
             f.set_perch(true);
             run(&mut f, &order, 300.0);
-            assert!(f.pos().is_finite() && f.yaw().is_finite(), "{cruise} {turn}");
+            assert!(
+                f.pos().is_finite() && f.yaw().is_finite(),
+                "{cruise} {turn}"
+            );
             if (100.0..5000.0).contains(&cruise) {
                 assert_eq!((f.phase(), f.pos()), (Phase::Grounded, at), "{cruise}");
             }
@@ -1013,7 +1016,11 @@ mod tests {
     #[test]
     fn a_glide_onto_a_perch_ends_on_it() {
         let at = Vec3::new(0.0, 0.0, 500.0);
-        let mut f = Flier::new(Vec3::new(-12_000.0, 0.0, 1500.0), 0.0, FlightSpeeds::default());
+        let mut f = Flier::new(
+            Vec3::new(-12_000.0, 0.0, 1500.0),
+            0.0,
+            FlightSpeeds::default(),
+        );
         (f.phase, f.speed) = (Phase::Flying, 2000.0);
         f.set_perch(true);
         let order = Order::Land { at, heading: 0.0 };
@@ -1023,7 +1030,11 @@ mod tests {
         f.set_perch(false);
         run(&mut f, &circle(), 20.0);
         assert!(f.phase() != Phase::Landing);
-        assert!(f.phase() != Phase::Flying || f.pos().z > at.z, "{:?}", f.pos());
+        assert!(
+            f.phase() != Phase::Flying || f.pos().z > at.z,
+            "{:?}",
+            f.pos()
+        );
     }
 
     #[test]
