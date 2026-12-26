@@ -381,7 +381,6 @@ fn a_greybeards_head_follows_the_player_as_the_scene_says() {
         seen = greybeards.iter().copied().find(|&id| {
             let far = (ai.driver.ai.actor(id)).map(|a| a.feet().distance(from));
             let look = r.scene.looks.get(&sky_game::adapt::actor_key(id));
-            if looks.contains(&(id, me)) {}
             looks.contains(&(id, me)) && far.is_some_and(|d| d > 260.0) && look.is_some()
         });
     }

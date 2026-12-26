@@ -1716,7 +1716,7 @@ impl crate::Runtime {
 
     /// A package has `actor` say a line of `topic` to `to` (its `Say`
     /// procedure): queued like a script's `Say`. The request's number, for
-    /// [`Runtime::say_pending`]; None when too many lines wait.
+    /// [`crate::Runtime::say_pending`]; None when too many lines wait.
     pub fn say_by_order(
         &mut self,
         actor: GlobalFormId,
