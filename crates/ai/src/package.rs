@@ -785,6 +785,16 @@ impl Package {
         tree.choices.iter().find(|c| c.procedure == *kind).cloned()
     }
 
+    /// Whether the package guides `who`: a procedure of it escorts them.
+    pub fn leads(&self, who: GlobalFormId) -> bool {
+        let guides = |p: &ProcedureKind, t: Option<Target>| {
+            *p == ProcedureKind::Escort && t == Some(Target::Reference(who))
+        };
+        let tree = self.tree.iter().flat_map(|t| &t.choices);
+        guides(&self.procedure, self.target)
+            || tree.into_iter().any(|c| guides(&c.procedure, c.target))
+    }
+
     /// Whether the schedule allows the package at `t`.
     pub fn scheduled(&self, t: &GameTime) -> bool {
         schedule_allows(&self.schedule, t)

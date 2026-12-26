@@ -203,10 +203,17 @@ package is read again and its procedure starts anew, with no package events;
 an empty alias stands for the editor location, as in an alias's package (both
 TODO(unverified)). Nothing of it is saved: a load gives the package anew.
 
+A scene's package leads through load doors as an actor's own does, on screen
+and off: where an actor's place is chosen, it is tried before the alias and
+own packages, at any hour, when its conditions pass. An actor offstage that
+reaches the place of its scene's `Travel` package is reported to the scene as
+arrived. So Borri comes out of High Hrothgar to teach Whirlwind Sprint.
+
 Not yet: the override package lists of an alias (`SPOR`, `OCOR`, `GWOR`,
 `ECOR`), location-alias places, alias targets of an actor's own packages, and
-the load doors toward a place only an alias package names (they are known once
-the space they are in has been read).
+the load doors toward a place only an alias or scene package names (they are
+known once the space they are in has been read). An actor of a cell never
+read is not moved by a scene's package either.
 
 ## Procedures
 
@@ -694,6 +701,19 @@ The load doors between spaces form a graph, read from door references
 | Its package place is in another space and it is on screen | Walks to the door's navmesh door triangle, goes through, continues from the far side |
 | It is offstage | Walks its route at walking speed, crossing each door at once |
 | No route is known | Moves at once |
+
+**A guide waits on the other side of a load door.** While the player is in
+another space, the `GetWithinDistance` branch of a guide's template is false
+and its tree turns to `Travel`. A guide (a package that escorts the player)
+who stands where a load door from the player's space lets out does not walk
+on: the player follows and finds the guide there, whose tree then escorts
+again. One whose way goes back through the player's space (the player opened
+the door first) does not wait but comes after. A guide's cell loading does not
+put it at the place it leads to either, in that space or another. Nothing of
+this is saved; positions tell it.
+TODO(unverified): no public source says what the original does here (the CK
+wiki's [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)) page only warns
+that the procedure breaks across load doors).
 
 **No actor appears or vanishes within 8192 units of the player.** One
 arriving nearby comes out of a load door and walks. Otherwise it waits, and
