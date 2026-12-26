@@ -86,9 +86,36 @@ that are object types or lists, the other functions run on an input, and input
 parameters of the other functions (`GetDetected`,
 `GetWithinPackageLocation`...), and inputs that name "Self" as a parameter.
 
-A branch is chosen when its package starts and not asked about again: a
-guide who started with the player near escorts her (the template
-`EscortPlayerWhenNear`), one who started without her travels on.
+### Branches are asked again while the package runs
+
+The tree's conditions are asked again at each look at the actor's packages
+(every real second, staggered, and on `EvaluatePackage`). The CK wiki speaks
+of a procedure "conditionalized out" while it runs
+([Follow](https://ck.uesp.net/wiki/Follow_(Procedure))) and of a simultaneous
+branch that a procedure made invalid by its conditions does not end
+([Package Templates](https://ck.uesp.net/wiki/Category:Package_Templates));
+how often the original asks is not said (TODO(unverified)).
+
+- Another branch than the running one starts its procedure, with no package
+  event; where both name the same place, the place is kept.
+- The same branch goes on as it was: its phase, seat and patrol trail.
+- A `Random` branch keeps the child it runs while that one can run.
+- When no branch can run, what runs goes on (TODO(unverified)).
+- A package that told its end does not tell it again.
+- TODO(unverified): a `Sequence` is still read as its main procedure, not
+  run step by step.
+
+So a guide (`EscortPlayerWhenNear`: escort while the player is within "Travel
+if player is outside this radius", else travel) who sets out without the
+player waits for her once she has caught up. In the masters 138 trees have
+branch conditions; with the functions evaluated here, 25 of them can turn to
+another branch: guides, followers told to wait, the default master package
+(a link, a dead leader), group movement, `FollowAndKeepDistance`, use-weapon
+range, hold-position by distance and the civil war's packages by global. The
+others depend on inputs that do not change or on functions not evaluated.
+
+A travel that stands short of its place (no way found) looks again when its
+actor is moved by a script.
 
 ### Where an actor stands when its cell loads
 
@@ -162,8 +189,8 @@ game (TODO(unverified)).
 A package a scene gives names the aliases of its owner quest (CK wiki
 "Package (Form)": an owner quest lets a package use that quest's aliases as
 data inputs). Its "reference alias" locations and targets are bound when it
-is given, and its conditions name that quest's aliases. In the masters 498 of
-the 3553 package actions have such a place or target (283 of them a `Travel`).
+is given, and its conditions name that quest's aliases. In the masters 492 of
+the 3496 package actions have such a place or target (277 of them a `Travel`).
 When one of those aliases is filled or cleared while the package runs, the
 package is read again and its procedure starts anew, with no package events;
 an empty alias stands for the editor location, as in an alias's package (both
@@ -185,7 +212,7 @@ the space they are in has been read).
 | Activate | Walk up to the target and activate it, once (below) |
 | Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable. With "Static Pathing?", straight from marker to marker (below) |
 | Wait and others | Go to the location and stand |
-| Escort | Walk to the place, turning to wait while the one escorted is far behind (fixed distances, not the package's; TODO(unverified)); waiting does not count as arriving, and once there he stays |
+| Escort | Walk to the place, turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays |
 | Flee, UseItemAt, Dialogue | Minimal |
 
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree

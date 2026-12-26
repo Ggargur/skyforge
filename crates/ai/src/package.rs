@@ -313,7 +313,8 @@ pub struct Package {
     pub allow: Allow,
     /// The procedure tree when a branch has conditions: the procedure,
     /// location and target are then chosen when the package starts
-    /// ([`Package::resolve`]).
+    /// ([`Package::resolve`]) and asked again while it runs
+    /// ([`Package::resolve_again`]).
     pub tree: Option<Arc<ProcTree>>,
     /// The "Ignore Combat" flag (CK wiki "Package Flags"): whoever runs it
     /// neither fights nor flees, though it still counts as in combat.

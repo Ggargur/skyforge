@@ -8,7 +8,8 @@
 //!    [`AiConfig::evaluate_every`] seconds, staggered, or when asked
 //!    through [`Ai::evaluate_package`]), sending
 //!    [`AiEvent::End`]/[`AiEvent::Change`]/[`AiEvent::Start`] when it
-//!    changes;
+//!    changes, and asks the running package's branches again
+//!    ([`Package::resolve_again`]);
 //! 2. runs the procedure, finds paths for movers that need one: at most
 //!    [`AiConfig::paths_per_tick`] new searches a frame and
 //!    [`AiConfig::path_nodes_per_tick`] triangle expansions and
