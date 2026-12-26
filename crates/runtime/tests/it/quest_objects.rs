@@ -133,7 +133,10 @@ fn it_weighs_nothing_and_remove_all_items_leaves_it() {
     assert!(!rt.is_over_encumbered(player));
     rt.add_item(player, item, 1);
     assert!(rt.is_over_encumbered(player));
-    let chest = Value::Object(ObjRef::new(form_handle(gid(OTHER_CHEST)), "ObjectReference"));
+    let chest = Value::Object(ObjRef::new(
+        form_handle(gid(OTHER_CHEST)),
+        "ObjectReference",
+    ));
     call(&mut rt, actor(0x14), "RemoveAllItems", vec![chest.clone()]);
     assert_eq!(rt.item_count(player, item), 1, "the quest's stays");
     assert_eq!(rt.item_count(gid(OTHER_CHEST), item), 61);

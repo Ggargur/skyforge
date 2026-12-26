@@ -615,8 +615,7 @@ impl State {
         count: u32,
     ) -> Option<GlobalFormId> {
         // A quest object stays while another item of the form can go.
-        let spare = (self.item_count(holder, form))
-            .saturating_sub(self.quest_count(holder, form));
+        let spare = (self.item_count(holder, form)).saturating_sub(self.quest_count(holder, form));
         let held = self
             .held_ref(holder, form)
             .filter(|&r| count > spare || !self.is_quest_ref(r));
