@@ -747,7 +747,7 @@ impl<A: AudioOut> Session<A> {
         ai.driver.player_bench = bench;
         let (world, here) = (&self.world, self.travel.current());
         let Some(rt) = sc.host.runtime_mut() else {
-            self.acts.clear();
+            self.play.acts.clear();
             return;
         };
         // Death ends the driving.
@@ -755,7 +755,8 @@ impl<A: AudioOut> Session<A> {
             rt.edit_controls(|c| c.ai_driven = false);
         }
         if self.furniture.busy() {
-            self.acts
+            self.play
+                .acts
                 .retain(|&a| crate::player_furniture::allowed_on_furniture(a));
         }
         // The player's turn: its acts, the blows that landed, its death
@@ -764,7 +765,7 @@ impl<A: AudioOut> Session<A> {
             let rig = &self.rig;
             let corpses = |id| rig.corpse_at(id);
             crate::combat::player_turn::player_turn(
-                std::mem::take(&mut self.acts),
+                std::mem::take(&mut self.play.acts),
                 &mut crate::combat::player_turn::CombatFrame {
                     turn: &mut self.turn,
                     driver: &mut ai.driver,
@@ -839,7 +840,7 @@ impl<A: AudioOut> Session<A> {
         }
         if o.halts_input() {
             self.input = MoveInput::default();
-            self.auto_move = false;
+            self.play.auto_move = false;
         }
         if o.died {
             // A body leaves its chair.
@@ -896,7 +897,7 @@ impl<A: AudioOut> Session<A> {
         for (key, model, m) in self.hit_effects.draws(right, up) {
             scene.set_moving(key, &model, m);
         }
-        self.reload_after_death |= o.reload_after_death;
+        self.play.reload_after_death |= o.reload_after_death;
         // The acts that are the viewer's own.
         for act in o.viewer_acts {
             match act {
@@ -941,12 +942,12 @@ impl<A: AudioOut> Session<A> {
         self.sneaking = o.sneaking;
         // The law: a guard asks for the arrest, the jail, the bounty
         // notices.
-        self.talk_request = self.talk_request.or(o.talk);
+        self.play.talk_request = self.play.talk_request.or(o.talk);
         if let Some(t) = o.jail {
-            self.teleport = Some((t, Instant::now()));
+            self.play.teleport = Some((t, Instant::now()));
         }
         if let Some(r) = o.released {
-            self.released = Some(r);
+            self.play.released = Some(r);
         }
         let fresh = o.notices;
         // "5 bounty added to Whiterun": the faction's name, not its editor

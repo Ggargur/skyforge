@@ -91,7 +91,7 @@ impl<A: AudioOut> Session<A> {
                             None => eprintln!("notification: {text}"),
                         }
                     } else if seat.marker.kind == sky_ai::furniture::MarkerUse::Sleep
-                        && self.bed_activation == Some(target)
+                        && self.play.bed_activation == Some(target)
                         && self
                             .scripts
                             .as_ref()
@@ -101,7 +101,7 @@ impl<A: AudioOut> Session<A> {
                         // A bed or bedroll asks how long to sleep (in
                         // jail it serves the sentence by lying on it).
                         ai.driver.player_leave_seat(me);
-                        self.bed_activation = None;
+                        self.play.bed_activation = None;
                         self.ask_rest(true);
                     } else {
                         eprintln!(

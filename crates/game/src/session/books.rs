@@ -23,7 +23,7 @@ impl<A: AudioOut> Session<A> {
         use sky_ui::BookEvent;
         let menus_up = self.has_menus() || !self.ui_config.on;
         let mut requests = self.items.take_book_requests();
-        if menus_up && let Some(book) = self.read_request.take() {
+        if menus_up && let Some(book) = self.play.read_request.take() {
             if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
                 let me = rt.player();
                 if rt.item_count(me, book) == 0 {

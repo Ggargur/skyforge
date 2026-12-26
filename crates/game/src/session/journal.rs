@@ -82,12 +82,12 @@ impl<A: AudioOut> Session<A> {
                 "journal: opened on {page:?} with {quests} quests in {:.2?}",
                 t.elapsed()
             );
-            self.pause_asked = None;
+            self.play.pause_asked = None;
             // A menu asked for in the same frame does not wait behind it.
             self.inventory_request = false;
             self.magic_request = false;
-            self.skills_request = false;
-            self.tween_request = false;
+            self.play.skills_request = false;
+            self.play.tween_request = false;
             self.journal.rows.clear();
             self.journal.listing = None;
             self.journal.picture = None;

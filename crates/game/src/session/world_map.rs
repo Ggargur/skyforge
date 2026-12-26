@@ -491,12 +491,13 @@ impl<A: AudioOut> Session<A> {
         };
         if let Some((_, question)) = &view.asked
             && let Some(i) = self
+                .play
                 .answers
                 .iter()
                 .position(|a| a.request.text == *question)
             && let Some((ask, _)) = view.asked.take()
         {
-            let button = self.answers.remove(i).button;
+            let button = self.play.answers.remove(i).button;
             match (ask, button) {
                 (Ask::Travel(marker), 0) => self.map.go = Some(marker),
                 (Ask::Move(at) | Ask::Place(at), 0) => self.set_marker(&mut view, Some(at)),

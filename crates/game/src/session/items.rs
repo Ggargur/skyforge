@@ -46,12 +46,12 @@ impl<A: AudioOut> Session<A> {
         // Without a script runtime hotkeys do nothing: dropped, not kept
         // for when there is one.
         let Some(sc) = self.scripts.as_mut() else {
-            self.hotkey_requests.clear();
+            self.play.hotkey_requests.clear();
             return;
         };
         let world = self.world.clone();
         let Some(rt) = sc.host.runtime_mut() else {
-            self.hotkey_requests.clear();
+            self.play.hotkey_requests.clear();
             return;
         };
         let ai = self.ai.as_ref();
@@ -63,7 +63,7 @@ impl<A: AudioOut> Session<A> {
             witnesses: &witnesses,
         };
         let items = &mut self.items;
-        if let Some((target, action)) = self.item_activation.take() {
+        if let Some((target, action)) = self.play.item_activation.take() {
             let done = items.activate(&mut cx, self.ui.as_mut(), target, &action);
             eprintln!("items: {:08x}: {done:?}", target.local_id());
         }
@@ -73,7 +73,10 @@ impl<A: AudioOut> Session<A> {
             frame < PICKPOCKET_WAIT_FRAMES && ai.is_some_and(|ai| ai.gear_of(v).is_none())
         };
         if menus_up
-            && let Some(victim) = self.pickpocket_request.take_if(|&mut v| !victim_unknown(v))
+            && let Some(victim) = self
+                .play
+                .pickpocket_request
+                .take_if(|&mut v| !victim_unknown(v))
         {
             let worn = ai.map_or_else(Vec::new, |ai| ai.worn(victim));
             let opened = items.open_pickpocket(&mut cx, self.ui.as_mut(), victim, &worn);
@@ -115,7 +118,7 @@ impl<A: AudioOut> Session<A> {
             }
         }
         let alive = !self.turn.is_dead() && !cx.rt.is_dead(cx.rt.player());
-        if std::mem::take(&mut self.favorites_request)
+        if std::mem::take(&mut self.play.favorites_request)
             && alive
             && let Some(ui) = self.ui.as_mut()
         {
@@ -125,7 +128,7 @@ impl<A: AudioOut> Session<A> {
             }
         }
         // Not from furniture, a killmove's grip, the ground or paralysis.
-        let slots = std::mem::take(&mut self.hotkey_requests);
+        let slots = std::mem::take(&mut self.play.hotkey_requests);
         if !slots.is_empty() {
             let me = cx.rt.player();
             let free = alive
@@ -215,17 +218,17 @@ impl<A: AudioOut> Session<A> {
         // Without scripts, a runtime or menus nothing is listening for
         // the answers: they are let go, not kept for later.
         let Some(sc) = self.scripts.as_mut() else {
-            self.answers.clear();
+            self.play.answers.clear();
             return;
         };
         let world = self.world.clone();
         let days = sc.host.game_days().unwrap_or(0.0);
         let Some(rt) = sc.host.runtime_mut() else {
-            self.answers.clear();
+            self.play.answers.clear();
             return;
         };
         let Some(ui) = self.ui.as_mut() else {
-            self.answers.clear();
+            self.play.answers.clear();
             return;
         };
         let mut cx = crate::progression_menus::ProgressionContext {
@@ -234,24 +237,24 @@ impl<A: AudioOut> Session<A> {
             names: self.names.as_ref(),
             days,
         };
-        if std::mem::take(&mut self.skills_request) {
+        if std::mem::take(&mut self.play.skills_request) {
             let opened = !ui.wants_input() && self.progression.open(&mut cx, ui);
             eprintln!(
                 "progression: skills menu {}",
                 if opened { "opened" } else { "not opened" }
             );
         }
-        if std::mem::take(&mut self.tween_request) {
+        if std::mem::take(&mut self.play.tween_request) {
             let opened = self.progression.open_tween(&mut cx, ui);
             eprintln!(
                 "progression: tween menu {}",
                 if opened { "opened" } else { "not opened" }
             );
         }
-        if let Some(actor) = self.train_request
+        if let Some(actor) = self.play.train_request
             && !ui.wants_input()
         {
-            self.train_request = None;
+            self.play.train_request = None;
             let opened = self.progression.open_training(&mut cx, ui, actor);
             eprintln!(
                 "training: menu with {:08x} {}",
@@ -262,14 +265,14 @@ impl<A: AudioOut> Session<A> {
         // The answers of other menus' confirmations (the crafting menu's)
         // stay for them.
         let mut rest = Vec::new();
-        for a in std::mem::take(&mut self.answers) {
+        for a in std::mem::take(&mut self.play.answers) {
             if self.progression.owns(&a) {
                 self.progression.answer(&mut cx, ui, &a);
             } else {
                 rest.push(a);
             }
         }
-        self.answers = rest;
+        self.play.answers = rest;
         self.progression.update(&mut cx, ui);
         for open in self.progression.update_tween(&mut cx, ui) {
             match open {
