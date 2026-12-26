@@ -500,7 +500,11 @@ fn a_deleted_holder_puts_down_only_what_it_still_has() {
     assert_eq!(rt.remove_item(holder, item, 1), 1);
     assert!(rt.delete_reference(holder));
     let lying = [made, other].map(|r| !is_disabled(&mut rt, r));
-    assert_eq!(lying.iter().filter(|&&l| l).count(), 1, "one item, one lies");
+    assert_eq!(
+        lying.iter().filter(|&&l| l).count(),
+        1,
+        "one item, one lies"
+    );
 }
 
 /// TODO(unverified): no page says `MoveToMyEditorLocation` leaves an
