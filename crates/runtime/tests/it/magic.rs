@@ -9,6 +9,7 @@ use std::time::Duration;
 use common::social::*;
 use common::*;
 
+use sky_esp::testutil::{group, record, sub, tes4};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, Value};
@@ -64,6 +65,11 @@ fn probe() -> Script {
                 ),
         )
         .func("", "OnUpdate", event(&trace("effect update")))
+        .func(
+            "",
+            "OnLocationChange",
+            event(&trace("effect moved")).params(&[("a", "Location"), ("b", "Location")]),
+        )
         .func(
             "",
             "OnEffectFinish",
@@ -657,6 +663,34 @@ fn an_effects_scripts_start_and_finish_with_it() {
     rt.advance_time(Duration::from_secs(60), false, 0.0);
     rt.run_ops(1_000_000);
     assert_eq!(rt.attached_handles().len(), attached - 1);
+}
+
+#[test]
+fn an_effect_hears_that_its_target_is_in_another_location() {
+    // An interior with a location, over the magic world.
+    let mut town = tes4(1, 0, &[], None);
+    town.extend(group(*b"LCTN", 0, &record(b"LCTN", 0, 0x901, &[])));
+    let mut cell = record(b"CELL", 0, 0x902, &sub(b"XLCN", &u32s(0x901)));
+    let label = 0x902u32.to_le_bytes();
+    cell.extend(group(label, 6, &group(label, 8, &[])));
+    let block = group(0i32.to_le_bytes(), 3, &cell);
+    town.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &block)));
+    let script = vmad(&[("MagicProbe", vec![])]);
+    let (mut rt, log) = booted_on(world_of(vec![
+        ("Social.esm", common::social::plugin()),
+        ("Magic.esp", fx::magic_plugin(Some(&script))),
+        ("Town.esp", town),
+    ]));
+    let (player, npc) = (rt.player(), gid(GUARD));
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    let inside = GlobalFormId::new(2, 0x902);
+    assert!(rt.set_reference_location(npc, [0.0; 3], [0.0; 3], inside));
+    rt.run_ops(1_000_000);
+    let mut said = String::new();
+    assert!(hear(&mut rt, &mut said).contains("effect moved"), "{said}");
+    assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
 #[test]

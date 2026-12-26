@@ -740,9 +740,11 @@ impl<A: AudioOut> Session<A> {
             ai.driver.player_put(feet);
         }
         self.package_furniture(dt);
+        let bench = self.furniture.in_use();
         let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
             return;
         };
+        ai.driver.player_bench = bench;
         let (world, here) = (&self.world, self.travel.current());
         let Some(rt) = sc.host.runtime_mut() else {
             self.acts.clear();

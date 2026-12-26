@@ -34,7 +34,7 @@ use sky_physics::{
     Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, TurnRates, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
-use sky_render::{Aabb, BonePose, CloseUp, Instance, NodePoses, WaterPlane};
+use sky_render::{Aabb, BonePose, CloseUp, Instance, NodePoses, Playing, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -585,6 +585,10 @@ impl SceneSink for PhysicsSink<'_> {
             w.set_collision_enabled(key, enabled);
         }
         self.scene.set_collision_enabled(key, enabled);
+    }
+
+    fn set_playing(&mut self, model: &str, transform: &Mat4, playing: Option<Arc<Playing>>) {
+        self.scene.set_playing(model, transform, playing);
     }
 
     fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {

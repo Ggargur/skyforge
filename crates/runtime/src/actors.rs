@@ -6,9 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_records::actors::ActorBase;
 use sky_records::actors::RACE_CANT_OPEN_DOORS;
 
 /// `RACE` `DATA` flag "No Rotating to Head-Track" (xEdit's TES5
@@ -19,34 +17,13 @@ const RACE_NO_HEAD_TRACK_TURN: u32 = 0x1000;
 const RACE_MANNEQUIN: u32 = 0x0010_760A;
 use sky_records::quest::{ALIAS_ESSENTIAL, ALIAS_PROTECTED, AliasKind};
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
-use sky_records::{Fact, Npc, Race, RecordView, Rela};
+use sky_records::{Fact, Race, RecordView, Rela};
 
+use sky_world::actors::Form;
 use sky_world::base_facts::BaseFacts;
 
 use crate::state::State;
 
-/// `ACBS` flag: ghost.
-const ACBS_IS_GHOST: u32 = 0x2000_0000;
-/// `ACBS` flag: nothing harms the actor (UESP "Mod File Format/NPC_",
-/// read from a web search's excerpt).
-const ACBS_INVULNERABLE: u32 = 0x8000_0000;
-/// `ACBS` flag: the actor does not bleed (no blood where it is struck).
-const ACBS_DOESNT_BLEED: u32 = 0x0001_0000;
-/// `ACBS` flag: the actor is essential (it does not die, it bleeds out).
-const ACBS_ESSENTIAL: u32 = 0x2;
-/// `ACBS` flag: protected (only the player can kill it).
-const ACBS_PROTECTED: u32 = 0x800;
-/// `ACBS` flag "Doesn't affect stealth meter": the meter does not react
-/// when the actor detects the player (CK wiki "Actor"; UESP "Mod File
-/// Format/NPC"; the bit is xEdit's too).
-const ACBS_OFF_STEALTH_METER: u32 = 0x40;
-/// `ACBS` flag: unique.
-const ACBS_UNIQUE: u32 = 0x20;
-/// `ACBS` flag: the actor respawns when its cell resets (CK "Actor
-/// Data", UESP "Mod File Format/NPC_").
-const ACBS_RESPAWN: u32 = 0x8;
-/// `ACBS` flag: female.
-const ACBS_FEMALE: u32 = 0x1;
 /// `RACE` `DATA` flag: child (xEdit).
 const RACE_CHILD: u32 = 0x4;
 /// "Not Pushable" and "No Knockdowns" (CK wiki "Race"; the bits are
@@ -67,16 +44,6 @@ pub enum Approach {
 /// Spells and perks an actor can gain at runtime, and form list entries,
 /// at most; further additions are ignored.
 pub const MAX_ENTRIES: usize = 65_536;
-
-/// What an `NPC_` base gives its actors.
-#[derive(Debug, Default)]
-pub(crate) struct NpcInfo {
-    factions: Vec<(GlobalFormId, i8)>,
-    spells: Vec<GlobalFormId>,
-    acbs: Option<ActorBase>,
-    /// `RNAM`.
-    race: Option<GlobalFormId>,
-}
 
 /// One actor's mutable state, created from its base on first use.
 #[derive(Debug, Default)]
@@ -103,7 +70,6 @@ pub(crate) struct Traits {
 
 #[derive(Default)]
 pub(crate) struct ActorData {
-    pub(crate) npcs: HashMap<GlobalFormId, Option<Arc<NpcInfo>>>,
     pub(crate) states: HashMap<GlobalFormId, ActorState>,
     /// What was read of actors whose level nothing has decided, with the
     /// level it was read at: a cache, never saved (see
@@ -199,8 +165,32 @@ impl State {
         }
         let world = self.world.clone();
         let facts = sky_world::base_facts::base_facts(&*world, base, actor.0);
+        if facts.is_none() {
+            self.report_unread_base(actor, base);
+        }
         self.actors.traits.insert(actor, Traits { level, facts });
         facts
+    }
+
+    /// An actor whose base is there as an `NPC_` and cannot be read is a
+    /// data error, reported once.
+    fn report_unread_base(&mut self, actor: GlobalFormId, base: GlobalFormId) {
+        let npc = self
+            .world
+            .with_record(base, |info, _| info.signature.0 == *b"NPC_");
+        if matches!(npc, None | Some(Ok(false))) {
+            return;
+        }
+        let error = format!("{actor:?}: its base {base:?} cannot be read");
+        if !self.data_errors.contains(&error) {
+            self.data_errors.push(error);
+        }
+    }
+
+    /// The facts of the record `base` alone, for a question about a base
+    /// and no actor of it.
+    fn record_facts(&self, base: GlobalFormId) -> Option<BaseFacts> {
+        sky_world::base_facts::record_facts(&*self.world, base)
     }
 
     /// The base `NPC_` of an actor, the player included.
@@ -210,59 +200,6 @@ impl State {
         } else {
             self.actor_base(id)
         }
-    }
-
-    fn npc_info(&mut self, base: GlobalFormId) -> Arc<NpcInfo> {
-        if let Some(Some(n)) = self.actors.npcs.get(&base) {
-            return n.clone();
-        }
-        let world = self.world.clone();
-        let order = world.load_order();
-        let loaded = world.with_record(base, |info, body| {
-            if info.signature.0 != *b"NPC_" {
-                return Ok(NpcInfo::default());
-            }
-            let npc = Npc::decode(body, info.localized)?;
-            let res = |f: sky_records::FormRef| {
-                f.resolve(order, info.plugin)
-                    .ok()
-                    .filter(|g| *g != GlobalFormId::NULL)
-            };
-            let spells = Subrecords::new(body.data())
-                .filter_map(Result::ok)
-                .filter(|s| s.signature.0 == *b"SPLO")
-                .filter_map(|s| {
-                    <[u8; 4]>::try_from(s.data)
-                        .ok()
-                        .and_then(|b| res(sky_records::FormRef(u32::from_le_bytes(b))))
-                })
-                .collect();
-            Ok::<_, sky_records::DecodeError>(NpcInfo {
-                factions: npc
-                    .factions
-                    .iter()
-                    .filter_map(|m| res(m.faction).map(|f| (f, m.rank)))
-                    .collect(),
-                spells,
-                acbs: npc.base,
-                race: npc.race.and_then(res),
-            })
-        });
-        let info = match loaded {
-            Some(Ok(Ok(n))) => n,
-            Some(Ok(Err(e))) => {
-                self.data_errors.push(format!("{base:?}: {e}"));
-                NpcInfo::default()
-            }
-            Some(Err(e)) => {
-                self.data_errors.push(format!("{base:?}: {e}"));
-                NpcInfo::default()
-            }
-            None => NpcInfo::default(),
-        };
-        let info = Arc::new(info);
-        self.actors.npcs.insert(base, Some(info.clone()));
-        info
     }
 
     /// Whether `id` is a placed actor whose level nothing has decided:
@@ -325,7 +262,6 @@ impl State {
         } else {
             self.actor_base(id)?
         };
-        let npc = self.npc_info(base);
         // Factions through the "Use Factions" template chain (leveled
         // lists picked as for the actor's appearance).
         let world = self.world.clone();
@@ -344,7 +280,11 @@ impl State {
         let (factions, spells, perks) =
             match sky_world::actor_stats::base_stats_with(&*world, base, id.0, 1, &added) {
                 Ok(s) => (s.factions, s.spells, s.perks),
-                Err(_) => (npc.factions.clone(), npc.spells.clone(), Vec::new()),
+                // The base's own record, as far as it can be read.
+                Err(_) => match sky_world::actors::ActorRecords::form(&*world, base) {
+                    Some(Form::Npc(n)) => (n.factions, n.spells, Vec::new()),
+                    _ => Default::default(),
+                },
             };
         let mut seen = HashSet::new();
         let perks: Vec<GlobalFormId> = perks.into_iter().filter(|p| seen.insert(*p)).collect();
@@ -671,7 +611,7 @@ impl State {
     }
 
     /// Whether an actor is a ghost: as `SetGhost` last said of the
-    /// reference, else its base's `ACBS` flag. Blows and arrows go
+    /// reference, else its base's own `ACBS` flag. Blows and arrows go
     /// through a ghost and nobody else's harmful magic lands on it
     /// (the Creation Kit wiki's "Is Ghost": no damage, weapons pass
     /// through without hit effects or hit events; read from a web
@@ -680,30 +620,32 @@ impl State {
         self.actor_base(actor)?;
         Some(match self.actors.ghosts.get(&actor) {
             Some(&set) => set,
-            None => {
-                let base = self.actor_base(actor)?;
-                self.base_flag(base, ACBS_IS_GHOST)
-            }
+            None => self.actor_facts(actor).is_some_and(|f| f.ghost),
         })
     }
 
     /// Whether an `NPC_` base is invulnerable: as scripts last set it,
-    /// else its `ACBS` flag.
+    /// else its record's `ACBS` flag.
     pub fn base_invulnerable(&mut self, base: GlobalFormId) -> bool {
         match self.actors.invulnerable.get(&base) {
             Some(&set) => set,
-            None => self.base_flag(base, ACBS_INVULNERABLE),
+            None => self.record_facts(base).is_some_and(|f| f.invulnerable),
         }
     }
 
-    /// Whether an actor is invulnerable: it is struck as anyone is, but
-    /// takes no damage and no harmful effect (UESP "Creation Kit
-    /// Usage", read from a web search's excerpt). `Kill` still kills it
-    /// (TODO(unverified); essential and protected are what hold off a
-    /// death).
+    /// Whether an actor is invulnerable: as scripts last set its base,
+    /// else the base's own flag. It is struck as anyone is, but takes no
+    /// damage and no harmful effect (UESP "Creation Kit Usage", read from
+    /// a web search's excerpt). `Kill` still kills it (TODO(unverified);
+    /// essential and protected are what hold off a death).
     pub fn is_invulnerable(&mut self, actor: GlobalFormId) -> bool {
-        self.actor_base(actor)
-            .is_some_and(|base| self.base_invulnerable(base))
+        let Some(base) = self.actor_base(actor) else {
+            return false;
+        };
+        match self.actors.invulnerable.get(&base) {
+            Some(&set) => set,
+            None => self.actor_facts(actor).is_some_and(|f| f.invulnerable),
+        }
     }
 
     /// Whether nothing harms `actor`: a ghost or invulnerable.
@@ -711,15 +653,10 @@ impl State {
         self.is_ghost(actor).unwrap_or(false) || self.is_invulnerable(actor)
     }
 
-    /// Whether an actor bleeds: its base lacks the `ACBS` "doesn't
-    /// bleed" flag (0x10000; the vanilla ghosts have it).
+    /// Whether an actor bleeds: its base's own record lacks the `ACBS`
+    /// "doesn't bleed" flag (0x10000; the vanilla ghosts have it).
     pub fn bleeds(&mut self, actor: GlobalFormId) -> bool {
-        let Some(base) = self.npc_base(actor) else {
-            return true;
-        };
-        self.npc_info(base)
-            .acbs
-            .is_none_or(|a| a.flags & ACBS_DOESNT_BLEED == 0)
+        self.actor_facts(actor).is_none_or(|f| f.bleeds)
     }
 
     /// The race and whether female: the player's as chosen, else those of
@@ -741,14 +678,12 @@ impl State {
 
     /// The race an `NPC_` base names (`RNAM`).
     pub(crate) fn base_race(&mut self, base: GlobalFormId) -> Option<GlobalFormId> {
-        self.npc_info(base).race
+        self.record_facts(base)?.race
     }
 
     /// Whether an `NPC_` base is female.
     pub(crate) fn base_female(&mut self, base: GlobalFormId) -> bool {
-        self.npc_info(base)
-            .acbs
-            .is_some_and(|a| a.flags & ACBS_FEMALE != 0)
+        self.record_facts(base).is_some_and(|f| f.female)
     }
 
     /// The race of an actor (its traits' `RNAM`).
@@ -893,35 +828,33 @@ impl State {
     }
 
     /// Whether an actor is essential: its base's flag (as scripts last set
-    /// it), or a reference alias holding it with the Essential flag.
+    /// it, else its base data's), or a reference alias holding it with the
+    /// Essential flag.
     pub fn is_essential(&mut self, actor: GlobalFormId) -> Option<bool> {
         let base = self.actor_base(actor)?;
-        let by_alias = self.base_or_alias_flag(actor, 0, ALIAS_ESSENTIAL)?;
-        Some(self.base_essential(base) || by_alias)
+        let on_base = match self.actors.essential.get(&base) {
+            Some(&set) => set,
+            None => self.actor_facts(actor).is_some_and(|f| f.essential),
+        };
+        Some(on_base || self.alias_flag(actor, ALIAS_ESSENTIAL))
     }
 
     /// Whether an `NPC_` base is essential: as scripts last set it, else
-    /// its `ACBS` flag.
+    /// its record's `ACBS` flag.
     pub fn base_essential(&mut self, base: GlobalFormId) -> bool {
         match self.actors.essential.get(&base) {
             Some(&set) => set,
-            None => self.base_flag(base, ACBS_ESSENTIAL),
+            None => self.record_facts(base).is_some_and(|f| f.essential),
         }
     }
 
     /// Whether an `NPC_` base is protected: as scripts last set it, else
-    /// its `ACBS` flag.
+    /// its record's `ACBS` flag.
     pub fn base_protected(&mut self, base: GlobalFormId) -> bool {
         match self.actors.protected.get(&base) {
             Some(&set) => set,
-            None => self.base_flag(base, ACBS_PROTECTED),
+            None => self.record_facts(base).is_some_and(|f| f.protected),
         }
-    }
-
-    fn base_flag(&mut self, base: GlobalFormId, flag: u32) -> bool {
-        self.npc_info(base)
-            .acbs
-            .is_some_and(|a| a.flags & flag != 0)
     }
 
     /// Whether `actor` comes back from the dead when its cell resets: the
@@ -929,51 +862,34 @@ impl State {
     /// gives, as it is made) has the Respawn flag, and is neither unique
     /// nor essential (by its flag, as scripts last set it, or by an
     /// alias). The flags are the base data's: an NPC that uses a
-    /// template's base data has the template's (TODO(unverified): that
-    /// "Use Base Data" covers the Respawn flag; the vanilla bandits
-    /// only respawn read so).
+    /// template's base data has the template's (UESP "NPC" lists Respawn
+    /// under "Use Base Data"; of the masters' 2,988 records with that flag
+    /// and a template, 3 differ in it).
     pub fn respawns(&mut self, actor: GlobalFormId) -> bool {
-        let Some(base) = self.actor_base(actor) else {
+        if self.actor_base(actor).is_none() {
+            return false;
+        }
+        let Some(facts) = self.actor_facts(actor) else {
             return false;
         };
-        let world = self.world.clone();
-        let Ok((npc, _)) = sky_world::actors::template_source(
-            &*world,
-            base,
-            sky_records::actors::template_flags::BASE_DATA,
-            actor.0,
-        ) else {
-            return false;
-        };
-        self.base_flag(npc, ACBS_RESPAWN)
-            && !self.is_unique_base(npc)
-            && !self.base_essential(npc)
+        let essential = self.actors.essential.get(&facts.data_from);
+        facts.comes_back
+            && !essential.copied().unwrap_or(facts.essential)
             && !self.is_essential(actor).unwrap_or(true)
     }
 
     /// Whether the actor's base has the "Doesn't affect stealth meter"
     /// flag. It is base data: an NPC that uses a template's base data has
-    /// the template's (TODO(unverified): that "Use Base Data" covers this
-    /// flag, as taken for Respawn).
+    /// the template's (UESP "NPC" lists it under "Use Base Data"; none of
+    /// the masters' 2,988 records with that flag and a template differs).
     pub fn base_off_stealth_meter(&mut self, actor: GlobalFormId) -> bool {
-        let Some(base) = self.actor_base(actor) else {
-            return false;
-        };
-        let world = self.world.clone();
-        sky_world::actors::template_source(
-            &*world,
-            base,
-            sky_records::actors::template_flags::BASE_DATA,
-            actor.0,
-        )
-        .is_ok_and(|(npc, _)| self.base_flag(npc, ACBS_OFF_STEALTH_METER))
+        self.actor_base(actor).is_some()
+            && self.actor_facts(actor).is_some_and(|f| f.off_stealth_meter)
     }
 
     /// Whether an `NPC_` base has the unique flag.
     pub fn is_unique_base(&mut self, base: GlobalFormId) -> bool {
-        self.npc_info(base)
-            .acbs
-            .is_some_and(|a| a.flags & ACBS_UNIQUE != 0)
+        self.record_facts(base).is_some_and(|f| f.unique)
     }
 
     /// Sets an `NPC_` base's essential flag for the rest of the game.
@@ -996,24 +912,22 @@ impl State {
     }
 
     /// Whether an actor is protected (only the player can kill it): its
-    /// base's flag (as scripts last set it), or a reference alias holding
-    /// it with the Protected flag.
+    /// base's flag (as scripts last set it, else its base data's), or a
+    /// reference alias holding it with the Protected flag.
     pub fn is_protected(&mut self, actor: GlobalFormId) -> Option<bool> {
         let base = self.actor_base(actor)?;
-        let by_alias = self.base_or_alias_flag(actor, 0, ALIAS_PROTECTED)?;
-        Some(self.base_protected(base) || by_alias)
+        let on_base = match self.actors.protected.get(&base) {
+            Some(&set) => set,
+            None => self.actor_facts(actor).is_some_and(|f| f.protected),
+        };
+        Some(on_base || self.alias_flag(actor, ALIAS_PROTECTED))
     }
 
-    fn base_or_alias_flag(&mut self, actor: GlobalFormId, acbs: u32, alias: u32) -> Option<bool> {
-        let base = self.actor_base(actor)?;
-        let on_base = self
-            .npc_info(base)
-            .acbs
-            .is_some_and(|a| a.flags & acbs != 0);
-        let by_alias = self.aliases_holding(actor).into_iter().any(|i| {
-            self.aliases[i].kind == AliasKind::Reference && self.aliases[i].flags & alias != 0
-        });
-        Some(on_base || by_alias)
+    /// Whether a reference alias with the flag `flag` holds `actor`.
+    fn alias_flag(&mut self, actor: GlobalFormId, flag: u32) -> bool {
+        self.aliases_holding(actor).into_iter().any(|i| {
+            self.aliases[i].kind == AliasKind::Reference && self.aliases[i].flags & flag != 0
+        })
     }
 
     /// `Kill`: an essential actor survives (it bleeds out), and a
@@ -1079,7 +993,9 @@ impl State {
         };
         if changed {
             self.note_changed(actor);
-            if !dead {
+            if dead {
+                self.landed(actor);
+            } else {
                 // Alive again: a soul to trap again, its head back and
                 // its body whole.
                 self.forget_body(actor);

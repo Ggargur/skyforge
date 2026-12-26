@@ -733,7 +733,7 @@ fn npc_of(
 }
 
 /// A walk down the template chain of a base, one record at a time: the
-/// step [`template_source`] and [`crate::base_facts::base_facts`] share.
+/// step [`template_source`] and [`crate::base_facts`] share.
 pub(crate) struct TemplateChain<'a, D: ActorRecords> {
     db: &'a D,
     seed: u64,
@@ -775,7 +775,7 @@ impl<'a, D: ActorRecords> TemplateChain<'a, D> {
 
 /// Follows the template chain of `start` while `flag` is set: the NPC that
 /// provides the data `flag` names.
-pub fn template_source(
+pub(crate) fn template_source(
     db: &impl ActorRecords,
     start: GlobalFormId,
     flag: u16,
@@ -1840,12 +1840,12 @@ impl World<'_> {
         })
     }
 
-    /// Whether the reference or its base's scripts have "ambush" in the
-    /// name.
+    /// Whether the reference, or any record whose scripts its base runs
+    /// ([`crate::base_facts::script_records`]), has one with "ambush" in
+    /// the name.
     fn has_ambush_script(&self, base: GlobalFormId, reference: GlobalFormId) -> bool {
-        let scripts = template_source(self, base, template_flags::SCRIPT, reference.0);
-        let base = scripts.map_or(base, |(id, _)| id);
-        [reference, base].into_iter().any(|id| {
+        let records = crate::base_facts::script_records(self, base, reference.0);
+        [reference].into_iter().chain(records).any(|id| {
             let found = self.with_record(id, |_, body| {
                 let vmad = sky_records::vmad::vmad_of(body).ok().flatten();
                 vmad.is_some_and(|v| {

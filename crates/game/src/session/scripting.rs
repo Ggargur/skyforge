@@ -107,7 +107,11 @@ impl<A: AudioOut> Session<A> {
                 self.world.exterior_id(ws, grid(p.x), grid(p.y))
             }
         };
-        if let Some(rt) = sc.host.runtime_mut() {
+        // On a trip this is still the place left, which a load's runtime
+        // was never in: told, it would be a change of location.
+        if !self.travel.is_waiting()
+            && let Some(rt) = sc.host.runtime_mut()
+        {
             rt.set_player_cell(cell);
         }
         let clock = match &self.sky {
@@ -127,6 +131,12 @@ impl<A: AudioOut> Session<A> {
             player: self.camera.position - Vec3::Z * EYE_HEIGHT,
             yaw: self.camera.yaw,
         };
+        // What the actors' graphs raised at their benches last frame.
+        if let Some(ai) = self.ai.as_mut() {
+            for call in ai.driver.bench.take() {
+                sc.host.bench_call(&call);
+            }
+        }
         let reshowing = sc.host.reshow_pending() > 0;
         let t = Instant::now();
         sc.host.set_menu_mode(paused);

@@ -50,6 +50,17 @@ dual-wielding choice:
 | Level | Use Stats |
 | Race, sex, voice type | Use Traits |
 | Combat style, AI data | Use AI Data |
+| Essential, protected, respawn, "Doesn't affect stealth meter", the record that names the actor | Use Base Data |
+| Which scripts it runs ([Scripting](scripting.md)) | Use Script |
+
+Ghost, invulnerable, unique and "doesn't bleed" are always the own record's:
+the Creation Kit writes inherited values into the child, and many children of
+the masters differ from their base-data template in these four (`MQ206Alduin`
+is invulnerable, `AlduinBase` is not) and hardly any in the Use Base Data
+flags. TODO(unverified): whether Unique follows Use Base Data (UESP does not
+list it), and whether `SetEssential` on a template reaches the actors that use
+it (only respawning looks there). What scripts and aliases set lies on top;
+`ActorBase.*` answers from the record alone.
 
 A voice type the governing record lacks is the race's for the sex. `GetLevel`
 of an actor is the level its stats are computed at; what the original reports
@@ -210,7 +221,11 @@ enter and exit clips use the root motion:
   the clip ends on the marker. The AI holds it still until the clip is over.
 - Getting up, the exit clip moves it from the marker. The AI waits for the
   graph's `IdleFurnitureExit` and then puts the actor where the clip ended,
-  so it walks off from there.
+  so it walks off from there. Where an exit raises none (the smelter, the
+  grain mill), `IdleChairGetUp` ends it, which the graph raises as it stands
+  up. It counts only once the graph is in `MT_Standing_State`: the same
+  event leaves sub-states of furniture still in use (the woodchopper's
+  pickup).
 
 The player gets up the same way (#289): its capsule follows the exit clip
 and it is held until the graph ends it. Where the clip ends it must have
@@ -677,10 +692,11 @@ puts the enchanter within 3 units and half a degree of the view measured
 in UESP's picture `File:SR-activity-Enchanting.jpg`. The mouse does not
 turn it and walls do not stop it (UESP, Skyrim:Frostmere Crypt, a
 grindstone whose camera leaves the cell). Once up, the view from before is
-back. The sawmill's clip and the exits of the smelter and the grain mill
-end while the player is still held: from the graph's `IdleChairGetUp` on
-the ordinary third-person view is back, as the bone of a standing body is
-behind its head. TODO(unverified): that the original takes no view key or
+back. The sawmill's clip leaves the player standing on its lever, and the
+exits of the smelter and the grain mill raise no `IdleFurnitureExit`: the
+graph's `IdleChairGetUp` ends the getting up for all three (and sends the
+player off the lever), and from it on the ordinary view is back, as the
+bone of a standing body is behind its head. TODO(unverified): that the original takes no view key or
 wheel under the bench's camera; ours takes neither.
 
 Furniture whose state raises no such event (chairs, beds, the armor

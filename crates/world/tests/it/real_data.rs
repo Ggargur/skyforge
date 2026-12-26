@@ -767,3 +767,15 @@ fn a_fort_soldier_has_the_level_and_the_voice_of_its_pick() {
         "{voice:?}"
     );
 }
+
+/// `MQ206Alduin` uses the base data of `AlduinBase`, which is not
+/// invulnerable; its own record is.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn alduin_in_the_past_is_invulnerable_by_his_own_record() {
+    let world = World::open(data_dir(), &MASTERS).expect("world");
+    let base = GlobalFormId::new(0, 0x00_04424A);
+    let facts = base_facts(&world, base, 1).expect("facts");
+    assert!(facts.invulnerable);
+    assert_ne!(facts.data_from, base);
+}

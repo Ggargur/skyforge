@@ -233,7 +233,7 @@ pub fn load_cell_full(
         let attach = crate::spell_art::ground_art_of(world, &mut art);
         let mut refs = adapt::cell_refs_with(&cell.scene, &extra, &attach);
         crate::names::set_pick_roles(world, &mut refs);
-        crate::objects::mark_perches(world, &mut refs);
+        crate::objects::mark_furniture(world, &mut refs);
         crate::objects::attach(&|p| world.read_asset(p), &mut refs);
         (Vec::new(), Vec::new(), refs)
     } else {

@@ -618,12 +618,20 @@ impl State {
                 MAX_COUNT - inv.and_then(|i| i.items.get(&form)).copied().unwrap_or(0)
             }
         };
+        // The references quest aliases hold among them go along once no
+        // other item of the form is left to be the one that stays.
+        let refs = self.held_alias_refs(from, form);
+        let have = self.item_count(from, form);
+        let going = count.min(room).min(have);
+        let along = refs.len().saturating_sub((have - going) as usize);
+        let item_ref = refs.first().copied().filter(|_| going == 1 && along == 1);
         let (taken, stolen) = self.take(
             from,
             form,
             count.min(room),
             Move {
                 other: Some(to),
+                item_ref,
                 ..Move::default()
             },
         );
@@ -633,12 +641,21 @@ impl State {
             taken,
             Move {
                 other: Some(from),
-                item_ref: None,
+                item_ref,
                 stolen: if keep_stolen { stolen } else { 0 },
             },
         );
         // Each copy keeps its improvement and charge.
         self.give_popped(to, form, given);
+        let along = refs.len().saturating_sub((have - given) as usize);
+        for &r in refs.iter().take(along).filter(|_| given > 0 && from != to) {
+            self.inventories.held.insert(r, to);
+            self.queue_inventory_event(InventoryEvent::ContainerChanged {
+                item_ref: r,
+                new: Some(to),
+                old: Some(from),
+            });
+        }
         given
     }
 
@@ -880,7 +897,8 @@ impl State {
         inv
     }
 
-    /// A reference of `form` that `holder` holds, if any.
+    /// A reference of `form` that `holder` holds, if any: one a quest
+    /// alias holds before any other.
     pub(crate) fn held_ref(
         &self,
         holder: GlobalFormId,
@@ -890,15 +908,36 @@ impl State {
         if held.is_empty() {
             return None;
         }
-        held.iter()
+        let mut of_form = held
+            .iter()
             .filter(|&(_, &h)| h == holder)
             .map(|(&r, _)| r)
-            .find(|&r| {
+            .filter(|r| {
                 self.refs
-                    .get(&r)
+                    .get(r)
                     .and_then(|s| s.as_ref())
                     .is_some_and(|s| s.base == Some(form))
-            })
+            });
+        let first = of_form.next()?;
+        if !self.alias_table.holding(first).is_empty() {
+            return Some(first);
+        }
+        of_form
+            .find(|&r| !self.alias_table.holding(r).is_empty())
+            .or(Some(first))
+    }
+
+    /// The references of `form` that `holder` holds and a quest alias
+    /// does too, in FormID order. A plain picked-up one is not followed:
+    /// what was eaten or spent of its form leaves it behind.
+    fn held_alias_refs(&mut self, holder: GlobalFormId, form: GlobalFormId) -> Vec<GlobalFormId> {
+        let held: Vec<_> = (self.inventories.held.iter())
+            .filter(|&(&r, &h)| h == holder && !self.alias_table.holding(r).is_empty())
+            .map(|(&r, _)| r)
+            .collect();
+        held.into_iter()
+            .filter(|&r| self.reference(r).and_then(|s| s.base) == Some(form))
+            .collect()
     }
 
     pub(crate) fn queue_inventory_event(&mut self, e: InventoryEvent) {

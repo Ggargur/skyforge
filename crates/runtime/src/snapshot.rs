@@ -464,8 +464,6 @@ impl Runtime {
             // (the host saves between frames).
             deferred: _,
             scriptless: _,
-            // From the records.
-            scripted_lists: _,
             teleports,
         } = self;
         let vm = vm.snapshot();
@@ -565,6 +563,9 @@ impl Runtime {
             player: _,
             player_base: _,
             player_cell: _,
+            player_unplaced: _,
+            // Who flies is the host's to say again.
+            in_flight: _,
             player_marker,
             progression: _,
             quests,
@@ -691,7 +692,6 @@ impl Runtime {
         let mut say_waiting = dialogue.say_waiting_stacks();
         say_waiting.sort_unstable();
         let crate::actors::ActorData {
-            npcs: _,
             states,
             reactions,
             relationships: _,
@@ -784,6 +784,7 @@ impl Runtime {
                 | Command::EnteredBleedout { .. }
                 | Command::CombatState { .. }
                 | Command::MagicApplied { .. }
+                | Command::LocationChanged { .. }
                 | Command::PlayerMoved(_)
                 | Command::RaceSwitched { .. }
                 | Command::LockChanged { .. } => None,
@@ -1079,6 +1080,11 @@ impl Runtime {
             st.fill_slot(i, a.filled);
         }
 
+        // The host says again where the player is and who flies: what the
+        // game left behind knew must not make a change of location.
+        st.player_cell = None;
+        st.player_unplaced = false;
+        st.in_flight.clear();
         st.lookups.created = snap.created_refs;
         for r in &snap.refs {
             if r.id.plugin_index() == CREATED_PLUGIN {

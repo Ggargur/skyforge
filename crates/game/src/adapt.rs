@@ -547,9 +547,11 @@ pub struct CellRef {
     pub teleport: Option<DoorLink>,
     /// The base object is a door: its collision follows its open state.
     pub door: bool,
-    /// The base object is an activator or a dragon perch: its model may have
-    /// a graph.
+    /// The base object is an activator, a dragon perch or a bench: its
+    /// model may have a graph.
     pub activator: bool,
+    /// The base object is a bench (`crate::objects::mark_furniture`).
+    pub bench: bool,
     /// The graph of its model ([`crate::objects`]).
     pub object: Option<Arc<crate::objects::ObjectModel>>,
     /// An actor's: the level its body was picked at when the cell was
@@ -570,6 +572,7 @@ impl CellRef {
             teleport: None,
             door: false,
             activator: false,
+            bench: false,
             object: None,
             level: None,
         }

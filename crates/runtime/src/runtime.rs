@@ -162,8 +162,6 @@ pub struct Runtime {
     pub(crate) deferred: Option<Deferred>,
     /// References known to have no scripts, so a reload skips the lookup.
     pub(crate) scriptless: HashSet<GlobalFormId>,
-    /// Whether a leveled actor list could bring scripts.
-    pub(crate) scripted_lists: HashMap<GlobalFormId, bool>,
     /// Load doors scripts activated for the player, oldest first.
     pub(crate) teleports: VecDeque<Teleport>,
 }
@@ -218,7 +216,6 @@ impl Runtime {
             stats: RuntimeStats::default(),
             deferred: None,
             scriptless: HashSet::new(),
-            scripted_lists: HashMap::new(),
             teleports: VecDeque::new(),
         }
     }
@@ -840,6 +837,9 @@ impl Runtime {
                 Command::LockChanged { target } => {
                     self.send_event(target, "OnLockStateChanged", Vec::new());
                 }
+                Command::LocationChanged { actor, from, to } => {
+                    self.send_location_change(actor, from, to);
+                }
                 Command::StageSet { quest, stage } => match &mut self.deferred {
                     Some(d) => d.stages.push((quest, stage)),
                     None => self.stage_set(quest, stage),
@@ -1295,8 +1295,15 @@ impl Runtime {
     /// cell of what is dropped by, placed at or moved to it).
     pub fn set_player_cell(&mut self, cell: Option<GlobalFormId>) {
         let mut st = lock(&self.shared);
-        st.player_cell = cell;
+        let was = std::mem::replace(&mut st.player_cell, cell);
         let player = st.player;
+        if let (Some(was), Some(now)) = (was, cell)
+            && was != now
+            && !std::mem::take(&mut st.player_unplaced)
+        {
+            let (from, to) = (st.location_of_cell(was), st.location_of_cell(now));
+            st.location_changed(player, from, to);
+        }
         if cell.is_some()
             && let Some(r) = st.reference(player)
         {
@@ -1335,21 +1342,15 @@ impl Runtime {
     /// Moves a reference silently: the host reports where a simulated
     /// body came to rest or moves (`GetPosition` follows it). Not a script
     /// change: it does not show up in [`Runtime::take_changed_references`].
-    /// False when `id` is not a reference.
+    /// An actor that is in another location by it hears of it
+    /// ([`crate::location_events`]). False when `id` is not a reference.
     pub fn set_reference_placement(
         &mut self,
         id: GlobalFormId,
         position: [f32; 3],
         angle: [f32; 3],
     ) -> bool {
-        match lock(&self.shared).reference(id) {
-            Some(r) => {
-                r.position = position;
-                r.angle = angle;
-                true
-            }
-            None => false,
-        }
+        lock(&self.shared).report_place(id, position, angle, None, true)
     }
 
     /// [`Runtime::set_reference_placement`] into `cell` (an interior, or a
@@ -1363,15 +1364,20 @@ impl Runtime {
         angle: [f32; 3],
         cell: GlobalFormId,
     ) -> bool {
-        match lock(&self.shared).reference(id) {
-            Some(r) => {
-                r.position = position;
-                r.angle = angle;
-                r.cell = Some(cell);
-                true
-            }
-            None => false,
-        }
+        lock(&self.shared).report_place(id, position, angle, Some(cell), true)
+    }
+
+    /// The host places a reference for the first time: as
+    /// [`Runtime::set_reference_location`] (`cell` None keeps the cell),
+    /// but it was nowhere before, so no change of location is told.
+    pub fn place_reference(
+        &mut self,
+        id: GlobalFormId,
+        position: [f32; 3],
+        angle: [f32; 3],
+        cell: Option<GlobalFormId>,
+    ) -> bool {
+        lock(&self.shared).report_place(id, position, angle, cell, false)
     }
 
     /// The base of the actor reference `id` when it is not where its

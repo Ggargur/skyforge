@@ -166,8 +166,7 @@ without moving the eye or its word:
 
 Unverified: that the original's meter rises evenly from the rest level and
 spreads evenly over the eye's 100 frames; what the frames past 100 are
-for; that no word shows on crouching itself; that "Use Base Data" covers
-the meter flag; that a cell's reset undoes the script's setting; that
+for; that no word shows on crouching itself; that a cell's reset undoes the script's setting; that
 every teammate is left out, and the summoned with them.
 
 **Sneak attacks.** A hit by the sneaking player on an actor that has not

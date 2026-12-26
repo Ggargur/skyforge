@@ -239,7 +239,7 @@
 //!   bound for reading them back.
 //! - `IsDead` is true for an `ACHR` with the "starts dead" record flag
 //!   (`0x200`) and for actors scripts killed (`Kill`, `KillSilent`)
-//!   until `Resurrect`. An essential actor (`ACBS` `0x2`, as
+//!   until `Resurrect`. An essential actor (`ACBS` `0x2` of its base data, as
 //!   `ActorBase.SetEssential` last set it, or an Essential reference alias
 //!   holding it) goes down in bleedout instead ([`bleedout`]); a
 //!   protected one (`ACBS` `0x800` or a Protected alias) does unless the
@@ -440,6 +440,7 @@ pub mod inventory;
 pub mod items;
 mod level_hold;
 pub mod load_screens;
+pub mod location_events;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;

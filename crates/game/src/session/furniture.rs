@@ -275,7 +275,13 @@ impl<A: AudioOut> Session<A> {
             self.furniture.hear(std::iter::empty());
             return;
         };
+        let up = graph.stood_up();
         self.furniture.hear(graph.raised_events());
+        // The sawmill's clip leaves the player standing, with no key.
+        if up && self.furniture.seated.is_some() && self.furniture.getting_on.is_none() {
+            self.stand_up();
+            return;
+        }
         if !self.furniture.animated_camera {
             return;
         }

@@ -55,9 +55,8 @@ the player is in their location, is not built yet.
 next record has the flag too, a leveled list picked for the reference as for
 its looks. Scripts of its own stay, their property values winning on a script
 both carry; the CK wiki's "Template Data" says they are ignored, which the
-data speaks against (`MQ304Alduin`'s death is in one). TODO(unverified). A
-list none of whose entries could bring a script (every one of the masters') is
-not picked for this. A cell reset's new pick brings the new scripts and drops
+data speaks against (`MQ304Alduin`'s death is in one). TODO(unverified).
+A cell reset's new pick brings the new scripts and drops
 the old. A save from before gets the missing ones when it is loaded, `OnInit`
 sent to those alone; a dragon it already holds dead gives no soul. This is how
 `MQ104Dragon` and `MQ106Dragon` burn and give their soul (`dragonActorSCRIPT`);
@@ -331,11 +330,40 @@ hand places their explosion); `InterruptCast` on an actor;
 the crossbow traps have not been played; falling
 rocks and other traps that are loose bodies; the push of others than the
 player; blocking a trap or a dart; models whose graph plays the NIF's own
-sequences do not move; models that move by themselves stand still until sent
-an event; the clips' sounds; an object that is disabled keeps its graph; an
-object created at run time, and one whose base is not an `ACTI` (furniture,
-traps of another kind), has none. So the lever of Bleak Falls Barrow's
-pillar puzzle, a piece of furniture, does not move when pulled.
+sequences do not move (a bench's do); models that move by themselves stand
+still until sent an event; the clips' sounds; an object that is disabled
+keeps its graph; an object created at run time, and one whose base is not
+an `ACTI`, a dragon perch or a bench (other furniture, traps of another
+kind), has none. So the lever of Bleak Falls Barrow's pillar puzzle, a
+piece of furniture, does not move when pulled.
+
+**Benches** (the workbenches with a graph, and the sawmill) work with
+whoever uses them, the player or another. No public page we know says how, but the
+data does: the vanilla human graph raises `BlacksmithSharpeningWheelSpin`,
+`Bellows`, `Hammer`, `SlavePush`, `MillLogPileLoadStart`, names nothing in it
+waits for and the benches' own graphs take. So the bench is sent every event
+its user's graph raises, from when the user is on its marker until its graph
+is off it. The bench's clips move its nodes (the grindstone's wheel and
+pedal) and its states' model sequences play on its effect and nodes: the
+grindstone's `Sparks`, the forge's `Bellows`, `Hammer`, `Temper` and
+`Discard`, each started over when the user raises its name again. A sequence
+blended beside a clip with no weight plays all the same (TODO(unverified);
+`Sparks` is blended so). Once the user is gone, however it went, the bench is
+sent `IdleForceDefaultState` and `end` and stops being stepped ten seconds
+later, back as it was (TODO(unverified): what the original sends). The
+sawmill's graph takes neither: the log its user loaded lies on the chute
+until its script, woken by the lever, has it cut. A bench that a script has
+sent on is stepped from then, whoever leaves it: the cut takes 49 seconds,
+and the player may sit down there again meanwhile. A bench's states are not
+saved: a load finds nobody at it, and no log on the chute, though the
+sawmill's script may still say one is ready (the next pull of the lever then
+cuts nothing, and the script is back at waiting).
+
+Not done there: the forge's leather bellows is a skinned shape and keeps its
+form while its rope, pulleys and handle move; the smelter rests, for the
+human graph raises nothing its `Pour` or `break` take; the cooking spit has
+not been played; the benches' sounds (#516); other furniture with a graph
+(levers, the dwemer pipes and ports, coffins, shackles).
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until
@@ -504,6 +532,25 @@ the nearest of the loaded area, each alias's script moves a trigger sphere (580
 units) to its own, and entering one is what the mode takes as being near heat.
 Raw meat against cooked works (a probe: raw beef
 took 18 of the hunger need, cooked 380).
+
+## Change of location
+
+`OnLocationChange(akOldLoc, akNewLoc)` goes to the player and to every actor
+whose place the runtime follows, when the location of the cell he stands in
+(`GetCurrentLocation`) is another: the host reports the player's cell and
+where actors walk, and a script's `MoveTo` or `SetPosition` counts too. It
+reaches the actor's scripts, the aliases holding it and the magic effects on
+it. Either location may be None.
+
+- Not sent for where someone was first: the player's first cell of a session,
+  the cell a new game's opening takes him from,
+  a load, an actor the host places for the first time
+  (TODO(unverified): what the original sends there), and not for a reset or a
+  respawn that takes an actor home.
+- Not sent for an actor in the air; on landing the location he took off from
+  is compared with the one he is in (CK wiki "OnLocationChange - Actor").
+  One killed in the air is down as he dies.
+- An event not yet sent is not saved, like a hit of the same frame.
 
 ## Activation
 

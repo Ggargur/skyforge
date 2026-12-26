@@ -323,6 +323,29 @@ impl State {
         self.inventories.held.contains_key(&r)
     }
 
+    /// Puts the reference `r`, just made, into `holder`'s inventory, as
+    /// one picked up is kept. It stays loose where `holder` is no actor
+    /// or container, or `r` no item (a leveled list). No script is told.
+    /// TODO(unverified): that the original sends no event for it.
+    pub(crate) fn put_inside(&mut self, r: GlobalFormId, holder: GlobalFormId) {
+        let Some(form) = self.reference(r).and_then(|s| s.base) else {
+            return;
+        };
+        let Some((signature, base)) = self.reference(holder).map(|s| (s.signature, s.base)) else {
+            return;
+        };
+        let holds = holder == self.player
+            || signature == *b"ACHR"
+            || base.is_some_and(|b| self.world.container_info(b).is_some());
+        if holds
+            && self.item_info(form).is_some()
+            && self.inventories.held.len() < MAX_HELD
+            && self.give_quietly(holder, form, 1, 0) > 0
+        {
+            self.inventories.held.insert(r, holder);
+        }
+    }
+
     /// How many items the placed reference `r` stands for.
     pub fn stack_size(&mut self, r: GlobalFormId) -> u32 {
         if let Some(&(n, _)) = self.inventories.stacks.get(&r) {
@@ -362,7 +385,12 @@ impl State {
         taker: GlobalFormId,
         judged: Option<GlobalFormId>,
     ) -> Option<PickedUp> {
-        if self.is_held(r) || self.is_disabled(r) {
+        if self.is_held(r) {
+            // A script moves it out of whoever has it (CK wiki "AddItem -
+            // ObjectReference"); nobody picks up what is in an inventory.
+            return judged.is_none().then(|| self.move_held(r, taker))?;
+        }
+        if self.is_disabled(r) {
             return None;
         }
         let form = self.reference(r)?.base?;
@@ -417,6 +445,46 @@ impl State {
         })
     }
 
+    /// The held reference `r` goes from its holder to `taker`, as one item.
+    fn move_held(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
+        let holder = *self.inventories.held.get(&r)?;
+        let form = self.reference(r)?.base?;
+        if holder == taker {
+            return None;
+        }
+        let to = Move {
+            other: Some(taker),
+            item_ref: Some(r),
+            stolen: 0,
+        };
+        let (taken, stolen) = self.take(holder, form, 1, to);
+        if taken == 0 {
+            return None;
+        }
+        let from = Move {
+            other: Some(holder),
+            item_ref: Some(r),
+            stolen,
+        };
+        if self.give(taker, form, 1, from) == 0 {
+            self.give_quietly(holder, form, 1, stolen);
+            return None;
+        }
+        self.give_popped(taker, form, 1);
+        self.inventories.held.insert(r, taker);
+        self.queue_inventory_event(InventoryEvent::ContainerChanged {
+            item_ref: r,
+            new: Some(taker),
+            old: Some(holder),
+        });
+        Some(PickedUp {
+            form,
+            count: 1,
+            stolen,
+            owner: None,
+        })
+    }
+
     /// `holder` drops `count` of `form`: a reference stands for them where
     /// the holder is (the one it picked up, for a single item it held,
     /// else a new one for the stack). None when it has none.
@@ -442,7 +510,12 @@ impl State {
         }
         let at = self.reference(holder).map(|s| (s.position, s.angle));
         let cell = self.parent_cell(holder);
-        let r = match held.filter(|_| taken == 1) {
+        // A quest's reference stands for a whole stack: it does not stay
+        // behind in an inventory that has none.
+        let quest = held.filter(|&r| {
+            !self.alias_table.holding(r).is_empty() && self.item_count(holder, form) == 0
+        });
+        let r = match quest.or(held.filter(|_| taken == 1)) {
             Some(r) => {
                 self.inventories.held.remove(&r);
                 self.queue_inventory_event(InventoryEvent::ContainerChanged {
