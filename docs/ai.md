@@ -68,10 +68,11 @@ holds:
   `IsLinkedTo` and `GetWithinDistance`;
 - the input parameter of `IsLinkedTo`, `GetIsReference`, `GetDistance` and
   `GetWithinDistance`, likewise. `GetWithinDistance`'s distance then names an
-  input too (TODO(unverified): read off the data, where each of its 228 uses
+  input too (TODO(unverified): read off the data, where every one of its uses
   in the packages' branches names a number input); the reference must be
-  nearer than it (CK wiki "GetWithinDistance"). `GetIsReference` is how a `GroupMovement` package tells its members apart: the one
-  in "Actor1" patrols or travels and the others follow him;
+  nearer than it (CK wiki "GetWithinDistance"). `GetIsReference` is how a
+  `GroupMovement` package tells its members apart: the one in "Actor1" patrols
+  or travels and the others follow him;
 - `GetNumericPackageData`: the input's number, a bool as 0 or 1, else 0 (CK
   wiki "GetNumericPackageData").
 
