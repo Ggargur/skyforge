@@ -422,13 +422,15 @@ a stolen mark on the stack is taken to be theirs.
   it (TODO(unverified): whether the original lists it and refuses).
 - It weighs nothing, though its card says the weight (UESP "Skyrim:Quest
   Items").
-- A jail leaves it with him, stolen or not (UESP "Skyrim:The Lost Helm").
+- A jail leaves it with him, stolen or not (UESP "Skyrim:Dungeon
+  Delving (Jarl - Caves)").
   `RemoveAllItems` leaves it unless `abRemoveQuestItems` (CK wiki
   "RemoveAllItems - ObjectReference"). A script that names it, or its form,
   takes it all the same; destroyed by its form, the last one takes the
   reference with it.
 - It can be picked from a pocket, the claw from the living Arvel too, and
-  reverse pickpocketed (UESP "Skyrim:Jagged Crown": "even though the Crown
+  reverse pickpocketed (UESP "Skyrim:The Jagged
+  Crown (Imperial)": "even though the Crown
   is marked as a quest item").
 - The menus show no mark: the four item movies (`inventorymenu.swf`,
   `containermenu.swf`, `bartermenu.swf`, `favoritesmenu.swf`) name no quest

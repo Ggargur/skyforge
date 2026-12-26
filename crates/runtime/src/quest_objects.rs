@@ -18,13 +18,13 @@
 //!   not eat it (`sNoEatQuestItem`).
 //! - It weighs nothing, though its card says otherwise (UESP
 //!   "Skyrim:Quest Items", <https://en.uesp.net/wiki/Skyrim:Quest_Items>).
-//! - A jail does not take it, stolen or not (UESP "Skyrim:The Lost
-//!   Helm"). `RemoveAllItems` leaves it unless `abRemoveQuestItems` (CK
+//! - A jail does not take it, stolen or not (UESP "Skyrim:Dungeon
+//!   Delving (Jarl - Caves)"). `RemoveAllItems` leaves it unless `abRemoveQuestItems` (CK
 //!   wiki "RemoveAllItems - ObjectReference"); a script that names it
 //!   takes it ([`crate::items`]).
 //! - It can still be picked from a pocket, and put into one: UESP
-//!   "Skyrim:Jagged Crown" has it reverse pickpocketed "even though the
-//!   Crown is marked as a quest item".
+//!   "Skyrim:The Jagged Crown (Imperial)" has the crown reverse
+//!   pickpocketed "even though the Crown is marked as a quest item".
 
 use std::collections::BTreeMap;
 
