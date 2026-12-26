@@ -263,7 +263,8 @@ impl<A: AudioOut> Session<A> {
                         .map()
                         .event(GAMEPLAY, Device::Mouse, code, &Default::default());
                 if matches!(bound.and_then(Event::named), Some(Event::Zoom { .. })) {
-                    if !self.player_controls().cam_switch {
+                    // Nor under the bench's camera (the view key's rule).
+                    if !self.player_controls().cam_switch || self.bone_view().is_some() {
                         return;
                     }
                     let was = self.view.third_person;
@@ -287,7 +288,11 @@ impl<A: AudioOut> Session<A> {
                     .and_then(|u| u.lockpicking())
                 {
                     menu.mouse_moved(dx);
-                } else if !self.menu_open() && self.player_controls().looking {
+                } else if !self.menu_open()
+                    && self.player_controls().looking
+                    // The bench's camera is not the mouse's to turn.
+                    && self.bone_view().is_none()
+                {
                     self.help.performed("Look");
                     let (dx, dy, rate) = self.controls.turn(dx, dy);
                     self.camera.rotate(dx, dy, rate);

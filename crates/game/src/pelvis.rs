@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Quat, Vec3};
-use sky_hkx::graph::Project;
-use sky_hkx::{AnimationContainer, QsTransform};
+use sky_hkx::graph::{ClipSample, Project};
+use sky_hkx::{AnimationContainer, QsTransform, Skeleton};
 
 /// The pelvis bone of the human skeleton (lowercase).
 const PELVIS: &str = "npc pelvis [pelv]";
@@ -112,6 +112,52 @@ impl PelvisHeights {
     /// read).
     pub fn bone(&self, project: &Project, animation: u32, time: f32, name: &str) -> Option<Mat4> {
         let rig = self.rig(&project.rig_path())?;
+        let hk = rig.skeletons.first()?;
+        let bone = bone_index(hk, name)?;
+        self.bone_on(hk, project, animation, time, bone, false)
+    }
+
+    /// Where the camera bone `name` (a bone without a parent) is in the
+    /// pose the graph's `clips` blend to, as the renderer blends them:
+    /// each clip by its weight and what its bone weights give the bone,
+    /// additive clips left out. `None` when no clip weighs it.
+    ///
+    /// The clips' own translation counts, though the human skeleton locks
+    /// the bone's: from its reference place every bench would be seen the
+    /// same way, and the clips' place puts the enchanter within 3 units
+    /// and half a degree of the view measured in UESP's picture
+    /// File:SR-activity-Enchanting.jpg.
+    pub fn camera_bone(
+        &self,
+        project: &Project,
+        clips: &[ClipSample],
+        name: &str,
+    ) -> Option<(Vec3, Quat)> {
+        let rig = self.rig(&project.rig_path())?;
+        let hk = rig.skeletons.first()?;
+        let bone = bone_index(hk, name)?;
+        let posed = clips.iter().filter_map(|c| {
+            let mask = c.mask.map_or(1.0, |m| {
+                sky_hkx::graph::bone_weight(project.bone_weights(m), bone)
+            });
+            let weight = c.weight * mask;
+            (weight > 0.0 && !project.is_additive(c.animation)).then(|| {
+                let at = self.bone_on(hk, project, c.animation, c.time, bone, true)?;
+                Some((weight, at))
+            })?
+        });
+        blend(posed)
+    }
+
+    fn bone_on(
+        &self,
+        hk: &Skeleton,
+        project: &Project,
+        animation: u32,
+        time: f32,
+        bone: usize,
+        unlocked: bool,
+    ) -> Option<Mat4> {
         let path = project.animation_path(animation)?;
         let cached = self.cache.lock().ok()?.clips.get(&path).cloned();
         let clip = cached.unwrap_or_else(|| {
@@ -121,19 +167,45 @@ impl PelvisHeights {
             }
             clip
         })?;
-        let hk = rig.skeletons.first()?;
         let anim = clip.animations.first()?;
-        let bone = hk
-            .bones
-            .iter()
-            .position(|b| b.name.eq_ignore_ascii_case(name))?;
         let identity = sky_hkx::Binding::default();
         let binding = clip.bindings.first().unwrap_or(&identity);
         let (mut tracks, mut pose) = (Vec::new(), Vec::new());
         let t = time.clamp(0.0, anim.duration.max(0.0));
         hk.pose(anim, binding, t, &mut tracks, &mut pose);
+        // `tracks` holds what was sampled, locked or not.
+        if unlocked && let Some(q) = (0..tracks.len()).find(|&i| binding.bone(i) == Some(bone)) {
+            pose.get_mut(bone)?.translation = tracks[q].translation;
+        }
         bone_at(&hk.bones, &pose, bone)
     }
+}
+
+fn bone_index(hk: &Skeleton, name: &str) -> Option<usize> {
+    hk.bones
+        .iter()
+        .position(|b| b.name.eq_ignore_ascii_case(name))
+}
+
+/// The weighted mean of bone transforms: the place, and the rotation
+/// summed in one hemisphere. `None` without a finite one of any weight.
+fn blend(posed: impl Iterator<Item = (f32, Mat4)>) -> Option<(Vec3, Quat)> {
+    let (mut at, mut turn, mut total) = (Vec3::ZERO, Quat::from_xyzw(0.0, 0.0, 0.0, 0.0), 0.0);
+    for (w, m) in posed {
+        let (_, r, t) = m.to_scale_rotation_translation();
+        if !(w.is_finite() && t.is_finite() && r.is_finite()) {
+            continue;
+        }
+        turn += if turn.dot(r) < 0.0 { -r } else { r } * w;
+        at += t * w;
+        total += w;
+    }
+    if turn.length_squared() <= 1e-12 {
+        return None;
+    }
+    let turn = turn.normalize();
+    let at = at / total;
+    at.is_finite().then_some((at, turn))
 }
 
 /// The pelvis height of `clip` on the first skeleton of `rig`.
@@ -187,7 +259,7 @@ fn to_mat4(q: &QsTransform) -> Mat4 {
 mod tests {
     use super::*;
     use sky_hkx::classes::{Animation, AnimationData};
-    use sky_hkx::{Binding, Bone, Skeleton};
+    use sky_hkx::{Binding, Bone};
 
     fn bone(name: &str, parent: Option<usize>) -> Bone {
         Bone {
@@ -255,6 +327,24 @@ mod tests {
         let (skeleton, clip) = rig(Some(1));
         let h = pelvis_height(&skeleton, &clip).expect("height");
         assert!((h - (40.0 + 23.75)).abs() < 1e-3, "{h}");
+    }
+
+    /// The clips' places of a bone by weight, the rotations summed in one
+    /// hemisphere; what weighs nothing or is not finite is left out.
+    #[test]
+    fn bone_places_blend_by_weight() {
+        let at = |x: f32, turn: Quat| Mat4::from_rotation_translation(turn, Vec3::new(x, 0.0, 0.0));
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let posed = [
+            (0.75, at(40.0, quarter)),
+            (0.25, at(80.0, -quarter)),
+            (0.5, at(f32::NAN, quarter)),
+        ];
+        let (place, turn) = blend(posed.into_iter()).expect("blended");
+        assert!((place.x - 50.0).abs() < 1e-3, "{place}");
+        assert!(turn.dot(quarter).abs() > 0.999, "{turn}");
+        assert_eq!(blend(std::iter::empty()), None);
+        assert_eq!(blend([(0.0, at(1.0, quarter))].into_iter()), None);
     }
 
     #[test]

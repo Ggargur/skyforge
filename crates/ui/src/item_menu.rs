@@ -27,7 +27,9 @@
 //!   `damage`, `armor`, `effects`, `description`).
 //!
 //! And what the movies send through `GameDelegate.call`:
-//! `RequestItemCardInfo` when the highlighted item changes, `ItemSelect`
+//! `UpdateItem3D(shown)` when the chosen item's model is to stand beside
+//! the list or not ([`ItemMenu::model_item`]), `RequestItemCardInfo` when
+//! the highlighted item changes, `ItemSelect`
 //! (use or equip the highlighted item), `ItemDrop(amount)` after the game
 //! asked for a drop with the `DropItem` callback, `ItemTransfer(amount,
 //! fromContainer)` and `TakeAllItems` in the container menu, `EquipItem`
@@ -372,6 +374,8 @@ pub struct ItemMenu {
     title: String,
     info: PlayerInfo,
     events: Vec<ItemMenuEvent>,
+    /// The movie asks for the chosen item's model (`UpdateItem3D`).
+    model_shown: bool,
     drawn: Option<std::time::Instant>,
 }
 
@@ -407,6 +411,7 @@ impl ItemMenu {
             title: String::new(),
             info: PlayerInfo::default(),
             events: Vec::new(),
+            model_shown: false,
             drawn: None,
         }
     }
@@ -541,6 +546,7 @@ impl ItemMenu {
         self.open = true;
         self.closing = false;
         self.close_wanted = false;
+        self.model_shown = false;
         self.age = std::time::Duration::ZERO;
         self.drawn = None;
     }
@@ -683,6 +689,20 @@ impl ItemMenu {
         }
     }
 
+    /// The item whose model stands beside the list now: the highlighted
+    /// one of the inventory, container or barter menu, while its movie
+    /// asks for it. The magic menu's models are not drawn.
+    pub fn model_item(&mut self) -> Option<u64> {
+        let items = matches!(
+            self.kind,
+            ItemMenuKind::Inventory | ItemMenuKind::Container | ItemMenuKind::Barter
+        );
+        if !(items && self.open && !self.closing && self.model_shown) {
+            return None;
+        }
+        self.selected_id()
+    }
+
     fn selected_id(&mut self) -> Option<u64> {
         let i = self.selected()?;
         match self.kind {
@@ -811,6 +831,7 @@ impl ItemMenu {
             }
             match parse(&c) {
                 Some(Call::Card) => self.refresh_card(),
+                Some(Call::Model(shown)) => self.model_shown = shown,
                 Some(Call::Select(amount)) => {
                     let Some(i) = self.selected() else {
                         continue;
@@ -868,6 +889,7 @@ impl ItemMenu {
             self.open = false;
             self.closing = false;
             self.close_wanted = false;
+            self.model_shown = false;
             self.menu
                 .set(&format!("{}._visible", self.root()), false.into());
             self.events.push(ItemMenuEvent::Closed);
@@ -1031,6 +1053,8 @@ pub(crate) fn card_info(
 #[derive(Debug, PartialEq)]
 enum Call {
     Card,
+    /// Show the chosen item's model, or not.
+    Model(bool),
     /// Use the item, or trade this many of it (barter).
     Select(u32),
     /// The price of a sale the vendor cannot pay in full.
@@ -1095,6 +1119,7 @@ fn parse(call: &UiCall) -> Option<Call> {
     let arg = |i: usize| call.args.get(i + 1);
     match call.name.as_str() {
         "RequestItemCardInfo" => Some(Call::Card),
+        "UpdateItem3D" => Some(Call::Model(matches!(arg(0), Some(Value::Bool(true))))),
         "ItemSelect" if matches!(arg(0), Some(Value::Number(_))) => {
             Some(Call::Select(amount_arg(arg(0))))
         }
@@ -1154,6 +1179,14 @@ mod tests {
         );
         assert_eq!(parse(&call("TakeAllItems", vec![])), Some(Call::TakeAll));
         assert_eq!(parse(&call("CloseMenu", vec![])), Some(Call::Close));
+        assert_eq!(
+            parse(&call("UpdateItem3D", vec![true.into()])),
+            Some(Call::Model(true))
+        );
+        assert_eq!(
+            parse(&call("UpdateItem3D", vec![false.into()])),
+            Some(Call::Model(false))
+        );
         assert_eq!(parse(&call("PlaySound", vec![])), None);
     }
 

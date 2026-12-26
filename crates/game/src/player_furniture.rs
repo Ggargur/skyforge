@@ -31,6 +31,14 @@
 //! ([`SLIDE_TIME`]), the nearest allowed side, and no getting up until the
 //! enter is over. The game also turns to third person on some furniture
 //! only; here the body is shown on all of it.
+//!
+//! The benches' states raise `StartAnimatedCamera`: the view is then the
+//! actor's camera bone until the player or its graph is up
+//! ([`PlayerFurniture::hear`]).
+//! TODO(unverified): what furniture that raises nothing shows (chairs, the
+//! armor workbench), and the keyword `FurnitureForce3rdPerson`, which is
+//! not read: there the ordinary third-person view is kept, as no public
+//! source says more.
 
 use std::f32::consts::{PI, TAU};
 
@@ -42,6 +50,11 @@ use sky_runtime::Runtime;
 use crate::animation::Pose;
 use crate::player::Act;
 use crate::player_graph::PlayerGraph;
+
+/// What the human graph raises once it has faded out of a furniture state
+/// (seen at the mills, smelter, tanning rack and alchemy lab), whether
+/// it was told to get up or its clip ended by itself.
+const GRAPH_UP: &str = "IdleChairGetUp";
 
 /// The marker the player is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -183,6 +196,12 @@ pub struct PlayerFurniture {
     /// The furniture the player's package sits it on
     /// ([`crate::ai`]'s player walk).
     pub by_package: Option<GlobalFormId>,
+    /// The graph raised `StartAnimatedCamera` ([`PlayerFurniture::hear`]):
+    /// the view is the actor's camera bone until the player or its graph is
+    /// up. Not saved, as the furniture itself is not.
+    pub animated_camera: bool,
+    /// That view this frame: its place, yaw and pitch.
+    pub bone_view: Option<(Vec3, f32, f32)>,
 }
 
 /// Where getting up has got to, after a graph update.
@@ -202,6 +221,28 @@ impl PlayerFurniture {
     /// Whether the body is on (or getting off) a marker.
     pub fn busy(&self) -> bool {
         self.seated.is_some() || self.getting_up.is_some()
+    }
+
+    /// What the graph raised: `StartAnimatedCamera` gives the view to the
+    /// camera bone, `EndAnimatedCamera` takes it back, and so does
+    /// `IdleChairGetUp`: the sawmill's clip and the exits of the smelter
+    /// and the grain mill end seconds before the player is up, and the bone
+    /// of a standing body is behind its head. Off furniture nothing does
+    /// (the sprint and the feeding raise the camera's events too).
+    pub fn hear<'a>(&mut self, raised: impl Iterator<Item = &'a str>) {
+        if !self.busy() {
+            (self.animated_camera, self.bone_view) = (false, None);
+            return;
+        }
+        for event in raised {
+            if event.eq_ignore_ascii_case("StartAnimatedCamera") {
+                self.animated_camera = true;
+            } else if event.eq_ignore_ascii_case("EndAnimatedCamera")
+                || event.eq_ignore_ascii_case(GRAPH_UP)
+            {
+                (self.animated_camera, self.bone_view) = (false, None);
+            }
+        }
     }
 
     /// The furniture the player is on because its package put it there.
@@ -410,6 +451,33 @@ mod tests {
     }
 
     #[test]
+    fn the_cameras_events_count_on_furniture_only_until_the_player_is_up() {
+        let start = ["StartAnimatedCamera"];
+        let mut state = PlayerFurniture::default();
+        state.hear(start.into_iter());
+        assert!(!state.animated_camera, "a feeding's, off furniture");
+        state.seated = PlayerSeat::of(&bench(), 0);
+        state.hear(["FootLeft"].into_iter());
+        assert!(!state.animated_camera, "a chair's state raises none");
+        state.hear(start.into_iter());
+        state.bone_view = Some((Vec3::ZERO, 0.0, 0.0));
+        // Getting up, and frames with nothing raised.
+        state.stand_up(false);
+        state.hear(std::iter::empty());
+        assert!(state.animated_camera && state.bone_view.is_some());
+        for end in ["EndAnimatedCamera", GRAPH_UP] {
+            state.hear([end].into_iter());
+            assert_eq!((state.animated_camera, state.bone_view), (false, None));
+            state.hear(start.into_iter());
+            state.bone_view = Some((Vec3::ZERO, 0.0, 0.0));
+        }
+        // Up.
+        assert!(state.rise(None).is_some());
+        state.hear(std::iter::empty());
+        assert_eq!((state.animated_camera, state.bone_view), (false, None));
+    }
+
+    #[test]
     fn moving_away_or_dying_forgets_the_furniture() {
         let f = bench();
         let seat = PlayerSeat::of(&f, 0).expect("seat");
@@ -419,6 +487,7 @@ mod tests {
             seated: Some(seat),
             getting_on: Some(GettingOn::new(Vec3::ZERO, 0.0)),
             getting_up: None,
+            ..PlayerFurniture::default()
         };
         assert!(state.busy());
         assert_eq!(state.forget(), Some(seat.seat));

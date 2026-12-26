@@ -642,6 +642,29 @@ block's `ResourceFurnitureScript` gives firewood on the chopping clip's
 `AddToInventory`. `--sit <formid>` takes a furniture's marker at the
 start.
 
+At a crafting bench the view is the actor's own camera. The bench states of
+`mt_behavior.hkx` (sharpening wheel, forge, enchanter, tanning rack,
+alchemy lab, cooking spit and pot, smelter, oven, mills) raise
+`StartAnimatedCamera`, and from then until the player is up the view is the
+skeleton's bone `Camera3rd [Cam3]`, in the space of the body, as the
+graph's clips pose it, looking along its +Y. It gets there as the state's
+clips fade in. The clips' translation counts although the skeleton locks it: from
+its reference place every bench would look the same, and the clips' place
+puts the enchanter within 3 units and half a degree of the view measured
+in UESP's picture `File:SR-activity-Enchanting.jpg`. The mouse does not
+turn it and walls do not stop it (UESP, Skyrim:Frostmere Crypt, a
+grindstone whose camera leaves the cell). Once up, the view from before is
+back. The sawmill's clip and the exits of the smelter and the grain mill
+end while the player is still held: from the graph's `IdleChairGetUp` on
+the ordinary third-person view is back, as the bone of a standing body is
+behind its head. TODO(unverified): that the original takes no view key or
+wheel under the bench's camera; ours takes neither.
+
+Furniture whose state raises no such event (chairs, beds, the armor
+workbench) keeps the third-person view. TODO(unverified): no public source
+says what the original shows there, and the keyword
+`FurnitureForce3rdPerson` is not read.
+
 Closing a crafting station's menu gets the player up (the exit plays).
 Loading a save, going through a door, a scripted move and dying all
 forget the furniture: the marker is released, a pending request dropped,

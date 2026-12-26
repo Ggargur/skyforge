@@ -18,6 +18,7 @@ use sky_render::{
 
 use sky_render::lod::{Grid, LodMesh};
 
+use crate::item_menus::ItemModel;
 use crate::lod::LodSink;
 
 /// What the scene has loaded and how much is still on its way: the
@@ -127,6 +128,10 @@ pub trait SceneSink {
     /// Draws that model close up (`Scene::set_moving_close_up`). Nothing by
     /// default.
     fn set_moving_close_up(&mut self, _key: u64, _view: CloseUp) {}
+
+    /// Shows the item menus' chosen item, or nothing
+    /// (`Scene::set_item_view`). Nothing by default.
+    fn set_item_view(&mut self, _item: Option<&ItemModel>) {}
 
     /// Stops drawing what [`SceneSink::set_moving`] drew for `key`.
     fn remove_moving(&mut self, _key: u64) {}
@@ -598,6 +603,10 @@ impl SceneSink for Scene {
         Scene::set_moving_close_up(self, key, view);
     }
 
+    fn set_item_view(&mut self, item: Option<&ItemModel>) {
+        Scene::set_item_view(self, item.map(|i| (i.model.as_str(), i.alternate.as_ref())));
+    }
+
     fn remove_moving(&mut self, key: u64) {
         Scene::remove_moving(self, key);
     }
@@ -812,6 +821,8 @@ pub struct RecordingScene {
     pub moving: HashMap<u64, (String, Mat4)>,
     pub moving_sequences: HashMap<u64, (&'static str, f32)>,
     pub moving_close_up: HashMap<u64, CloseUp>,
+    /// The item view's model.
+    pub item_view: Option<String>,
     /// Collision switches, last value per reference.
     pub collision: HashMap<u64, bool>,
     /// The keys of references added through [`SceneSink::add_references`]
@@ -1031,6 +1042,10 @@ impl SceneSink for RecordingScene {
 
     fn set_moving_close_up(&mut self, key: u64, view: CloseUp) {
         self.moving_close_up.insert(key, view);
+    }
+
+    fn set_item_view(&mut self, item: Option<&ItemModel>) {
+        self.item_view = item.map(|i| i.model.clone());
     }
 
     fn remove_moving(&mut self, key: u64) {

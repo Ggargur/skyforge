@@ -256,6 +256,7 @@ mod tests {
             weight_heavy: None,
             hangs_from: None,
             effects: None,
+            inv_marker: None,
         };
         let p = PickMesh::from_model(&model, false);
         assert_eq!(p.triangle_count(), 1);
