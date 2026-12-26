@@ -692,6 +692,11 @@ fn locations_cells_and_ref_types() {
     assert!(eval(&mut m, Some(city), &[c(562, EQ, 1.0).p1(kw)]));
     assert!(eval(&mut m, Some(city), &[c(563, EQ, 1.0).p1(ref_type)]));
     assert!(eval(&mut m, Some(hold), &[c(563, EQ, 0.0).p1(ref_type)]));
+    // On a reference, the location it is in; `HasKeyword` asks the
+    // reference itself.
+    m.current.insert(g(ACTOR), g(city));
+    assert!(eval(&mut m, s, &[c(562, EQ, 1.0).p1(kw)]));
+    assert!(eval(&mut m, s, &[c(560, EQ, 0.0).p1(kw)]));
 }
 
 #[test]
