@@ -196,6 +196,10 @@ fn a_guide_waits_for_the_player_he_escorts() {
     });
     let (_, kind, from, _) = ralof(&r.session).expect("Ralof");
     assert_eq!(kind, ProcedureKind::Escort);
+    // A guide: at a load door he would wait (`live.rs`).
+    let player = rt(&mut r).player();
+    let escort = load_package(r.session.world(), ESCORT).expect("package");
+    assert!(escort.leads(player));
     // The player stays: he goes on ahead a little and waits.
     r.wait(900);
     let (_, _, at, doing) = ralof(&r.session).expect("Ralof");
