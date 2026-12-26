@@ -1,6 +1,7 @@
 //! Helgen's keep on the real data: from the yard through a front door after
-//! Hadvar or Ralof, the hands cut free, the gear in the first room and the
-//! first fight of each side, with no stage set. The test here plays both sides with the menus from a save
+//! Hadvar or Ralof, the hands cut free, the gear in the first room, the
+//! first fight of each side and, after Ralof, the store room and the
+//! torture room, with no stage set. The test here plays both sides with the menus from a save
 //! made at the choice, and loads at the stages on the way; the walk from a
 //! new game goes on into the keep in `opening_unbroken_real.rs`.
 
@@ -196,7 +197,12 @@ pub(crate) fn open_the_gear(r: &mut Headless, side: Side, turns: f32) {
     }
     // The guide may stand in the way of one side of the body: aim at
     // others, then from another spot.
-    'spots: for spot in [None, Some((-80.0, 0.0)), Some((0.0, -80.0)), Some((80.0, 0.0))] {
+    'spots: for spot in [
+        None,
+        Some((-80.0, 0.0)),
+        Some((0.0, -80.0)),
+        Some((80.0, 0.0)),
+    ] {
         if let Some((x, y)) = spot {
             walk_up(r, &mut follower, at + Vec3::new(x, y, 0.0), 45.0);
         }
@@ -254,10 +260,15 @@ struct Before {
     enemies: [bool; 2],
 }
 
-fn scene(side: Side) -> GlobalFormId {
-    GlobalFormId(match side {
-        Side::Hadvar => 0x0002_0167,
-        Side::Ralof => 0x0004_E1E2,
+/// The scene that leads the side: `MQ101KeepIntroSceneA` or B up to the
+/// first fight, `MQ101KeepScene2A` or B from stage 300.
+fn scene(r: &Headless, side: Side) -> GlobalFormId {
+    let on = done(&r.session, 300);
+    GlobalFormId(match (side, on) {
+        (Side::Hadvar, false) => 0x0002_0167,
+        (Side::Ralof, false) => 0x0004_E1E2,
+        (Side::Hadvar, true) => 0x0002_6358,
+        (Side::Ralof, true) => 0x000B_622C,
     })
 }
 
@@ -268,7 +279,7 @@ fn look(r: &Headless, side: Side) -> Before {
     Before {
         controls: r.session.player_controls(),
         guide: position(r, guide),
-        scene: rt.scene_phase(scene(side)),
+        scene: rt.scene_phase(scene(r, side)),
         enemies: ENEMIES[side as usize].map(|a| {
             let e = alias(r, a);
             let actor = rt.actor_value(e, "Health").is_some();
@@ -404,6 +415,34 @@ fn hadvars_first_fight(r: &mut Headless, turns: f32) {
     }
 }
 
+/// On after Ralof down the stairs, through the store room (310 to 340) to
+/// the torture room (368), where the torturer dies (380). The player
+/// only follows him: the fights are his and the others'.
+fn ralofs_way_down(r: &mut Headless, turns: f32) {
+    let mut follower = Follower::turning(turns);
+    follower.other = Some(Side::Ralof.guide());
+    for (stage, name) in [(310, "store room"), (380, "torture room")] {
+        let mut frames = 0;
+        while !done(&r.session, stage) {
+            assert!(
+                frames < 12_000,
+                "no {stage}: Ralof {}",
+                position(r, alias(r, Side::Ralof.guide()))
+            );
+            follower.frame(r);
+            frames += 1;
+        }
+        follower.stop(r);
+        load_here(r, Side::Ralof, name, false);
+    }
+    for stage in [305, 310, 320, 340, 368] {
+        assert!(done(&r.session, stage), "no {stage}");
+    }
+    let torturer = alias(r, 71);
+    let rt = r.session.runtime().expect("scripts");
+    assert!(rt.is_dead(torturer), "the torturer lives");
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
@@ -441,6 +480,7 @@ fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
         load_here(&mut r, side, "won", false);
         if side == Side::Ralof {
             assert!(!way_on_locked(&r), "locked again");
+            ralofs_way_down(&mut r, turns);
         }
     }
 }
