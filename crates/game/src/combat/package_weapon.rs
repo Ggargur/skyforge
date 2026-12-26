@@ -20,7 +20,8 @@
 //!
 //! TODO(unverified): that a number of shots or volleys of 0 is one; the
 //! seconds a swing and its follow through take; that line and half circle
-//! are judged on the ground, among those within a body's height; that a
+//! are judged on the ground, among those within a body's height and no wall
+//! away; that a
 //! blow reaches a thing [`THING_SLACK`] further than an actor's reach; and
 //! that one whose target died is done.
 
@@ -84,6 +85,7 @@ impl Combat {
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
         player: (GlobalFormId, Vec3),
+        collision: Option<&CollisionWorld>,
         id: GlobalFormId,
         u: &mut Underway,
         w: Uses,
@@ -114,7 +116,7 @@ impl Combat {
         };
         let held = u.act.hold_when_blocked
             && matches!(u.step, Step::Waiting | Step::Aiming)
-            && Self::barred(ai, rt, player, id, u.aimed, me.feet, to);
+            && Self::barred(ai, rt, player, collision, id, u.aimed, &me, to);
         if held {
             if matches!(u.step, Step::Aiming) {
                 self.spells.owe(id, "attackStop");
@@ -347,28 +349,30 @@ impl Combat {
         }
     }
 
-    /// Whether another than `target` is in the line from `from` to `to`,
-    /// or close before `from`.
+    /// Whether another than `target` is in the line from `me` to `to`, or
+    /// close before it.
+    #[allow(clippy::too_many_arguments)]
     fn barred(
         ai: &Ai,
         rt: &Runtime,
         player: (GlobalFormId, Vec3),
+        collision: Option<&CollisionWorld>,
         id: GlobalFormId,
         target: Option<GlobalFormId>,
-        from: Vec3,
+        me: &Spot,
         to: Vec3,
     ) -> bool {
-        let line = (to - from).truncate();
+        let line = (to - me.feet).truncate();
         let ahead = line.normalize_or_zero();
         let cone = TOLERANCE.to_radians().cos();
         Self::bodies(ai, rt, player).into_iter().any(|b| {
-            let off = (b.1 - from).truncate();
+            let off = (b.1 - me.feet).truncate();
             let away = off.length();
             b.0 != id
                 && Some(b.0) != target
-                && (b.1.z - from.z).abs() < PLAYER_HEIGHT
                 && (away <= HALF_CIRCLE && off.dot(ahead) > 0.0
                     || away <= line.length() && off.normalize_or_zero().dot(ahead) > cone)
+                && Self::open_to(collision, me.chest(), b.1, b.3)
         })
     }
 }

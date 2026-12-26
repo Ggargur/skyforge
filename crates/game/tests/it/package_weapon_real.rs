@@ -169,7 +169,85 @@ fn thrynn_trains_at_the_dummy_and_is_done() {
         seen.iter().any(|s| s.starts_with("AttackRight")),
         "{seen:?}"
     );
+    r.until("put away", 15, |s, _| {
+        s.ai()
+            .is_some_and(|ai| !(ai.driver.combat.fighter(thrynn)).is_some_and(|f| f.drawn))
+    });
     r.wait(120);
-    assert!(!drawn(&r, thrynn), "put away");
+    assert!(!states(&r, thrynn).iter().any(|s| s == "1HM_Ready_State"));
     assert_peace(&r, &[thrynn]);
+}
+
+/// A swing without `DoNoDamage` at a person takes health off; without
+/// `AllowCombatStart` it is no fight. A new package puts the weapon away
+/// once the graph takes it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_real_blow_hurts_without_a_fight_and_another_package_puts_the_weapon_away() {
+    let Some(mut r) = start(Place::Cell(GUILD), |_| {}) else {
+        return;
+    };
+    let (thrynn, cynric) = (skyrim(THRYNN), skyrim(CYNRIC));
+    move_to(&mut r, thrynn, skyrim(MELEE_MARK));
+    r.wait(120);
+    let loaded = sky_game::ai::load_package(r.session.world(), skyrim(MELEE));
+    let mut package = loaded.expect("the package");
+    package.conditions.clear();
+    package.schedule.hour = -1;
+    let act = package.act.as_mut().expect("act");
+    act.target = sky_ai::Target::Reference(cynric);
+    act.hold_when_blocked = false;
+    let Some(sky_ai::Deed::Weapon(w)) = package.act.as_mut().map(|a| &mut a.deed) else {
+        panic!("a weapon");
+    };
+    (w.harmless, w.always_hit, w.repeat) = (false, true, true);
+    let ai = r.session.ai_mut().expect("ai");
+    assert!(ai.driver.ai.set_alias_packages(thrynn, vec![package]));
+    r.until("a blow", 60, |s, _| {
+        let health = s
+            .runtime()
+            .and_then(|rt| rt.actor_value_percentage(cynric, "health"));
+        health.is_some_and(|h| h < 1.0)
+    });
+    assert_peace(&r, &[thrynn, cynric]);
+    let ai = r.session.ai_mut().expect("ai");
+    ai.driver.ai.set_alias_packages(thrynn, vec![]);
+    r.until("put away", 20, |s, _| {
+        s.ai()
+            .is_some_and(|ai| !ai.driver.combat.fighter(thrynn).is_some_and(|f| f.drawn))
+    });
+    r.wait(120);
+    assert!(!states(&r, thrynn).iter().any(|s| s == "1HM_Ready_State"));
+}
+
+/// `dunKnifepointRidgeRangedTrainingPackageDay` aims at what its runner's
+/// linked reference says: the butt at Knifepoint Ridge.
+const BANDIT: u32 = 0x0008_E1A4;
+const BANDIT_PRACTICE: u32 = 0x000B_BC67;
+const BUTT: u32 = 0x0008_E187;
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_shoots_at_its_linked_target() {
+    // Far enough off that the bandits leave the player be.
+    let yard = glam::vec3(-66000.0, -63000.0, 4200.0);
+    let Some(mut r) = start(Place::Spot("Tamriel", yard), |_| {}) else {
+        return;
+    };
+    let bandit = skyrim(BANDIT);
+    order(&mut r, bandit, BANDIT_PRACTICE);
+    r.until("an arrow", 90, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.combat.arrows().iter().any(|a| a.order.is_some()))
+    });
+    let rt = r.session.runtime().expect("runtime");
+    let butt = glam::Vec3::from(rt.position(skyrim(BUTT)).expect("the butt"));
+    r.wait(180);
+    let ai = r.session.ai().expect("ai");
+    let mut flown = ai.driver.combat.arrows().iter();
+    let first = flown.find(|a| a.order.is_some()).expect("by order");
+    assert_eq!(first.order.and_then(|o| o.target), Some(skyrim(BUTT)));
+    println!("stuck {} off", first.position.distance(butt));
+    assert!(first.position.distance(butt) < 200.0);
+    assert_eq!(ai.driver.ai.combat(bandit), None);
 }

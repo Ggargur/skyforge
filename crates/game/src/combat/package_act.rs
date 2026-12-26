@@ -158,7 +158,7 @@ impl Combat {
                     Step::Aiming => self.spells.owe(id, "attackStop"),
                     _ => {}
                 }
-                self.lower(ai, rt, id, &u);
+                self.lower(rt, id, &u);
                 continue;
             }
             u.left -= dt;
@@ -169,12 +169,14 @@ impl Combat {
                 Deed::Cast(c) => {
                     self.casting_on(ai, scales, rt, player, collision, id, &mut u, c, dt)
                 }
-                Deed::Weapon(w) => self.using_weapon(ai, scales, rt, player, id, &mut u, w),
+                Deed::Weapon(w) => {
+                    self.using_weapon(ai, scales, rt, player, collision, id, &mut u, w)
+                }
             };
             if go_on {
                 self.spells.acting.under.insert(id, u);
             } else {
-                self.lower(ai, rt, id, &u);
+                self.lower(rt, id, &u);
                 ai.acted(id);
             }
         }
@@ -228,22 +230,20 @@ impl Combat {
     }
 
     /// Lowers what was raised for an act that ends or breaks off. A
-    /// weapon stays out for a fight.
-    fn lower(&mut self, ai: &Ai, rt: &Runtime, id: GlobalFormId, u: &Underway) {
+    /// weapon drawn is left to the fighter, which fights with it or puts it
+    /// away after [`CALM_TIME`] of peace, when its graph takes that.
+    fn lower(&mut self, rt: &Runtime, id: GlobalFormId, u: &Underway) {
         if !u.drew || rt.is_dead(id) {
             return;
         }
-        if matches!(u.act.deed, Deed::Weapon(_)) {
-            let fights = ai.combat(id).is_some();
-            if let Some(f) = self.fighters.get_mut(&id)
-                && (fights || f.target.is_some())
-            {
-                f.phase = Phase::Ready;
-                return;
-            }
-            self.put_back(id);
+        if !matches!(u.act.deed, Deed::Weapon(_)) {
+            self.spells.owe(id, "Unequip");
+        } else if let Some(f) = self.fighters.get_mut(&id)
+            && f.drawn
+        {
+            f.enter(Phase::Ready);
+            f.calm = 0.0;
         }
-        self.spells.owe(id, "Unequip");
     }
 
     /// Before a load: the weapons drawn by order are away, as their acts
@@ -500,8 +500,24 @@ impl Combat {
         hit.is_some_and(other)
             || Self::bodies(ai, rt, player).into_iter().any(|b| {
                 let off = (b.1 - from).truncate();
-                other(b.0) && off.length() <= reach && off.normalize_or_zero().dot(line) > cone
+                other(b.0)
+                    && off.length() <= reach
+                    && off.normalize_or_zero().dot(line) > cone
+                    && Self::open_to(collision, from, b.1, b.3)
             })
+    }
+
+    /// Whether one of `height` standing at `feet` is on the floor of
+    /// `from` (a chest), no wall between: another cannot be in the way.
+    pub(super) fn open_to(
+        collision: Option<&CollisionWorld>,
+        from: Vec3,
+        feet: Vec3,
+        height: f32,
+    ) -> bool {
+        let way = feet + Vec3::Z * height * 0.7 - from;
+        way.z.abs() < PLAYER_HEIGHT
+            && collision.is_none_or(|c| c.world_ray(from, way, way.length()).is_none())
     }
 
     /// Whether `id` is free to do what its package says.

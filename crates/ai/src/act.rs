@@ -16,8 +16,9 @@ use crate::package::Target;
 pub struct Act {
     pub deed: Deed,
     pub target: Target,
-    /// Not while someone else is nearer than the target in front of the
-    /// actor (`HoldWhenBlocked` of either procedure).
+    /// Not while someone else is in the way (`HoldWhenBlocked`): for a
+    /// shout nearer than the target in front of the actor, for a cast or
+    /// an attack in the line to it (the game's `package_act`).
     pub hold_when_blocked: bool,
 }
 
