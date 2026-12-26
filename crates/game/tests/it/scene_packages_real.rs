@@ -41,14 +41,12 @@ fn a_scene_package_goes_where_its_alias_is() {
     r.wait(30);
     assert!(rt(&mut r).start_scene(INTRO, true));
     r.until("Irileth's package", 30, |s, _| {
-        let rt_has = s.ai().is_some_and(|ai| {
-            ai.driver
-                .ai
-                .actors()
+        s.ai().is_some_and(|ai| {
+            let ai = &ai.driver.ai;
+            ai.actors()
                 .iter()
-                .any(|a| ai.driver.ai.scene_package(a.reference) == Some(RUN_TO_FARENGAR))
-        });
-        rt_has
+                .any(|a| ai.scene_package(a.reference) == Some(RUN_TO_FARENGAR))
+        })
     });
     let (irileth, _) = at(&mut r, IRILETH);
     let near = |r: &mut Headless| at(r, IRILETH).1.distance(at(r, FARENGAR).1);
