@@ -27,6 +27,9 @@ const PRIVATE: u32 = 0x0100_0011;
 const SERGEANT: u32 = 0x0100_0012;
 const RANKED_REF: u32 = 0x0100_0013;
 const LOST_REF: u32 = 0x0100_0014;
+const HERO: u32 = 0x0100_0017;
+const HEIR: u32 = 0x0100_0018;
+const HEIR_REF: u32 = 0x0100_0019;
 const PRIVATE_VOICE: u32 = 0x0100_0015;
 const SERGEANT_VOICE: u32 = 0x0100_0016;
 /// The first of the references of `ANYONE`, and how many there are.
@@ -114,6 +117,22 @@ fn plugin() -> Vec<u8> {
     body.extend(sub(b"VTCK", &FEMALE_VOICE.to_le_bytes()));
     body.extend(sub(b"TPLT", &RANKS.to_le_bytes()));
     npcs.extend(record(b"NPC_", 0, RANKED, &body));
+    // `HERO` is essential and nothing else; `HEIR` uses its base data, and
+    // is a ghost and invulnerable by its own record.
+    let marked = |id, flags: u32, template: Option<u32>| {
+        let mut acbs = [0u8; 24];
+        acbs[..4].copy_from_slice(&flags.to_le_bytes());
+        if template.is_some() {
+            acbs[18] = 0x80;
+        }
+        let mut body = sub(b"ACBS", &acbs);
+        if let Some(t) = template {
+            body.extend(sub(b"TPLT", &t.to_le_bytes()));
+        }
+        record(b"NPC_", 0, id, &body)
+    };
+    npcs.extend(marked(HERO, 0x2, None));
+    npcs.extend(marked(HEIR, 0xA000_0000, Some(HERO)));
     f.extend(group(*b"NPC_", 0, &npcs));
     let refs = [
         placed(b"ACHR", LEVELED_REF, 0x400, LEVELED, [0.0; 3], None, None),
@@ -128,6 +147,7 @@ fn plugin() -> Vec<u8> {
         ),
         placed(b"ACHR", RANKED_REF, 0x400, RANKED, [0.0; 3], None, None),
         placed(b"ACHR", LOST_REF, 0x400, 0x0100_0FFF, [0.0; 3], None, None),
+        placed(b"ACHR", HEIR_REF, 0x400, HEIR, [0.0; 3], None, None),
     ]
     .into_iter()
     .chain((0..PEOPLE).map(|i| placed(b"ACHR", CROWD + i, 0x400, ANYONE, [0.0; 3], None, None)))
@@ -217,7 +237,14 @@ fn an_actor_whose_base_is_missing_is_plain() {
         assert_eq!(rt.actor_is_female(lost), Some(false));
         assert_eq!(rt.voice_type(lost), None);
         assert!(rt.combat_style(lost).is_none());
+        // It bleeds, and is none of the rest.
+        assert!(rt.bleeds(lost));
+        assert!(!rt.is_essential(lost) && !rt.is_protected(lost));
+        assert!(!rt.is_ghost(lost) && !rt.is_invulnerable(lost));
+        assert!(!rt.base_off_stealth_meter(lost));
     }
+    // Nothing is there to fail to read.
+    assert!(rt.data_errors().is_empty(), "{:?}", rt.data_errors());
 }
 
 /// What is read is kept by the level only, never saved: a save loaded over
@@ -235,4 +262,43 @@ fn a_load_over_a_running_game_gives_the_pick_of_its_level() {
     rt.restore(&snap);
     assert_eq!(asked(&rt), private);
     assert_eq!(private, (Some(15), Some(own(PRIVATE_VOICE))));
+}
+
+/// Essential comes with the template's base data; ghost and invulnerable
+/// are the own record's. What a script sets on the own base wins, saved.
+#[test]
+fn an_actor_is_essential_through_its_template_until_a_script_says_not() {
+    let mut rt = booted();
+    let heir = own(HEIR_REF);
+    assert!(rt.is_essential(heir));
+    assert!(rt.is_ghost(heir) && rt.is_invulnerable(heir));
+    // A script's word lies on the record's mark.
+    rt.set_ghost(heir, false);
+    assert!(rt.set_invulnerable(heir, false));
+    assert!(!rt.is_ghost(heir) && !rt.is_invulnerable(heir));
+    let before = rt.snapshot();
+    assert!(rt.set_essential(heir, false));
+    assert!(!rt.is_essential(heir));
+    let after = rt.snapshot();
+    rt.restore(&before);
+    assert!(rt.is_essential(heir));
+    rt.restore(&after);
+    assert!(!rt.is_essential(heir));
+}
+
+/// A created id names another actor in another session, at the same level:
+/// a load forgets what was read of it.
+#[test]
+fn a_load_forgets_what_was_read_of_a_created_actor() {
+    let made = |base| {
+        let mut rt = booted();
+        let id = rt.place_at(own(base), own(PLAIN_REF), 1);
+        (rt, id.expect("made"))
+    };
+    let (mut other, theirs) = made(SERGEANT);
+    let (mut rt, actor) = made(PRIVATE);
+    assert_eq!(actor, theirs, "the same id");
+    assert_eq!(rt.voice_type(actor), Some(own(PRIVATE_VOICE)));
+    rt.restore(&other.snapshot());
+    assert_eq!(rt.voice_type(actor), Some(own(SERGEANT_VOICE)));
 }
