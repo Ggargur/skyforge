@@ -147,7 +147,7 @@ impl State {
 impl Runtime {
     /// How many of `count` of `form` the player may part with: into the
     /// container `into`, or else dropped or given away
-    /// ([`crate::quest_objects`]). Never more than he has.
+    /// (`quest_objects.rs`). Never more than he has.
     pub fn player_may_part(
         &mut self,
         form: GlobalFormId,

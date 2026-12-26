@@ -73,7 +73,7 @@ pub struct Inventory {
     /// no hand (an older save) is held in the right.
     pub hands: [Option<GlobalFormId>; 2],
     /// How many of an item are quest objects, the player's to keep and
-    /// without weight ([`crate::quest_objects`]; never 0, never more than
+    /// without weight (`quest_objects.rs`; never 0, never more than
     /// `items` has); filled by [`Runtime::inventory`](crate::Runtime::inventory), never saved:
     /// the aliases say it.
     pub quest: BTreeMap<GlobalFormId, u32>,
