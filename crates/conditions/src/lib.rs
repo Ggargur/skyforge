@@ -50,8 +50,8 @@
 //!   is. `GetFactionRank` is -1 for a non-member.
 //! - `GetInCurrentLoc`, `GetIsEditorLocation` and their alias forms are
 //!   true for the location and its children (`PNAM` chain).
-//! - `GetItemCount` is 0 until inventories exist, and `GetDeadCount`
-//!   counts deaths since startup (0 until actors can die).
+//! - `GetItemCount` is what the host counts (0 without inventories), and
+//!   `GetDeadCount` counts deaths since startup (0 until actors can die).
 //!   `GetActorValue` is a stub: while [`Queries::actor_value`] gives None
 //!   (its default) the condition passes and is counted as unknown.
 //! - `GetGold`, `GetEquipped`, `GetEquippedShout`, `GetOffersServicesNow`,

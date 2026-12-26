@@ -393,6 +393,22 @@ the events `OnItemAdded`, `OnItemRemoved` (through
 [what scripts place](items.md#what-scripts-place) for `PlaceAtMe` of other
 forms.
 
+A script and a condition answer the same question with the same rule, written
+once on the runtime's `State` (`runtime/tests/it/shared_answers.rs` asks
+both):
+
+- `HasKeyword`: the form's own keywords (a reference has its base's), an
+  actor's race's (also the race the player chose) and a spell's effects'.
+  Only the condition also counts the effects of a scroll, an enchantment, a
+  potion or an ingredient: the CK wiki's "HasKeyword - Form" leaves the last
+  two out for scripts and names no scroll or enchantment (unverified). That
+  an actor has its race's keywords for `HasKeyword` is read off the game's
+  data (unverified).
+- `GetItemCount` (and the condition `GetGold`): a form list is the sum of its
+  forms' counts, and a holder nobody opened counts what its record puts in
+  it. Asking stores nothing and decides no level. Menus, trade and crafting
+  ask what is stored instead.
+
 Also, by what the game's script sources say of each: `Math.abs`, `Floor`,
 `sqrt`, `cos`, `sin` (degrees) and `pow`; `Utility.GetCurrentGameTime` (the
 `GameDaysPassed` global) and `GetCurrentRealTime`; on `ObjectReference`

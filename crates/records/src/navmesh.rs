@@ -103,8 +103,8 @@ impl NavTriangle {
 /// A connection from a triangle edge into another navmesh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EdgeLink {
-    /// TODO(unverified): 0 is an ordinary portal; xEdit leaves the other
-    /// values unnamed (ledge up/down by one reading).
+    /// 0 a portal, 1 a ledge up, 2 a ledge down, 3 a portal that is
+    /// enabled and disabled (xEdit's `wbNavmeshEdgeLinkEnum`).
     pub kind: u32,
     pub navmesh: FormRef,
     pub triangle: i16,
