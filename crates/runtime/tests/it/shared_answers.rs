@@ -173,7 +173,11 @@ fn plugin() -> Vec<u8> {
     .concat();
     let blocks = group([0; 4], 4, &group([0; 4], 5, &outdoors));
     let mut space = record(b"WRLD", 0, WORLD, &[]);
-    space.extend(group(words(&[WORLD]).try_into().expect("label"), 1, &blocks));
+    space.extend(group(
+        words(&[WORLD]).try_into().expect("label"),
+        1,
+        &blocks,
+    ));
     f.extend(group(*b"WRLD", 0, &space));
     f
 }
@@ -354,7 +358,12 @@ fn rows() -> Vec<Row> {
             Distance(CELLAR),
             FAR,
         ),
-        same("the_same_from_the_other_side", CELLAR, Distance(PERSON), FAR),
+        same(
+            "the_same_from_the_other_side",
+            CELLAR,
+            Distance(PERSON),
+            FAR,
+        ),
         same("an_interior_and_the_open", PERSON, Distance(FIELD), FAR),
         same(
             "two_grid_cells_of_one_worldspace",
