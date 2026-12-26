@@ -142,6 +142,18 @@ gives him rather than the throne `DialogueWhiterun` (30) gives him. While
 from the data and the order above; it has not been compared with the running
 game (TODO(unverified)).
 
+### Aliases of a scene's package
+
+A package a scene gives names the aliases of its owner quest (CK wiki
+"Package (Form)": an owner quest lets a package use that quest's aliases as
+data inputs). Its "reference alias" locations and targets are bound when it
+is given, and its conditions name that quest's aliases. In the masters 498 of
+the 3553 package actions have such a place or target (283 of them a `Travel`).
+When one of those aliases is filled or cleared while the package runs, the
+package is read again and its procedure starts anew, with no package events;
+an empty alias stands for the editor location, as in an alias's package (both
+TODO(unverified)). Nothing of it is saved: a load gives the package anew.
+
 Not yet: the override package lists of an alias (`SPOR`, `OCOR`, `GWOR`,
 `ECOR`), location-alias places, alias targets of an actor's own packages, and
 the load doors toward a place only an alias package names (they are known once
@@ -165,8 +177,7 @@ the 58 whose main procedure it is, the others run a later one) walks the actor t
 the target's pivot and, within 180 units of it over the floor and in height,
 activates it with himself as the one who does it, by the way activation takes
 for anyone (`OnActivate`, activate children, a door swings), then
-`OnPackageEnd` goes out. Farther than that nothing is activated. A scene's
-package has its target alias bound for this procedure only. Whether he did it
+`OnPackageEnd` goes out. Farther than that nothing is activated. Whether he did it
 is saved (`AIPR`), so a load neither repeats nor drops it. Not done: the same for
 a scene's package (it comes back only after he has looked at his own packages, so
 he activates again), a tree that activates several things in turn
