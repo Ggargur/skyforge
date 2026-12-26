@@ -140,12 +140,7 @@ impl<A: AudioOut> Session<A> {
 /// Puts the scenes' packages first in their actors' lists, takes away the
 /// ones no scene wants, and tells the scenes who arrived. Returns the
 /// actors that now have one.
-fn give_packages(
-    rt: &mut Runtime,
-    driver: &mut AiDriver,
-    world: &World<'_>,
-    held: &Held,
-) -> Held {
+fn give_packages(rt: &mut Runtime, driver: &mut AiDriver, world: &World<'_>, held: &Held) -> Held {
     let wanted = rt.scene_packages();
     if wanted.is_empty() && held.is_empty() {
         return Held::new();

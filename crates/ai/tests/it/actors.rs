@@ -1678,7 +1678,9 @@ fn a_scene_package_given_again_goes_anew_without_events() {
     let events = tick_noon(&mut ai, &nav, chair, 2);
     assert_eq!(ai.actors()[0].packages.len(), own + 1);
     assert_eq!(
-        ai.actors()[0].package().and_then(|p| Some(p.location?.place)),
+        ai.actors()[0]
+            .package()
+            .and_then(|p| p.location.map(|l| l.place)),
         Some(Location::NearReference(gid(BED)))
     );
     assert!(ai.scene_package_activity(gid(0x50)).is_some());
