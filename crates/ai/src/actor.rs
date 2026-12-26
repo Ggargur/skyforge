@@ -2200,7 +2200,18 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
     let (at, status) = (a.feet(), a.status);
     let (order, how) = decide(a, at, status, t);
     // It still stands, falls and is pushed as any other.
-    let order = if t.restrained { Order::Stand } else { order };
+    // Not from the marker a `Sit` has claimed for it: the carriage horses
+    // are restrained as their cell loads and are in harness in the game,
+    // while ours still have the way there to walk (TODO(unverified)).
+    let harness = a
+        .package()
+        .is_some_and(|p| p.procedure == ProcedureKind::Sit)
+        && t.furniture.seat_of(a.reference).is_some();
+    let order = if t.restrained && !harness {
+        Order::Stand
+    } else {
+        order
+    };
     // Leaving a marker: back to its entry point.
     if let Some(seat) = a.using
         && order != Order::Use(seat)

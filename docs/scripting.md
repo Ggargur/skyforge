@@ -486,7 +486,9 @@ of the `CTRL` section.
   only that many radians to each side.
 
 `SetRestrained` on another actor holds it: it neither walks (nor does the
-horse under it) nor turns, does not fight or act its package, and a flier in
+horse under it) nor turns (except onto the marker its `Sit` package has
+claimed: the stables' carriage horse, restrained as its cell loads, gets into
+harness; `TODO(unverified)` how the original has it there), does not fight or act its package, and a flier in
 the air comes down. It still picks packages, detects, talks, may be hit and
 knocked down (CK wiki "SetRestrained - Actor" says only that it does not move
 and goes on thinking and talking; the rest is unverified). `Resurrect`, a

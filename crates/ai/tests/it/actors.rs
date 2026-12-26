@@ -3421,3 +3421,72 @@ fn a_restrained_actor_still_falls_and_is_pushed() {
     assert!(pushed.x - down.x > 100.0, "{pushed}");
     assert!(ticks(&mut ai).distance(pushed) < 1.0, "walks on");
 }
+
+/// The carriage horse's case: restrained on its way to the marker its `Sit`
+/// package claimed, it still gets into harness.
+#[test]
+fn a_restrained_actor_still_goes_onto_the_marker_its_sit_claimed() {
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let chair = Vec3::new(2400.0, 2400.0, 0.0);
+    ai.furniture.set_cell(
+        gid(0x10),
+        vec![Furniture {
+            reference: gid(0x300),
+            markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
+            bedroll: false,
+            perch: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.packages = vec![Package {
+        id: gid(0x203),
+        edid: "SitAtTheBar".into(),
+        procedure: ProcedureKind::Sit,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(BAR)),
+            radius: 300.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+        ignore_combat: false,
+        combat_style: None,
+        default_list: false,
+        greet: None,
+        act: None,
+    }];
+    ai.add(s);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), chair)]),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut tick = |ai: &mut Ai| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    ai.set_restrained(&BTreeSet::from([gid(0x50)]));
+    for _ in 0..60 * 60 {
+        tick(&mut ai);
+    }
+    let a = &ai.actors()[0];
+    assert!(a.using().is_some(), "not seated: {:?}", a.feet());
+}
