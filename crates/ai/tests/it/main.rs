@@ -4,5 +4,6 @@
 
 mod actors;
 mod branches;
+mod greet;
 mod navmesh;
 mod riding;

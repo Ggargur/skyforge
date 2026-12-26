@@ -113,6 +113,9 @@ pub(super) struct Talk {
     speech: Option<Speech>,
     /// Where the conversation began: leaving it ends the conversation.
     space: SpaceKey,
+    /// How far an actor that came to greet may speak from
+    /// ([`super::greeting::Greeting::reach`]); else 0.
+    reach: f32,
     /// The speaker's face files were asked for.
     warmed: bool,
 }
@@ -293,6 +296,7 @@ impl<A: AudioOut> Session<A> {
             voice: None,
             speech: None,
             space: self.travel.current(),
+            reach: self.play.greeting.reach(speaker).unwrap_or(0.0),
             warmed: false,
         });
     }
@@ -629,7 +633,8 @@ impl<A: AudioOut> Session<A> {
         let away = self.travel.current() != talk.space
             || rt
                 .position(speaker)
-                .is_some_and(|at| out_of_range(feet, Vec3::from(at)));
+                .map(Vec3::from)
+                .is_some_and(|at| out_of_range(feet, at) && feet.distance(at) > talk.reach);
         if away || died {
             if !talk.conversation.is_leaving() {
                 eprintln!(

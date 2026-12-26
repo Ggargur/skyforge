@@ -207,6 +207,12 @@ pub(crate) struct Dialogue {
     pub added: BTreeSet<GlobalFormId>,
     /// The actor the player talks with.
     pub with: Option<GlobalFormId>,
+    /// The actor that comes to open a conversation, and with what
+    /// ([`crate::greet`]). Not saved.
+    pub(crate) opening: Option<(GlobalFormId, crate::greet::OpeningTopic)>,
+    /// The topics the player's partner spoke in the conversation that is
+    /// on or last was, each once. Not saved.
+    pub(crate) conversation: Vec<GlobalFormId>,
     /// The topics the last response linked to.
     links: Vec<GlobalFormId>,
     /// `Say` calls the host has not taken yet, by request number.
@@ -326,6 +332,9 @@ impl Dialogue {
             fragment_targets: _,
             victim_requests: _,
             crime_victim: _,
+            // The host's, asked again from what runs.
+            opening: _,
+            conversation: _,
             // Read from the records again.
             speakers: _,
         } = self;
@@ -347,6 +356,8 @@ impl Dialogue {
         self.added = added.iter().copied().collect();
         self.with = None;
         self.links.clear();
+        self.opening = None;
+        self.conversation.clear();
         self.say_requests.clear();
         // The stacks of a load are the snapshot's ([`crate::snapshot`]
         // ends the waits).
@@ -1108,6 +1119,9 @@ impl State {
             })
             .collect();
         let to = (self.dialogue.with == Some(speaker)).then_some(self.player);
+        if to.is_some() && !self.dialogue.conversation.contains(&topic) {
+            self.dialogue.conversation.push(topic);
+        }
         Some(DialogueLine {
             to,
             info,
@@ -1157,9 +1171,10 @@ impl State {
     /// What `speaker` says when the player starts talking: a blocking
     /// branch's response, else the greeting. A guard that is arresting
     /// the player ([`State::arresting`]) says its force-greet topic
-    /// (`PFGT`), whose links are the player's ways out.
-    /// TODO(unverified): the original names the topic by the package
-    /// that has the actor greet; the arrest is the only one here.
+    /// (`PFGT`), whose links are the player's ways out; an actor whose
+    /// package has it greet ([`crate::greet`]) says the package's topic.
+    /// TODO(unverified): the original names an arrest's topic by the
+    /// guard's package too.
     pub fn greeting(
         &mut self,
         speaker: GlobalFormId,
@@ -1167,6 +1182,12 @@ impl State {
     ) -> Option<(GlobalFormId, GlobalFormId)> {
         if self.arresting() == Some(speaker)
             && let Some(found) = self.subtype_info(SUBTYPE_FORCE_GREET, speaker, vm)
+        {
+            return Some(found);
+        }
+        if let Some((who, topic)) = self.dialogue.opening
+            && who == speaker
+            && let Some(found) = self.opening_info(topic, speaker, vm)
         {
             return Some(found);
         }
@@ -1339,6 +1360,7 @@ impl crate::Runtime {
         let lines = {
             let mut st = lock(&self.shared);
             st.dialogue.with = Some(speaker);
+            st.dialogue.conversation.clear();
             st.clear_links();
             let lines = match st.greeting(speaker, Some(&self.vm)) {
                 Some((t, i)) => st.say_info(t, i, speaker, Some(&self.vm)),
@@ -1359,7 +1381,9 @@ impl crate::Runtime {
     /// [`crate::Runtime::dialogue_with`]: topics have conditions on that.
     pub fn dialogue_opens_menu(&mut self, speaker: GlobalFormId, lines: &[DialogueLine]) -> bool {
         let mut st = lock(&self.shared);
-        if st.arresting() == Some(speaker) {
+        if st.arresting() == Some(speaker)
+            || st.dialogue.opening.is_some_and(|(who, _)| who == speaker)
+        {
             return true;
         }
         if let Some(first) = lines.first() {

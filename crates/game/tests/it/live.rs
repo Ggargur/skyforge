@@ -79,6 +79,7 @@ fn packages() -> Vec<Package> {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         },
         Package {
             id: gid(0x1002),
@@ -97,6 +98,7 @@ fn packages() -> Vec<Package> {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         },
     ]
 }
@@ -2397,6 +2399,7 @@ fn follow_player() -> Package {
         ignore_combat: false,
         combat_style: None,
         default_list: false,
+        greet: None,
     }
 }
 

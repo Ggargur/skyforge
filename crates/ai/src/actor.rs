@@ -70,6 +70,7 @@ use sky_physics::{
 
 use crate::flight::{FlightSpeeds, Wish};
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
+use crate::greet::Greet;
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward, within};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
 use crate::package::{Choice, Location, Package, ProcedureKind, Target, select};
@@ -441,6 +442,10 @@ pub struct AiActor {
     ended: Option<GlobalFormId>,
     /// The end of the package that runs was told ([`AiEvent::End`]).
     finished: bool,
+    /// The package that runs greets ([`crate::greet`]): it is done when
+    /// its greeting is, whatever its procedure does.
+    greets: bool,
+    greeted: bool,
     /// Root motion still to apply ([`Ai::shove`]).
     shove: Vec3,
     /// The speed the animation moves the actor at, and the seconds since
@@ -512,6 +517,9 @@ impl AiActor {
 
     /// [`Procedure::finished`] of what it runs.
     fn finished_now(&self) -> Option<bool> {
+        if self.greets {
+            return Some(self.greeted);
+        }
         let repeat = self.choice.as_ref().is_none_or(|c| c.allow.repeat);
         self.procedure.as_ref()?.finished(repeat)
     }
@@ -520,6 +528,9 @@ impl AiActor {
     /// to be. A travel or an escort that only stands (a place not found,
     /// a door on the way) has not arrived.
     fn done_now(&self) -> bool {
+        if self.greets {
+            return self.greeted;
+        }
         self.finished_now() == Some(true)
             && self.combat.is_none()
             && (!self.procedure.as_ref().is_some_and(goes_to_place) || self.at_own_place())
@@ -894,6 +905,8 @@ impl Ai {
             alias_packages: 0,
             ended: None,
             finished: false,
+            greets: false,
+            greeted: false,
             shove: Vec3::ZERO,
             pace: None,
             stats: ActorStats::default(),
@@ -977,10 +990,12 @@ impl Ai {
     /// stop such a walk). It ends on arrival, or when the walk fails.
     pub fn detour(&mut self, reference: GlobalFormId, goal: Option<Vec3>) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            if goal.is_none() {
+                end_detour(a, &mut self.furniture);
+                return;
+            }
             if a.detour != goal {
-                a.mover = None;
-                a.search = None;
-                a.status = MoveStatus::Idle;
+                a.halt();
             }
             a.detour = goal;
         }
@@ -1330,7 +1345,43 @@ impl Ai {
         if !a.scene_package || a.current != Some(0) || a.rebound {
             return None;
         }
+        // One that greets is on its way until it has.
+        if a.greets && !a.finished && !a.greeted {
+            return a.procedure.as_ref().map(|_| Activity::Going);
+        }
         a.activity()
+    }
+
+    /// The greeting `reference`'s package still owes the player.
+    pub fn greet_pending(&self, reference: GlobalFormId) -> Option<&Arc<Greet>> {
+        let a = self.actor(reference)?;
+        let pending = a.greets && !a.finished && !a.greeted && !a.rebound;
+        a.package()?.greet.as_ref().filter(|_| pending)
+    }
+
+    /// `reference` has said its greeting and the player has left the
+    /// talk: its package is done at its next tick. It goes back to what
+    /// its package has it do.
+    pub fn greeted(&mut self, reference: GlobalFormId) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.greeted = a.greets;
+        }
+        self.walk_back(reference);
+    }
+
+    /// `reference` was walked off by the game ([`Ai::detour`]): its
+    /// procedure starts over, from where it now is. A procedure that had
+    /// arrived would else leave it there. One still on its furniture has
+    /// not walked, and stays on it.
+    pub fn walk_back(&mut self, reference: GlobalFormId) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            end_detour(a, &mut self.furniture);
+            if a.using.is_some() {
+                return;
+            }
+            a.halt();
+            a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
+        }
     }
 
     /// Whether `reference` is talking with the player ([`Ai::talk`]).
@@ -1732,6 +1783,20 @@ fn leave_marker(a: &mut AiActor, furniture: &mut FurnitureSet) {
     }
 }
 
+/// Ends the walk [`Ai::detour`] asked for, if one is on. A procedure
+/// that holds a marker the actor is not on (it left it for the walk)
+/// starts over: going on would put the actor back on it at once.
+fn end_detour(a: &mut AiActor, furniture: &mut FurnitureSet) {
+    if a.detour.take().is_none() {
+        return;
+    }
+    a.halt();
+    let on_marker = |p: &Procedure| matches!(p.phase, Phase::Using { .. });
+    if a.using.is_none() && a.procedure.as_ref().is_some_and(on_marker) {
+        leave_marker(a, furniture);
+    }
+}
+
 /// Takes back what `a` was doing in a save (see [`ActorMemory`]): its
 /// heading, random generator and next evaluation, and the furniture
 /// marker its procedure holds or heads for (when still free).
@@ -1808,7 +1873,7 @@ fn evaluate_package(
         let ended = a.ended.take();
         // A package taken away ends with its change unless its end is one
         // the procedure tells ([`Procedure::finished`]).
-        let ends_here = !a.finished && a.finished_now().is_none();
+        let ends_here = !a.finished && (a.greeted || a.finished_now().is_none());
         if let Some(package) = ended {
             if ends_here {
                 events.push(AiEvent::End { actor, package });
@@ -1848,6 +1913,8 @@ fn evaluate_package(
             a.status = MoveStatus::Idle;
             a.procedure = None;
             a.choice = None;
+            a.greeted = false;
+            a.greets = false;
             // One on its marker keeps it while the package is chosen:
             // the new one may sit there too, and if it does not, the
             // tick lets go as it gets up.
@@ -1855,6 +1922,7 @@ fn evaluate_package(
                 furniture.release(actor);
             }
             if let Some(p) = next.and_then(|i| a.packages.get(i)) {
+                a.greets = p.greet.is_some();
                 let seed = match &memory {
                     Some(m) => m.seed,
                     None if rebound => a.seed,
@@ -2315,10 +2383,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
                     }
                     Steer::Stop | Steer::Failed if a.detour.is_some() => {
                         // The detour is over; the procedure walks on.
-                        a.detour = None;
-                        a.mover = None;
-                        a.search = None;
-                        a.status = MoveStatus::Idle;
+                        end_detour(a, furniture);
                     }
                     Steer::Stop => a.status = MoveStatus::Arrived,
                     Steer::Failed => a.status = MoveStatus::Failed,

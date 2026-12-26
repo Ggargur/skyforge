@@ -226,6 +226,25 @@ impl Headless {
         assert!(left(self) < near, "stopped at {at}, short of {to}");
     }
 
+    /// Steps until `who` talks to the player, answering the message boxes
+    /// that stop the world meanwhile (out in the wild the game asks about
+    /// Survival Mode).
+    pub fn until_talked_to(&mut self, who: GlobalFormId) {
+        let end = Instant::now() + Duration::from_secs(150);
+        while Instant::now() < end {
+            self.frame(&Input::default());
+            if self.session.ui_mut().is_some_and(|u| u.message_open()) {
+                self.wait(30);
+                self.tap(KeyCode::Enter);
+            }
+            let rt = self.session.runtime();
+            if rt.and_then(|rt| rt.dialogue_with()) == Some(who) {
+                return;
+            }
+        }
+        panic!("timed out waiting for {who:?} to talk");
+    }
+
     /// Quicksaves with F5 and returns once this save is written, over the
     /// older one if there is one.
     pub fn quicksave(&mut self) {
