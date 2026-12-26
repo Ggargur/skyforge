@@ -6,7 +6,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use sky_ai::navmesh::NavWorld;
 use sky_ai::package::{Choice, ProcTree, Target, TreeBranch};
-use sky_ai::procedure::{Allow, Phase};
+use sky_ai::procedure::{Allow, Order, Phase};
 use sky_ai::{
     Activity, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package, PackageLocation,
     ProcedureKind,
@@ -350,6 +350,63 @@ fn an_escort_that_arrives_tells_its_package_s_end_once() {
     after.behind(100.0);
     after.run(3.0);
     assert_eq!(after.ends(), 0, "{:?}", after.events);
+}
+
+/// One that fights by its place has not arrived yet: the fight may take it
+/// away from there. It goes back when the fight is over, and tells its end
+/// then.
+#[test]
+fn an_escort_that_fights_by_its_place_arrives_after_the_fight() {
+    let mut s = Sim::new();
+    s.host.near = true;
+    s.ai.teleport(gid(ACTOR), Vec3::new(2300.0, 1500.0, 0.0));
+    s.behind(100.0);
+    s.run(0.1);
+    assert_eq!(s.kind(), ProcedureKind::Escort);
+    // The fight leads over its place and on.
+    let chase = Order::Go {
+        goal: Vec3::new(2900.0, 1500.0, 0.0),
+        gait: sky_physics::Gait::Run,
+        tolerance: 48.0,
+        face: None,
+    };
+    s.ai.set_combat(gid(ACTOR), Some(chase));
+    s.behind(100.0);
+    s.run(5.0);
+    assert!(s.x() > 2700.0, "{}", s.x());
+    assert_eq!(s.ai.actors()[0].activity(), Some(Activity::Going));
+    assert_eq!(s.ends(), 0, "{:?}", s.events);
+    s.ai.set_combat(gid(ACTOR), None);
+    for _ in 0..10 {
+        s.behind(100.0);
+        s.run(1.0);
+    }
+    assert!((s.x() - 2500.0).abs() < 110.0, "goes back: {}", s.x());
+    assert_eq!(s.ends(), 1, "{:?}", s.events);
+}
+
+/// A save made before escorts told their end holds one that stands at its
+/// place with the end untold: loaded, it tells it, once.
+#[test]
+fn an_escort_that_had_arrived_in_an_old_save_tells_its_end() {
+    let mut s = Sim::new();
+    s.host.near = true;
+    s.ai.teleport(gid(ACTOR), Vec3::new(2480.0, 1500.0, 0.0));
+    s.behind(100.0);
+    s.run(1.0);
+    let mut memory = s.ai.memories().remove(0);
+    assert_eq!(memory.procedure.phase, Phase::Standing);
+    memory.told = false;
+    memory.branch = None;
+    let mut after = Sim::new();
+    after.host.near = true;
+    after
+        .ai
+        .teleport(gid(ACTOR), Vec3::new(2480.0, 1500.0, 0.0));
+    after.behind(100.0);
+    after.ai.restore(vec![memory]);
+    after.run(3.0);
+    assert_eq!(after.ends(), 1, "{:?}", after.events);
 }
 
 /// One taken away on the way is not done, as with a travel.

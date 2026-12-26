@@ -1892,8 +1892,12 @@ fn evaluate_package(
                 a.target_ref = target_reference(a, &choice, host);
                 a.choice = Some(choice);
                 // A save may hold one that gave up short of its place:
-                // it sets out again.
-                if !told && a.procedure.as_ref().is_some_and(stands_to_go) && a.short_of_place() {
+                // it sets out again. So does an escort that arrived in a
+                // save from before escorts told their end: it tells it now.
+                let again = |p: &Procedure| {
+                    stands_to_go(p) && (p.kind == ProcedureKind::Escort || a.short_of_place())
+                };
+                if !told && a.procedure.as_ref().is_some_and(again) {
                     a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
                 }
                 // One resumed from a save where it was done told it then.
@@ -2110,7 +2114,11 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
     a.target = target.and_then(|target| resolve_target(a, target, t.host));
 
     // 2. Procedure.
+    let fights = a.combat.is_some();
     let order = match a.procedure.as_mut() {
+        // An escort judges by where it stands whether it is there: a fight
+        // that leads over its place, and on, is not its arrival.
+        Some(p) if fights && p.kind == ProcedureKind::Escort => Order::Stand,
         Some(proc_) => proc_.update(&mut ProcInput {
             actor: a.reference,
             at,
