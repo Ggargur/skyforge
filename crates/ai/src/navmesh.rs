@@ -9,7 +9,10 @@
 //!   nearest triangle within [`LOCATE_REACH`]);
 //! - [`NavWorld::find_path`]: A* over triangles, then string pulling
 //!   ([`funnel`]) through the edges crossed, the turning points then
-//!   moved [`CORNER_CLEARANCE`] off the corners they wrap;
+//!   moved [`CORNER_CLEARANCE`] off the corners they wrap. A drop-down edge
+//!   is crossed one way only, from the upper triangle: the path goes to
+//!   the middle of the upper edge and on to the middle of the lower one (a
+//!   [`Path::landings`] point);
 //! - [`NavWorld::random_point`]: a point on the navmesh near a centre.
 //!
 //! # A*
@@ -62,11 +65,16 @@ pub const CORNER_CLEARANCE: f32 = 24.0;
 pub const MAX_TRIANGLE_CELLS: i64 = 1024;
 /// Widest radius (game units) [`NavWorld::random_point`] scans.
 pub const MAX_SEARCH_RADIUS: f32 = 8192.0;
-/// Edge link kind of an ordinary walkable link between navmeshes.
-/// TODO(unverified): vanilla also has kinds 1 and 2 (2351 each in the
-/// masters), probably ledge up/down jumps. They are boundaries here, so
-/// no path relies on a jump the actor cannot make.
+/// Edge link kind of an ordinary walkable link between navmeshes. The
+/// kinds are named by xEdit's `wbNavmeshEdgeLinkEnum` ("Portal", "Ledge
+/// Up", "Ledge Down").
 pub const LINK_WALK: u32 = 0;
+/// The lower side of a drop-down edge: the linked triangle is above. No
+/// path climbs it.
+pub const LINK_LEDGE_UP: u32 = 1;
+/// The upper side of a drop-down edge: an actor may jump down to the linked
+/// triangle (Creation Kit wiki, "Category:Navmesh", "Dropdowns").
+pub const LINK_LEDGE_DOWN: u32 = 2;
 
 /// Why a navmesh was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +102,10 @@ pub enum Edge {
     Local(u32),
     /// A triangle of another navmesh.
     Link { mesh: GlobalFormId, triangle: u32 },
+    /// Down a ledge to a triangle of another navmesh.
+    Drop { mesh: GlobalFormId, triangle: u32 },
+    /// The foot of a ledge: the triangle above, which no path goes to.
+    Climb { mesh: GlobalFormId, triangle: u32 },
 }
 
 /// A triangle of a [`NavMeshData`].
@@ -119,7 +131,7 @@ pub struct NavMeshData {
 impl NavMeshData {
     /// Copies the geometry of the `NAVM` `id`; `resolve` turns the raw
     /// FormIDs of its edge links into global ones. Links of kinds other
-    /// than [`LINK_WALK`] become boundaries. A mesh with a non-finite
+    /// than the three named above become boundaries. A mesh with a non-finite
     /// vertex is refused.
     pub fn from_geometry(
         id: GlobalFormId,
@@ -142,13 +154,16 @@ impl NavMeshData {
                         return Edge::Local(e as u32);
                     }
                     match g.edge_link(e as usize) {
-                        Some(l) if l.triangle >= 0 && l.kind == LINK_WALK => {
-                            match resolve(l.navmesh) {
-                                Some(mesh) => Edge::Link {
-                                    mesh,
-                                    triangle: l.triangle as u32,
-                                },
-                                None => Edge::None,
+                        Some(l) if l.triangle >= 0 => {
+                            let Some(mesh) = resolve(l.navmesh) else {
+                                return Edge::None;
+                            };
+                            let triangle = l.triangle as u32;
+                            match l.kind {
+                                LINK_WALK => Edge::Link { mesh, triangle },
+                                LINK_LEDGE_DOWN => Edge::Drop { mesh, triangle },
+                                LINK_LEDGE_UP => Edge::Climb { mesh, triangle },
+                                _ => Edge::None,
                             }
                         }
                         _ => Edge::None,
@@ -212,6 +227,9 @@ pub struct Path {
     pub triangles: usize,
     /// Triangles expanded by the search.
     pub expanded: usize,
+    /// The indices into `points` of where a jump down a ledge lands, the
+    /// point before each being where it is jumped from. In rising order.
+    pub landings: Vec<usize>,
 }
 
 impl Path {
@@ -517,12 +535,12 @@ impl NavWorld {
     pub fn neighbour(&self, t: TriRef, i: usize) -> Option<TriRef> {
         let (_, tri) = self.tri(t)?;
         let n = match *tri.edges.get(i)? {
-            Edge::None => return None,
+            Edge::None | Edge::Climb { .. } => return None,
             Edge::Local(n) => TriRef {
                 slot: t.slot,
                 tri: n,
             },
-            Edge::Link { mesh, triangle } => TriRef {
+            Edge::Link { mesh, triangle } | Edge::Drop { mesh, triangle } => TriRef {
                 slot: *self.by_id.get(&mesh)?,
                 tri: triangle,
             },
@@ -536,6 +554,35 @@ impl NavWorld {
         (0..3)
             .find(|&i| self.neighbour(t, i) == Some(next))
             .map(|i| (c[i], c[(i + 1) % 3]))
+    }
+
+    /// Whether going from `t` to `next` is a jump down a ledge.
+    fn drops(&self, t: TriRef, next: TriRef) -> bool {
+        self.tri(t).is_some_and(|(_, tri)| {
+            (0..3).any(|i| {
+                matches!(tri.edges[i], Edge::Drop { .. }) && self.neighbour(t, i) == Some(next)
+            })
+        })
+    }
+
+    /// Where a jump from `from` (on a ledge above) down into `t` lands: the
+    /// middle of the edge of `t` that links back up to `above`, or else of
+    /// the edge nearest `from` in plan view.
+    fn landing(&self, t: TriRef, above: TriRef, from: Vec3) -> Option<Vec3> {
+        let (_, tri) = self.tri(t)?;
+        let c = self.corners(t)?;
+        let middle = |i: usize| c[i].midpoint(c[(i + 1) % 3]);
+        let back = (0..3).find(|&i| match tri.edges[i] {
+            Edge::Climb { mesh, triangle } => {
+                self.by_id.get(&mesh) == Some(&above.slot) && triangle == above.tri
+            }
+            _ => false,
+        });
+        let nearest = || {
+            let off = |&i: &usize| middle(i).truncate().distance_squared(from.truncate());
+            (0..3).min_by(|a, b| off(a).total_cmp(&off(b)))
+        };
+        back.or_else(nearest).map(middle)
     }
 
     /// The height of triangle `t`'s plane at `p` (plan view).
@@ -693,12 +740,33 @@ impl NavWorld {
         expanded: usize,
         middle: bool,
     ) -> Result<Path, PathError> {
+        let mut points = Vec::new();
+        let mut landings = Vec::new();
         let mut portals = Vec::with_capacity(tris.len() + 1);
         portals.push((from, from));
         for w in tris.windows(2) {
             let (a, b) = self
                 .portal(w[0], w[1])
                 .ok_or(PathError::Unreachable { expanded })?;
+            // A ledge ends one stretch at its top and begins the next at
+            // its foot.
+            if self.drops(w[0], w[1]) {
+                let top = a.midpoint(b);
+                let foot = self
+                    .landing(w[1], w[0], top)
+                    .ok_or(PathError::Unreachable { expanded })?;
+                portals.push((top, top));
+                points.extend(self.string(&portals, middle));
+                // Kept also when the stretch ends where it began.
+                if points.last() != Some(&top) {
+                    points.push(top);
+                }
+                landings.push(points.len());
+                points.push(foot);
+                portals.clear();
+                portals.push((foot, foot));
+                continue;
+            }
             let c = self
                 .corners(w[0])
                 .ok_or(PathError::Unreachable { expanded })?;
@@ -712,7 +780,7 @@ impl NavWorld {
                     .distance(p.truncate())
                     < 1e-3
             };
-            if portals.len() == 1 && on(from) {
+            if portals.len() == 1 && on(portals[0].0) {
                 continue;
             }
             if cross((a - centre).truncate(), (b - centre).truncate()) > 0.0 {
@@ -722,19 +790,25 @@ impl NavWorld {
             }
         }
         portals.push((to, to));
-        let points = if middle {
-            let mids = portals[1..].iter().map(|&(l, r)| l.midpoint(r));
-            mids.collect()
-        } else {
-            let mut points = funnel(&portals);
-            self.clear_corners(&mut points);
-            points
-        };
+        points.extend(self.string(&portals, middle));
         Ok(Path {
             points,
             triangles: tris.len(),
             expanded,
+            landings,
         })
+    }
+
+    /// The points of one stretch of a path through `portals`, past its
+    /// first, which is where the walker comes from.
+    fn string(&self, portals: &[(Vec3, Vec3)], middle: bool) -> Vec<Vec3> {
+        if middle {
+            let mids = portals[1..].iter().map(|&(l, r)| l.midpoint(r));
+            return mids.collect();
+        }
+        let mut points = funnel(portals);
+        self.clear_corners(&mut points);
+        points
     }
 
     /// Moves each turning point of a pulled string [`CORNER_CLEARANCE`]
