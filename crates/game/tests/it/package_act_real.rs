@@ -164,14 +164,30 @@ fn wulfgar_sprints_by_his_package() {
     let ai = r.session.ai().expect("ai");
     let from = ai.driver.ai.actor(wulfgar).expect("there").feet();
     r.until("the shout", 60, |s, _| {
-        s.runtime().is_some_and(|rt| rt.voice_recovery(wulfgar) > 0.0)
+        s.runtime()
+            .is_some_and(|rt| rt.voice_recovery(wulfgar) > 0.0)
     });
-    let shouted = r.session.ai().expect("ai").driver.ai.actor(wulfgar).expect("there").feet();
+    let shouted = r
+        .session
+        .ai()
+        .expect("ai")
+        .driver
+        .ai
+        .actor(wulfgar)
+        .expect("there")
+        .feet();
     r.wait(180);
     let ai = r.session.ai().expect("ai");
     let at = ai.driver.ai.actor(wulfgar).expect("there").feet();
-    println!("from {from} shouted {shouted} to {at}: {:.0}", shouted.distance(at));
-    assert!(shouted.distance(at) > 600.0, "carried: {}", shouted.distance(at));
+    println!(
+        "from {from} shouted {shouted} to {at}: {:.0}",
+        shouted.distance(at)
+    );
+    assert!(
+        shouted.distance(at) > 600.0,
+        "carried: {}",
+        shouted.distance(at)
+    );
     assert!(at.y > -34_100.0, "past the gate: {at}");
     assert!(ai.driver.ai.act_pending(wulfgar).is_none(), "done");
 }

@@ -87,7 +87,16 @@ impl Combat {
                 Ok(shouted) => {
                     let aim = None;
                     self.shout_goes(
-                        ai, scales, rt, player, collision, id, shouted, me.chest(), dir, aim,
+                        ai,
+                        scales,
+                        rt,
+                        player,
+                        collision,
+                        id,
+                        shouted,
+                        me.chest(),
+                        dir,
+                        aim,
                     );
                     u.gone = true;
                     u.left = SHOUT_ENDS;

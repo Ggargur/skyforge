@@ -69,9 +69,9 @@ use sky_physics::{
     CollisionWorld, Hull, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP, Speeds,
 };
 
+use crate::act::Act;
 use crate::flight::{FlightSpeeds, Wish};
 use crate::furniture::{FurnitureSet, MarkerUse, Seat};
-use crate::act::Act;
 use crate::greet::Greet;
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward, within};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};

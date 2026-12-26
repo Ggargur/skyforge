@@ -52,6 +52,7 @@ pub mod procedure;
 pub mod rng;
 pub mod time;
 
+pub use act::{Act, Deed};
 pub use actor::{
     ActorMemory, ActorSpec, ActorStats, Ai, AiActor, AiConfig, AiEvent, AiHost, Frame,
     MovementModes, Stance, TickStats,
@@ -59,7 +60,6 @@ pub use actor::{
 pub use flight::{
     Cue, Flier, FlierState, FlightMemory, FlightSpeeds, GraphPose, Phase, Source, Wish,
 };
-pub use act::{Act, Deed};
 pub use greet::{Greet, GreetTopic, GreetWay};
 pub use locomotion::{ClipBlend, GaitBlend, Mover, Steer};
 pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimits, TriRef};
