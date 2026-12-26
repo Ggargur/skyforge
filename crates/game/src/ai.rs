@@ -26,7 +26,7 @@ use sky_ai::{
     Package, PackageLocation, ProcedureKind, Target, TickStats,
 };
 use sky_conditions::{Cond, Param};
-use sky_hkx::graph::Project;
+use sky_hkx::graph::{ClipSample, Project};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, PLAYER, PlayerConfig};
 use sky_records::condition::RunOn;
@@ -1654,6 +1654,17 @@ impl AiDriver {
     /// ([`crate::pelvis::PelvisHeights::bone`]).
     pub fn bone(&self, project: &Project, animation: u32, time: f32, name: &str) -> Option<Mat4> {
         self.pelvis.as_ref()?.bone(project, animation, time, name)
+    }
+
+    /// Where the camera bone is in the pose `clips` blend to
+    /// ([`crate::pelvis::PelvisHeights::camera_bone`]).
+    pub fn camera_bone(
+        &self,
+        project: &Project,
+        clips: &[ClipSample],
+        name: &str,
+    ) -> Option<(Vec3, glam::Quat)> {
+        self.pelvis.as_ref()?.camera_bone(project, clips, name)
     }
 
     /// Plays the first person view model through `graph`, or not.

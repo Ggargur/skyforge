@@ -190,8 +190,9 @@ Bodies and the view (`sky_runtime::actor_bodies`):
 - `Game.ForceFirstPerson` and `ForceThirdPerson` switch the view once; the
   player's own switch and wheel go on as before. No third person while the
   player rides a vehicle, is in a killmove, is down or dead
-  (TODO(unverified)). On furniture the view stays third person; the switch
-  shows once the player is up.
+  (TODO(unverified)). On furniture the view stays third person (at a
+  crafting bench, the bench's camera); the switch shows once the player is
+  up.
 - `Game.ShakeCamera` turns the view to and fro (angle and rate chosen by
   eye, TODO(unverified)) for `fCameraShakeTime` (1.25 s) when no time is
   given. With a source, full up to 2000 units and nothing past 4500
