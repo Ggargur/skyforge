@@ -2798,9 +2798,7 @@ impl AiDriver {
             }
             // Told to the scripts that wait, and to the bench it is at.
             let heard = on.is_some() || self.bench.at(a.reference);
-            if due
-                && runtime.is_some_and(|rt| heard || rt.wants_animation_events(a.reference))
-            {
+            if due && runtime.is_some_and(|rt| heard || rt.wants_animation_events(a.reference)) {
                 let told = self.anim_events.len();
                 for e in anim.raised_events() {
                     queue_event(&mut self.anim_events, told, Some(a.reference), e);

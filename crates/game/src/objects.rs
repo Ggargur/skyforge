@@ -37,9 +37,9 @@ use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, Instance, Project};
 use sky_loadorder::GlobalFormId;
 use sky_nif::{ExtraValue, Nif};
-use sky_render::{NodePoses, Playing};
 use sky_render::anim::{Layer, PoseScratch, Rig};
 use sky_render::skin::Skeleton;
+use sky_render::{NodePoses, Playing};
 use sky_runtime::AnimationGraph;
 
 /// A graph that has not changed for this long is at rest: longer than the
@@ -438,9 +438,10 @@ impl ObjectGraphs {
             return;
         };
         o.leaving = None;
-        let again = o.playing.as_deref().is_some_and(|p| {
-            (p.sequences.iter()).any(|s| s.eq_ignore_ascii_case(event))
-        });
+        let again = o
+            .playing
+            .as_deref()
+            .is_some_and(|p| (p.sequences.iter()).any(|s| s.eq_ignore_ascii_case(event)));
         if again {
             o.play(true);
             o.still = 0.0;

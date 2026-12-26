@@ -123,8 +123,7 @@ fn a_load_and_a_death_leave_the_wheel_standing() {
 #[ignore = "needs SKYRIM_DATA"]
 fn a_smith_who_is_not_the_player_works_the_forge_too() {
     let Some(mut r) = riverwood() else { return };
-    let object =
-        |id| Value::Object(ObjRef::new(sky_runtime::form_handle(id), "ObjectReference"));
+    let object = |id| Value::Object(ObjRef::new(sky_runtime::form_handle(id), "ObjectReference"));
     let rt = r.session.runtime_mut().expect("runtime");
     let smith = ObjRef::new(sky_runtime::form_handle(ALVOR), "Actor");
     let mut args = vec![object(FORGE)];
