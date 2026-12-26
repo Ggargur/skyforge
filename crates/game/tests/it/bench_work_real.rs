@@ -24,6 +24,9 @@ const FORGE_MODEL: &str = "meshes/furniture/blacksmithforgemarker.nif";
 const ALVOR: GlobalFormId = GlobalFormId(0x0001_3482);
 /// Riverwood's sawmill lever and Rorikstead's grain mill.
 const SAWMILL: GlobalFormId = GlobalFormId(0x0007_1DFC);
+const SAWMILL_MODEL: &str = "meshes/furniture/clutter/milllogpile.nif";
+/// The lever that has Riverwood's sawmill cut.
+const SAW_LEVER: GlobalFormId = GlobalFormId(0x0001_B752);
 const MILL: GlobalFormId = GlobalFormId(0x0001_B55D);
 
 fn riverwood() -> Option<Headless> {
@@ -174,6 +177,52 @@ fn the_sawmill_lets_the_player_go_when_its_clip_is_over() {
     r.wait(700);
     assert!(!seated(&r), "still on the lever");
     assert!(walks(&mut r), "held");
+}
+
+/// The log its loader left on the chute is cut to the end when the lever
+/// is pulled at once, though the loader has been gone for ten seconds by
+/// then.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_sawmill_cuts_the_log_its_loader_left() {
+    let Some(mut r) = riverwood() else { return };
+    let pose = |r: &Headless| r.scene.posed.get(&SAWMILL.0).cloned();
+    let sawmill = sky_runtime::form_handle(SAWMILL);
+    let state = |r: &mut Headless| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        match rt.vm().get_variable_on(sawmill, "::ResourceState_var") {
+            Some(Value::Int(n)) => n,
+            other => panic!("{other:?}"),
+        }
+    };
+    let empty = pose(&r).expect("a pose");
+    r.session.sit(SAWMILL);
+    // Loaded: its script is ready (2).
+    for _ in 0..1500 {
+        if state(&mut r) == 2 {
+            break;
+        }
+        r.wait(1);
+    }
+    assert_eq!(state(&mut r), 2);
+    assert!(!seated(&r));
+    let object = |id| ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+    let args = vec![Value::Object(object(SAW_LEVER)), Value::Bool(false)];
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.vm_mut().call_method(object(SAWMILL), "Activate", args);
+    // Past the ten seconds, still cutting (1).
+    r.wait(720);
+    assert_eq!(state(&mut r), 1, "given up on");
+    assert!(playing(&r, SAWMILL_MODEL).contains(&"DustCut".to_owned()));
+    until_playing(&mut r, SAWMILL_MODEL, "", 2400);
+    r.wait(60);
+    assert_eq!(state(&mut r), 0);
+    // The pile as it was, but for what its idle sways.
+    let now = pose(&r).expect("a pose");
+    let far = (now.iter().zip(empty.iter()))
+        .map(|((_, a), (_, b))| a.w_axis.distance(b.w_axis))
+        .fold(0.0, f32::max);
+    assert!(far < 1.0, "{far} away");
 }
 
 /// The grain mill's exit raises no `IdleFurnitureExit`: getting up ends

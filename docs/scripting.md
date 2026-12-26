@@ -351,8 +351,13 @@ grindstone's `Sparks`, the forge's `Bellows`, `Hammer`, `Temper` and
 blended beside a clip with no weight plays all the same (TODO(unverified);
 `Sparks` is blended so). Once the user is gone, however it went, the bench is
 sent `IdleForceDefaultState` and `end` and stops being stepped ten seconds
-later, back as it was (TODO(unverified): what the original sends). A bench's states are not
-saved: a load finds nobody at it.
+later, back as it was (TODO(unverified): what the original sends). The
+sawmill's graph takes neither: the log its user loaded lies on the chute
+until its script, woken by the lever, has it cut, and a bench that a script
+sends something after its user left is stepped on. A bench's states are not
+saved: a load finds nobody at it, and no log on the chute, though the
+sawmill's script may still say one is ready (the next pull of the lever then
+cuts nothing, and the script is back at waiting).
 
 Not done there: the forge's leather bellows is a skinned shape and keeps its
 form while its rope, pulleys and handle move; the smelter rests, for the

@@ -26,7 +26,8 @@
 //! graph raises exactly the names the benches' graphs take
 //! (`BlacksmithSharpeningWheelSpin`, `Bellows`), and nothing in it waits
 //! for them. Once its user is gone it is taken back to its start and left
-//! there. Its states are not saved: a load finds nobody at work.
+//! there (the sawmill keeps the log on its chute, for its script to cut).
+//! Its states are not saved: a load finds nobody at work.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -437,7 +438,6 @@ impl ObjectGraphs {
         let Some(o) = bench.filter(|o| o.model.project.event(event).is_some()) else {
             return;
         };
-        o.leaving = None;
         let again = o
             .playing
             .as_deref()
@@ -480,6 +480,11 @@ impl ObjectGraphs {
             return true;
         };
         let p = &o.model.project;
+        // A bench left is sent on its way by someone else: the lever cuts
+        // the log its loader has just left on the sawmill.
+        if p.event(event).is_some() {
+            o.leaving = None;
+        }
         // Behind those already held, whatever the graph owes now.
         if (o.owes || !o.held.is_empty()) && p.event(event).is_some() {
             if o.held.len() < MOST_HELD {
@@ -713,6 +718,11 @@ mod tests {
             graphs.step(0.1);
         }
         assert_eq!(graphs.active(), 0);
+        // A script works it on: it is not stopped halfway.
+        graphs.leave(id);
+        assert!(graphs.objects[&id].leaving.is_some());
+        graphs.send(id, "Go");
+        assert!(graphs.objects[&id].leaving.is_none());
         graphs.leave(id);
         assert_eq!(graphs.active(), 1);
         let last: Vec<Stepped> = (0..200).flat_map(|_| graphs.step(0.1)).collect();
