@@ -223,7 +223,10 @@ Helgen's keep Hadvar's package to pull a lever holds while the gate is shut,
 and he does not turn to his alias's patrol, out in the worldspace, once it
 opens. The answer is kept with the action: offstage it is the same one, it
 holds when the package is given back, and it is saved (one not asked before
-the save is asked after the load). In the masters
+the save is asked after the load). TODO(unverified): that the original
+keeps the answer the same after a load and for an actor offstage. A scene's
+package waits for no arrival once its actor is dead or disabled: the action
+counts as complete (CK wiki "Scenes Tab", "Edit Actor Flags"). In the masters
 617 of the 3496 package actions give a conditioned package first. Which of
 a stack of several (54 actions) is given is still the first. An actor two
 scenes gave packages runs the later one, and the earlier one again once the

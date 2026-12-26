@@ -1410,3 +1410,24 @@ fn a_package_let_go_gives_back_the_one_of_the_scene_still_running() {
     rt.stop_scene(own(S_PACK));
     assert_eq!(rt.scene_packages(), []);
 }
+
+/// CK wiki "Scenes Tab": the actions of a dead or disabled actor count as
+/// completed.
+#[test]
+fn a_package_of_an_actor_who_dies_or_is_disabled_is_not_waited_for() {
+    type Gone = fn(&mut Runtime, GlobalFormId) -> bool;
+    let kill: Gone = |rt, a| rt.kill(a, None);
+    let disable: Gone = |rt, a| rt.set_disabled(a, true);
+    for gone in [kill, disable] {
+        let mut rt = fresh();
+        rt.start_quest(own(Q_CAST));
+        rt.run_ops(1_000_000);
+        call(&mut rt, S_PACK, "ForceStart", vec![]);
+        secs(&mut rt, 0.1);
+        assert!(rt.scene_playing(own(S_PACK)));
+        assert!(gone(&mut rt, own(A)));
+        secs(&mut rt, 0.2);
+        assert!(!rt.scene_playing(own(S_PACK)));
+        assert_eq!(rt.scene_packages(), []);
+    }
+}
