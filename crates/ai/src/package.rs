@@ -742,6 +742,35 @@ impl Package {
             .cloned()
     }
 
+    /// Which of its tree's procedures `choice` is, for a save
+    /// ([`Package::saved_choice`]); None without a tree.
+    pub fn branch_of(&self, choice: &Choice) -> Option<u32> {
+        let choices = &self.tree.as_deref()?.choices;
+        let i = choices.iter().position(|c| c == choice)?;
+        u32::try_from(i).ok()
+    }
+
+    /// The choice that ran when a save was made: its `branch`'th, when
+    /// that still runs a `kind`; else the main procedure's when it is one;
+    /// else the first of the tree's. None without a tree, or with no such
+    /// procedure in it.
+    pub fn saved_choice(&self, branch: Option<u32>, kind: &ProcedureKind) -> Option<Choice> {
+        let tree = self.tree.as_deref().filter(|t| t.has_conditions())?;
+        let named = branch.and_then(|i| tree.choices.get(usize::try_from(i).ok()?));
+        if let Some(c) = named.filter(|c| c.procedure == *kind) {
+            return Some(c.clone());
+        }
+        if self.procedure == *kind {
+            return Some(Choice {
+                procedure: self.procedure.clone(),
+                location: self.location,
+                target: self.target,
+                allow: self.allow,
+            });
+        }
+        tree.choices.iter().find(|c| c.procedure == *kind).cloned()
+    }
+
     /// Whether the schedule allows the package at `t`.
     pub fn scheduled(&self, t: &GameTime) -> bool {
         schedule_allows(&self.schedule, t)

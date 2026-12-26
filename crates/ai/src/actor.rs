@@ -330,6 +330,9 @@ pub struct ActorMemory {
     /// The package told its end ([`AiEvent::End`]): another of its
     /// branches running since does not tell it again.
     pub told: bool,
+    /// Which of the procedure tree's branches ran
+    /// ([`Package::saved_choice`]).
+    pub branch: Option<u32>,
 }
 
 /// Counters of one actor.
@@ -785,6 +788,7 @@ impl Ai {
                     // A scene's package given again and not looked at
                     // yet has its end still to tell.
                     told: a.finished && !a.rebound,
+                    branch: (a.choice.as_ref()).and_then(|c| a.package()?.branch_of(c)),
                 })
             })
             .chain(
@@ -1368,8 +1372,10 @@ impl Ai {
                 m.procedure = Procedure::new(m.procedure.kind.clone());
             }
             // One that stands short of its place (at the door on the way
-            // to it) looks again from where it is now.
-            if !a.finished && a.procedure.as_ref().is_some_and(stands_to_go) {
+            // to it), or waits to ask for its way again, looks at once
+            // from where it is now.
+            let waits = |p: &Procedure| goes_to_place(p) && matches!(p.phase, Phase::Idle { .. });
+            if !a.finished && (a.procedure.as_ref()).is_some_and(|p| stands_to_go(p) || waits(p)) {
                 a.procedure = a
                     .procedure
                     .as_ref()
@@ -1864,12 +1870,22 @@ fn evaluate_package(
                     }
                 };
                 a.seed = seed;
-                let choice = p.resolve(
-                    &mut |conds| host.branch_conditions_pass(actor, p.id, conds),
-                    seed,
-                );
+                let mut pass = |conds: &[Cond]| host.branch_conditions_pass(actor, p.id, conds);
+                // A load asks the branches as the run did: a `Random` one
+                // keeps its child, and with none able to run what ran
+                // goes on.
+                let ran = memory
+                    .as_ref()
+                    .and_then(|m| p.saved_choice(m.branch, &m.procedure.kind));
+                let choice = match &ran {
+                    Some(ran) => p
+                        .resolve_again(&mut pass, seed, ran)
+                        .unwrap_or_else(|| ran.clone()),
+                    None => p.resolve(&mut pass, seed),
+                };
+                let turned = ran.is_some_and(|ran| turns(&ran, &choice));
                 a.procedure = Some(match memory {
-                    Some(m) if m.procedure.kind == choice.procedure => {
+                    Some(m) if m.procedure.kind == choice.procedure && !turned => {
                         resume(a, &m, furniture);
                         m.procedure
                     }
@@ -1920,8 +1936,7 @@ fn branch_again(a: &mut AiActor, host: &mut dyn AiHost, furniture: &mut Furnitur
         return;
     };
     let moves = choice.location != old.location;
-    // What only allows something else goes on as it is.
-    if !moves && choice.procedure == old.procedure && choice.target == old.target {
+    if !turns(old, &choice) {
         a.choice = Some(choice);
         return;
     }
@@ -1939,6 +1954,12 @@ fn branch_again(a: &mut AiActor, host: &mut dyn AiHost, furniture: &mut Furnitur
     }
     a.target_ref = target_reference(a, &choice, host);
     a.choice = Some(choice);
+}
+
+/// Whether `new` is another thing to do than `old`: what only allows
+/// something else goes on as it is.
+fn turns(old: &Choice, new: &Choice) -> bool {
+    new.location != old.location || new.procedure != old.procedure || new.target != old.target
 }
 
 /// Takes the place a choice names: its point, the reference and the area.
