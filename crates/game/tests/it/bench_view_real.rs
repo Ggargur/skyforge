@@ -19,6 +19,8 @@ use crate::common::real::{Place, start};
 /// Alvor's sharpening wheel and forge, in Riverwood.
 const WHEEL: GlobalFormId = GlobalFormId(0x0001_C785);
 const FORGE: GlobalFormId = GlobalFormId(0x000D_6987);
+/// The lever of Riverwood's sawmill.
+const SAWMILL: GlobalFormId = GlobalFormId(0x0007_1DFC);
 /// The arcane enchanter in Dragonsreach.
 const ENCHANTER: GlobalFormId = GlobalFormId(0x000C_6E44);
 
@@ -132,6 +134,29 @@ fn the_forge_is_seen_from_beyond_the_fire() {
     r.wait(120);
     sit(&mut r, FORGE);
     assert_view(&mut r, "forge", FORGE_VIEW);
+}
+
+/// The mill's clip ends by itself with the player still on the lever: the
+/// graph stands then, where the camera bone is behind the head.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_sawmills_view_ends_with_its_clip() {
+    let Some(mut r) = start(
+        Place::Spot("Tamriel", Vec3::new(19277.0, -44313.0, 101.0)),
+        |_| {},
+    ) else {
+        return;
+    };
+    r.wait(120);
+    sit(&mut r, SAWMILL);
+    let before = r.step(&Input::default()).camera.yaw;
+    let after = r.step(&mouse(200.0, 0.0)).camera.yaw;
+    assert!((after - before).abs() < 0.002, "the bone's view is turned");
+    // The clip is 13 seconds long, the seat's wait 400 frames of it.
+    r.wait(500);
+    let before = r.step(&Input::default()).camera;
+    let after = r.step(&mouse(200.0, 0.0)).camera;
+    assert!((after.yaw - before.yaw).abs() > 0.01, "the mouse is dead");
 }
 
 #[test]

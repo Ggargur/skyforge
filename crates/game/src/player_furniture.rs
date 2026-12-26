@@ -33,7 +33,8 @@
 //! only; here the body is shown on all of it.
 //!
 //! The benches' states raise `StartAnimatedCamera`: the view is then the
-//! actor's camera bone until the player is up ([`PlayerFurniture::hear`]).
+//! actor's camera bone until the player or its graph is up
+//! ([`PlayerFurniture::hear`]).
 //! TODO(unverified): what furniture that raises nothing shows (chairs, the
 //! armor workbench), and the keyword `FurnitureForce3rdPerson`, which is
 //! not read: there the ordinary third-person view is kept, as no public
@@ -49,6 +50,11 @@ use sky_runtime::Runtime;
 use crate::animation::Pose;
 use crate::player::Act;
 use crate::player_graph::PlayerGraph;
+
+/// What the human graph raises once it has faded out of a furniture state
+/// (seen at the mills, smelter, tanning rack and alchemy lab), whether
+/// it was told to get up or its clip ended by itself.
+const GRAPH_UP: &str = "IdleChairGetUp";
 
 /// The marker the player is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -191,8 +197,8 @@ pub struct PlayerFurniture {
     /// ([`crate::ai`]'s player walk).
     pub by_package: Option<GlobalFormId>,
     /// The graph raised `StartAnimatedCamera` ([`PlayerFurniture::hear`]):
-    /// the view is the actor's camera bone until the player is up. Not
-    /// saved, as the furniture itself is not.
+    /// the view is the actor's camera bone until the player or its graph is
+    /// up. Not saved, as the furniture itself is not.
     pub animated_camera: bool,
     /// That view this frame: its place, yaw and pitch.
     pub bone_view: Option<(Vec3, f32, f32)>,
@@ -218,8 +224,11 @@ impl PlayerFurniture {
     }
 
     /// What the graph raised: `StartAnimatedCamera` gives the view to the
-    /// camera bone, `EndAnimatedCamera` takes it back. Off furniture
-    /// nothing does (the sprint and the feeding raise them too).
+    /// camera bone, `EndAnimatedCamera` takes it back, and so does
+    /// `IdleChairGetUp`: the sawmill's clip and the exits of the smelter
+    /// and the grain mill end seconds before the player is up, and the bone
+    /// of a standing body is behind its head. Off furniture nothing does
+    /// (the sprint and the feeding raise the camera's events too).
     pub fn hear<'a>(&mut self, raised: impl Iterator<Item = &'a str>) {
         if !self.busy() {
             (self.animated_camera, self.bone_view) = (false, None);
@@ -228,7 +237,9 @@ impl PlayerFurniture {
         for event in raised {
             if event.eq_ignore_ascii_case("StartAnimatedCamera") {
                 self.animated_camera = true;
-            } else if event.eq_ignore_ascii_case("EndAnimatedCamera") {
+            } else if event.eq_ignore_ascii_case("EndAnimatedCamera")
+                || event.eq_ignore_ascii_case(GRAPH_UP)
+            {
                 (self.animated_camera, self.bone_view) = (false, None);
             }
         }
@@ -454,9 +465,12 @@ mod tests {
         state.stand_up(false);
         state.hear(std::iter::empty());
         assert!(state.animated_camera && state.bone_view.is_some());
-        state.hear(["EndAnimatedCamera"].into_iter());
-        assert_eq!((state.animated_camera, state.bone_view), (false, None));
-        state.hear(start.into_iter());
+        for end in ["EndAnimatedCamera", GRAPH_UP] {
+            state.hear([end].into_iter());
+            assert_eq!((state.animated_camera, state.bone_view), (false, None));
+            state.hear(start.into_iter());
+            state.bone_view = Some((Vec3::ZERO, 0.0, 0.0));
+        }
         // Up.
         assert!(state.rise(None).is_some());
         state.hear(std::iter::empty());
