@@ -1777,7 +1777,8 @@ fn a_living_actors_ragdoll_is_left_out_of_a_save_a_dead_ones_is_kept() {
     };
     let mut world = sky_game::saves::world_state(Some(&g.ai), None);
     world.ragdolls = lying();
-    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test", &|_| None).expect("running");
+    let (save, _) =
+        sky_game::saves::capture(&mut g.host, None, world, "test", &|_| None).expect("running");
     assert!(save.world.ragdolls.is_empty(), "she is up");
     g.script("Kill", vec![Value::None]);
     for _ in 0..10 {
@@ -1785,7 +1786,8 @@ fn a_living_actors_ragdoll_is_left_out_of_a_save_a_dead_ones_is_kept() {
     }
     let mut world = sky_game::saves::world_state(Some(&g.ai), None);
     world.ragdolls = lying();
-    let (save, _) = sky_game::saves::capture(&mut g.host, None, world, "test", &|_| None).expect("running");
+    let (save, _) =
+        sky_game::saves::capture(&mut g.host, None, world, "test", &|_| None).expect("running");
     assert_eq!(save.world.ragdolls.len(), 1, "her corpse keeps its ragdoll");
 }
 
@@ -1805,7 +1807,7 @@ fn saved_while_down_she_stands_on_the_floor_under_her_pelvis() {
         asleep: true,
     }];
     let (mut save, _) = sky_game::saves::capture(&mut g.host, None, world, "test", &|_| Some(32.0))
-    .expect("running");
+        .expect("running");
     save.runtime.vm = Default::default();
     let bytes = sky_save::write(&save, g.world.load_order());
     let save = sky_save::read(&bytes, g.world.load_order())

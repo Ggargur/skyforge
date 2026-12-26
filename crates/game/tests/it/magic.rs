@@ -3121,7 +3121,11 @@ fn a_package_s_combat_style_weighs_an_npc_s_magic() {
     let mut plugin = tes4(0, 0, &["Doors.esm"], None);
     let style = record(b"CSTY", 0, NO_MAGIC, &sub(b"CSGD", &weights));
     plugin.extend(group(*b"CSTY", 0, &style));
-    let mut a = arena_with(vec![("Style.esp", plugin)], bare, Vec3::new(1200.0, 0.0, 0.0));
+    let mut a = arena_with(
+        vec![("Style.esp", plugin)],
+        bare,
+        Vec3::new(1200.0, 0.0, 0.0),
+    );
     let player = a.rt.player();
     assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
     a.rt.set_actor_value(a.npc, "Magicka", 1000.0);
