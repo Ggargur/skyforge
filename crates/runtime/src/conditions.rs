@@ -386,25 +386,16 @@ impl Queries for StateQueries<'_> {
         self.st.actor_level(actor)
     }
     fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
-        if self.st.keywords(form).contains(&keyword) {
-            return true;
-        }
-        // An actor has its race's keywords too: the killmoves ask
-        // `HasKeyword ActorTypeNPC` of their victim, a keyword of the race.
-        if let Some(race) = self.st.actor_race(form)
-            && self.st.keywords(race).contains(&keyword)
-        {
-            return true;
-        }
-        // A spell (or scroll, enchantment, potion) has the keywords of its
-        // effects: Elemental Protection checks `HasKeyword
-        // MagicDamageFire` on the spell that hits.
-        // TODO(unverified): any effect of the item counts, not only the
-        // one being applied.
-        matches!(
-            self.st.form_type(form),
-            "Spell" | "Scroll" | "Enchantment" | "Potion" | "Ingredient"
-        ) && self.spell_has_keyword(form, keyword)
+        // A condition also sees the effects of these; a script does not:
+        // "HasKeyword - Form" (CK wiki) leaves potions and ingredients out
+        // for the script function and names no scroll or enchantment.
+        // TODO(unverified): that the condition counts them (perks ask for
+        // `MagicAlchBeneficial`, which only magic effects carry).
+        self.st.has_keyword(form, keyword)
+            || matches!(
+                self.st.form_type(form),
+                "Scroll" | "Enchantment" | "Potion" | "Ingredient"
+            ) && self.st.effects_have_keyword(form, keyword)
     }
     fn ref_types(&mut self, reference: GlobalFormId) -> Vec<GlobalFormId> {
         self.st
@@ -510,9 +501,7 @@ impl Queries for StateQueries<'_> {
         actor_value_index(name)
     }
     fn spell_has_keyword(&mut self, spell: GlobalFormId, keyword: GlobalFormId) -> bool {
-        self.st
-            .magic_item(spell)
-            .is_some_and(|i| i.effects.iter().any(|e| e.def.keywords.contains(&keyword)))
+        self.st.effects_have_keyword(spell, keyword)
     }
     fn spell_casting_perk(&mut self, spell: GlobalFormId) -> Option<GlobalFormId> {
         self.st.magic_item(spell)?.casting_perk
@@ -628,11 +617,11 @@ impl Queries for StateQueries<'_> {
             .is_some_and(|i| i.kind == crate::magic::MagicKind::Poison)
     }
     fn item_count(&mut self, reference: GlobalFormId, item: GlobalFormId) -> i32 {
-        self.st.item_count(reference, item).min(i32::MAX as u32) as i32
+        self.st.count_in(reference, item).min(i32::MAX as u64) as i32
     }
     fn gold(&mut self, actor: GlobalFormId) -> Option<f32> {
         let gold = self.st.gold_form();
-        Some(self.st.item_count(actor, gold) as f32)
+        Some(self.st.count_in(actor, gold) as f32)
     }
     fn is_equipped(&mut self, actor: GlobalFormId, item: GlobalFormId) -> Option<bool> {
         Some(self.st.is_item_equipped(actor, item))

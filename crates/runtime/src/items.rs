@@ -221,11 +221,23 @@ impl State {
             return count;
         };
         for (form, n) in self.record_items(holder, signature, base, 0) {
-            if forms.contains(&form) {
-                count += u64::from(n);
-            }
+            // A form listed twice counts twice, as what is stored does.
+            let listed = forms.iter().filter(|&&f| f == form).count() as u64;
+            count += u64::from(n) * listed;
         }
         count
+    }
+
+    /// `GetItemCount`, for scripts and conditions: [`State::peek_count`] of
+    /// `form`, or the sum over a form list's forms ("GetItemCount", CK
+    /// wiki).
+    pub(crate) fn count_in(&mut self, holder: GlobalFormId, form: GlobalFormId) -> u64 {
+        if self.form_type(form) == "FormList" {
+            let forms = crate::natives_items::items_of(self, form);
+            self.peek_count(holder, &forms)
+        } else {
+            self.peek_count(holder, &[form])
+        }
     }
 
     /// Whether `holder`'s record contents were moved in.
