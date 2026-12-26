@@ -50,7 +50,7 @@ impl<A: AudioOut> Session<A> {
         };
         if menus_up
             && self.crafting.is_none()
-            && let Some(target) = self.bench_activation.take()
+            && let Some(target) = self.play.bench_activation.take()
         {
             let bench = cx
                 .rt
@@ -89,7 +89,7 @@ impl<A: AudioOut> Session<A> {
         }
         let Some(session) = self.crafting.as_mut() else {
             // Nothing is listening for the rest of the answers.
-            self.answers.clear();
+            self.play.answers.clear();
             return;
         };
         let Some(ui) = self.ui.as_mut() else {
@@ -101,7 +101,7 @@ impl<A: AudioOut> Session<A> {
         let mut closed = false;
         // The answers of the message box: the confirmations this session
         // asked (the others were taken by the menus before it).
-        for a in std::mem::take(&mut self.answers) {
+        for a in std::mem::take(&mut self.play.answers) {
             let done = session.answer(&a, &mut cx);
             if done.mine {
                 changed = true;
@@ -198,7 +198,7 @@ impl<A: AudioOut> Session<A> {
         let mut reactivate = None;
         if menus_up
             && self.lockpicking.is_none()
-            && let Some(target) = self.lock_activation.take()
+            && let Some(target) = self.play.lock_activation.take()
         {
             match Lockpicking::begin(rt, target, &texts, rand) {
                 Begin::Unlocked => reactivate = Some(target),
@@ -344,8 +344,8 @@ impl<A: AudioOut> Session<A> {
             describe(&action)
         );
         match action {
-            DefaultAction::Teleport(t) => self.teleport = Some((t, Instant::now())),
-            DefaultAction::Container => self.item_activation = Some((target, action)),
+            DefaultAction::Teleport(t) => self.play.teleport = Some((t, Instant::now())),
+            DefaultAction::Container => self.play.item_activation = Some((target, action)),
             _ => {}
         }
     }

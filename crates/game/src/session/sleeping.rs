@@ -281,7 +281,7 @@ impl<A: AudioOut> Session<A> {
     /// The menu's frame: what the player chose, and the hours passing (one
     /// a frame at most).
     pub(super) fn update_sleep_wait(&mut self, dt: f32) {
-        if std::mem::take(&mut self.wait_request)
+        if std::mem::take(&mut self.play.wait_request)
             && !self.ui.as_ref().is_some_and(sky_ui::UiLayer::wants_input)
         {
             self.ask_rest(false);
@@ -355,8 +355,8 @@ impl<A: AudioOut> Session<A> {
     /// behind.
     pub(super) fn forget_rest(&mut self) {
         self.close_rest_menu();
-        self.wait_request = false;
-        self.bed_activation = None;
+        self.play.wait_request = false;
+        self.play.bed_activation = None;
         if let Some(rt) = self.runtime_in_play() {
             rt.hold_game_updates(false);
         }
@@ -367,7 +367,7 @@ impl<A: AudioOut> Session<A> {
     /// call; [`Session::sit`] lies on a bed without asking).
     pub fn sleep_in(&mut self, bed: GlobalFormId) {
         self.sit(bed);
-        self.bed_activation = Some(bed);
+        self.play.bed_activation = Some(bed);
     }
 }
 
