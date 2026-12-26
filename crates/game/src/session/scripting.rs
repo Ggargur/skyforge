@@ -107,7 +107,11 @@ impl<A: AudioOut> Session<A> {
                 self.world.exterior_id(ws, grid(p.x), grid(p.y))
             }
         };
-        if let Some(rt) = sc.host.runtime_mut() {
+        // On a trip this is still the place left, which a load's runtime
+        // was never in: told, it would be a change of location.
+        if !self.travel.is_waiting()
+            && let Some(rt) = sc.host.runtime_mut()
+        {
             rt.set_player_cell(cell);
         }
         let clock = match &self.sky {

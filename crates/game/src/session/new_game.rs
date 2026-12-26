@@ -77,6 +77,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         self.play.opening_wanted = false;
+        rt.player_not_placed_yet();
         if rt.start_quest(OPENING_QUEST) {
             // Black until its stage 10 fades in.
             rt.hold_black();

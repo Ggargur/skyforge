@@ -1,0 +1,267 @@
+//! A reference an alias creates inside a holder is in that holder's
+//! inventory, and stays that reference wherever the item goes (#514).
+
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
+use sky_papyrus::testutil::Script;
+use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
+use sky_runtime::{Message, Runtime, form_handle};
+
+use crate::common::*;
+
+const ITEM: u32 = 0x810;
+const CHEST_BASE: u32 = 0x811;
+const GUARD_BASE: u32 = 0x812;
+const CHEST: u32 = 0xA10;
+const GUARD: u32 = 0xA11;
+const QUEST: u32 = 0xD20;
+/// A quest that refuses to start after making its item.
+const REFUSED: u32 = 0xD21;
+
+/// Aliases: 0 the chest, 1 an item made in it, 2 the guard, 3 one in it.
+fn quest_aliases(required_nothing: bool) -> Vec<u8> {
+    let made = |id: u32, at: u32| {
+        [
+            sub(b"ALST", &u32s(id)),
+            sub(b"ALID", &zstr("Made")),
+            sub(b"FNAM", &u32s(0)),
+            sub(b"ALCO", &u32s(ITEM)),
+            sub(b"ALCA", &u32s(0x8000_0000 | at)),
+            sub(b"ALED", &[]),
+        ]
+        .concat()
+    };
+    let mut v = [
+        alias(0, "Chest", b"ALFR", CHEST),
+        made(1, 0),
+        alias(2, "Guard", b"ALFR", GUARD),
+        made(3, 2),
+    ]
+    .concat();
+    if required_nothing {
+        v.extend(alias(4, "Nothing", b"ALFR", 0));
+    }
+    v
+}
+
+fn booted() -> (Runtime, MemoryLog) {
+    let vmad = quest_vmad(&[], "", &[], QUEST, &[(1, "ItemScript")]);
+    let quest = [
+        sub(b"EDID", &zstr("Held")),
+        sub(b"VMAD", &vmad),
+        sub(b"DNAM", &dnam(0)),
+        sub(b"QOBJ", &10u16.to_le_bytes()),
+        sub(b"FNAM", &u32s(0)),
+        sub(b"NNAM", &zstr("Get it.")),
+        sub(b"QSTA", &[1, 0, 0, 0, 0, 0, 0, 0]),
+        quest_aliases(false),
+    ]
+    .concat();
+    let refused = [
+        sub(b"EDID", &zstr("Refused")),
+        sub(b"DNAM", &dnam(0)),
+        quest_aliases(true),
+    ]
+    .concat();
+    let named = |sig: &[u8; 4], id| record(sig, 0, id, &sub(b"EDID", &zstr("X")));
+    let mut file = tes4(1, 0, &[], None);
+    file.extend(group(*b"MISC", 0, &named(b"MISC", ITEM)));
+    file.extend(group(*b"CONT", 0, &named(b"CONT", CHEST_BASE)));
+    file.extend(group(*b"NPC_", 0, &named(b"NPC_", GUARD_BASE)));
+    let refs = [
+        placed(
+            b"REFR",
+            CHEST,
+            0x400,
+            CHEST_BASE,
+            [10.0, 0.0, 0.0],
+            None,
+            None,
+        ),
+        placed(
+            b"ACHR",
+            GUARD,
+            0x400,
+            GUARD_BASE,
+            [20.0, 0.0, 0.0],
+            None,
+            None,
+        ),
+    ]
+    .concat();
+    let cell = [
+        record(b"CELL", 0, TEST_CELL, &sub(b"DATA", &[1, 0])),
+        group(
+            TEST_CELL.to_le_bytes(),
+            6,
+            &group(TEST_CELL.to_le_bytes(), 8, &refs),
+        ),
+    ]
+    .concat();
+    let block = group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell));
+    file.extend(group(*b"CELL", 0, &block));
+    file.extend(group(
+        *b"QUST",
+        0,
+        &[
+            record(b"QUST", 0, QUEST, &quest),
+            record(b"QUST", 0, REFUSED, &refused),
+        ]
+        .concat(),
+    ));
+    let script = Script::new("ItemScript").extends("ReferenceAlias").func(
+        "",
+        "OnContainerChanged",
+        event(&trace("moved")),
+    );
+    let mut src = MemorySource::default();
+    for s in library().iter().chain([&script]) {
+        src.insert(s.name(), s.build());
+    }
+    let log = MemoryLog::default();
+    let world = world_of(vec![("Test.esm", file)]);
+    let mut rt = Runtime::new(world, src, log.clone());
+    assert!(rt.start_quest(gid(QUEST)));
+    rt.run_ops(100_000);
+    rt.take_messages();
+    (rt, log)
+}
+
+fn moves(rt: &mut Runtime) -> usize {
+    rt.run_ops(100_000);
+    rt.take_messages()
+        .into_iter()
+        .filter(|m| matches!(m, Message::Trace { text, .. } if text == "moved"))
+        .count()
+}
+
+fn targets(rt: &mut Runtime) -> Vec<sky_loadorder::GlobalFormId> {
+    let t = rt.objective_targets(gid(QUEST), 10);
+    t.iter().map(|t| t.reference).collect()
+}
+
+fn show(rt: &mut Runtime) {
+    let quest = ObjRef::new(form_handle(gid(QUEST)), "Quest");
+    call(
+        rt,
+        quest,
+        "SetObjectiveDisplayed",
+        vec![Value::Int(10), true.into()],
+    );
+}
+
+#[test]
+fn an_item_made_inside_a_holder_is_in_its_inventory_as_that_reference() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let other = rt.alias_ref(gid(QUEST), 3).expect("filled");
+    assert_eq!(rt.item_count(gid(CHEST), item), 1);
+    assert_eq!(rt.item_count(gid(GUARD), item), 1);
+    assert!(rt.is_held(made) && rt.is_held(other));
+    assert_eq!(rt.loose_item(made), None, "not lying about");
+    show(&mut rt);
+    assert_eq!(targets(&mut rt), [gid(CHEST)], "whoever has it");
+    let player = rt.player();
+    // Taken, dropped, picked up, sold: the same reference each time.
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    assert_eq!(moves(&mut rt), 1);
+    assert_eq!(targets(&mut rt), [], "the player has it");
+    assert_eq!(rt.drop_item(player, item, 1), Some(made));
+    assert_eq!(moves(&mut rt), 1);
+    assert_eq!(targets(&mut rt), [made], "lying there");
+    assert!(rt.pick_up(made, player).is_some());
+    assert_eq!(rt.transfer(player, gid(GUARD), item, 1), 1);
+    assert_eq!(moves(&mut rt), 2);
+    assert_eq!(targets(&mut rt), [gid(GUARD)]);
+    // Two there now: both go, each as itself.
+    assert_eq!(rt.transfer(gid(GUARD), player, item, 2), 2);
+    assert_eq!(moves(&mut rt), 1, "alias 1's");
+    assert!(rt.is_held(made) && rt.is_held(other));
+    assert_eq!(rt.drop_item(player, item, 1), Some(made));
+    assert_eq!(rt.drop_item(player, item, 1), Some(other));
+}
+
+#[test]
+fn a_quests_reference_stays_with_the_last_of_its_form() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let player = rt.player();
+    // Two plain ones beside it: they are the first to go.
+    rt.add_item(gid(CHEST), item, 2);
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 2), 2);
+    assert_eq!(moves(&mut rt), 0, "still in the chest");
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    assert_eq!(moves(&mut rt), 1);
+    // All three dropped at once lie as that reference.
+    assert_eq!(rt.drop_item(player, item, 3), Some(made));
+    assert!(rt.pick_up(made, player).is_some());
+    assert_eq!(rt.item_count(player, item), 3);
+    // Spent without a destination and given anew: nothing is left over to
+    // be followed.
+    assert_eq!(rt.remove_item(player, item, 3), 3);
+    moves(&mut rt);
+    assert_eq!(rt.transfer(player, gid(CHEST), item, 1), 0);
+    assert_eq!(moves(&mut rt), 0, "none to hand over");
+    assert_eq!(rt.add_item(player, item, 1), 1);
+    assert_eq!(rt.transfer(player, gid(GUARD), item, 1), 1);
+}
+
+/// `AddItem` of the reference takes it out of whoever has it (CK wiki
+/// "AddItem - ObjectReference"), as `DA05SindingScript` does with the skin.
+#[test]
+fn a_script_adds_the_held_reference_to_another_inventory() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let player = rt.player();
+    let who = ObjRef::new(form_handle(player), "Actor");
+    let what = Value::Object(ObjRef::new(form_handle(made), "ObjectReference"));
+    let args = vec![what, Value::Int(1), true.into()];
+    call(&mut rt, who, "AddItem", args);
+    assert_eq!(rt.item_count(gid(CHEST), item), 0);
+    assert_eq!(rt.item_count(player, item), 1);
+    assert_eq!(moves(&mut rt), 1);
+    assert_eq!(rt.pick_up(made, gid(GUARD)), None, "nobody picks it up");
+    assert_eq!(rt.drop_item(player, item, 1), Some(made));
+}
+
+#[test]
+fn a_saved_held_item_is_still_itself_after_a_load() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert_eq!(copy.alias_ref(gid(QUEST), 1), Some(made));
+    assert!(copy.is_held(made));
+    assert_eq!(copy.item_count(gid(CHEST), item), 1, "not added twice");
+    let player = copy.player();
+    assert_eq!(copy.transfer(gid(CHEST), player, item, 1), 1);
+    assert_eq!(copy.drop_item(player, item, 1), Some(made));
+}
+
+#[test]
+fn a_quest_that_refuses_to_start_puts_nothing_anywhere() {
+    let (mut rt, _) = booted();
+    assert!(!rt.start_quest(gid(REFUSED)));
+    assert_eq!(rt.item_count(gid(CHEST), gid(ITEM)), 1, "only the other's");
+}
+
+#[test]
+fn a_reset_container_and_a_deleted_holder_keep_the_item() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let chest = ObjRef::new(form_handle(gid(CHEST)), "ObjectReference");
+    call(&mut rt, chest, "Reset", vec![Value::None]);
+    assert_eq!(rt.item_count(gid(CHEST), item), 1);
+    // Given to one made at play, which then goes.
+    let holder = rt.place_at(gid(GUARD_BASE), gid(GUARD), 1).expect("placed");
+    assert_eq!(rt.transfer(gid(CHEST), holder, item, 1), 1);
+    assert!(rt.delete_reference(holder));
+    assert!(!rt.is_held(made));
+    let lying = rt.loose_item(made).expect("lies where its holder was");
+    assert_eq!(lying.base, item);
+}
