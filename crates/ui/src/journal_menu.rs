@@ -59,7 +59,11 @@
 //! - `RequestIsOnPC`: `SystemPage.populateQuitList(true)`.
 //! - `PrepSaveGameScreenshot(i)`, a moment after a save is selected: the
 //!   `ScreenshotReady` callback, and the movie fills the save's card from
-//!   the entry's `name`, `dateString` and `corrupt`, and loads
+//!   the entry. `corrupt` or `obsolete` true: it says so. Else, without a
+//!   `name` it shows no line; with one, the name (over 20 characters: 17
+//!   and dots), then `raceName` when it is not empty and the level when
+//!   `level` is over 0. `playTime` and `dateString` are texts shown as they
+//!   are, blank when the entry has none. It then loads
 //!   `img://BGSSaveLoadHeader_Screenshot`, stretched into the card's
 //!   picture: a PNG of the save's ([`JournalMenu::show_screenshot`]).
 //! - `SetVersionText(field)`: the game writes its version there.
@@ -257,14 +261,20 @@ pub struct JournalHelp {
 pub struct SaveRow {
     /// The list's line; the movie cuts it at 20 characters.
     pub text: String,
-    /// The game's day and hour, for the card of the selected save.
+    /// The character's name, for the card of the selected save; the movie
+    /// cuts one over 20 characters to 17 and dots. The card shows the
+    /// name, race and level only when there is a name.
+    pub name: String,
+    /// The race's name (empty: the save does not say).
+    pub race: String,
+    /// The time played, as shown (empty: the save does not say).
+    pub play_time: String,
+    /// When it was saved, as shown.
     pub date: String,
     /// The file cannot be read: the card says so.
     pub corrupt: bool,
     /// The number before it (a manual save's).
     pub number: Option<u32>,
-    /// Where it was saved, for the card (empty: `text` stands for it).
-    pub place: String,
     /// The player's level then (0: the save does not say).
     pub level: u16,
 }
@@ -902,17 +912,22 @@ impl JournalMenu {
 /// A row as the save lists' movies hold it; the card reads the fields
 /// after `text`.
 pub(crate) fn save_entry(r: &SaveRow) -> Value {
-    let name = if r.place.is_empty() {
-        &r.text
-    } else {
-        &r.place
-    };
     let mut fields = vec![
         ("text", Value::String(r.text.clone())),
-        ("name", Value::String(name.clone())),
-        ("dateString", Value::String(r.date.clone())),
         ("corrupt", r.corrupt.into()),
     ];
+    // A field left out is one the movie blanks; an empty one would be
+    // shown as it is, with its comma.
+    for (field, v) in [
+        ("name", &r.name),
+        ("raceName", &r.race),
+        ("playTime", &r.play_time),
+        ("dateString", &r.date),
+    ] {
+        if !v.is_empty() {
+            fields.push((field, Value::String(v.clone())));
+        }
+    }
     if r.level > 0 {
         fields.push(("level", num(r.level)));
     }

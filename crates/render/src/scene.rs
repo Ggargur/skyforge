@@ -192,12 +192,19 @@ struct StaticLocal {
     slot: u8,
     /// The arrow on the string: in the hand only nocked.
     arrow: bool,
+    /// A shield's [`crate::ActorPart::stowed_for`]: `weapon`'s second place
+    /// is nowhere, taken while one of those weapons is held.
+    stowed_for: u8,
 }
 
 impl StaticLocal {
     /// Which of `weapon`'s two places it is in, the actor holding the
     /// weapon `held` with an arrow `nocked` or not.
     fn hand(&self, held: Option<u8>, nocked: bool) -> usize {
+        if self.stowed_for != 0 {
+            let both = |s| self.stowed_for & effects::slot_bit(s) != 0;
+            return usize::from(held.is_some_and(both));
+        }
         usize::from(held == Some(self.slot) && (nocked || !self.arrow))
     }
 
@@ -1455,6 +1462,9 @@ impl Scene {
                                 (None, Mat4::ZERO)
                             };
                             Some([(None, Mat4::ZERO), string])
+                        } else if part.stowed_for != 0 {
+                            let worn = rest_node(s.hangs_from.as_deref(), &skel);
+                            Some([worn, (None, Mat4::ZERO)])
                         } else {
                             part.attach
                                 .as_ref()
@@ -1470,6 +1480,7 @@ impl Scene {
                             // The arrow goes with the bow.
                             slot: part.attach.as_ref().map_or(u8::from(arrow), |a| a.slot),
                             arrow,
+                            stowed_for: part.stowed_for,
                         };
                         let held = self.weapons_drawn.get(key).copied();
                         (l.node, l.node_xf) = match (&part.attach, weapon) {
@@ -2809,6 +2820,7 @@ mod tests {
             weapon: None,
             slot: 0,
             arrow: false,
+            stowed_for: 0,
         };
         let mut item = DrawItem {
             mesh: MeshId(0),

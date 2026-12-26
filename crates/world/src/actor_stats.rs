@@ -86,7 +86,6 @@ pub struct BaseStats {
     pub ai: AiData,
     pub race: Option<GlobalFormId>,
     pub class: Option<GlobalFormId>,
-    pub combat_style: Option<GlobalFormId>,
     /// Faction and rank.
     pub factions: Vec<(GlobalFormId, i8)>,
     /// `ACBS` flags of the stats NPC.
@@ -264,7 +263,6 @@ pub fn base_stats_with(
         ai: ai_npc.ai.unwrap_or_default(),
         race: traits.race,
         class: stats_npc.class,
-        combat_style: stats_npc.combat_style,
         crime_faction: faction_npc.crime_faction,
         factions: faction_npc.factions,
         flags: acbs.flags,

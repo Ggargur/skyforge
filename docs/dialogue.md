@@ -14,7 +14,8 @@ bound. The choices not confirmed by a public source are listed in
 
 In the viewer, activating an actor opens the base game's `dialoguemenu.swf` (`sky-ui`):
 the greeting and answers are subtitled and voiced from the speaker's `sound/voice/<plugin>/
-<voice type>/<quest>_<topic>_<form id>_<n>.fuz` at where it stands, arrow keys and Enter (or
+<voice type>/<quest>_<topic>_<form id>_<n>.fuz` (the voice type of its base, or of the
+template under "Use Traits", else its race's: [actors](actors.md#who-governs-what)) at where it stands, arrow keys and Enter (or
 the mouse) pick a topic, Enter skips a line and Tab leaves with the goodbye. `--talk-to
 <reference form id>` and `--talk-topic <n>` start a conversation without input, for smoke
 runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter menu
@@ -90,7 +91,8 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
   running quests it decides, once, which responses fail on conditions that only depend on
   the speaker (`GetIsSex`, `GetIsID`, `GetIsVoiceType`). Those responses are skipped
   afterwards; everything else is still evaluated live, so a stage change still changes
-  the answer. 64 speakers are kept; a load clears them. A greeting only looks at
+  the answer. 64 speakers are kept; a load clears them, and a speaker at another level
+  than before starts over, as a leveled list may then pick another sex and voice. A greeting only looks at
   the blocking branches (not all 1400 top-level topics of a full load order). Measured
   in a release build over the masters and every Creation Club plugin, 60 speakers:
   greeting and topic list take a median 4.6 ms cold and 2.3 ms once the speaker is

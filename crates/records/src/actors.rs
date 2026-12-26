@@ -116,6 +116,8 @@ pub struct Npc<'a> {
     pub ai_data: Option<AiData>,
     /// `ZNAM`: combat style (`CSTY`).
     pub combat_style: Option<FormRef>,
+    /// `VTCK`: voice type (`VTYP`).
+    pub voice: Option<FormRef>,
     /// `PRKR`: the perks it has, with their rank.
     pub perks: Vec<(FormRef, u8)>,
     /// `CRIF`: the faction that takes its crimes, and crimes against it.
@@ -409,6 +411,7 @@ impl<'a> RecordView<'a> for Npc<'a> {
                     })?)
                 }
                 b"ZNAM" => v.combat_style = Some(parse(d, |c| c.form())?),
+                b"VTCK" => v.voice = Some(parse(d, |c| c.form())?),
                 b"PRKR" => v.perks.push(parse(d, |c| {
                     let perk = c.form()?;
                     let rank = c.u8()?;

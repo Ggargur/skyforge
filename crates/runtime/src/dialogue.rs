@@ -194,9 +194,9 @@ pub(crate) struct DialogueIndex {
 pub(crate) struct Dialogue {
     index: Option<Arc<DialogueIndex>>,
     infos: HashMap<GlobalFormId, Option<Arc<InfoDef>>>,
-    /// The `VTCK` of an NPC record (0) or of a race for a male (1) or a
-    /// female (2): references of one leveled base differ in race and sex.
-    voices: HashMap<(GlobalFormId, u8), Option<GlobalFormId>>,
+    /// The `VTCK` of a race for a male or (true) a female: references of
+    /// one leveled base differ in race and sex.
+    voices: HashMap<(GlobalFormId, bool), Option<GlobalFormId>>,
     /// Globals by lowercase EditorID, for text tags.
     globals: Option<HashMap<String, GlobalFormId>>,
     /// Responses said, with the game hour of the last time.
@@ -279,9 +279,13 @@ pub struct SayRequest {
 /// quest stages, factions or time. The speaker's own fixed traits (its ID,
 /// sex and voice type; see [`State::fails_for_speaker`]) rule most of the
 /// responses of the game out, and those conditions are evaluated once
-/// here instead of on every greeting and every list.
+/// here instead of on every greeting and every list. Sex and voice are
+/// fixed only as long as the speaker's level is: another may pick another
+/// entry of a leveled list, and the cache starts over.
 #[derive(Debug, Default)]
 struct SpeakerCache {
+    /// The level ([`State::leveled_at`]) it was built at.
+    level: u16,
     /// The responses of a topic in order, each flagged when its conditions
     /// fail for this speaker whatever else is true.
     topics: HashMap<GlobalFormId, Arc<[(GlobalFormId, bool)]>>,
@@ -623,32 +627,32 @@ impl State {
         d
     }
 
-    /// The voice type of an actor: its base's `VTCK`, else its race's for
-    /// its sex.
+    /// The voice type of an actor: the `VTCK` of the record its template
+    /// chain gives for "Use Traits", else its race's for its sex.
     pub fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
-        let base = self.npc_base(actor)?;
-        if let Some(v) = self.voice_of(base, 0) {
+        self.npc_base(actor)?;
+        if let Some(v) = self.actor_facts(actor).and_then(|f| f.voice) {
             return Some(v);
         }
         let race = self.actor_race(actor)?;
         let female = self.actor_is_female(actor).unwrap_or(false);
-        self.voice_of(race, 1 + u8::from(female))
+        self.voice_of(race, female)
     }
 
-    /// The voice type `slot` names ([`Dialogue::voices`]).
-    fn voice_of(&mut self, record: GlobalFormId, slot: u8) -> Option<GlobalFormId> {
-        if let Some(v) = self.dialogue.voices.get(&(record, slot)) {
+    /// The voice type of `race` for the sex ([`Dialogue::voices`]).
+    fn voice_of(&mut self, race: GlobalFormId, female: bool) -> Option<GlobalFormId> {
+        if let Some(v) = self.dialogue.voices.get(&(race, female)) {
             return *v;
         }
         let world = self.world.clone();
         let order = world.load_order();
         let voice = world
-            .with_record(record, |info, body| {
+            .with_record(race, |info, body| {
                 let d = Subrecords::new(body.data())
                     .filter_map(Result::ok)
                     .find(|s| s.signature.0 == *b"VTCK")?
                     .data;
-                let nth = usize::from(slot.saturating_sub(1));
+                let nth = usize::from(female);
                 let raw = d.get(nth * 4..nth * 4 + 4)?;
                 let raw = u32::from_le_bytes(raw.try_into().ok()?);
                 sky_records::FormRef(raw)
@@ -658,7 +662,7 @@ impl State {
             })
             .and_then(Result::ok)
             .flatten();
-        self.dialogue.voices.insert((record, slot), voice);
+        self.dialogue.voices.insert((race, female), voice);
         voice
     }
 
@@ -739,11 +743,19 @@ impl State {
 
     /// The cache of `speaker`, started when it has none.
     fn speaker_cache(&mut self, speaker: GlobalFormId) -> &mut SpeakerCache {
+        let level = self.leveled_at(speaker);
         let speakers = &mut self.dialogue.speakers;
         if !speakers.contains_key(&speaker) && speakers.len() >= MAX_SPEAKERS {
             speakers.clear();
         }
-        speakers.entry(speaker).or_default()
+        let cache = speakers.entry(speaker).or_default();
+        if cache.level != level {
+            *cache = SpeakerCache {
+                level,
+                ..SpeakerCache::default()
+            };
+        }
+        cache
     }
 
     /// Whether the dialogue conditions of `quest` fail for `speaker` on

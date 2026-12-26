@@ -1387,12 +1387,8 @@ impl State {
     /// it likes melee, magic, bows, and how it fights. None without one.
     pub fn combat_style(&mut self, actor: GlobalFormId) -> Option<sky_records::magic::CombatStyle> {
         use sky_world::actors::{ActorRecords, Form};
-        let base = self.npc_base(actor)?;
-        let world = self.world.clone();
-        let style = sky_world::actor_stats::base_stats(&*world, base, actor.0, 1)
-            .ok()?
-            .combat_style?;
-        match world.form(style) {
+        let style = self.actor_facts(actor)?.combat_style?;
+        match self.world.form(style) {
             Some(Form::CombatStyle(s)) => Some(s),
             _ => None,
         }

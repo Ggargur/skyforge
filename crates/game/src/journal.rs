@@ -335,6 +335,10 @@ fn read(
         .ok()?
 }
 
+/// The name of the game's `Player` record (`NPC_` 0x7) in English, for a
+/// save that holds none.
+const UNNAMED: &str = "Prisoner";
+
 /// A save file of the list.
 #[derive(Debug, Clone)]
 pub struct SaveEntry {
@@ -368,7 +372,8 @@ pub fn new_save_path(dir: &Path) -> PathBuf {
 }
 
 /// The saves in `dir`, the newest first (by the time written in them,
-/// else the file's). Reads every file: for a worker.
+/// else the file's). Reads each file's header, a few hundred KB with its
+/// picture: for a worker.
 pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
     let mut found: Vec<((u64, Duration), SaveEntry)> = std::fs::read_dir(dir)
         .into_iter()
@@ -388,39 +393,44 @@ pub fn list_saves(dir: &Path) -> Vec<SaveEntry> {
         })
         .map(|(modified, path, len)| {
             let info = (len <= MAX_SAVE_BYTES)
-                .then(|| std::fs::read(&path).ok())
+                .then(|| std::fs::File::open(&path).ok())
                 .flatten()
-                .and_then(|b| sky_save::read_info(&b).ok());
+                .and_then(|f| sky_save::read_info_from(f).ok());
             let stem = path
                 .file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
             let number = number(&path);
             let (at, row) = match &info {
-                Some(i) => (
-                    if i.saved_at == 0 {
+                Some(i) => {
+                    let at = if i.saved_at == 0 {
                         modified.as_secs()
                     } else {
                         i.saved_at
-                    },
-                    SaveRow {
-                        text: line(&i.description, &i.name),
-                        date: date(i.game_days),
+                    };
+                    let name = clean(&i.name, sky_runtime::character::MAX_NAME);
+                    let row = SaveRow {
+                        text: line(&i.description, &i.place),
+                        // A save that names nobody is of the character the
+                        // game starts with: the `Player` record's name, which
+                        // the movie needs to show the level at all.
+                        name: if name.trim().is_empty() {
+                            UNNAMED.into()
+                        } else {
+                            name
+                        },
+                        race: clean(&i.race, 64),
+                        play_time: play_time(i.play_seconds),
+                        date: date(at, &chrono::Local),
                         number,
                         corrupt: false,
-                        place: i
-                            .place
-                            .chars()
-                            .filter(|c| !c.is_control())
-                            .take(64)
-                            .collect(),
                         level: i.level,
-                    },
-                ),
+                    };
+                    (at, row)
+                }
                 None => (
                     modified.as_secs(),
                     SaveRow {
                         text: format!("{} (damaged)", name(&stem)),
-                        date: String::new(),
                         number,
                         corrupt: true,
                         ..SaveRow::default()
@@ -460,22 +470,26 @@ fn png_of(shot: &sky_save::Screenshot) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A save's line: what it is.
+/// A text of a save file made fit for the movie: no control characters,
+/// no leading `$` (the movie's translation key: "$[NEW SAVE]" drops the
+/// row), and `max` characters at most, since the file may be hostile.
+fn clean(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .skip_while(|&c| c == '$')
+        .take(max)
+        .collect()
+}
+
+/// What a save is, when it says nowhere to go by.
 fn name(description: &str) -> String {
     let what = match description {
         "quicksave" => "Quicksave",
         "autosave" => "Autosave",
         d => d,
     };
-    // The description is the file's: a hostile one is cut.
-    // A leading `$` is the movie's translation key ("$[NEW SAVE]" drops
-    // the row), and an empty line shows nothing.
-    let line: String = what
-        .chars()
-        .filter(|c| !c.is_control())
-        .skip_while(|&c| c == '$')
-        .take(64)
-        .collect();
+    let line = clean(what, 64);
+    // An empty line shows nothing.
     if line.trim().is_empty() {
         "Saved game".into()
     } else {
@@ -483,37 +497,56 @@ fn name(description: &str) -> String {
     }
 }
 
-/// A save's line with its character's name, which the movie cuts at 20
-/// characters: what it is comes first.
+/// A save's line in the list: the place, with what the save is before it
+/// for a quicksave and an autosave (the movie cuts the line at 20
+/// characters).
 // TODO(unverified): how the original's line puts the two together.
-fn line(description: &str, character: &str) -> String {
-    let what = name(description);
-    let who: String = character
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(sky_runtime::character::MAX_NAME)
-        .collect();
-    if who.trim().is_empty() {
-        what
+fn line(description: &str, place: &str) -> String {
+    let place = clean(place, 64);
+    if place.trim().is_empty() {
+        name(description)
+    } else if matches!(description, "quicksave" | "autosave") {
+        format!("{} - {place}", name(description))
     } else {
-        format!("{what} - {who}")
+        place
     }
 }
 
-/// The game's day and hour at a save.
-fn date(game_days: f64) -> String {
-    let days = if game_days.is_finite() {
-        game_days.clamp(0.0, 1e9)
-    } else {
-        0.0
-    };
-    let minutes = (days.fract() * 24.0 * 60.0) as u32;
+/// The time played as the card shows it, hours.minutes.seconds; nothing
+/// for a save that does not say. The header of the original's saves holds
+/// it in this form (the field UESP's "Save File Format" names `gameDate`).
+// TODO(unverified): that the card shows it so, with no "Play Time"
+// (`sMenuDisplayPlayTime`) before it.
+fn play_time(seconds: u64) -> String {
+    if seconds == 0 {
+        return String::new();
+    }
     format!(
-        "Day {}, {:02}:{:02}",
-        days as u64,
-        minutes / 60,
-        minutes % 60
+        "{:03}.{:02}.{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
     )
+}
+
+/// The last second of the year 9999: a time past it is not a date.
+const LAST_DATE: u64 = 253_402_300_799;
+
+/// The real day and time a save was made, in `zone`.
+// TODO(unverified): that the card's date is the real one (the original's
+// header holds the real time of saving and no date of the game, UESP "Save
+// File Format") and how it writes it.
+fn date<Z: chrono::TimeZone>(saved_at: u64, zone: &Z) -> String
+where
+    Z::Offset: std::fmt::Display,
+{
+    i64::try_from(saved_at.min(LAST_DATE + 1))
+        .ok()
+        .filter(|_| (1..=LAST_DATE).contains(&saved_at))
+        .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+        .map_or_else(String::new, |t| {
+            t.with_timezone(zone).format("%Y-%m-%d %H:%M").to_string()
+        })
 }
 
 #[cfg(test)]
@@ -531,21 +564,81 @@ mod tests {
     }
 
     #[test]
-    fn a_save_line_says_what_it_is_and_when() {
+    fn a_save_line_says_what_it_is_and_where() {
         assert_eq!(name("quicksave"), "Quicksave");
         assert_eq!(name("Riverwood"), "Riverwood");
         assert_eq!(name("a\nb"), "ab");
         assert_eq!(name("$[NEW SAVE]"), "[NEW SAVE]");
         assert_eq!(name(""), "Saved game");
-        // An older save, and one from before character creation.
         assert_eq!(line("quicksave", ""), "Quicksave");
-        assert_eq!(line("quicksave", "Ashe"), "Quicksave - Ashe");
-        assert_eq!(
-            line("$x", &"a\n".repeat(40)),
-            format!("x - {}", "a".repeat(26))
-        );
+        assert_eq!(line("quicksave", "Riverwood"), "Quicksave - Riverwood");
+        assert_eq!(line("Riverwood", "Riverwood"), "Riverwood");
+        assert_eq!(line("requested save", "Helgen"), "Helgen");
+        assert_eq!(line("x", &"$a\n".repeat(80)).len(), 64);
         assert_eq!(name(&"x".repeat(500)).len(), 64);
-        assert_eq!(date(3.5), "Day 3, 12:00");
-        assert_eq!(date(f64::NAN), "Day 0, 00:00");
+        assert_eq!(play_time(0), "");
+        assert_eq!(play_time(45_296), "012.34.56");
+        assert!(play_time(u64::MAX).ends_with(".15"));
+        let west = chrono::FixedOffset::west_opt(3 * 3600).unwrap();
+        assert_eq!(date(1_800_000_000, &west), "2027-01-15 05:00");
+        assert_eq!(date(0, &west), "");
+        assert_eq!(date(u64::MAX, &west), "");
+        assert!(!date(LAST_DATE, &chrono::Utc).is_empty());
+    }
+
+    #[test]
+    fn the_list_says_who_and_how_long_of_new_and_older_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |file: &str, info: sky_save::SaveInfo| {
+            let save = sky_save::SaveGame {
+                info,
+                ..Default::default()
+            };
+            let bytes = sky_save::write_with_plugins(&save, &["Skyrim.esm"]);
+            std::fs::write(dir.path().join(file), &bytes).unwrap();
+            bytes
+        };
+        let new = write(
+            "quicksave.skysave",
+            sky_save::SaveInfo {
+                description: "quicksave".into(),
+                saved_at: 1_800_000_000,
+                place: "Riverwood".into(),
+                level: 7,
+                name: "Abcdefghijklmnopqrstuvwxy".into(),
+                race: "Nord".into(),
+                play_seconds: 3_723,
+                ..Default::default()
+            },
+        );
+        write(
+            "save-1.skysave",
+            sky_save::SaveInfo {
+                description: "Whiterun".into(),
+                saved_at: 1_700_000_000,
+                ..Default::default()
+            },
+        );
+        std::fs::write(dir.path().join("save-2.skysave"), &new[..40]).unwrap();
+        let rows: Vec<SaveRow> = {
+            let mut list = list_saves(dir.path());
+            list.sort_by(|a, b| a.path.cmp(&b.path));
+            list.into_iter().map(|e| e.row).collect()
+        };
+        let [quick, old, broken] = rows.as_slice() else {
+            panic!("{rows:?}");
+        };
+        assert_eq!(quick.text, "Quicksave - Riverwood");
+        assert_eq!(quick.name, "Abcdefghijklmnopqrstuvwxy");
+        assert_eq!((quick.race.as_str(), quick.level), ("Nord", 7));
+        assert_eq!(quick.play_time, "001.02.03");
+        assert_eq!(quick.date, date(1_800_000_000, &chrono::Local));
+        assert!(!quick.date.is_empty() && !quick.corrupt);
+        assert_eq!(
+            (old.text.as_str(), old.name.as_str()),
+            ("Whiterun", "Prisoner")
+        );
+        assert_eq!((old.race.as_str(), old.play_time.as_str()), ("", ""));
+        assert!(broken.corrupt && broken.text.ends_with("(damaged)"));
     }
 }

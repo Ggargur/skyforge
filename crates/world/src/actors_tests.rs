@@ -1556,6 +1556,38 @@ fn a_style_that_allows_dual_wielding_takes_a_second_one_handed_weapon() {
     );
 }
 
+#[test]
+fn dual_wielding_follows_the_ai_datas_combat_style() {
+    use sky_records::actors::template_flags::{AI_DATA, STATS};
+    use sky_records::magic::{CombatStyle, style_flags};
+    let mut db = world();
+    weapon(&mut db, 0x500, 1, 7, 25); // iron sword
+    let dual = CombatStyle {
+        flags: style_flags::ALLOW_DUAL_WIELDING,
+        ..CombatStyle::default()
+    };
+    db.0.insert(id(0x700), Form::CombatStyle(dual));
+    // Its stats from the template, its AI data its own, and the reverse.
+    for (flag, own, theirs, dual) in [
+        (STATS, Some(0x700), None, true),
+        (STATS, None, Some(0x700), false),
+        (AI_DATA, None, Some(0x700), true),
+        (AI_DATA, Some(0x700), None, false),
+    ] {
+        let mut template = npc(NORD);
+        template.combat_style = theirs.map(id);
+        db.0.insert(id(0x101), Form::Npc(template));
+        set_npc(&mut db, |n| {
+            n.template = Some(id(0x101));
+            n.template_flags = flag;
+            n.combat_style = own.map(id);
+            n.inventory = vec![(id(0x500), 2)];
+        });
+        let a = resolve_appearance(&db, id(0x100), 0).unwrap();
+        assert_eq!(a.left.is_some(), dual, "{flag:#x} {own:?}");
+    }
+}
+
 /// The player's own equipment stands in for its outfit and inventory:
 /// what it wears is drawn, and hides the slots it covers.
 #[test]
