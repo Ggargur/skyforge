@@ -6,14 +6,15 @@
 //!   dash ends, and falls from there (UESP "Skyrim:Whirlwind Sprint":
 //!   "This shout carries you horizontally [...] you will find yourself in
 //!   mid-air when the sprint ends").
-//! - It is swept, never put: walls, closed gates and actors stop it, and
-//!   it senses triggers every radius of the way.
+//! - It is swept, never put: walls, closed gates and actors are in its
+//!   way as in a walk's (it slides along or round them), and it senses
+//!   triggers every radius of the way.
 //! - Dynamic bodies in the way are pushed, no faster than a sprint.
 //! - Water deep enough to swim in ends it.
 //! - A push, a teleport or a load ends it.
 //!
-//! TODO(unverified): that the game slides a dash along a wall, that actors
-//! block it, and what water does to it.
+//! TODO(unverified): that the game slides a dash along a wall and round
+//! an actor, and what water does to it.
 
 use super::*;
 
@@ -144,7 +145,10 @@ impl Player {
             } else {
                 self.fall.air(from.z, self.feet.z, 0.0);
             }
-            self.sense(world);
+            // Triggers are told of the player alone.
+            if self.capsule_key.is_none_or(|k| k == PLAYER) {
+                self.sense(world);
+            }
             for (handle, normal, at) in touched {
                 let into = -Vector::new(normal.x, normal.y, 0.0);
                 if let Some(into) = into.try_normalize() {
@@ -289,6 +293,49 @@ mod tests {
         steps(&mut p, &mut w, STEP);
         let entered: Vec<bool> = w.take_trigger_events().iter().map(|e| e.entered).collect();
         assert_eq!(entered, [true, false]);
+    }
+
+    #[test]
+    fn a_ramp_is_climbed_and_an_actor_is_gone_round() {
+        // A ramp of about 20 degrees up from x = 200.
+        let mut w = world(4000.0, |w| {
+            // (along, height) of the wedge's side.
+            let points: Vec<Vector> = [(0.0, -2.0), (800.0, 290.0), (800.0, -2.0)]
+                .iter()
+                .flat_map(|&(x, z)| [-400.0, 400.0].map(|y| Vec3::new(x, y, z)))
+                .map(|p| Vector::new(p.x, p.y, p.z) / crate::HAVOK_SCALE)
+                .collect();
+            let wedge = SharedShape::convex_hull(&points).expect("a hull");
+            w.insert_shape(wedge, Vec3::new(200.0, 0.0, 0.0));
+        });
+        let mut p = standing(&mut w);
+        assert!(p.dash(Vec2::X, &even(600.0)));
+        steps(&mut p, &mut w, 0.5);
+        assert!(p.feet().z > 100.0 && p.feet().x > 450.0, "{}", p.feet());
+
+        let mut w = world(4000.0, |_| {});
+        let mut p = standing(&mut w);
+        w.set_actor(7, Vec3::new(300.0, 0.0, 0.0), 22.0, 128.0);
+        assert!(p.dash(Vec2::X, &[(STEP * 0.5, 2000.0)]));
+        steps(&mut p, &mut w, STEP);
+        // Slid round its side, as a walker is: never through it.
+        assert!(p.feet().y.abs() > 2.0 * 22.0 - 2.0, "{}", p.feet());
+    }
+
+    #[test]
+    fn a_dash_in_the_middle_of_a_fall_keeps_its_height() {
+        let mut w = world(4000.0, |_| {});
+        let mut p = standing(&mut w);
+        p.teleport(Vec3::new(0.0, 0.0, 1.0));
+        steps(&mut p, &mut w, 0.3);
+        p.knock(Vec3::new(0.0, 0.0, 900.0));
+        steps(&mut p, &mut w, 0.6);
+        let top = p.feet().z;
+        assert!(top > 200.0, "{top}");
+        assert!(p.dash(Vec2::X, &even(500.0)));
+        steps(&mut p, &mut w, 3.0);
+        let fell = p.take_fall().expect("a fall");
+        assert!(fell >= top - 8.0, "{fell} {top}");
     }
 
     #[test]
