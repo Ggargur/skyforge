@@ -440,7 +440,7 @@ pub mod inventory;
 pub mod items;
 mod level_hold;
 pub mod load_screens;
-mod location_events;
+pub mod location_events;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;
