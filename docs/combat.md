@@ -984,8 +984,10 @@ data, blows of anyone but the player, debris, the stages' alternate
 textures.
 
 So Flames on an oil pool of Bleak Falls Barrow lights it, its explosions
-light the next, and an arrow on a lamp over them does the same once the
-lamp has burnt through (the lamp does not visibly fall before it goes).
+light the next, and an arrow or Flames on a lamp close over them does the
+same once the lamp has burnt through. The lamp does not fall yet: its
+explosion goes off where it hangs and reaches 280 units, which is short of
+the oil for 38 of the 75 lamps placed over some.
 
 ## Hazards
 

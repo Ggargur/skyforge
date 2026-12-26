@@ -26,6 +26,9 @@ const POOLS: [u64; 5] = [
 const LAMP: u64 = 0x0009_b0e1;
 const LAMP_AT: Vec3 = Vec3::new(7289.4, -8192.3, -2383.8);
 
+/// A pool of `BleakFallsBarrow02` and where it is.
+const POOL_UNDER_FLOOR: (u64, Vec3) = (0x0009_b0e8, Vec3::new(4661.6, 17.0, -641.6));
+
 fn stages(w: &Walker) -> Vec<i32> {
     let rt = w.r.session.runtime().expect("scripts");
     POOLS
@@ -123,6 +126,52 @@ fn an_arrow_brings_the_lamp_down_on_the_oil() {
     assert_eq!(lamp(&w), 2, "broken");
     assert!(stages(&w).iter().all(|&s| s >= 2), "{:?}", stages(&w));
     assert!(fires(&w) >= 5, "{}", fires(&w));
+}
+
+/// A stream's way ends on the lamp's own collision.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn flames_set_the_lamp_off() {
+    let Some(mut w) = walker(Vec3::new(7320.0, -8050.0, -2540.0)) else {
+        return;
+    };
+    let rt = w.r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.add_spell(me, FLAMES);
+    assert!(rt.equip_spell(me, HAND_RIGHT, Some(FLAMES)));
+    w.run(1.0);
+    let to = LAMP_AT - w.r.session.camera().position;
+    w.r.session
+        .look(to.y.atan2(to.x), (to.z / to.truncate().length()).atan());
+    w.r.step(&Input::act(Act::Cast));
+    w.run(1.0);
+    w.r.step(&Input::act(Act::Release));
+    let rt = w.r.session.runtime().expect("scripts");
+    assert_eq!(rt.destruction_stage(GlobalFormId(LAMP)), 1);
+}
+
+/// The origin of this pool is 1.7 units under the floor's mesh: a
+/// fireball's explosion on the floor lights it, and its fire stays on the
+/// floor.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn oil_a_little_under_the_floor_burns_on_it() {
+    let pool = POOL_UNDER_FLOOR;
+    let fireball = GlobalFormId(0x0001_2eb5);
+    let start = pool.1 + Vec3::new(30.0, 0.0, 12.0);
+    let Some(mut w) = Walker::cell("BleakFallsBarrow02", start, 0.0, 60, Difficulty::Adept) else {
+        return;
+    };
+    w.run(1.0);
+    let rt = w.r.session.runtime_mut().expect("scripts");
+    assert!(rt.place_at(fireball, rt.player(), 1).is_some());
+    w.run(2.0);
+    let rt = w.r.session.runtime().expect("scripts");
+    assert!(rt.destruction_stage(GlobalFormId(pool.0)) >= 2);
+    let ai = w.r.session.ai().expect("the ai");
+    let fires: Vec<_> = ai.driver.combat.hazards().map(|h| h.at).collect();
+    let near = |f: &&Vec3| f.distance(pool.1) < 10.0;
+    assert!(fires.iter().any(|f| near(&f)), "{fires:?}");
 }
 
 /// Fires are not saved: a load over the burning oil ends them, and the

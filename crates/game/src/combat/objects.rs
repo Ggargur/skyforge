@@ -33,6 +33,9 @@ use crate::adapt::model_matrix;
 
 /// Where a swing comes from over the feet.
 const CHEST: f32 = 90.0;
+/// How far past the end of a spell's way a thing's collision is still
+/// met: the way often ends on that very surface, give or take a rounding.
+const SURFACE: f32 = 1.0;
 
 #[derive(Clone, Copy)]
 struct Thing {
@@ -57,7 +60,7 @@ impl Thing {
     /// collision, or for one without (an oil pool, a gas cloud) its
     /// object bounds.
     fn spelled(&self, world: &CollisionWorld, from: Vec3, to: Vec3) -> bool {
-        let len = from.distance(to);
+        let len = from.distance(to) + SURFACE;
         match world.ray_hit(self.id.0, from, to - from, len) {
             Some(hit) => hit.is_some(),
             None => crosses(self.to_model, self.bounds, from, to),
@@ -350,6 +353,26 @@ mod tests {
         assert_eq!(gas.in_reach(ME, 0.0, 140.0), None);
         assert_eq!(gas.between(ME, FOE), None);
         assert!(gas.crossed(Vec3::new(-200.0, 0.0, 50.0), FOE).is_none());
+    }
+
+    #[test]
+    fn a_spell_that_ends_on_a_thing_meets_it() {
+        let lamp = thing(
+            Some((Vec3::new(7289.4, -8192.3, -2383.8), [20.0; 3])),
+            false,
+        );
+        let (world, t) = &lamp;
+        for i in 0..200 {
+            let a = i as f32 * 2.4;
+            let off = Vec3::new(a.cos(), a.sin(), i as f32 / 100.0 - 1.0) * 200.0;
+            let from = Vec3::new(7289.4, -8192.3, -2383.8) + off;
+            let wall = world.world_ray(from, -off, 400.0).expect("the lamp");
+            let on = from - off.normalize() * wall;
+            assert_eq!(only(&lamp).touched(from, on), [t.id], "{i}");
+            // Not one it stops short of.
+            let short = from - off.normalize() * (wall - 5.0);
+            assert!(only(&lamp).touched(from, short).is_empty(), "{i}");
+        }
     }
 
     #[test]

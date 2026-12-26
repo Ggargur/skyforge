@@ -54,7 +54,7 @@ const MAX_WAITING: usize = 32;
 /// The fastest an explosion pushes.
 const MOST_PUSH: f32 = 1000.0;
 /// How far above its point an explosion looks from, out of the floor.
-const LIFT: f32 = 16.0;
+pub(super) const LIFT: f32 = 16.0;
 /// A surface this near over the point is the one it lies on.
 const ON_SURFACE: f32 = 0.05;
 /// Shares of an actor's height looked at: seen at either, it is reached.
@@ -226,12 +226,13 @@ impl Combat {
             if at.distance(b.at) > e.radius || !at.is_finite() || !b.at.is_finite() {
                 continue;
             }
-            // Its own collision does not shield it.
+            // Its own collision does not shield it, nor the floor it lies
+            // in: an oil pool's origin is often a little under the mesh.
             if e.flags & expl_flags::IGNORE_LOS == 0
                 && let Some(world) = collision
             {
                 let from = b.at + Vec3::Z * LIFT;
-                let to = at - from;
+                let to = at + Vec3::Z * LIFT - from;
                 let len = to.length();
                 if len >= 1.0 && world.world_ray_past(t.id.0, from, to, len).is_some() {
                     continue;

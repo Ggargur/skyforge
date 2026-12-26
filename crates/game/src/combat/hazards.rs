@@ -24,6 +24,7 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_runtime::{Hazard, Runtime};
 
+use super::blast::LIFT;
 use super::{Combat, hull};
 
 /// Hazards at once: the oldest goes when one more comes.
@@ -141,12 +142,13 @@ impl Combat {
         for h in list.iter_mut().rev() {
             if h.def.is_none() {
                 h.def = rt.hazard(h.base).map(Arc::new);
-                // Onto the ground under it.
+                // Onto the ground under it, looked for from a little over
+                // it: an oil pool's origin is often under the floor's mesh.
                 if h.def.as_ref().is_some_and(|d| d.drops)
                     && let Some(world) = collision
-                    && let Some(down) = world.fixed_hit(h.at + Vec3::Z, -Vec3::Z, DROP)
+                    && let Some(down) = world.fixed_hit(h.at + Vec3::Z * LIFT, -Vec3::Z, DROP)
                 {
-                    h.at.z -= down.distance - 1.0;
+                    h.at.z += LIFT + 1.0 - down.distance;
                 }
             }
             let Some(def) = &h.def else {
