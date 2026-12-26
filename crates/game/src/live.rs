@@ -2228,7 +2228,7 @@ impl LiveAi {
         let Some(space) = space_now(world, rt, id) else {
             return;
         };
-        let w = self.away_from_runtime(rt, id, space, time);
+        let w = self.found_away(rt, id, space, time);
         self.away.insert(id, w);
         h.set_away(id, w.out);
         self.dirty = true;
@@ -2404,7 +2404,7 @@ impl LiveAi {
                 // The runtime has it elsewhere (moved before, by the AI or
                 // a script): away.
                 let Some(space) = now else { continue };
-                let w = self.away_from_runtime(rt, id, space, time);
+                let w = self.found_away(rt, id, space, time);
                 self.away.insert(id, w);
                 h.set_away(id, true);
                 h.release(id);

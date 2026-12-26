@@ -201,7 +201,9 @@ all of them once after a load; they are read on a worker and taken in four a
 frame. The runtime, and so a save, hears of one only once he is in a shown
 cell. One disabled, or sent where the player looks, stays at home until his
 turn offstage takes him there. One no alias and no scene gives a package any
-more, whom the runtime was never told of, goes home.
+more, whom the runtime was never told of, goes home. One whom the runtime has
+short of his package's place after a load, saved on his way there, sets out
+again.
 
 ### Aliases of a scene's package
 

@@ -257,7 +257,7 @@ impl LiveAi {
                 return true;
             }
             // Else where the runtime has it.
-            let w = self.away_from_runtime(rt, id, space, time);
+            let w = self.found_away(rt, id, space, time);
             h.set_away(id, w.out);
             self.away.insert(id, w);
             return true;

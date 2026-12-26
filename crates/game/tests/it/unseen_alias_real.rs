@@ -2,6 +2,7 @@
 //! the game's data.
 
 use glam::Vec3;
+use sky_game::live::LiveAi;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::{Runtime, form_handle};
@@ -97,6 +98,35 @@ fn iddra_is_on_the_road_at_kynesgrove_her_inn_never_entered() {
     r.quicksave();
     r.quickload();
     finds(&mut r, IDDRA, ROAD);
+}
+
+/// Saved while she was still on her way there, she goes on after the load,
+/// though the player is nowhere near.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_saved_on_her_way_goes_on_after_the_load() {
+    let Some(mut r) = sent(MQ106, 50) else { return };
+    let road = marker(&mut r, ROAD);
+    // As her walk tells the runtime.
+    let on_way = road + Vec3::new(2500.0, 0.0, 0.0);
+    let runtime = rt(&mut r);
+    let world = runtime.world();
+    let space = world.worldspace_id("Tamriel").expect("Tamriel");
+    let grid = sky_game::stream::grid_of(on_way.truncate());
+    let cell = world.exterior_id(space, grid.0, grid.1).expect("a cell");
+    runtime.set_reference_location(IDDRA, on_way.to_array(), [0.0; 3], cell);
+    r.quicksave();
+    r.quickload();
+    all_read(&mut r);
+    let far = |ai: Option<&LiveAi>| {
+        let at = ai.and_then(|ai| ai.offstage(IDDRA)).map(|w| w.at);
+        at.map(|at| at.distance(road))
+    };
+    let left = far(r.session.ai()).expect("in the AI's books");
+    assert!(left > 1000.0, "saved on her way: {left}");
+    r.until("her at the marker", 60, |s, _| {
+        far(s.ai()).is_some_and(|d| d < 256.0)
+    });
 }
 
 /// Another quest's, and one whose quest stops before she is seen: Danica

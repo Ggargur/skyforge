@@ -18,7 +18,7 @@ use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_world::World;
 
-use super::{LiveAi, People, Whereabouts};
+use super::{Away, LiveAi, People, Whereabouts};
 use crate::ai::CellActor;
 use crate::scripts::ScriptHost;
 use crate::travel::SpaceKey;
@@ -109,6 +109,28 @@ impl LiveAi {
             self.away.remove(&actor);
             self.forget_known(actor);
         }
+    }
+
+    /// Where the runtime has `id`, just read, away. One an alias or a scene
+    /// gives a package may have been on his way when the game was saved (a
+    /// [`super::Trip`] is not): short of his package's place he sets out
+    /// again, his package not chosen yet.
+    pub(super) fn found_away(
+        &self,
+        rt: &Runtime,
+        id: GlobalFormId,
+        space: SpaceKey,
+        time: &GameTime,
+    ) -> Away {
+        let mut w = self.away_from_runtime(rt, id, space, time);
+        let sent = (self.known.get(&id)).filter(|_| self.sent.followed.contains(&id));
+        if let Some((_, Some(place))) = sent.and_then(|k| Self::chosen(k, id, Some(rt), time)) {
+            let reach = place.radius + self.cfg.load_snap;
+            if place.space != space || w.at.distance(place.at) > reach {
+                w.package = None;
+            }
+        }
+        w
     }
 
     /// Asks the people's worker for those this frame found, in one read.
