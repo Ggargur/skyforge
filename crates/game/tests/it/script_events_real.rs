@@ -77,6 +77,24 @@ fn the_player_hears_of_sitting_getting_up_and_a_load() {
     r.tap(winit::keyboard::KeyCode::Space);
     r.wait(400);
     assert!(!flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"), "OnGetUp");
+
+    // Moved off it by a script, he gets up too.
+    r.session.sit(CHAIR);
+    r.until("on the chair once more", 60, |s, _| on_chair(s));
+    r.wait(400);
+    assert!(flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let args = vec![
+        Value::Object(object(CHAIR)),
+        Value::Float(150.0),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Bool(false),
+    ];
+    rt.vm_mut().call_method(object(me), "MoveTo", args);
+    r.wait(200);
+    assert!(!flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"), "moved off");
 }
 
 #[test]

@@ -623,8 +623,9 @@ it. Either location may be None.
   bed and gets up when it leaves it; the player sits once the enter clip is
   over and gets up when the exit clip is, or when it is moved off. Idle
   markers are no furniture. A load tells nothing of who was already on
-  something, nor does a cell coming back. TODO(unverified): what the original
-  sends a sitter whose cell reloads.
+  something, nor does a cell coming back. A load here leaves the player
+  standing, with no `OnGetUp` if he was saved on a seat. TODO(unverified):
+  what the original sends a sitter whose cell reloads.
 - `OnPlayerLoadGame()` goes to the player's scripts, aliases and magic
   effects after a save is loaded, not for a new game (CK wiki
   "OnPlayerLoadGame - Actor").
