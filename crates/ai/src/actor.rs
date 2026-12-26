@@ -765,7 +765,12 @@ impl Ai {
                     reference: a.reference,
                     package: a.package()?.id,
                     seed: a.seed,
-                    procedure: a.procedure.clone()?,
+                    // A package given again starts anew at the next
+                    // look: what it did was for the old place.
+                    procedure: a.procedure.as_ref().map(|p| match a.rebound {
+                        true => Procedure::new(p.kind.clone()),
+                        false => p.clone(),
+                    })?,
                     yaw: a.yaw,
                     rng: a.rng.state(),
                     evaluate_in: a.evaluate_in,
@@ -2248,8 +2253,10 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
                             )
                         };
                         want_gait = gait;
-                        // A step aside is taken without turning round,
-                        // and not off the navmesh: nothing falls for it.
+                        // A step aside is taken without turning round
+                        // (but by one with no sideways speed, which turns
+                        // about for it), and not off the navmesh: nothing
+                        // falls for it.
                         if m.stepping_aside() {
                             keep = Some(a.yaw);
                             if !on_mesh_at(f.nav, feet, wish) {
@@ -2390,8 +2397,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
                 .as_ref()
                 .filter(|m| walks_straight(allow, a.combat, a.detour, m));
             // A navmesh-only walker jumps down a ledge at once: between
-            // its top and its foot there is no mesh to walk on. Not while
-            // it stands turning.
+            // its top and its foot there is no mesh to walk on.
             let landing = a.mover.as_ref().and_then(Mover::landing);
             // Else: stay on the navmesh: snap to its plane, refuse to leave
             // it or to drop to a floor far from the feet (an actor placed

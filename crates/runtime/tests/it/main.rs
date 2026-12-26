@@ -76,6 +76,7 @@ mod scenes;
 mod script_effects;
 mod script_resets;
 mod services;
+mod shared_answers;
 mod shouts;
 mod snapshot;
 mod snapshot_checks;
