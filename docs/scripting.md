@@ -486,12 +486,15 @@ of the `CTRL` section.
   only that many radians to each side.
 
 `SetRestrained` on another actor holds it: it neither walks (nor does the
-horse under it) nor turns (except onto the marker its `Sit` package has
-claimed: the stables' carriage horse, restrained as its cell loads, gets into
-harness; `TODO(unverified)` how the original has it there), does not fight or act its package, and a flier in
-the air comes down. It still picks packages, detects, talks, may be hit and
-knocked down (CK wiki "SetRestrained - Actor" says only that it does not move
-and goes on thinking and talking; the rest is unverified). `Resurrect`, a
+horse under it) nor turns, does not fight or act its package, and a flier in
+the air comes down. One exception: unless it is talking, it goes onto the
+marker its `Sit`, `Sleep` or `UseIdleMarker` package has claimed. The stables'
+carriage horse is restrained as its cell loads and would else never get into
+harness, nor Dawnguard's castle thralls (`DLC1CasteThrallSleepLinkedRef`
+restrains them as it begins) into their bedrolls; `TODO(unverified)` how the
+original has them there. It still picks packages, detects, talks, may be hit
+and knocked down (CK wiki "SetRestrained - Actor" says only that it does not
+move and goes on thinking and talking; the rest is unverified). `Resurrect`, a
 reset and a delete clear it. Not done: the page's "unflags it as unconscious"
 (`SetUnconscious` is not bound).
 

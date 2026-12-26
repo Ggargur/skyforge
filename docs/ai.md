@@ -750,9 +750,11 @@ counts as arrived. A fight that would have it on foot does not take it down
 
 **A forced landing marker** (`Actor.SetForcedLandingMarker`, CK wiki
 "SetForcedLandingMarker - Actor": the place at which the actor must land from
-flight) takes the next landing, whoever asked for it: a fight's ground attack,
-a patrol's end, a perch or coming down with nothing to fly to. It does not
-call the flier down by itself (TODO(unverified)), and `SetAllowFlying(false)`
+flight) takes the next landing: a fight's ground attack, a patrol's end or
+coming down with nothing to fly to. A package that has it sit on a perch or a
+marker still gets it there: in "Alduin's Bane" the scene sends Alduin to the
+word wall after the quest has set his landing marker. The marker does not call
+the flier down by itself (both TODO(unverified)), and `SetAllowFlying(false)`
 or Dragonrend still brings it down where it is. It is kept (saved in `NATV`)
 until set to None; a reset or a delete clears it. A marker in another space
 is not used.

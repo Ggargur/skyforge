@@ -3425,8 +3425,32 @@ fn a_restrained_actor_still_falls_and_is_pushed() {
 /// The carriage horse's case: restrained on its way to the marker its `Sit`
 /// package claimed, it still gets into harness.
 #[test]
-fn a_restrained_actor_still_goes_onto_the_marker_its_sit_claimed() {
-    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+fn a_restrained_actor_still_goes_onto_the_marker_its_package_claimed() {
+    use sky_ai::furniture::MarkerUse;
+    // A sleeper's bed (the castle's thralls are restrained as the package
+    // that has them sleep begins) and an idle marker as well.
+    for (procedure, kind) in [
+        (ProcedureKind::Sit, MarkerUse::Sit),
+        (ProcedureKind::Sleep, MarkerUse::Sleep),
+        (ProcedureKind::UseIdleMarker, MarkerUse::Stand),
+    ] {
+        let mut ai = restrained_on_the_way(procedure.clone(), kind, false);
+        assert!(ai.actors()[0].using().is_some(), "{procedure:?}: not on it");
+        // Not while the player talks to it.
+        ai = restrained_on_the_way(procedure.clone(), kind, true);
+        let a = &ai.actors()[0];
+        assert_eq!(a.feet().truncate(), Vec2::splat(1500.0), "{procedure:?}");
+    }
+}
+
+/// An actor restrained at the start of a package that has it go to a marker
+/// of `kind`, `talking` with the player or not, a minute later.
+fn restrained_on_the_way(
+    procedure: ProcedureKind,
+    kind: sky_ai::furniture::MarkerUse,
+    talking: bool,
+) -> Ai {
+    use sky_ai::furniture::{Furniture, Marker, Side};
     let nav = floor_nav();
     let ready = |_: Vec3| true;
     let mut ai = Ai::new(AiConfig::default());
@@ -3435,7 +3459,7 @@ fn a_restrained_actor_still_goes_onto_the_marker_its_sit_claimed() {
         gid(0x10),
         vec![Furniture {
             reference: gid(0x300),
-            markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
+            markers: vec![Marker::new(chair, 0.0, kind, Side::Front)],
             bedroll: false,
             perch: false,
             keywords: Vec::new(),
@@ -3446,7 +3470,7 @@ fn a_restrained_actor_still_goes_onto_the_marker_its_sit_claimed() {
     s.packages = vec![Package {
         id: gid(0x203),
         edid: "SitAtTheBar".into(),
-        procedure: ProcedureKind::Sit,
+        procedure,
         schedule: schedule(-1, 0),
         conditions: Vec::new(),
         location: Some(PackageLocation {
@@ -3482,9 +3506,9 @@ fn a_restrained_actor_still_goes_onto_the_marker_its_sit_claimed() {
         );
     };
     ai.set_restrained(&BTreeSet::from([gid(0x50)]));
+    ai.talk(gid(0x50), talking.then_some(0.0));
     for _ in 0..60 * 60 {
         tick(&mut ai);
     }
-    let a = &ai.actors()[0];
-    assert!(a.using().is_some(), "not seated: {:?}", a.feet());
+    ai
 }

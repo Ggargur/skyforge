@@ -445,11 +445,20 @@ impl Flights {
             let Some(a) = ai.actor(r) else {
                 continue;
             };
+            // A package that ignores combat flies it instead of the fight,
+            // as it walks an actor on foot.
+            let ignores = a.package().is_some_and(|p| p.ignore_combat);
+            let foe = foes.get(&r).filter(|_| !ignores);
             // Obliged to a marker (CK wiki "SetForcedLandingMarker -
             // Actor"): whatever had it land, the landing is there, and
-            // nothing sends it elsewhere on the way. TODO(unverified):
-            // that the marker does not call it down by itself.
-            if let Some(f) = self.flights.get_mut(&r)
+            // nothing sends it elsewhere on the way. Not one whose package
+            // names its perch: in "Alduin's Bane" (`MQ206BattleScene`) he
+            // goes to the word wall with his marker set.
+            // TODO(unverified): that, and that the marker does not call it
+            // down by itself.
+            let perches = foe.is_none() && matches!(a.flight_wish(), Some(Wish::Perch { .. }));
+            if !perches
+                && let Some(f) = self.flights.get_mut(&r)
                 && f.flier.airborne()
                 && (f.land_here || matches!(f.order, Order::Land { .. }))
                 && allowed(r)
@@ -472,10 +481,7 @@ impl Flights {
                 self.force_down(ai, r, airborne);
                 continue;
             }
-            // A package that ignores combat flies it instead of the fight,
-            // as it walks an actor on foot.
-            let ignores = a.package().is_some_and(|p| p.ignore_combat);
-            if let Some(&foe) = foes.get(&r).filter(|_| !ignores) {
+            if let Some(&foe) = foe {
                 let view = View {
                     me: feet,
                     airborne,
@@ -1504,12 +1510,23 @@ mod tests {
         seconds: f32,
         opens: bool,
     ) -> Vec<GlobalFormId> {
+        perch_forced(fl, ai, seconds, opens, None)
+    }
+
+    /// [`perch_on_a_wall`], obliged to land at `marker` if there is one.
+    fn perch_forced(
+        fl: &mut Flights,
+        ai: &mut Ai,
+        seconds: f32,
+        opens: bool,
+        marker: Option<Vec3>,
+    ) -> Vec<GlobalFormId> {
         let nav = sky_ai::NavWorld::new();
         let ready = |_: Vec3| true;
         let mut animators = HashMap::new();
         let time = sky_ai::GameTime::from_days_since_start(0.0);
         let patrols = Patrols {
-            landing: &|_| None,
+            landing: &|_| marker.map(|at| (at, 0.0)),
             route: &|_| Route::default(),
             high: &|_| Some(false),
             opens: &|_| opens,
@@ -1584,6 +1601,19 @@ mod tests {
         });
         assert!(!fl.on_perch(id(0x50)));
         assert!(fl.step(DT, &mut ai, &mut HashMap::new(), None).is_empty());
+    }
+
+    /// "Alduin's Bane": the scene sends him to the word wall after the quest
+    /// has set his landing marker, which it never clears.
+    #[test]
+    fn a_forced_landing_marker_does_not_take_a_dragon_off_its_perch() {
+        let marker = Some(Vec3::new(-3000.0, 0.0, 0.0));
+        for opens in [false, true] {
+            let (mut ai, mut fl) = wall_dragon();
+            wall_is_a_perch(&mut ai);
+            perch_forced(&mut fl, &mut ai, 150.0, opens, marker);
+            assert!(fl.on_perch(id(0x50)), "opens {opens}");
+        }
     }
 
     /// Sent up by its package and down again in one flight, it tells the

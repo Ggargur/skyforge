@@ -16,8 +16,10 @@ use crate::common::real::{self, Place};
 /// The lever of the pillar room (`LeverPushAnimatingNoPlayer`).
 const LEVER: GlobalFormId = GlobalFormId(0x000A_A8C3);
 const AT: Vec3 = Vec3::new(5002.4, -902.8, -753.5);
-/// The way out of its wall: the lever is turned about Z by 3.163 rad.
-const FRONT: Vec3 = Vec3::new(0.0, -90.0, 0.0);
+/// Clear floor out of its wall (the lever is turned about Z by 3.163 rad).
+/// At 90 units the player can start wedged against what stands there and
+/// never walk, lever or none.
+const FRONT: Vec3 = Vec3::new(0.0, -150.0, 10.0);
 const SCRIPT: &str = "defaultPillarPuzzleLever";
 const PLAYER: GlobalFormId = GlobalFormId(0x14);
 

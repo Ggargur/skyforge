@@ -2199,15 +2199,19 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
     t.evaluate(a);
     let (at, status) = (a.feet(), a.status);
     let (order, how) = decide(a, at, status, t);
-    // It still stands, falls and is pushed as any other.
-    // Not from the marker a `Sit` has claimed for it: the carriage horses
-    // are restrained as their cell loads and are in harness in the game,
-    // while ours still have the way there to walk (TODO(unverified)).
-    let harness = a
-        .package()
-        .is_some_and(|p| p.procedure == ProcedureKind::Sit)
-        && t.furniture.seat_of(a.reference).is_some();
-    let order = if t.restrained && !harness {
+    // It still stands, falls and is pushed as any other. But one goes onto
+    // the marker its package has it hold, if the package has claimed it
+    // (and it is not talking): the carriage horses are restrained as their
+    // cell loads and are in harness in the game, Dawnguard's thralls as
+    // their sleep begins, while ours still have the way there to walk
+    // (TODO(unverified)).
+    let harness = a.package().is_some_and(|p| {
+        matches!(
+            p.procedure,
+            ProcedureKind::Sit | ProcedureKind::Sleep | ProcedureKind::UseIdleMarker
+        )
+    }) && t.furniture.seat_of(a.reference).is_some();
+    let order = if t.restrained && (!harness || a.talking.is_some()) {
         Order::Stand
     } else {
         order
