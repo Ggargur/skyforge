@@ -35,3 +35,13 @@ What no key does (`--give`, a menu opened on a given reference, a weather)
 it asks of the Session through public setup calls (`give`, `open_barter`,
 `set_weather`...). The Session holds no test flags and checks no smoke
 frame. _Avoid_: test hooks, smoke flags.
+
+**Template chain**: the `NPC_` records an actor's base leads through by its
+`TPLT` templates, a leveled list on the way picked for the reference. For each
+kind of data it stops at the first record that does not use its template for
+it, and that record governs it. _Avoid_: inheritance, parent NPC.
+
+**Base facts**: what an actor's base gives it, each fact read from the record
+of its template chain that governs it (`sky_world::base_facts`). What scripts
+and aliases set lies on top and is not among them. _Avoid_: NPC info, traits,
+actor state.

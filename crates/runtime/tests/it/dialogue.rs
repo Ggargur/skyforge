@@ -54,7 +54,20 @@ const I_BYE: u32 = 0x0100_2004;
 const I_RANDOM: [u32; 3] = [0x0100_2010, 0x0100_2011, 0x0100_2012];
 const I_AFTER_RANDOM: u32 = 0x0100_2013;
 
+/// A leveled actor who is a private, then from level 20 a sergeant, each
+/// with a voice of his own.
+const PICKED: u32 = 0x0100_0A22;
+const PICKED_NPC: u32 = 0x0100_0822;
+const PRIVATE_NPC: u32 = 0x0100_0823;
+const SERGEANT_NPC: u32 = 0x0100_0824;
+const RANKS: u32 = 0x0100_0840;
+const PRIVATE_VOICE: u32 = 0x0100_0811;
+const SERGEANT_VOICE: u32 = 0x0100_0812;
+const Q_RANKS: u32 = 0x0100_0D15;
+const T_HELLO_RANKS: u32 = 0x0100_1011;
+
 const EQ: u8 = 0;
+const GET_IS_VOICE_TYPE: u16 = 426;
 const GET_IS_ID: u16 = 72;
 const GET_STAGE_DONE: u16 = 59;
 
@@ -211,14 +224,35 @@ fn quest(id: u32, edid: &str, flags: u16, priority: u8, conds: &[Vec<u8>]) -> Ve
 fn talk_plugin() -> Vec<u8> {
     let sge = sky_records::quest::QUEST_START_GAME_ENABLED;
     let mut f = tes4(0, 0, &["Test.esm"], None);
-    f.extend(group(
-        *b"VTYP",
-        0,
-        &record(b"VTYP", 0, VOICE, &sub(b"EDID", &zstr("FemaleNord"))),
-    ));
+    let voices = [
+        (VOICE, "FemaleNord"),
+        (PRIVATE_VOICE, "MaleYoungEager"),
+        (SERGEANT_VOICE, "MaleCommander"),
+    ]
+    .map(|(id, edid)| record(b"VTYP", 0, id, &sub(b"EDID", &zstr(edid))))
+    .concat();
+    f.extend(group(*b"VTYP", 0, &voices));
+    let mut ranks = sub(b"LVLD", &[0]);
+    ranks.extend(sub(b"LVLF", &[0]));
+    for (level, member) in [(1u8, PRIVATE_NPC), (20, SERGEANT_NPC)] {
+        let mut entry = [0u8; 12];
+        entry[0] = level;
+        entry[4..8].copy_from_slice(&u32b(member));
+        entry[8] = 1;
+        ranks.extend(sub(b"LVLO", &entry));
+    }
+    f.extend(group(*b"LVLN", 0, &record(b"LVLN", 0, RANKS, &ranks)));
     let keeper = [sub(b"EDID", &zstr("Keeper")), sub(b"VTCK", &u32b(VOICE))].concat();
     let mut npcs = record(b"NPC_", 0, KEEPER_NPC, &keeper);
     npcs.extend(record(b"NPC_", 0, GUARD_NPC, &sub(b"EDID", &zstr("Guard"))));
+    for (id, voice) in [(PRIVATE_NPC, PRIVATE_VOICE), (SERGEANT_NPC, SERGEANT_VOICE)] {
+        npcs.extend(record(b"NPC_", 0, id, &sub(b"VTCK", &u32b(voice))));
+    }
+    // "Use Traits" (bit 0 of the template flags, at 18 of `ACBS`).
+    let mut acbs = [0u8; 24];
+    acbs[18] = 1;
+    let picked = [sub(b"ACBS", &acbs), sub(b"TPLT", &u32b(RANKS))].concat();
+    npcs.extend(record(b"NPC_", 0, PICKED_NPC, &picked));
     f.extend(group(*b"NPC_", 0, &npcs));
 
     let mut quests = quest(Q_GENERIC, "DialogueGeneric", sge, 0, &[]);
@@ -230,6 +264,13 @@ fn talk_plugin() -> Vec<u8> {
         sge,
         50,
         &[ctda(EQ, 1.0, GET_IS_ID, GUARD_NPC, 0)],
+    ));
+    quests.extend(quest(
+        Q_RANKS,
+        "Ranks",
+        sge,
+        80,
+        &[ctda(EQ, 1.0, GET_IS_ID, PICKED_NPC, 0)],
     ));
     // Not started with the game: its alias holds the keeper and puts
     // it in the staff faction.
@@ -435,6 +476,30 @@ fn talk_plugin() -> Vec<u8> {
             50.0,
             &[info(0x0100_210C, "Nobody asks.")],
         ),
+        topic(
+            T_HELLO_RANKS,
+            "HelloRanks",
+            None,
+            Q_RANKS,
+            b"HELO",
+            50.0,
+            &[
+                info(0x0100_2300, "Private here.").cond(ctda(
+                    EQ,
+                    1.0,
+                    GET_IS_VOICE_TYPE,
+                    PRIVATE_VOICE,
+                    0,
+                )),
+                info(0x0100_2301, "Sergeant here.").cond(ctda(
+                    EQ,
+                    1.0,
+                    GET_IS_VOICE_TYPE,
+                    SERGEANT_VOICE,
+                    0,
+                )),
+            ],
+        ),
     ]
     .concat();
     f.extend(group(*b"DIAL", 0, &topics));
@@ -447,6 +512,15 @@ fn talk_plugin() -> Vec<u8> {
             0x400,
             GUARD_NPC,
             [50.0, 0.0, 0.0],
+            None,
+            None,
+        ),
+        placed(
+            b"ACHR",
+            PICKED,
+            0x400,
+            PICKED_NPC,
+            [90.0, 0.0, 0.0],
             None,
             None,
         ),
@@ -1236,4 +1310,17 @@ fn an_actor_activated_from_behind_does_not_greet_after_its_line() {
     rt.say_finished(id);
     rt.ambient_update(0.1, &near(true));
     assert!(rt.take_say_requests().is_empty());
+}
+
+/// What a speaker's traits rule out is kept per speaker; a leveled actor
+/// picked anew has other traits, though no save was loaded.
+#[test]
+fn an_actor_picked_anew_says_the_lines_of_its_new_voice() {
+    let (mut rt, _) = booted();
+    for (player, line) in [(1, "Private here."), (30, "Sergeant here.")] {
+        rt.set_player_level(player);
+        let said = rt.dialogue_start(own(PICKED));
+        assert_eq!(texts(&said), [line], "at {player}");
+        rt.dialogue_close(own(PICKED));
+    }
 }

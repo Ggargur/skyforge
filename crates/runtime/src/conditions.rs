@@ -116,7 +116,9 @@ pub(crate) struct Lookups {
 }
 
 /// The condition functions that read a speaker's own fixed traits: `GetIsSex`
-/// (70), `GetIsID` (72) and `GetIsVoiceType` (426). A script can change a
+/// (70), `GetIsID` (72) and `GetIsVoiceType` (426). Sex and voice follow
+/// a leveled actor's pick, so what is kept of them holds for one level of
+/// the speaker (`SpeakerCache`). A script can change a
 /// form list a voice type is looked up in, which is not allowed for.
 pub(crate) const SPEAKER_FIXED: [u16; 3] = [70, 72, 426];
 

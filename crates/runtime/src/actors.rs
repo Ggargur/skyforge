@@ -21,11 +21,10 @@ use sky_records::quest::{ALIAS_ESSENTIAL, ALIAS_PROTECTED, AliasKind};
 use sky_records::social::{REACTION_ALLY, REACTION_ENEMY, REACTION_FRIEND, REACTION_NEUTRAL};
 use sky_records::{Fact, Npc, Race, RecordView, Rela};
 
+use sky_world::base_facts::BaseFacts;
+
 use crate::state::State;
 
-/// `ACBS` flag: the level field is a multiplier of the player's level,
-/// times 1000.
-const ACBS_PC_LEVEL_MULT: u32 = 0x80;
 /// `ACBS` flag: ghost.
 const ACBS_IS_GHOST: u32 = 0x2000_0000;
 /// `ACBS` flag: nothing harms the actor (UESP "Mod File Format/NPC_",
@@ -93,13 +92,13 @@ pub(crate) struct ActorState {
     pub base_perks: Arc<[GlobalFormId]>,
 }
 
-/// Who an actor is by its traits, and the level its reference had when
-/// they were read (another level may pick another entry of a list).
+/// What an actor's base gave it, and the level its reference had when that
+/// was read (another level may pick another entry of a list).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Traits {
     level: u16,
-    race: Option<GlobalFormId>,
-    female: bool,
+    /// None: the base leads to no readable `NPC_`.
+    facts: Option<BaseFacts>,
 }
 
 #[derive(Default)]
@@ -116,7 +115,8 @@ pub(crate) struct ActorData {
     pub(crate) reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
     /// `RELA` ranks by (parent, child), built on first use.
     pub(crate) relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
-    /// The traits each actor was last read with ([`State::actor_traits`]).
+    /// What each actor's base gave it when last read
+    /// ([`State::actor_facts`]).
     pub(crate) traits: HashMap<GlobalFormId, Traits>,
     /// `RACE` `DATA` flags by race.
     pub(crate) race_flags: HashMap<GlobalFormId, Option<u32>>,
@@ -177,13 +177,30 @@ impl State {
     /// The `AIDT` that counts for `actor`: its base's, or its template's
     /// ("use AI data").
     pub(crate) fn ai_data(&mut self, actor: GlobalFormId) -> Option<sky_records::actors::AiData> {
-        use sky_records::actors::template_flags::AI_DATA;
+        self.actor_facts(actor)?.ai
+    }
+
+    /// What `actor`'s base gives it ([`sky_world::base_facts`]), its
+    /// leveled lists picked as for its appearance; None for what is no
+    /// actor and for a base that leads to no `NPC_`. Kept until the
+    /// reference's level is another. The player's entry is kept at level 0:
+    /// its level is not to be read from it.
+    pub(crate) fn actor_facts(&mut self, actor: GlobalFormId) -> Option<BaseFacts> {
         let base = self.npc_base(actor)?;
+        let level = if actor == self.player {
+            0
+        } else {
+            self.leveled_at(actor)
+        };
+        if let Some(t) = self.actors.traits.get(&actor)
+            && t.level == level
+        {
+            return t.facts;
+        }
         let world = self.world.clone();
-        sky_world::actors::template_source(&*world, base, AI_DATA, actor.0)
-            .ok()?
-            .1
-            .ai
+        let facts = sky_world::base_facts::base_facts(&*world, base, actor.0);
+        self.actors.traits.insert(actor, Traits { level, facts });
+        facts
     }
 
     /// The base `NPC_` of an actor, the player included.
@@ -631,28 +648,15 @@ impl State {
     // ------------------------------------------------------ level, flags
 
     /// `GetLevel`: the player's level ([`crate::progression`]); for
-    /// another actor the base's `ACBS` level, or for a base that scales
-    /// with the player the multiplier times the level it was leveled at
-    /// ([`State::leveled_at`], truncated), raised to the base's minimum
-    /// and capped at its maximum when it has one; 1 without `ACBS`.
+    /// another actor the level its stats are computed at
+    /// ([`sky_world::base_facts`]: the `ACBS` level of its Use Stats
+    /// record, at [`State::leveled_at`]); 1 without `ACBS`.
     pub fn actor_level(&mut self, actor: GlobalFormId) -> Option<i32> {
         if actor == self.player {
             return Some(i32::from(self.player_level()));
         }
-        let base = self.actor_base(actor)?;
-        let Some(a) = self.npc_info(base).acbs else {
-            return Some(1);
-        };
-        if a.flags & ACBS_PC_LEVEL_MULT == 0 {
-            return Some(i32::from(a.level));
-        }
-        let at = i64::from(self.leveled_at(actor));
-        let scaled = (at * i64::from(a.level) / 1000) as i32;
-        let mut level = scaled.max(i32::from(a.calc_min_level));
-        if a.calc_max_level > 0 {
-            level = level.min(i32::from(a.calc_max_level));
-        }
-        Some(level.max(1))
+        self.actor_base(actor)?;
+        Some(self.actor_facts(actor).map_or(1, |f| i32::from(f.level)))
     }
 
     /// The level `actor` is leveled at: the player's own, another's kept
@@ -718,53 +722,21 @@ impl State {
             .is_none_or(|a| a.flags & ACBS_DOESNT_BLEED == 0)
     }
 
-    /// The traits of an actor: those of the `NPC_` its template chain
-    /// gives for "Use Traits", with a placed actor's leveled picks, as it
-    /// is made ([`sky_world::actors::resolve_appearance`]). A leveled or
-    /// templated base's own race is a placeholder. A chain that gives
-    /// none leaves the base's own.
-    fn actor_traits(&mut self, actor: GlobalFormId) -> Option<Traits> {
+    /// The race and whether female: the player's as chosen, else those of
+    /// the record its template chain gives for "Use Traits"
+    /// ([`State::actor_facts`]). A leveled or templated base's own race is
+    /// a placeholder.
+    fn actor_traits(&mut self, actor: GlobalFormId) -> Option<(Option<GlobalFormId>, bool)> {
         if actor == self.player
             && let Some(look) = self.character.look
         {
-            return Some(Traits {
-                level: 0,
-                race: Some(look.race),
-                female: look.female,
-            });
+            return Some((Some(look.race), look.female));
         }
-        let base = self.npc_base(actor)?;
-        let level = if actor == self.player {
-            0
-        } else {
-            self.leveled_at(actor)
-        };
-        if let Some(t) = self.actors.traits.get(&actor)
-            && t.level == level
-        {
-            return Some(*t);
-        }
-        let world = self.world.clone();
-        let (race, female) = match sky_world::actors::template_source(
-            &*world,
-            base,
-            sky_records::actors::template_flags::TRAITS,
-            actor.0,
-        ) {
-            Ok((_, npc)) => (npc.race, npc.female),
-            Err(_) => {
-                let own = self.npc_info(base);
-                let female = own.acbs.is_some_and(|a| a.flags & ACBS_FEMALE != 0);
-                (own.race, female)
-            }
-        };
-        let traits = Traits {
-            level,
-            race,
-            female,
-        };
-        self.actors.traits.insert(actor, traits);
-        Some(traits)
+        self.npc_base(actor)?;
+        Some(
+            self.actor_facts(actor)
+                .map_or((None, false), |f| (f.race, f.female)),
+        )
     }
 
     /// The race an `NPC_` base names (`RNAM`).
@@ -781,7 +753,7 @@ impl State {
 
     /// The race of an actor (its traits' `RNAM`).
     pub fn actor_race(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
-        self.actor_traits(actor)?.race
+        self.actor_traits(actor)?.0
     }
 
     /// The attacks (`ATKD`/`ATKE`) of an actor's race.
@@ -797,7 +769,7 @@ impl State {
 
     /// Whether an actor is female (its traits' `ACBS` flag).
     pub fn actor_is_female(&mut self, actor: GlobalFormId) -> Option<bool> {
-        Some(self.actor_traits(actor)?.female)
+        Some(self.actor_traits(actor)?.1)
     }
 
     /// The `DATA` flags of an actor's race; `None` when none can be read.

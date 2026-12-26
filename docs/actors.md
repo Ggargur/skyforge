@@ -34,6 +34,29 @@ For each placed NPC, `sky-world` resolves:
 Drawing uses a bone palette storage buffer and one draw per visible skin
 partition. Disabled actors are hidden through the runtime's reference state.
 
+## Who governs what
+
+An `NPC_` may take parts of its data from its template (`TPLT`, an `NPC_` or a
+leveled list), one `ACBS` template flag per part. The walk down that chain
+picks each list for the reference, at the level it is at, and for each part
+stops at the first record that does not use its template for it (CK wiki
+"Template Data", UESP "Skyrim Mod:Mod File Format/NPC_").
+
+`sky_world::base_facts` answers from one walk, for the runtime and the
+dual-wielding choice:
+
+| Fact | Template flag |
+| --- | --- |
+| Level | Use Stats |
+| Race, sex, voice type | Use Traits |
+| Combat style, AI data | Use AI Data |
+
+A voice type the governing record lacks is the race's for the sex. `GetLevel`
+of an actor is the level its stats are computed at; what the original reports
+for a leveled actor, and when that changes, is not documented
+(`TODO(unverified)`). A scaled actor's level follows the player until
+something keeps a level for the reference.
+
 ## Skin and hair
 
 - A FaceGen head uses its baked face tint map (texture slot 6).
