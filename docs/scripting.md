@@ -594,6 +594,26 @@ it. Either location may be None.
   One killed in the air is down as he dies.
 - An event not yet sent is not saved, like a hit of the same frame.
 
+## Containers, casts and readied spells
+
+- `OnOpen(akActionRef)` and `OnClose` of a container go with its menu (CK
+  wiki "OnOpen - ObjectReference"), to its scripts and aliases: what sets
+  `MQ101` 257 at the warden's chest. Bodies send neither, nor does a
+  script's `Activate`, which opens no menu here. TODO(unverified): when the
+  original sends them.
+- `OnSpellCast(akSpell)` goes to the caster's scripts, aliases and magic
+  effects: spells from the hands, staffs (the enchantment) and scrolls,
+  powers, potions, food and ingredients, and a shout, by the spell of the
+  words shouted (`MQ104` 100 compares that). Once for a concentration spell;
+  not for a script's `Cast` (CK wiki "OnSpellCast - ObjectReference").
+  TODO(unverified): that page says a shout's `akSpell` must be assigned to a
+  shout, which the game's own handlers do not bear out.
+- `OnObjectEquipped` and `OnObjectUnequipped` (no reference) tell of a shout
+  or power taken into or out of the voice slot and a spell into or out of a
+  hand, the old one first (CK wiki "OnObjectEquipped - Actor"); `MQ104` 92
+  waits for Unrelenting Force. A spell of both hands is told once, a load
+  tells nothing.
+
 ## Activation
 
 E activates the reference the crosshair ray hits first, up to
@@ -619,7 +639,8 @@ In order:
    - [load doors](load-doors.md) move the player;
    - containers, actors and items are logged.
 2. `OnActivate` is sent.
-3. `OnOpen` or `OnClose` is sent.
+3. A door's `OnOpen` or `OnClose` is sent (a container's goes with
+   [its menu](#containers-casts-and-readied-spells)).
 4. When step 1 ran, the references that have this one as their activate
    parent (`XAPR`) are activated by it, and theirs in turn: how a lever
    opens its gate. A child passes on to its own only when its step 1 ran.
