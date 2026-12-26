@@ -47,14 +47,10 @@ use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat, Side};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 
+use crate::animation::GRAPH_UP;
 use crate::animation::Pose;
 use crate::player::Act;
 use crate::player_graph::PlayerGraph;
-
-/// What the human graph raises once it has faded out of a furniture state
-/// (seen at the mills, smelter, tanning rack and alchemy lab), whether
-/// it was told to get up or its clip ended by itself.
-const GRAPH_UP: &str = "IdleChairGetUp";
 
 /// The marker the player is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -202,6 +198,8 @@ pub struct PlayerFurniture {
     pub animated_camera: bool,
     /// That view this frame: its place, yaw and pitch.
     pub bone_view: Option<(Vec3, f32, f32)>,
+    /// The furniture last sat on, while still on or getting off it.
+    pub used: Option<GlobalFormId>,
 }
 
 /// Where getting up has got to, after a graph update.
@@ -223,11 +221,20 @@ impl PlayerFurniture {
         self.seated.is_some() || self.getting_up.is_some()
     }
 
+    /// The furniture the player is on or getting off.
+    pub fn in_use(&mut self) -> Option<GlobalFormId> {
+        if let Some(seat) = self.seated {
+            self.used = Some(seat.seat.furniture);
+        } else if self.getting_up.is_none() {
+            self.used = None;
+        }
+        self.used
+    }
+
     /// What the graph raised: `StartAnimatedCamera` gives the view to the
     /// camera bone, `EndAnimatedCamera` takes it back, and so does
-    /// `IdleChairGetUp`: the sawmill's clip and the exits of the smelter
-    /// and the grain mill end seconds before the player is up, and the bone
-    /// of a standing body is behind its head. Off furniture nothing does
+    /// `IdleChairGetUp`: the graph stands up, and the bone of a standing
+    /// body is behind its head. Off furniture nothing does
     /// (the sprint and the feeding raise the camera's events too).
     pub fn hear<'a>(&mut self, raised: impl Iterator<Item = &'a str>) {
         if !self.busy() {

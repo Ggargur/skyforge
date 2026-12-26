@@ -111,6 +111,7 @@ use sky_runtime::{CREATED_PLUGIN, DefaultAction, Placement, Runtime, Teleport};
 use sky_world::{CellSpace, DoorLink, Transform, World, normalize_model_path};
 
 use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
+use crate::bench_use::BenchCall;
 use crate::names::Names;
 use crate::objects::{ObjectGraphs, ObjectModel};
 use crate::pick::{self, CollisionRays, NoCollision, PickRole};
@@ -697,7 +698,7 @@ impl Table {
             if let Some(states) = s.states {
                 rt.keep_object_state(s.id, states);
             }
-            if s.pose.is_some() {
+            if s.pose.is_some() || s.played {
                 self.posed.push(s.id);
             }
             rt.animation_events(s.id, s.events.iter().map(String::as_str));
@@ -716,6 +717,10 @@ impl Table {
                 && let Some(pose) = self.objects.pose(id)
             {
                 scene.set_posed(id.0, &d.model, at, pose);
+                // Benches alone: each call walks the placed instances.
+                if self.objects.is_bench(id) {
+                    scene.set_playing(&d.model, at, self.objects.playing(id));
+                }
             }
         }
     }
@@ -2341,6 +2346,14 @@ impl ScriptHost {
         }
     }
 
+    /// What happened at a bench ([`crate::bench_use`]).
+    pub fn bench_call(&mut self, call: &BenchCall) {
+        match call {
+            BenchCall::Event(bench, event) => self.table.objects.user_event(*bench, event),
+            BenchCall::Left(bench) => self.table.objects.leave(*bench),
+        }
+    }
+
     /// The loaded objects whose parts are moving.
     pub fn moving_objects(&self) -> Vec<GlobalFormId> {
         self.table.objects.moving().collect()
@@ -2504,6 +2517,7 @@ mod tests {
             teleport: None,
             door: false,
             activator: false,
+            bench: false,
             object: None,
             level: None,
         }
