@@ -104,6 +104,7 @@ mod opening_unbroken_real;
 mod outfits_real;
 mod ownership;
 mod ownership_real;
+mod patrol_end_real;
 mod physics;
 mod physics_real;
 mod placement_real;

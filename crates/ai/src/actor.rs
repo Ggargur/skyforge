@@ -1204,8 +1204,9 @@ impl Ai {
     }
 
     /// The `Patrol` that `reference` runs was flown to its end by the game
-    /// ([`Ai::set_flying`]) and it is down: it stands there, is not asked
-    /// to fly the chain again, and saves keep that with its procedure.
+    /// ([`Ai::set_flying`]): it is over, is not flown from its start again,
+    /// and saves keep that with its procedure. One still in the air asks
+    /// to circle there.
     pub fn end_patrol(&mut self, reference: GlobalFormId) {
         if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference)
             && let Some(p) = a.procedure.as_mut()
@@ -1217,7 +1218,12 @@ impl Ai {
                 back: false,
             });
             p.tries = 0;
-            a.wish = None;
+            a.wish = match a.wish {
+                Some(Wish::Patrol { start, .. }) if a.flying => {
+                    Some(Wish::Patrol { start, over: true })
+                }
+                _ => None,
+            };
         }
     }
 
@@ -1567,6 +1573,22 @@ impl Ai {
                     &mut events,
                     &mut self.furniture,
                 );
+                // A patrol flown to its end is done up there
+                // ([`Ai::end_patrol`]).
+                let over = (a.procedure.as_ref())
+                    .is_some_and(|p| p.kind == ProcedureKind::Patrol && p.patrol_over());
+                if a.flying
+                    && over
+                    && !a.finished
+                    && a.done_now()
+                    && let Some(package) = a.package().map(|p| p.id)
+                {
+                    a.finished = true;
+                    events.push(AiEvent::End {
+                        actor: a.reference,
+                        package,
+                    });
+                }
                 continue;
             }
             if let Some(heading) = a.talking.filter(|_| !a.mounted) {
@@ -1842,8 +1864,11 @@ fn wish_of(a: &AiActor) -> Option<Wish> {
             at: centre,
             on: a.place_ref,
         }),
-        ProcedureKind::Patrol if !a.procedure.as_ref()?.patrol_over() => {
-            a.place_ref.map(|start| Wish::Patrol { start })
+        // One flown to its end circles there: still asked while in the air.
+        ProcedureKind::Patrol => {
+            let over = a.procedure.as_ref()?.patrol_over();
+            let start = a.place_ref.filter(|_| !over || a.flying)?;
+            Some(Wish::Patrol { start, over })
         }
         _ => None,
     }

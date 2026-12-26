@@ -106,6 +106,9 @@ pub struct Patrols<'a> {
     /// Whether a point is in the air ([`AIR_MARKER`]); None where no
     /// ground is loaded, and so nothing is known.
     pub high: &'a dyn Fn(Vec3) -> Option<bool>,
+    /// The terrain's height under a point of the chain from a start marker,
+    /// from the records, loaded or not.
+    pub terrain: &'a dyn Fn(GlobalFormId, Vec3) -> Option<f32>,
     /// Whether a `Sit` on this furniture holds the dragon at its height
     /// and opens it: a perch with a graph that knows `Open`.
     pub opens: &'a dyn Fn(GlobalFormId) -> bool,
@@ -171,6 +174,9 @@ pub struct Flights {
     /// Flights of a save (or of actors whose cell unloaded) waiting for
     /// their actor to be run again ([`Flights::added`]).
     waiting: HashMap<GlobalFormId, FlightMemory>,
+    /// The terrain under the end of each patrol chain that was looked up
+    /// ([`Patrols::terrain`]): of the records, so no load changes it.
+    terrain: HashMap<GlobalFormId, Option<f32>>,
 }
 
 impl Flights {
@@ -527,8 +533,8 @@ impl Flights {
                         f.opens = opens;
                     }
                 }
-                Some(Wish::Patrol { start }) => {
-                    if !self.patrol(ai, r, airborne, start, patrols) {
+                Some(Wish::Patrol { start, over }) => {
+                    if !self.patrol(ai, r, airborne, (start, over), patrols) {
                         self.come_down(ai, r, airborne);
                     }
                 }
@@ -562,16 +568,29 @@ impl Flights {
     /// A chain that does not link back and ends on the ground ends with a
     /// landing there. Once it is down the AI is told the patrol is over
     /// ([`Ai::end_patrol`]): its procedure, which saves keep, stands
-    /// where it landed and asks for no flight again.
+    /// where it landed and asks for no flight again. One that ends in the
+    /// air is over when the flier gets to its last marker, which it then
+    /// circles (`over`).
     fn patrol(
         &mut self,
         ai: &mut Ai,
         r: GlobalFormId,
         airborne: bool,
-        start: GlobalFormId,
+        (start, over): (GlobalFormId, bool),
         patrols: &Patrols<'_>,
     ) -> bool {
         let route = (patrols.route)(start);
+        // Flown to its end: it circles the last marker, after a fight too.
+        if over {
+            let Some(&goal) = route.points.last() else {
+                return false;
+            };
+            if !(patrols.high)(goal).unwrap_or(airborne) {
+                return false;
+            }
+            self.fly_as(ai, r, Order::FlyTo { goal }, Source::Package);
+            return true;
+        }
         // On its last landing already (a save's too): it goes on.
         if !route.looped
             && let Some(f) = self.flights.get_mut(&r)
@@ -581,7 +600,8 @@ impl Flights {
             f.ends_patrol = true;
             return true;
         }
-        let flight = self.flights.get(&r);
+        let flight = self.flights.get(&r).cloned();
+        let flight = flight.as_ref();
         let leg = flight.and_then(|f| match f.order {
             Order::FlyTo { goal } if f.source == Source::Package => {
                 route.points.iter().position(|&p| p == goal)
@@ -591,7 +611,18 @@ impl Flights {
         let next = match (leg, flight) {
             (Some(k), Some(f)) => {
                 let last = k + 1 == route.points.len();
-                if !arrived(&f.flier, route.points[k]) || (last && !route.looped) {
+                let there = arrived(&f.flier, route.points[k]);
+                // At the end of its chain in the air: the patrol is over.
+                let end = route.points[k];
+                if there
+                    && last
+                    && !route.looped
+                    && (patrols.high)(end).or_else(|| self.over_terrain(start, end, patrols))
+                        == Some(true)
+                {
+                    ai.end_patrol(r);
+                }
+                if !there || (last && !route.looped) {
                     k
                 } else if last {
                     0
@@ -631,6 +662,14 @@ impl Flights {
             f.ends_patrol = lands;
         }
         true
+    }
+
+    /// Whether the end of the chain from `start` is in the air by the
+    /// terrain's record, read once for each chain: the player may be far
+    /// from where it ends.
+    fn over_terrain(&mut self, start: GlobalFormId, end: Vec3, patrols: &Patrols<'_>) -> Option<bool> {
+        let ground = *(self.terrain.entry(start)).or_insert_with(|| (patrols.terrain)(start, end));
+        Some(end.z - ground? > AIR_MARKER)
     }
 
     /// Lands a flight in the air where it is (one already landing goes
@@ -920,6 +959,7 @@ mod tests {
             route: &|_| Route::default(),
             high: &|_| Some(false),
             opens: &|_| false,
+            terrain: &|_, _| None,
         }
     }
 
@@ -1416,6 +1456,7 @@ mod tests {
             route: &|_| Route::default(),
             high: &|_| Some(false),
             opens: &|_| opens,
+    terrain: &|_, _| None,
         };
         let mut told = Vec::new();
         for _ in 0..(seconds / DT) as usize {
@@ -1618,6 +1659,7 @@ mod tests {
             route: &|_| route.clone(),
             high: &|_| Some(high),
             opens: &|_| false,
+            terrain: &|_, _| None,
         };
         let mut path = Vec::new();
         for _ in 0..(seconds / DT) as usize {
@@ -1739,6 +1781,7 @@ mod tests {
             route: &|_| route.clone(),
             high: &|p| Some(p.z > AIR_MARKER),
             opens: &|_| false,
+            terrain: &|_, _| None,
         };
         for _ in 0..(seconds / DT) as usize {
             let (events, _) = ai.tick(
@@ -1818,6 +1861,72 @@ mod tests {
             assert!(t < 200.0, "no landing");
         }
         (ai, fl)
+    }
+
+    #[test]
+    fn a_patrol_that_ends_in_the_air_is_told_and_circles_there() {
+        let (mut ai, mut fl) = patrolling_dragon();
+        let points = [LEGS[0], LEGS[1]];
+        let circles = |fl: &Flights| {
+            let f = fl.flier(id(0x50)).expect("in the air");
+            let off = f.pos().truncate().distance(points[1].truncate());
+            f.airborne() && off < 3.0 * f.turn_radius()
+        };
+        assert_eq!(patrol_over(&mut fl, &mut ai, &points, None, 150.0), 1);
+        assert!(circles(&fl));
+        // A save keeps that it is over: told once, and it circles on.
+        let (actors, flights) = (ai.memories(), fl.memories());
+        let feet = ai.actor(id(0x50)).unwrap().feet();
+        let (mut ai, mut fl) = patrolling_dragon_at(feet);
+        ai.restore(actors);
+        fl.restore(flights);
+        fl.added(&mut ai, id(0x50));
+        assert_eq!(patrol_over(&mut fl, &mut ai, &points, None, 60.0), 0);
+        assert!(circles(&fl));
+        // Nor does a fight have it fly the chain again.
+        patrol_over(&mut fl, &mut ai, &points, Some(foe()), 30.0);
+        assert_eq!(patrol_over(&mut fl, &mut ai, &points, None, 200.0), 0);
+        assert!(circles(&fl));
+    }
+
+    /// The player is far from where the chain ends: the terrain's record
+    /// says whether that is in the air.
+    #[test]
+    fn an_end_over_ground_not_loaded_is_told_by_the_terrain() {
+        let points = [LEGS[0], LEGS[1]];
+        let route = Route {
+            points: points.to_vec(),
+            looped: false,
+        };
+        let cases = [(Some(0.0), true), (Some(LEGS[1].z), false), (None, false)];
+        for (terrain, over) in cases {
+            let (mut ai, mut fl) = patrolling_dragon();
+            let patrols = Patrols {
+                route: &|_| route.clone(),
+                high: &|p| (p == points[0]).then_some(true),
+                opens: &|_| false,
+                terrain: &|_, _| terrain,
+            };
+            let mut ends = 0;
+            let mut animators = HashMap::new();
+            for _ in 0..(150.0 / DT) as usize {
+                let frame = sky_ai::Frame {
+                    dt: DT,
+                    time: sky_ai::GameTime::from_days_since_start(0.0),
+                    nav: &sky_ai::NavWorld::new(),
+                    collision: None,
+                    player: Vec3::ZERO,
+                    ground_ready: &|_| true,
+                };
+                let events = ai.tick(frame, &mut Host).0;
+                let told = |e: &&sky_ai::AiEvent| matches!(e, sky_ai::AiEvent::End { .. });
+                ends += events.iter().filter(told).count();
+                let style = |_| CombatStyleFlight::default();
+                fl.drive(DT, &mut ai, &HashMap::new(), &style, &patrols, &|_| true);
+                fl.step(DT, &mut ai, &mut animators, None);
+            }
+            assert_eq!(ends, usize::from(over), "{terrain:?}");
+        }
     }
 
     #[test]

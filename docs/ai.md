@@ -641,14 +641,20 @@ ground under it; TODO(unverified)) is flown marker by marker. One that
 starts on the ground is walked, and a flier in the air comes down for it.
 Where no ground is loaded under the first marker, a flier already in the air
 flies the chain and one on the ground walks. A chain that does not link back
-ends by its last marker: in the air the flier circles it; on the ground it
-lands there, the patrol is over once it is down and it stays down, saves
-included (TODO(unverified): how the game ends such a patrol). A fight breaks
-into a chain not yet ended, and it then starts again at the first marker.
+ends by its last marker. On the ground it lands there, the patrol is over once
+it is down and it stays down. In the air the patrol is over once the flier
+gets there, and it circles the marker until another package takes it; where
+the ground there is not loaded, the terrain's record says whether it is in the
+air. Either way the package's end is told once, saves included
+(TODO(unverified): how the game ends such a patrol). `MQ102AlduinExitChargenPatrol`
+ends so: its end fragment sets `MQ102` 17 and Alduin goes on to Skuldafn. A
+fight breaks into a chain not yet ended, and it then starts again at the first
+marker.
 The marker flown to is known by its place, so a chain that visits one twice
 goes back to the first visit (A, B, A, C never reaches C). The opening's
-`MQ101AlduinApproachPatrol` takes Alduin over Helgen this way. Not done: a
-patrol's end fragment from the air, and walking a repeatable chain back.
+`MQ101AlduinApproachPatrol` takes Alduin over Helgen this way. Not done:
+walking a repeatable chain back, and flying a chain while no cell of its
+actor is shown.
 
 **Fights.** A package with "Ignore Combat" (CK wiki "Package Flags") flies
 the dragon instead of its fight. Else an actor that flies and has a foe
