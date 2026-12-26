@@ -303,7 +303,8 @@ wiki "Scenes Tab"; `IsSceneActionComplete` is how most of them name an action). 
 conditions cannot be answered, the actions are waited for as well: also where it names an
 action the scene does not have, as four phases of the masters do (TODO(unverified)). A
 dialogue action is complete when the line was said (the host's `say_finished`, or after 120 s), a timer when its
-seconds ran out, a package action when the actor arrived (or after 60 s). The packages are put
+seconds ran out, a package action when the actor arrived, or, for a package that shouts, casts,
+attacks or greets, when that is done (or after 60 s). The packages are put
 first in the actor's list and taken away when the scene lets go of them
 ([`scene_host.rs`](../crates/game/src/session/scene_host.rs)). Scripts on the scene get
 `OnBegin` and `OnEnd`, and the begin, phase and end fragments of its `VMAD` run. Scenes in

@@ -1,7 +1,7 @@
-//! Shouts, lines and casts by order: what an actor's package has it do out
-//! of a fight ([`sky_ai::Act`]). The AI walks it to its place and turns it
-//! to the target; here it draws breath, shouts and then ends its package (CK
-//! wiki "Shout (Procedure)",
+//! Shouts, lines, casts and attacks by order: what an actor's package has it
+//! do out of a fight ([`sky_ai::Act`]). The AI walks it to its place and
+//! turns it to the target; here it draws breath, shouts and then ends its
+//! package (CK wiki "Shout (Procedure)",
 //! <https://ck.uesp.net/wiki/Shout_(Procedure)>), or says its line and
 //! ends it once the line is over (CK wiki "Say (Procedure)",
 //! <https://ck.uesp.net/wiki/Say_(Procedure)>). The shout goes like one in
@@ -20,6 +20,8 @@
 //! students cast real flames at a marker and hold for whoever steps in,
 //! and `MG01`'s teaching Firebolt is a copy whose effect lacks the Hostile
 //! flag. A cast is never the player's, so no crime comes of one.
+//!
+//! A `UseWeapon` is [`super::package_weapon`]'s.
 //!
 //! Nothing here is saved: an act broken off by a save is begun again, since
 //! its package's end was not told yet. One broken off by a fight, death,
@@ -53,7 +55,7 @@ use super::shout::NPC_SHOUT_AIM;
 use super::*;
 
 /// Seconds between looks for who is ready to act.
-const LOOK_EVERY: f32 = 0.25;
+pub(super) const LOOK_EVERY: f32 = 0.25;
 /// Seconds a shout takes after it goes, before its package is done.
 const SHOUT_ENDS: f32 = 1.0;
 /// Seconds a `Say` waits for its line before its package is done anyway:
@@ -75,30 +77,41 @@ pub(super) struct Acting {
 }
 
 #[derive(Debug, Clone)]
-struct Underway {
+pub(super) struct Underway {
     package: GlobalFormId,
-    act: Act,
+    pub(super) act: Act,
     /// Where the target was when it began.
-    at: Vec3,
+    pub(super) at: Vec3,
+    /// The reference aimed at, if it is one.
+    pub(super) aimed: Option<GlobalFormId>,
     /// Seconds until the step is over.
-    left: f32,
-    step: Step,
-    /// Casts still to make.
-    casts: u32,
-    /// It had its hands up for this, and is to lower them.
-    drew: bool,
+    pub(super) left: f32,
+    pub(super) step: Step,
+    /// Casts, or volleys, still to make.
+    pub(super) casts: u32,
+    /// Attacks left in this volley.
+    pub(super) shots: u32,
+    /// It had its hands up, or its weapon out, for this, and is to lower
+    /// them.
+    pub(super) drew: bool,
 }
 
 #[derive(Debug, Clone)]
-enum Step {
+pub(super) enum Step {
     /// Drawing breath for a shout.
     Breath,
     /// The shout went.
     Shouted,
     /// Before a cast.
     Waiting,
-    /// The last cast went.
+    /// The last cast, shot or swing went.
     Over,
+    /// The bow drawn.
+    Aiming,
+    /// A swing before its hit.
+    Swinging,
+    /// After a shot or a swing's hit.
+    Followed,
     /// The line asked for.
     Saying(u32),
     Casting {
@@ -151,11 +164,10 @@ impl Combat {
                     // It is not shouted or said a second time.
                     Step::Shouted | Step::Saying(_) if asked => ai.acted(id),
                     Step::Casting { .. } => self.owe_release(id, u.act),
+                    Step::Aiming => self.spells.owe(id, "attackStop"),
                     _ => {}
                 }
-                if u.drew {
-                    self.spells.owe(id, "Unequip");
-                }
+                self.lower(rt, id, &u);
                 continue;
             }
             u.left -= dt;
@@ -167,13 +179,14 @@ impl Combat {
                 Deed::Cast(c) => {
                     self.casting_on(ai, scales, rt, player, collision, id, &mut u, c, dt)
                 }
+                Deed::Weapon(w) => {
+                    self.using_weapon(ai, scales, rt, player, collision, id, &mut u, w)
+                }
             };
             if go_on {
                 self.spells.acting.under.insert(id, u);
             } else {
-                if u.drew {
-                    self.spells.owe(id, "Unequip");
-                }
+                self.lower(rt, id, &u);
                 ai.acted(id);
             }
         }
@@ -191,9 +204,15 @@ impl Combat {
                 package,
                 act,
                 at,
+                aimed: match act.target {
+                    Target::Reference(r) => Some(r),
+                    Target::LinkedReference(keyword) => rt.linked_reference(id, keyword),
+                    _ => None,
+                },
                 left: 0.0,
                 step: Step::Waiting,
                 casts: 0,
+                shots: 0,
                 drew: false,
             };
             match act.deed {
@@ -210,9 +229,53 @@ impl Combat {
                 // The line is asked for next frame.
                 Deed::Say(_) => {}
                 Deed::Cast(c) => u.casts = self.between(c.number).round().max(1.0) as u32,
+                Deed::Weapon(w) => {
+                    // Without the weapon it stands.
+                    if self.armed(id, w.arm).is_none() {
+                        continue;
+                    }
+                    u.casts = self.count((w.volleys, w.volleys));
+                }
             }
             self.spells.acting.under.insert(id, u);
         }
+    }
+
+    /// Lowers what was raised for an act that ends or breaks off. A
+    /// weapon drawn is left to the fighter, which fights with it or puts it
+    /// away after [`CALM_TIME`] of peace, when its graph takes that. What
+    /// broke the act off (a killmove, a fall, a fight) keeps its phase.
+    fn lower(&mut self, rt: &Runtime, id: GlobalFormId, u: &Underway) {
+        if !u.drew || rt.is_dead(id) {
+            return;
+        }
+        if !matches!(u.act.deed, Deed::Weapon(_)) {
+            self.spells.owe(id, "Unequip");
+        } else if let Some(f) = self.fighters.get_mut(&id)
+            && f.drawn
+        {
+            if f.phase == Phase::Calm {
+                f.enter(Phase::Ready);
+            }
+            f.calm = 0.0;
+        }
+    }
+
+    /// Before a load: the weapons drawn by order are away, as their acts
+    /// start over.
+    pub(super) fn drop_acts(&mut self) {
+        let drawn: Vec<_> = self
+            .spells
+            .acting
+            .under
+            .iter()
+            .filter(|(_, u)| u.drew && matches!(u.act.deed, Deed::Weapon(_)))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in drawn {
+            self.put_back(id);
+        }
+        self.spells.acting = Default::default();
     }
 
     /// A step of a shout; false once the package is done.
@@ -427,7 +490,7 @@ impl Combat {
 
     /// A number between the least and the most; a most below the least
     /// is the least, and what is no number of anything is 0.
-    fn between(&mut self, (least, most): (f32, f32)) -> f32 {
+    pub(super) fn between(&mut self, (least, most): (f32, f32)) -> f32 {
         let sane = |v: f32| {
             if v.is_finite() {
                 v.clamp(0.0, MOST_CASTS)
@@ -469,8 +532,24 @@ impl Combat {
         hit.is_some_and(other)
             || Self::bodies(ai, rt, player).into_iter().any(|b| {
                 let off = (b.1 - from).truncate();
-                other(b.0) && off.length() <= reach && off.normalize_or_zero().dot(line) > cone
+                other(b.0)
+                    && off.length() <= reach
+                    && off.normalize_or_zero().dot(line) > cone
+                    && Self::open_to(collision, from, b.1, b.3)
             })
+    }
+
+    /// Whether one of `height` standing at `feet` is on the floor of
+    /// `from` (a chest), no wall between: another cannot be in the way.
+    pub(super) fn open_to(
+        collision: Option<&CollisionWorld>,
+        from: Vec3,
+        feet: Vec3,
+        height: f32,
+    ) -> bool {
+        let way = feet + Vec3::Z * height * 0.7 - from;
+        way.z.abs() < PLAYER_HEIGHT
+            && collision.is_none_or(|c| c.world_ray(from, way, way.length()).is_none())
     }
 
     /// Whether `id` is free to do what its package says.
