@@ -44,6 +44,9 @@ pub enum DefaultAction {
     Container,
     /// Dialogue would start.
     Talk,
+    /// A scene the actor plays in bars its activation ("No Player
+    /// Activation"): nothing happens, and no `OnActivate` is sent.
+    Busy,
     /// The item would go to the activator's inventory.
     PickUp,
     /// The book would open.
