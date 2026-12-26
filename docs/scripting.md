@@ -520,6 +520,7 @@ it. Either location may be None.
   respawn that takes an actor home.
 - Not sent for an actor in the air; on landing the location he took off from
   is compared with the one he is in (CK wiki "OnLocationChange - Actor").
+  One killed in the air is down as he dies.
 - An event not yet sent is not saved, like a hit of the same frame.
 
 ## Activation

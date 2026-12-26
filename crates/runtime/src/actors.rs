@@ -993,7 +993,9 @@ impl State {
         };
         if changed {
             self.note_changed(actor);
-            if !dead {
+            if dead {
+                self.landed(actor);
+            } else {
                 // Alive again: a soul to trap again, its head back and
                 // its body whole.
                 self.forget_body(actor);

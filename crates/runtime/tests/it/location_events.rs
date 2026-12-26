@@ -153,6 +153,28 @@ fn one_in_the_air_hears_of_it_when_he_is_down() {
 }
 
 #[test]
+fn one_killed_in_the_air_hears_of_it_and_comes_back_on_the_ground() {
+    let (mut rt, _) = booted();
+    rt.set_in_flight(gid(MAN), true);
+    walk(&mut rt, 4200.0);
+    assert!(heard(&mut rt).is_empty());
+    assert!(rt.kill(gid(MAN), None));
+    // The host may still have it in the air on the frame it dies.
+    rt.set_in_flight(gid(MAN), true);
+    assert_eq!(heard(&mut rt), ["man farm > world"]);
+    // Its body is brought home, and it lives again: nothing is left of
+    // the flight to tell.
+    assert!(rt.place_reference(gid(MAN), [100.0, 100.0, 0.0], [0.0; 3], Some(gid(FARM))));
+    let man = sky_papyrus::ObjRef::new(form_handle(gid(MAN)), "Actor");
+    call(&mut rt, man, "Resurrect", vec![]);
+    assert!(!rt.is_dead(gid(MAN)));
+    rt.set_in_flight(gid(MAN), false);
+    assert!(heard(&mut rt).is_empty());
+    walk(&mut rt, 4200.0);
+    assert_eq!(heard(&mut rt), ["man farm > world"]);
+}
+
+#[test]
 fn a_load_tells_nobody_where_the_game_it_replaces_was() {
     let (mut rt, _) = booted();
     rt.set_player_cell(Some(gid(FARM)));

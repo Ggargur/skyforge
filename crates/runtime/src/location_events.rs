@@ -19,7 +19,9 @@
 //!
 //! A dragon in flight gets none until it is down (the same page): the host
 //! says who flies ([`crate::Runtime::set_in_flight`]), and on landing the
-//! location it took off from is compared with the one it is in.
+//! location it took off from is compared with the one it is in. One killed
+//! in the air is down as it dies: the game's `dragonActorSCRIPT` counts on
+//! the event of a dragon's death to note the place it attacked.
 //!
 //! Neither is saved. An event not yet sent goes with the save, as a hit of
 //! the same frame does; after a load the takeoff of a dragon in the air is
@@ -83,6 +85,15 @@ impl State {
         }
     }
 
+    /// `id` is in the air no longer: it hears of the location it is in,
+    /// when it took off from another.
+    pub(crate) fn landed(&mut self, id: GlobalFormId) {
+        if let Some(from) = self.in_flight.remove(&id) {
+            let to = self.current_location(id);
+            self.location_changed(id, from, to);
+        }
+    }
+
     /// Queues the event. One still waiting for the same actor takes the
     /// new place, and goes when that is where it began.
     pub(crate) fn location_changed(
@@ -122,14 +133,12 @@ impl crate::Runtime {
     /// is told (see the module docs).
     pub fn set_in_flight(&mut self, id: GlobalFormId, flying: bool) {
         let mut st = crate::natives::lock(&self.shared);
-        if flying {
-            if !st.in_flight.contains_key(&id) {
-                let from = st.current_location(id);
-                st.in_flight.insert(id, from);
-            }
-        } else if let Some(from) = st.in_flight.remove(&id) {
-            let to = st.current_location(id);
-            st.location_changed(id, from, to);
+        // The dead fly no more, whatever the host has not taken down yet.
+        if !flying || st.reference(id).is_some_and(|r| r.dead) {
+            st.landed(id);
+        } else if !st.in_flight.contains_key(&id) {
+            let from = st.current_location(id);
+            st.in_flight.insert(id, from);
         }
     }
 
