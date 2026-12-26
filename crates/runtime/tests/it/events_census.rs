@@ -4,7 +4,7 @@
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it events_census:: -- --ignored --nocapture`.
 //!
 //! "Sent" is read from the sources: the name stands in quotes in
-//! `sky-runtime`, `sky-game` or `sky-papyrus` (the VM's state events). It does not say that every case the
+//! `sky-runtime` or `sky-game`. It does not say that every case the
 //! original sends it in is covered.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 use sky_pex::Pex;
 
 use crate::natives_census::ARCHIVES;
+
+/// Not the engine's to send: the `GotoState` the compiler writes into the
+/// scripts calls them.
+const STATE_EVENTS: [&str; 2] = ["onbeginstate", "onendstate"];
 
 /// The events handled by some script and sent by nothing, in lower case
 /// (#514). A change that sends one takes it off.
@@ -86,7 +90,7 @@ fn events_the_masters_handle() {
             let on: BTreeSet<String> = functions
                 .iter()
                 .map(|f| pex.name(f.name).to_ascii_lowercase())
-                .filter(|n| n.starts_with("on"))
+                .filter(|n| n.starts_with("on") && !STATE_EVENTS.contains(&n.as_str()))
                 .collect();
             if engine {
                 declared.extend(on);
@@ -97,7 +101,7 @@ fn events_the_masters_handle() {
     }
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut sent = BTreeSet::new();
-    for name in ["runtime/src", "game/src", "papyrus/src"] {
+    for name in ["runtime/src", "game/src"] {
         quoted(&crates.join(name), &mut sent);
     }
     let mut scripts: BTreeMap<&str, usize> = BTreeMap::new();
