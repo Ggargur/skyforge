@@ -34,6 +34,29 @@ For each placed NPC, `sky-world` resolves:
 Drawing uses a bone palette storage buffer and one draw per visible skin
 partition. Disabled actors are hidden through the runtime's reference state.
 
+## Who governs what
+
+An `NPC_` may take parts of its data from its template (`TPLT`, an `NPC_` or a
+leveled list), one `ACBS` template flag per part. The walk down that chain
+picks each list for the reference, at the level it is at, and for each part
+stops at the first record that does not use its template for it (CK wiki
+"Template Data", UESP "Skyrim Mod:Mod File Format/NPC_").
+
+`sky_world::base_facts` answers from one walk, for the runtime and the
+dual-wielding choice:
+
+| Fact | Template flag |
+| --- | --- |
+| Level | Use Stats |
+| Race, sex, voice type | Use Traits |
+| Combat style, AI data | Use AI Data |
+
+A voice type the governing record lacks is the race's for the sex. `GetLevel`
+of an actor is the level its stats are computed at; what the original reports
+for a leveled actor, and when that changes, is not documented
+(`TODO(unverified)`). A scaled actor's level follows the player until
+something keeps a level for the reference.
+
 ## Skin and hair
 
 - A FaceGen head uses its baked face tint map (texture slot 6).
@@ -742,7 +765,18 @@ There is no vanity camera.
 
 The equipped weapon hangs from its sheath node (`WeaponSword`,
 `WeaponBack`, ...) and moves to the `WEAPON` node when drawn. The scabbard
-stays on the body.
+stays on the body. Effect shapes (Dawnbreaker's rays, the Daedric red, the
+Ghostblade's whole blade) go with the weapon
+([Rendering](rendering.md), "Placed effects").
+
+A shield is not drawn while a weapon that takes both hands is in hand: a
+two-handed melee weapon, a bow or a crossbow. The player's is taken off as
+she equips one ([Combat](combat.md)); an NPC's stays worn and returns when
+the weapon is put away. The graphs are told of the weapon in the left hand
+too, leaving none for a shield, and UESP "Skyrim:Butcher" says of a bandit
+with a two-handed weapon that he carries a shield but does not use it unless
+disarmed. TODO(unverified): where the original puts that shield meanwhile,
+and whether a two-handed weapon's owner wears it with the weapon away.
 
 The ammunition that is on is a quiver on the skeleton's `QUIVER`, with or
 without a bow (UESP "Skyrim:Archery": arrows "appear on the back of your

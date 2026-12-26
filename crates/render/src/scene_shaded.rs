@@ -165,10 +165,7 @@ impl Scene {
     /// `key`, as [`Scene::hang_effect`] does an effect.
     pub fn hang_model_membrane(&mut self, id: u64, key: &str, node: &str) {
         if let Some(m) = self.fx.model_membranes.get_mut(&id) {
-            m.hung = Some(Hung {
-                key: key.to_owned(),
-                node: node.to_owned(),
-            });
+            m.hung = Some(Hung::to(key, node));
         }
     }
 

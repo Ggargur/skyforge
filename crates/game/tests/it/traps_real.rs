@@ -3,21 +3,16 @@
 //! `SKYRIM_DATA=... cargo test -p sky-game --test it traps_real::
 //! -- --ignored --nocapture`.
 
-use std::path::Path;
-
 use glam::Vec3;
 use sky_game::adapt::EYE_HEIGHT;
-use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
-use sky_game::session::{Input, Session, SessionConfig};
-use sky_game::setup::load_cell;
-use sky_game::sink::{NoRender, RecordingScene, SceneSink};
+use sky_game::session::Input;
+use sky_game::sink::{NoRender, SceneSink};
 use sky_loadorder::GlobalFormId;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
-use crate::live_real::data_dir;
+use crate::common::real::{self, Place};
 
 /// Plenty, so that no hit kills.
 const HEALTH: f32 = 1000.0;
@@ -44,12 +39,12 @@ pub(crate) struct Walker {
 }
 
 impl Walker {
-    fn at(data: &Path, start: Vec3, yaw: f32, fps: u32) -> Walker {
-        Walker::with(data, start, yaw, fps, Difficulty::Adept)
+    fn at(start: Vec3, yaw: f32, fps: u32) -> Option<Walker> {
+        Walker::with(start, yaw, fps, Difficulty::Adept)
     }
 
-    fn with(data: &Path, start: Vec3, yaw: f32, fps: u32, difficulty: Difficulty) -> Walker {
-        let mut b = Walker::cell(data, "BleakFallsBarrow01", start, yaw, fps, difficulty);
+    fn with(start: Vec3, yaw: f32, fps: u32, difficulty: Difficulty) -> Option<Walker> {
+        let mut b = Walker::cell("BleakFallsBarrow01", start, yaw, fps, difficulty)?;
         // The ambush beside the traps wakes and would strike too: it is
         // not what these count (`ambush_real` is about ambushes).
         let rt = b.r.session.runtime_mut().expect("scripts");
@@ -57,19 +52,12 @@ impl Walker {
             rt.set_disabled(GlobalFormId(draugr), true);
         }
         b.run(0.5);
-        b
+        Some(b)
     }
 
-    /// The player of `session`, once it stands.
-    pub(crate) fn of(session: Session<FakeAudio>, dir: tempfile::TempDir, fps: u32) -> Walker {
-        let mut b = Walker {
-            r: Headless {
-                session,
-                scene: RecordingScene::default(),
-                dir,
-            },
-            fps,
-        };
+    /// The player of `r`, once it stands.
+    pub(crate) fn of(r: Headless, fps: u32) -> Walker {
+        let mut b = Walker { r, fps };
         b.r.until("the player to stand", 120, |s, _| {
             s.runtime().is_some() && s.player_grounded() && !s.world_paused()
         });
@@ -79,27 +67,21 @@ impl Walker {
         b
     }
 
+    /// The player of the interior `cell`, its feet at `start`. `None`
+    /// without the game's data.
     pub(crate) fn cell(
-        data: &Path,
         cell: &str,
         start: Vec3,
         yaw: f32,
         fps: u32,
         difficulty: Difficulty,
-    ) -> Walker {
-        let setup = load_cell(data, None, None, cell).expect("the cell");
-        let dir = tempfile::tempdir().expect("temp dir");
-        let mut config = SessionConfig::<FakeAudio>::default();
-        config.saves.dir = dir.path().to_path_buf();
-        config.saves.autosave = false;
-        config.scripts = Some(GameLog::new(None).expect("log"));
-        config.audio = Some(Box::new(|_| FakeAudio::default()));
-        config.ui.on = false;
-        config.lod = false;
-        config.difficulty = difficulty;
-        config.start_pos = Some(start + Vec3::Z * EYE_HEIGHT);
-        config.look = Some((yaw, 0.0));
-        Walker::of(Session::interior(setup, config), dir, fps)
+    ) -> Option<Walker> {
+        let r = real::start(Place::Cell(cell), |c| {
+            c.difficulty = difficulty;
+            c.start_pos = Some(start + Vec3::Z * EYE_HEIGHT);
+            c.look = Some((yaw, 0.0));
+        })?;
+        Some(Walker::of(r, fps))
     }
 
     pub(crate) fn health(&self) -> f32 {
@@ -153,25 +135,12 @@ impl Walker {
 
     /// Quicksaves where the player stands.
     pub(crate) fn save(&mut self) {
-        self.r.step(&Input::press(KeyCode::F5));
-        let path = self.r.save_path();
-        self.r.until("the save", 30, |_, _| path.exists());
-        self.r.step(&Input::release(KeyCode::F5));
+        self.r.quicksave();
     }
 
-    /// Quickloads over the running game. The load is on a worker and the
-    /// world waits for it, so this waits for the saved health to be back.
+    /// Quickloads over the running game.
     pub(crate) fn load(&mut self) {
-        let rt = self.r.session.runtime_mut().expect("scripts");
-        let me = rt.player();
-        rt.set_actor_value(me, "Health", HEALTH * 2.0);
-        self.r.step(&Input::press(KeyCode::F9));
-        self.r.until("the load", 60, |s, _| {
-            let rt = s.runtime().expect("scripts");
-            rt.actor_value(rt.player(), "Health")
-                .is_some_and(|h| h <= HEALTH)
-        });
-        self.r.step(&Input::release(KeyCode::F9));
+        self.r.quickload();
         assert!(self.run(3.0).is_empty(), "a load sets nothing off");
     }
 
@@ -195,12 +164,11 @@ impl Walker {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_spike_wall_strikes_who_steps_on_its_plate_once_each_time() {
-    let Some(data) = data_dir() else {
-        return;
-    };
     let mut took = Vec::new();
     for fps in [30, 60, 144] {
-        let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, fps);
+        let Some(mut b) = Walker::at(PLATE - Vec3::X * 120.0, 0.0, fps) else {
+            return;
+        };
         // Loading sets nothing off.
         assert!(b.run(5.0).is_empty(), "{fps}");
         let mut hits = b.walk(0.35);
@@ -224,12 +192,12 @@ fn the_spike_wall_strikes_who_steps_on_its_plate_once_each_time() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn difficulty_and_armour_scale_what_the_spike_wall_takes() {
-    let Some(data) = data_dir() else {
-        return;
-    };
-    let took = [false, true].map(|armoured| {
+    let mut took = Vec::new();
+    for armoured in [false, true] {
         let start = PLATE - Vec3::X * 120.0;
-        let mut b = Walker::with(&data, start, 0.0, 60, Difficulty::Novice);
+        let Some(mut b) = Walker::with(start, 0.0, 60, Difficulty::Novice) else {
+            return;
+        };
         if armoured {
             let rt = b.r.session.runtime_mut().expect("scripts");
             let me = rt.player();
@@ -242,8 +210,8 @@ fn difficulty_and_armour_scale_what_the_spike_wall_takes() {
         let mut hits = b.walk(0.35);
         hits.extend(b.run(3.0));
         assert_eq!(hits.len(), 1, "{hits:?}");
-        hits[0]
-    });
+        took.push(hits[0]);
+    }
     // Novice halves the wall's 75; the armour takes its share of that.
     assert!((took[0] - 37.5).abs() < 1.0, "{took:?}");
     assert!(took[1] < took[0] - 2.0, "{took:?}");
@@ -252,12 +220,11 @@ fn difficulty_and_armour_scale_what_the_spike_wall_takes() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_swinging_blades_strike_whoever_stands_in_them() {
-    let Some(data) = data_dir() else {
-        return;
-    };
     let mut counts = Vec::new();
     for fps in [30, 60, 144] {
-        let mut b = Walker::at(&data, BLADES, 0.0, fps);
+        let Some(mut b) = Walker::at(BLADES, 0.0, fps) else {
+            return;
+        };
         assert!(b.run(5.0).is_empty(), "{fps}: blades at rest");
         let rt = b.r.session.runtime_mut().expect("scripts");
         let me = rt.player();
@@ -276,10 +243,9 @@ fn the_swinging_blades_strike_whoever_stands_in_them() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_player_on_the_plate_when_the_game_starts_sets_it_off() {
-    let Some(data) = data_dir() else {
+    let Some(mut b) = Walker::at(PLATE + Vec3::X * 10.0, 0.0, 60) else {
         return;
     };
-    let mut b = Walker::at(&data, PLATE + Vec3::X * 10.0, 0.0, 60);
     let hits = b.run(8.0);
     assert_eq!(hits.len(), 1, "{hits:?}");
     b.back_off();
@@ -290,11 +256,10 @@ fn a_player_on_the_plate_when_the_game_starts_sets_it_off() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_plate_hears_a_step_after_a_load_over_a_running_game() {
-    let Some(data) = data_dir() else {
+    // Saved off the plate, before and after the wall has struck.
+    let Some(mut b) = Walker::at(PLATE - Vec3::X * 120.0, 0.0, 60) else {
         return;
     };
-    // Saved off the plate, before and after the wall has struck.
-    let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
     b.run(2.0);
     b.save();
     for _ in 0..2 {
@@ -309,10 +274,9 @@ fn the_plate_hears_a_step_after_a_load_over_a_running_game() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_save_made_on_the_plate_counts_the_player_once() {
-    let Some(data) = data_dir() else {
+    let Some(mut b) = Walker::at(PLATE - Vec3::X * 120.0, 0.0, 60) else {
         return;
     };
-    let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
     let mut hits = b.walk(0.35);
     hits.extend(b.run(8.0));
     assert_eq!(hits.len(), 1, "{hits:?}");
@@ -331,14 +295,13 @@ fn a_save_made_on_the_plate_counts_the_player_once() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_plate_is_set_off_by_others_and_not_with_light_foot() {
-    let Some(data) = data_dir() else {
-        return;
-    };
     // The plate, the wall it releases, a bandit and Light Foot.
     let (plate, wall) = (GlobalFormId(0x0005_67f2), GlobalFormId(0x0005_4b15));
     let (bandit, light_foot) = (GlobalFormId(0x0003_80bb), GlobalFormId(0x0005_820c));
     for perk in [false, true] {
-        let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+        let Some(mut b) = Walker::at(PLATE - Vec3::X * 120.0, 0.0, 60) else {
+            return;
+        };
         b.run(1.0);
         let rt = b.r.session.runtime_mut().expect("scripts");
         if perk {
@@ -349,7 +312,9 @@ fn the_plate_is_set_off_by_others_and_not_with_light_foot() {
         let fired = b.r.session.runtime().expect("scripts").object_state(wall);
         assert_eq!(fired.is_some(), !perk, "perk {perk}: {fired:?}");
     }
-    let mut b = Walker::at(&data, PLATE - Vec3::X * 120.0, 0.0, 60);
+    let Some(mut b) = Walker::at(PLATE - Vec3::X * 120.0, 0.0, 60) else {
+        return;
+    };
     let rt = b.r.session.runtime_mut().expect("scripts");
     let me = rt.player();
     rt.add_perk(me, light_foot);

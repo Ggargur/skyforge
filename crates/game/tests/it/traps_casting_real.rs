@@ -6,7 +6,6 @@
 use glam::Vec3;
 use sky_game::combat::Difficulty;
 
-use crate::live_real::data_dir;
 use crate::traps_real::Walker;
 
 /// In the way of the flames, a step short of the plate.
@@ -16,9 +15,8 @@ const PLATE_YAW: f32 = 140.0;
 
 /// The player short of the plate, not healing, so that each burn shows.
 fn before_the_plate(fps: u32) -> Option<Walker> {
-    let data = data_dir()?;
     let adept = Difficulty::Adept;
-    let mut w = Walker::cell(&data, "DeadMensRespite01", AT, PLATE_YAW, fps, adept);
+    let mut w = Walker::cell("DeadMensRespite01", AT, PLATE_YAW, fps, adept)?;
     let rt = w.r.session.runtime_mut().expect("scripts");
     let me = rt.player();
     rt.set_actor_value(me, "HealRate", 0.0);

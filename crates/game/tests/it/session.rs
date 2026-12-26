@@ -344,6 +344,105 @@ fn a_quickload_from_another_place_returns_there() {
     assert!(r.feet().distance(at) < 16.0, "{} for {at}", r.feet());
 }
 
+/// Before character creation the character is the `Player` record, and a
+/// save names it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_save_over_the_game_names_the_player_and_the_race() {
+    use common::real::{Place, start};
+    let Some(mut r) = start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    let path = r.save_path();
+    drop(r.step(&key(KeyCode::F5)));
+    let info = saved_info(&mut r, &path);
+    assert_eq!(
+        (info.name.as_str(), info.race.as_str()),
+        ("Prisoner", "Nord")
+    );
+}
+
+/// Asks for a save beside the quicksave and keeps it waiting for its
+/// picture: the shutter, which holds it until dropped.
+fn a_save_held_for_its_picture(r: &mut common::Headless) -> sky_game::saves::Shutter {
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.request_save(SaveRequest::Save);
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        assert!(Instant::now() < end, "no picture is asked for");
+        if let Some(shutter) = r.step(&Input::default()).shutters.pop() {
+            return shutter;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn f9_with_no_quicksave_says_so_while_another_save_is_written() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let _held = a_save_held_for_its_picture(&mut r);
+    r.step(&key(KeyCode::F9));
+    assert_eq!(
+        r.session.last_notice(),
+        Some("The game could not be loaded: there is no quicksave")
+    );
+}
+
+#[test]
+fn death_waits_for_the_save_still_being_written() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let me = r.session.runtime().expect("runtime").player();
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.set_actor_value(me, "Health", 321.0);
+    let _held = a_save_held_for_its_picture(&mut r);
+    r.session.runtime_mut().expect("runtime").kill(me, None);
+    r.until("the held save to load", 120, |s, _| {
+        s.runtime().is_some_and(|rt| {
+            !rt.is_dead(me)
+                && rt
+                    .actor_value(me, "Health")
+                    .is_some_and(|h| (h - 321.0).abs() < 1e-3)
+        })
+    });
+}
+
+#[test]
+fn a_save_made_while_the_window_is_hidden_does_not_wait_for_a_picture() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    drop(r.step(&key(KeyCode::F5)));
+    let asked = Instant::now();
+    let mut render = sky_game::sink::NoRender;
+    let path = r.save_path();
+    while !path.exists() {
+        assert!(asked.elapsed() < Duration::from_secs(8), "it waited");
+        r.session
+            .step_hidden(DT, &Input::default(), &mut r.scene, &mut render);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(saved_info(&mut r, &path).screenshot, None);
+}
+
+/// The window's loop makes a hidden frame after any slow one, such as those
+/// on arriving through a door.
+#[test]
+fn a_hidden_frame_between_two_seen_ones_keeps_a_saves_picture() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let mut render = sky_game::sink::NoRender;
+    let f5 = key(KeyCode::F5);
+    r.session.step_hidden(DT, &f5, &mut r.scene, &mut render);
+    let asked = Instant::now();
+    while r.step(&Input::default()).shutters.is_empty() {
+        assert!(asked.elapsed() < Duration::from_secs(8), "no picture");
+        r.session
+            .step_hidden(DT, &Input::default(), &mut r.scene, &mut render);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// A script sends the player off and asks for a save in one go.
 #[test]
 fn a_save_asked_for_on_the_way_holds_the_place_arrived_at() {

@@ -759,8 +759,7 @@ torches, braziers, glowing ore and magic anomalies, and creature glows.
 from the instances and turns that playback off.
 
 **Placed effects.** A placed reference whose model has an effect shape or a
-particle system, and an actor's part with one (an unskinned effect shape;
-effect shapes skinned to the bones are not drawn), plays it as an effect of
+particle system, and an actor's part with one, plays it as an effect of
 its own (`scene_effects.rs`): its sequences, billboards, animated shaders,
 particles and addon nodes, the reference's own shapes still drawn by the
 reference. The cost is bounded: the candidates are found when instances,
@@ -774,6 +773,15 @@ each frame, in first person in the view model's pass. Each plays at its own
 point of its loop (an offset by the reference, up to 8 s), so a row of
 torches does not flicker in step. TODO(unverified): the original fades by the
 object's fade distance, not a fixed one.
+
+An actor's parts are what it wears, holds and carries. A worn part's effect
+shapes are drawn unskinned (those skinned to the actor's bones are not
+drawn). A weapon's and a quiver's are drawn as the rest of their model is,
+skinned shapes at rest, but for a scabbard's and the single arrow's: the
+glow is on the sheath node until the weapon is drawn, then in the hand (the
+left hand's weapon has none sheathed, and the first person's quiver none).
+The distance is taken from where the actor is now, and a see-through actor's
+glows fade with it (their particles do not).
 
 **Effect shader.** The shape is unlit: its texture times the emissive colour
 and multiple, alpha from the texture, vertex alpha and the material alpha,

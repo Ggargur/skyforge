@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
+use sky_loadorder::GlobalFormId;
 
 use sky_save::Screenshot;
 
@@ -24,6 +25,10 @@ use crate::travel::{SpaceKey, Trip};
 /// Frames with nothing left to load before a save's picture is taken after
 /// a door: the first ones there can hold the ground without its houses.
 pub(super) const SETTLED_FRAMES: u32 = 10;
+
+/// Seconds of hidden frames in a row after which saves no longer wait for a
+/// picture (the port's own number).
+pub(super) const HIDDEN_FOR_GOOD: f32 = 1.0;
 
 /// A save captured while another was being written.
 pub(super) struct PendingSave {
@@ -99,6 +104,14 @@ impl<A: AudioOut> Session<A> {
         save.info.place = place;
         save.info.play_seconds = self.saves.played as u64;
         save.info.race = self.race_name().unwrap_or_default();
+        // Before character creation the character is the `Player` record's.
+        if save.info.name.is_empty() {
+            let player = GlobalFormId(crate::player_body::PLAYER_BASE.into());
+            let names = self.names.as_ref();
+            save.info.name = names
+                .and_then(|n| n.full(&self.world, player))
+                .unwrap_or_default();
+        }
         let (shutter, picture) = Shutter::pair();
         // As many as can be waiting to be written.
         if self.saves.shutters.len() > saves::MAX_QUEUED_SAVES {
@@ -172,6 +185,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     fn write_save(&mut self, p: PendingSave, world: Arc<sky_world::World<'static>>) {
+        self.saves.writing_to = Some(p.path.clone());
         self.saves.writing = Some(saves::spawn_write(
             p.save, world, p.path, p.snapshot, p.picture,
         ));
@@ -213,8 +227,11 @@ impl<A: AudioOut> Session<A> {
     /// Starts loading the quicksave on a worker.
     pub(super) fn quickload(&mut self) {
         let path = saves::quicksave_path(&self.saves.dir);
-        // The first one may still be waiting for its picture.
-        if !path.exists() && !self.saves.flow.is_writing() {
+        // One asked for just before may still be waiting for its picture.
+        let coming = self.saves.flow.is_writing()
+            && (self.saves.writing_to.as_ref() == Some(&path)
+                || self.saves.flow.queued().any(|s| s.path == path));
+        if !path.exists() && !coming {
             eprintln!("load: no quicksave at {}", path.display());
             self.say_load_refused("there is no quicksave");
             return;
@@ -222,26 +239,32 @@ impl<A: AudioOut> Session<A> {
         let _ = self.load_save(path);
     }
 
-    /// After the player's death: the saves are listed on a worker, and the
-    /// newest that can be read loads ([`Session::poll_saves`]).
+    /// After the player's death: the newest save that can be read loads
+    /// ([`Session::poll_saves`]).
     pub(super) fn load_last_save(&mut self) {
-        let (tx, rx) = channel();
-        let dir = self.saves.dir.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(journal::list_saves(&dir));
-        });
-        self.saves.after_death = Some(rx);
+        self.saves.after_death = Some(None);
     }
 
-    /// Loads the newest save once the worker has listed them.
-    /// Waits for a load already under way: if it works, the player lives.
+    /// Lists the saves on a worker and loads the newest once it has.
+    /// Waits for a load already under way (if it works, the player lives),
+    /// and for the saves still being written, to list them too: the dead
+    /// ask for no more.
     fn poll_death_load(&mut self) {
-        let Some(rx) = &self.saves.after_death else {
-            return;
-        };
-        if self.saves.flow.is_loading() {
+        if self.saves.flow.is_loading() || self.saves.flow.is_writing() {
             return;
         }
+        let Some(listing) = &mut self.saves.after_death else {
+            return;
+        };
+        let dir = &self.saves.dir;
+        let rx = listing.get_or_insert_with(|| {
+            let (tx, rx) = channel();
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(journal::list_saves(&dir));
+            });
+            rx
+        });
         let entries = match rx.try_recv() {
             Ok(entries) => entries,
             Err(TryRecvError::Empty) => return,
