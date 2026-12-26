@@ -34,7 +34,12 @@ fn floor_nav_with(blocked: impl Fn(u32, u32) -> bool) -> NavWorld {
 
 /// An `n` × `n` floor of 100-unit cells from `origin`, without the
 /// `blocked` cells.
-pub(crate) fn floor_mesh(id: u32, origin: Vec3, n: u32, blocked: impl Fn(u32, u32) -> bool) -> NavMeshData {
+pub(crate) fn floor_mesh(
+    id: u32,
+    origin: Vec3,
+    n: u32,
+    blocked: impl Fn(u32, u32) -> bool,
+) -> NavMeshData {
     let mut vertices = Vec::new();
     for y in 0..=n {
         for x in 0..=n {

@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec3;
+use sky_ai::navmesh::NavWorld;
 use sky_ai::package::{Choice, ProcTree, Target, TreeBranch};
 use sky_ai::procedure::{Allow, Phase};
-use sky_ai::navmesh::NavWorld;
 use sky_ai::{
     Activity, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package, PackageLocation,
     ProcedureKind,
@@ -326,7 +326,9 @@ fn a_random_branch_keeps_its_child() {
 fn an_escort_that_arrives_tells_its_package_s_end_once() {
     let mut s = Sim::new();
     s.host.near = true;
-    s.host.refs.insert(gid(PLAYER), Vec3::new(600.0, 1500.0, 0.0));
+    s.host
+        .refs
+        .insert(gid(PLAYER), Vec3::new(600.0, 1500.0, 0.0));
     // The player walks behind him all the way.
     let mut ends_on_the_way = 0;
     for _ in 0..40 {
@@ -355,15 +357,15 @@ fn an_escort_that_arrives_tells_its_package_s_end_once() {
 fn an_escort_taken_away_on_the_way_tells_no_end() {
     let mut s = Sim::new();
     s.host.near = true;
-    s.host.refs.insert(gid(PLAYER), Vec3::new(600.0, 1500.0, 0.0));
+    s.host
+        .refs
+        .insert(gid(PLAYER), Vec3::new(600.0, 1500.0, 0.0));
     s.run(3.0);
     assert_eq!(s.kind(), ProcedureKind::Escort);
     assert!(s.ai.set_alias_packages(gid(ACTOR), vec![still()]));
     s.run(3.0);
     assert!(
-        s.events
-            .iter()
-            .any(|e| matches!(e, AiEvent::Change { .. })),
+        s.events.iter().any(|e| matches!(e, AiEvent::Change { .. })),
         "{:?}",
         s.events
     );
@@ -390,7 +392,9 @@ fn a_travel_whose_way_is_not_loaded_asks_again() {
         let mut s = Sim::new();
         s.host.near = near;
         // Past the floor's end, 3000.
-        s.host.refs.insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
+        s.host
+            .refs
+            .insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
         s.behind(100.0);
         for _ in 0..12 {
             s.behind(100.0);
@@ -554,12 +558,20 @@ fn a_load_with_no_branch_to_run_goes_on_with_what_ran() {
 #[test]
 fn a_travel_saved_while_it_waits_goes_on_after_the_load() {
     let mut s = Sim::new();
-    s.host.refs.insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
+    s.host
+        .refs
+        .insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
     s.run(1.0);
     let memory = s.ai.memories().remove(0);
-    assert!(matches!(memory.procedure.phase, Phase::Idle { .. }), "{memory:?}");
+    assert!(
+        matches!(memory.procedure.phase, Phase::Idle { .. }),
+        "{memory:?}"
+    );
     let mut after = Sim::new();
-    after.host.refs.insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
+    after
+        .host
+        .refs
+        .insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
     after.ai.restore(vec![memory]);
     let mut nav = NavWorld::new();
     nav.add(Arc::new(floor_mesh(1, Vec3::ZERO, 60, |_, _| false)));

@@ -1376,10 +1376,7 @@ impl Ai {
             // from where it is now.
             let waits = |p: &Procedure| goes_to_place(p) && matches!(p.phase, Phase::Idle { .. });
             if !a.finished && (a.procedure.as_ref()).is_some_and(|p| stands_to_go(p) || waits(p)) {
-                a.procedure = a
-                    .procedure
-                    .as_ref()
-                    .map(|p| Procedure::new(p.kind.clone()));
+                a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
             }
         }
     }
@@ -1897,10 +1894,7 @@ fn evaluate_package(
                 // A save may hold one that gave up short of its place:
                 // it sets out again.
                 if !told && a.procedure.as_ref().is_some_and(stands_to_go) && a.short_of_place() {
-                    a.procedure = a
-                        .procedure
-                        .as_ref()
-                        .map(|p| Procedure::new(p.kind.clone()));
+                    a.procedure = a.procedure.as_ref().map(|p| Procedure::new(p.kind.clone()));
                 }
                 // One resumed from a save where it was done told it then.
                 // An activation says so itself ([`Procedure::tries`]): he

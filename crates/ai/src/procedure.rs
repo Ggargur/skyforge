@@ -1060,8 +1060,7 @@ impl Procedure {
             return self.follow(i);
         };
         let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
-        if within(i.at, centre, tolerance) || matches!(self.phase, Phase::Standing)
-        {
+        if within(i.at, centre, tolerance) || matches!(self.phase, Phase::Standing) {
             return self.stand();
         }
         if let Some(target) = i.target {
@@ -2003,7 +2002,16 @@ mod tests {
         let mut p = Procedure::new(ProcedureKind::Escort);
         // The stand-in world's package gait is a run.
         let o = sim.tick(&mut p, Some(Vec3::new(900.0, 0.0, 0.0)), 0.0, None);
-        assert!(matches!(o, Order::Go { gait: Gait::Run, .. }), "{o:?}");
+        assert!(
+            matches!(
+                o,
+                Order::Go {
+                    gait: Gait::Run,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
     }
 
     /// A walk that failed (a step, a body in the way) is taken up again:
