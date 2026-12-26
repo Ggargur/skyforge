@@ -384,15 +384,19 @@ The player is carried along that motion (the third person project's) the way
 it faces as the shout goes: level, without gravity, climbing what it can walk,
 and off a ledge it stays in the air until the dash ends and falls from there.
 It is swept: walls, shut gates and actors are in its way as in a walk's (it
-slides along or round them), triggers on the way are entered and left. The walk keys and the jump do nothing meanwhile. A push,
+slides along or round them), triggers on the way are entered and left (UESP
+[Skyrim:Traps](https://en.uesp.net/wiki/Skyrim:Traps), on flame spout tiles).
+The walk keys and the jump do nothing meanwhile. A push,
 paralysis, death, a door, a script's move and a load end it; nothing of it is
-saved. Water deep enough to swim in ends it too, and there is none out of a
-seat or a saddle. TODO(unverified): the sliding along walls and round actors,
+saved. Water deep enough to swim in ends it too; one shouted while swimming
+waits, and goes once the shouter is out (UESP "Skyrim:Whirlwind Sprint").
+There is none out of a seat or a saddle. TODO(unverified): the sliding along walls and round actors,
 what water does, and that the variation and not the spell gives the distance
 (`MQ105WhirlwindSprintShout` casts the first word's spell for all three).
 
-Not done: an NPC is not moved. In a fight it shouts only what is hostile, and
-the `Shout` package procedure (Wulfgar's demonstration) only stands.
+An NPC is moved by the clip its graph plays, swept like a lunge; it shouts it
+by a package ([Shouts by order](ai.md#shouts-by-order): Wulfgar's
+demonstration), since in a fight it shouts only what is hostile.
 
 ### Casting a power
 

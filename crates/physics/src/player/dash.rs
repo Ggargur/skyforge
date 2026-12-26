@@ -8,9 +8,13 @@
 //!   mid-air when the sprint ends").
 //! - It is swept, never put: walls, closed gates and actors are in its
 //!   way as in a walk's (it slides along or round them), and it senses
-//!   triggers every radius of the way.
+//!   triggers every radius of the way (UESP "Skyrim:Traps": a Whirlwind
+//!   Sprint over flame spout tiles triggers them).
 //! - Dynamic bodies in the way are pushed, no faster than a sprint.
-//! - Water deep enough to swim in ends it.
+//! - Water deep enough to swim in ends it. One shouted while swimming
+//!   waits, and goes once the shouter is out (UESP "Skyrim:Whirlwind
+//!   Sprint": "upon exiting the water, [...] Whirlwind Sprint will
+//!   immediately activate").
 //! - A push, a teleport or a load ends it.
 //!
 //! TODO(unverified): that the game slides a dash along a wall and round
@@ -78,11 +82,9 @@ impl Dash {
 impl Player {
     /// Carries the character along `dir` (on the ground plane) as `keys`
     /// say: the distance (game units) covered at each time (seconds).
-    /// Refused while it swims, and for a curve that goes nowhere.
+    /// Refused for a curve that goes nowhere. A swimmer's waits for it to
+    /// be out of the water.
     pub fn dash(&mut self, dir: Vec2, keys: &[(f32, f32)]) -> bool {
-        if self.swimming {
-            return false;
-        }
         let Some(dash) = Dash::new(dir, keys, self.grounded()) else {
             return false;
         };
@@ -92,9 +94,11 @@ impl Player {
         true
     }
 
-    /// Whether a dash carries it.
+    /// Whether a dash carries it (one waiting in the water does not).
     pub fn dashing(&self) -> bool {
-        self.dash.is_some()
+        self.dash
+            .as_ref()
+            .is_some_and(|d| d.elapsed > 0.0 || !self.swimming)
     }
 
     /// Ends the dash where it is.
@@ -106,11 +110,18 @@ impl Player {
     /// ended): the step is walked.
     pub(super) fn dash_step(&mut self, world: &mut CollisionWorld, dt: f32) -> bool {
         if self.can_swim && self.dash.is_some() && self.deep(world) {
-            self.dash = None;
+            // One not begun waits.
+            if self.dash.as_ref().is_some_and(|d| d.elapsed > 0.0) {
+                self.dash = None;
+            }
+            return false;
         }
         let Some(mut dash) = self.dash.take() else {
             return false;
         };
+        if dash.elapsed == 0.0 {
+            dash.level = self.grounded();
+        }
         self.prev_feet = self.feet;
         dash.elapsed += dt;
         let ahead = dash.at(dash.elapsed);
@@ -354,6 +365,23 @@ mod tests {
             end(&mut p);
             assert!(!p.dashing());
         }
+    }
+
+    #[test]
+    fn a_swimmer_s_dash_goes_once_it_is_out_of_the_water() {
+        let mut w = world(4000.0, |_| {});
+        w.set_water(1, Vec2::splat(-4000.0), Vec2::splat(4000.0), 500.0);
+        let mut p = standing(&mut w);
+        p.set_can_swim(true);
+        steps(&mut p, &mut w, 0.5);
+        assert!(p.swimming());
+        assert!(p.dash(Vec2::X, &even(1000.0)));
+        steps(&mut p, &mut w, 1.0);
+        let x = p.feet().x;
+        assert!(!p.dashing() && x.abs() < 1.0, "{}", p.feet());
+        w.set_water(1, Vec2::splat(-4000.0), Vec2::splat(4000.0), -500.0);
+        steps(&mut p, &mut w, 1.5);
+        assert!((p.feet().x - x - 1000.0).abs() < 30.0, "{}", p.feet());
     }
 
     #[test]

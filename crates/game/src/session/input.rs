@@ -567,8 +567,9 @@ impl<A: AudioOut> Session<A> {
             input.gait = sky_physics::Gait::Walk;
         }
         input.pitch = self.camera.pitch;
-        // A swimmer does not jump.
-        jump &= !self.rig.swimming();
+        // A swimmer does not jump, nor does one the shout carries: its
+        // clip would be cut.
+        jump &= !self.rig.swimming() && !self.rig.player().dashing();
         // On furniture the jump key only gets up.
         if jump
             && self.rig.player().grounded()
