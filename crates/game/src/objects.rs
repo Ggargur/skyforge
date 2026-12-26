@@ -438,7 +438,10 @@ impl ObjectGraphs {
         });
         if again {
             o.play(true);
+            o.still = 0.0;
             self.replayed.push(id);
+            // Told to the scene at the next step.
+            self.active.insert(id);
         }
         self.send(id, event);
     }
