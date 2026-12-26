@@ -8,6 +8,8 @@ mod actor_bodies;
 mod actor_traits;
 mod alias_area;
 mod alias_events;
+mod alias_gives;
+mod alias_gives_real;
 mod alias_held;
 mod alias_packages;
 mod alias_spells;

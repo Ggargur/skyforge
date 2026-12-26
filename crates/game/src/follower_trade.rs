@@ -111,8 +111,8 @@ pub(crate) fn best_gear_with(
     for &form in also {
         inv.items.entry(form).or_insert(1);
     }
-    // What its record gives that no one can carry, which an inventory
-    // never holds, stays on it.
+    // What its record gives that is not playable, which is never moved into
+    // its inventory, stays on it.
     let pieces = rt.outfit_pieces(actor);
     if let Some(base) = rt.base_of(actor) {
         let record = match &pieces {

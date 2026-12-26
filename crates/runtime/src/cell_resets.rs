@@ -393,7 +393,9 @@ impl State {
     /// Empties `holder`'s inventory; it is filled from its record again
     /// the next time anything asks what it holds.
     pub(crate) fn forget_inventory(&mut self, holder: GlobalFormId) {
-        // What a quest alias holds stays with it (CK wiki "Cell Reset").
+        // What a quest alias holds or gave stays with it (CK wiki "Cell
+        // Reset").
+        let given = self.kept_alias_items(holder);
         let kept: Vec<(GlobalFormId, u32)> = self
             .inventories
             .held
@@ -414,7 +416,7 @@ impl State {
         self.inventories.by_holder.remove(&holder);
         self.inventories.filled.remove(&holder);
         self.inventories.taken.remove(&holder);
-        for (form, count) in kept {
+        for (form, count) in kept.into_iter().chain(given) {
             self.give_quietly(holder, form, count, 0);
         }
         // A script's outfit comes back with what comes back.

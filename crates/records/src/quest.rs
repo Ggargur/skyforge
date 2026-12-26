@@ -143,9 +143,8 @@ pub enum AliasKind {
 
 /// A quest alias, from `ALST`/`ALLS` to `ALED`: its flags, the fields of
 /// its fill type (see [`QuestAlias::fill`]) and its match conditions.
-/// Keywords, inventory, spells and the override package lists (`SPOR`,
-/// `OCOR`, `GWOR`, `ECOR`) given to the filling reference stay in the raw
-/// subrecords.
+/// Keywords and the override package lists (`SPOR`, `OCOR`, `GWOR`, `ECOR`)
+/// given to the filling reference stay in the raw subrecords.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct QuestAlias<'a> {
     pub kind: AliasKind,
@@ -188,6 +187,9 @@ pub struct QuestAlias<'a> {
     pub packages: Vec<FormRef>,
     /// `ALSP`: spells the actor the alias holds has while it holds it.
     pub spells: Vec<FormRef>,
+    /// `CNTO`: items (or leveled lists) and their counts, added to the
+    /// reference placed in the alias.
+    pub items: Vec<(FormRef, i32)>,
     /// Match conditions.
     pub conditions: Vec<Condition<'a>>,
 }
@@ -370,6 +372,7 @@ fn alias_field<'a>(a: &mut QuestAlias<'a>, sig: &[u8; 4], d: &'a [u8]) -> Result
         b"ALFC" => a.factions.push(parse(d, |c| c.form())?),
         b"ALPC" => a.packages.push(parse(d, |c| c.form())?),
         b"ALSP" => a.spells.push(parse(d, |c| c.form())?),
+        b"CNTO" => a.items.push(parse(d, |c| Ok((c.form()?, c.i32()?)))?),
         _ => return condition_field(&mut a.conditions, sig, d),
     }
     Ok(true)

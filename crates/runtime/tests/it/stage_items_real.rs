@@ -11,21 +11,21 @@ use sky_world::World;
 
 use crate::natives_census::{ARCHIVES, Archives, MASTERS};
 
-const MQ101: GlobalFormId = GlobalFormId(0x0003_372B);
+pub(crate) const MQ101: GlobalFormId = GlobalFormId(0x0003_372B);
 const MQ102: GlobalFormId = GlobalFormId(0x0004_E50D);
-const MQ104: GlobalFormId = GlobalFormId(0x0002_610C);
+pub(crate) const MQ104: GlobalFormId = GlobalFormId(0x0002_610C);
 /// `MQ101KeepIntroSceneA` (Ralof's way is B) and `B`.
 const KEEP_A: GlobalFormId = GlobalFormId(0x0002_0167);
 const KEEP_B: GlobalFormId = GlobalFormId(0x0004_E1E2);
 
-fn frames(rt: &mut Runtime) {
+pub(crate) fn frames(rt: &mut Runtime) {
     for _ in 0..30 {
         rt.advance_time(Duration::from_millis(16), false, 0.0);
         rt.run_ops(200_000);
     }
 }
 
-fn game() -> Option<(Runtime, MemoryLog)> {
+pub(crate) fn game() -> Option<(Runtime, MemoryLog)> {
     let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
         eprintln!("SKYRIM_DATA not set; skipping");
         return None;
