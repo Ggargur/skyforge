@@ -382,6 +382,7 @@ mod tests {
                 ),
             ],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }

@@ -307,6 +307,8 @@ pub struct Furniture {
     pub markers: Vec<Marker>,
     /// A bedroll (its sleep clips differ from a bed's).
     pub bedroll: bool,
+    /// A dragon perch: its base's marker flags have "Is Perch".
+    pub perch: bool,
     /// Its base object's keywords (`FurnitureCounterLeanMarker`,
     /// `isCookingSpit`...): with the markers, they choose the animations
     /// its users play.
@@ -356,6 +358,7 @@ impl Furniture {
             reference,
             markers,
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }
@@ -374,6 +377,7 @@ impl Furniture {
             reference,
             markers: vec![Marker::new(position, yaw, MarkerUse::Stand, Side::Front)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait,
         }
@@ -687,6 +691,7 @@ mod tests {
                 Side::Front,
             )],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         };
@@ -722,6 +727,7 @@ mod tests {
             reference: gid(1),
             markers: vec![marker(Some(gid(10))), marker(None), marker(Some(gid(11)))],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         };
@@ -873,6 +879,7 @@ mod tests {
                 reference: gid(1),
                 markers: vec![marker],
                 bedroll: false,
+                perch: false,
                 keywords: Vec::new(),
                 wait: 0.0,
             }],
@@ -1101,6 +1108,7 @@ mod tests {
                 Side::Front,
             )],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         };
