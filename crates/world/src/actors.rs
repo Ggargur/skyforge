@@ -733,7 +733,7 @@ fn npc_of(
 }
 
 /// A walk down the template chain of a base, one record at a time: the
-/// step [`template_source`] and [`crate::base_facts::base_facts`] share.
+/// step [`template_source`] and [`crate::base_facts`] share.
 pub(crate) struct TemplateChain<'a, D: ActorRecords> {
     db: &'a D,
     seed: u64,
@@ -775,7 +775,7 @@ impl<'a, D: ActorRecords> TemplateChain<'a, D> {
 
 /// Follows the template chain of `start` while `flag` is set: the NPC that
 /// provides the data `flag` names.
-pub fn template_source(
+pub(crate) fn template_source(
     db: &impl ActorRecords,
     start: GlobalFormId,
     flag: u16,

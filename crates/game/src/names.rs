@@ -502,13 +502,7 @@ impl Names {
     /// The record that names `reference`: `base`, or the end of its chain
     /// of templates for base data.
     fn named_by(world: &World<'_>, base: GlobalFormId, reference: GlobalFormId) -> GlobalFormId {
-        sky_world::actors::template_source(
-            world,
-            base,
-            sky_records::actors::template_flags::BASE_DATA,
-            reference.0,
-        )
-        .map_or(base, |(npc, _)| npc)
+        sky_world::base_facts::base_facts(world, base, reference.0).map_or(base, |f| f.data_from)
     }
 
     /// The prompt for an actor of `base` the sneaking player may
