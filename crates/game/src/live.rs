@@ -680,7 +680,7 @@ pub fn read_cell(
 }
 
 /// Where an actor who is down would stand up, if its ragdoll is there
-/// ([`ragdoll_feet`]).
+/// (the feet under its pelvis).
 pub type FeetOf<'a> = dyn Fn(GlobalFormId) -> Option<Vec3> + 'a;
 
 /// How far from the pelvis, up or down, the navmesh's floor is taken for
@@ -716,11 +716,7 @@ fn floor_at(
 }
 
 /// [`floor_at`] over the game's navmeshes and collision.
-fn floor_under(
-    nav: Option<&NavWorld>,
-    world: &CollisionWorld,
-    pelvis: Vec3,
-) -> Option<f32> {
+fn floor_under(nav: Option<&NavWorld>, world: &CollisionWorld, pelvis: Vec3) -> Option<f32> {
     let mesh = nav.and_then(|n| n.locate(pelvis)).map(|(_, at)| at);
     floor_at(mesh, &|p, max| world.fixed_ground_below(p, max), pelvis)
 }
@@ -729,11 +725,7 @@ fn floor_under(
 /// height `low` stands up: under its pelvis, on the floor there. A limb
 /// may hang off a ledge, so the lowest body is taken only where no floor
 /// is found.
-fn lying_feet(
-    floor: &dyn Fn(Vec3) -> Option<f32>,
-    pelvis: Vec3,
-    low: f32,
-) -> Option<Vec3> {
+fn lying_feet(floor: &dyn Fn(Vec3) -> Option<f32>, pelvis: Vec3, low: f32) -> Option<Vec3> {
     let z = floor(pelvis).filter(|z| z.is_finite()).unwrap_or(low);
     let feet = pelvis.with_z(z);
     feet.is_finite().then_some(feet)
@@ -3562,7 +3554,10 @@ mod tests {
             .collect();
         let source: sky_physics::ModelSource = Arc::new(move |p: &str| {
             let n: usize = p.parse().map_err(|_| format!("{p}: not found"))?;
-            models.get(n).cloned().ok_or_else(|| format!("{p}: not found"))
+            models
+                .get(n)
+                .cloned()
+                .ok_or_else(|| format!("{p}: not found"))
         });
         let layers = sky_physics::LayerMask::CHARACTER_DEFAULT;
         let mut w = CollisionWorld::new(source, 1, layers);
