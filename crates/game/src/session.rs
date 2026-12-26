@@ -279,9 +279,14 @@ impl<A: AudioOut> Default for SessionConfig<A> {
     }
 }
 
-/// The actor the player's debug acts ([`Act::Meet`](crate::player::Act::Meet), [`Act::Behind`](crate::player::Act::Behind),
-/// [`Act::Face`](crate::player::Act::Face), [`Act::Provoke`](crate::player::Act::Provoke)) are about, and how far from it
-/// [`Act::Meet`](crate::player::Act::Meet) puts the player.
+/// The actor the player's debug acts ([`Act::Meet`], [`Act::Behind`],
+/// [`Act::Face`], [`Act::Provoke`]) are about, and how far from it
+/// [`Act::Meet`] puts the player.
+///
+/// [`Act::Meet`]: crate::player::Act::Meet
+/// [`Act::Behind`]: crate::player::Act::Behind
+/// [`Act::Face`]: crate::player::Act::Face
+/// [`Act::Provoke`]: crate::player::Act::Provoke
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ActTarget {
     /// `--meet-ref`: this actor reference rather than the nearest armed
