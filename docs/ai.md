@@ -39,15 +39,15 @@ Lists 2 and 3 are left out for an actor without a record (summoned or placed
 at play: where its editor location is, is not known) and for one without a
 `PKID` of its own that waits where it was put:
 
-- its scripts have "ambush" in their name (23 placed actors);
+- its scripts have "ambush" in their name (25 placed actors);
 - it has an activate parent (`XAPR`), which wakes it;
 - it is linked without a keyword to a furniture: a Falmer's wall pod, a dragon
   priest's coffin, but also a chair. The master package's patrol branch would
   walk it out to that reference, and a patrol uses no furniture (CK wiki
   "Patrol (Procedure)").
 
-The last two keep 503 more placed actors (of 7294 without a `PKID`) where they
-stand. TODO(unverified): what the original does with a summoned actor's lists
+The last two keep 502 more placed actors (of 7,174 without a package of their
+own) where they stand. TODO(unverified): what the original does with a summoned actor's lists
 and with an ambusher's.
 
 `HasLinkedRef` chooses between the branches of the default packages, and so
