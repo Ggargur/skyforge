@@ -16,7 +16,13 @@ const FLAMES: GlobalFormId = GlobalFormId(0x0001_2fcd);
 const LONG_BOW: GlobalFormId = GlobalFormId(0x0003_b562);
 const IRON_ARROW: GlobalFormId = GlobalFormId(0x0001_397d);
 /// The pools of the corridor, and the lamp that hangs near its north end.
-const POOLS: [u64; 5] = [0x0009_b0de, 0x0009_b0df, 0x0009_b0e0, 0x0009_b0e3, 0x0009_b0e6];
+const POOLS: [u64; 5] = [
+    0x0009_b0de,
+    0x0009_b0df,
+    0x0009_b0e0,
+    0x0009_b0e3,
+    0x0009_b0e6,
+];
 const LAMP: u64 = 0x0009_b0e1;
 const LAMP_AT: Vec3 = Vec3::new(7289.4, -8192.3, -2383.8);
 
