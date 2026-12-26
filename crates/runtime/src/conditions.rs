@@ -451,6 +451,9 @@ impl Queries for StateQueries<'_> {
     fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
         self.st.reference(reference).map(|r| r.position)
     }
+    fn distance(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<f32> {
+        self.st.distance(a, b)
+    }
     fn player_in_region(&mut self, region: GlobalFormId) -> Option<bool> {
         let cell = self.st.parent_cell(self.st.player);
         Some(cell.is_some_and(|c| self.st.regions_of(c).contains(&region)))

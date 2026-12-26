@@ -139,7 +139,8 @@ tags become key names, not button art. Also: `MoveToMyEditorLocation`,
 `GetDistance`, `GetWorldSpace`, `Cell.IsInterior`, `FormList.Find` and
 `Game.UsingGamepad` (no gamepad is read). `GetDistance` between two interiors
 or worldspaces is the largest float (the CK wiki's page says "a very large
-number").
+number"), for the script function and for the conditions `GetDistance` and
+`GetWithinDistance` alike.
 
 Magic: `Spell.Cast`, `RemoteCast` and `IsHostile`, `Scroll.Cast`, the actor's
 `AddSpell`, `RemoveSpell`, `HasSpell`, `DispelSpell`, `DispelAllSpells`,

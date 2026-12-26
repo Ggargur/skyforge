@@ -40,6 +40,18 @@ const EFFECT: u32 = 0x850;
 const SPELL: u32 = 0x860;
 const POTION: u32 = 0x861;
 const SCROLL: u32 = 0x862;
+/// In the person's cell, 5 units from them.
+const BESIDE: u32 = 0xA10;
+/// In another interior, at the person's coordinates.
+const CELLAR: u32 = 0xA11;
+/// In two grid cells of one worldspace, 4000 units apart.
+const FIELD: u32 = 0xA12;
+const FARM: u32 = 0xA13;
+const ROOM_CELL: u32 = 0x900;
+const CELLAR_CELL: u32 = 0x901;
+const WORLD: u32 = 0x700;
+/// "Very far": the largest float.
+const FAR: i32 = i32::MAX;
 
 const IS_DEAD: u16 = 46;
 const GET_ITEM_COUNT: u16 = 47;
@@ -47,6 +59,8 @@ const GET_GOLD: u16 = 48;
 const GET_LEVEL: u16 = 80;
 const GET_DEAD_COUNT: u16 = 84;
 const HAS_KEYWORD: u16 = 560;
+const GET_DISTANCE: u16 = 1;
+const GET_WITHIN_DISTANCE: u16 = 639;
 
 fn g(id: u32) -> GlobalFormId {
     GlobalFormId::new(0, id)
@@ -130,17 +144,41 @@ fn plugin() -> Vec<u8> {
     top(b"SPEL", vec![named(b"SPEL", SPELL, &with_effect())]);
     top(b"ALCH", vec![named(b"ALCH", POTION, &with_effect())]);
     top(b"SCRL", vec![named(b"SCRL", SCROLL, &with_effect())]);
+    let chest = |id: u32, at: [f32; 3]| placed(b"REFR", id, 0x400, CHEST_BASE, at, None, None);
     let refs = [
         placed(b"ACHR", PERSON, 0x400, PERSON_BASE, [0.0; 3], None, None),
-        placed(b"REFR", CHEST, 0x400, CHEST_BASE, [0.0; 3], None, None),
+        chest(CHEST, [0.0; 3]),
+        chest(BESIDE, [3.0, 4.0, 0.0]),
         placed(b"ACHR", CORPSE, 0x600, CORPSE_BASE, [0.0; 3], None, None),
     ]
     .concat();
-    let cell = record(b"CELL", 0, 0x900, &sub(b"DATA", &[1, 0]));
-    let label: [u8; 4] = words(&[0x900]).try_into().expect("label");
-    let children = group(label, 6, &group(label, 8, &refs));
-    let block = group([0; 4], 2, &group([0; 4], 3, &[cell, children].concat()));
+    let cell = |id: u32, extra: Vec<u8>, refs: &[u8]| {
+        let label = id.to_le_bytes();
+        let children = group(label, 6, &group(label, 8, refs));
+        [record(b"CELL", 0, id, &extra), children].concat()
+    };
+    let interior = || sub(b"DATA", &[1, 0]);
+    let cells = [
+        cell(ROOM_CELL, interior(), &refs),
+        cell(CELLAR_CELL, interior(), &chest(CELLAR, [0.0; 3])),
+    ]
+    .concat();
+    let block = group([0; 4], 2, &group([0; 4], 3, &cells));
     f.extend(group(*b"CELL", 0, &block));
+    let grid = |x: i32| sub(b"XCLC", &words(&[x as u32, 0, 0]));
+    let outdoors = [
+        cell(0x701, grid(0), &chest(FIELD, [100.0, 100.0, 0.0])),
+        cell(0x702, grid(1), &chest(FARM, [4100.0, 100.0, 0.0])),
+    ]
+    .concat();
+    let blocks = group([0; 4], 4, &group([0; 4], 5, &outdoors));
+    let mut space = record(b"WRLD", 0, WORLD, &[]);
+    space.extend(group(
+        words(&[WORLD]).try_into().expect("label"),
+        1,
+        &blocks,
+    ));
+    f.extend(group(*b"WRLD", 0, &space));
     f
 }
 
@@ -218,6 +256,8 @@ enum Ask {
     Level,
     /// `GetDeadCount`, of the base the row is about.
     DeadCount,
+    /// `GetDistance` to the reference.
+    Distance(u32),
 }
 
 struct Row {
@@ -311,6 +351,26 @@ fn rows() -> Vec<Row> {
             ..same("killed_and_brought_back", PERSON_BASE, DeadCount, 0)
         },
         same("one_that_starts_dead", CORPSE_BASE, DeadCount, 0),
+        same("two_in_one_interior", PERSON, Distance(BESIDE), 5),
+        same(
+            "two_interiors_with_the_same_coordinates",
+            PERSON,
+            Distance(CELLAR),
+            FAR,
+        ),
+        same(
+            "the_same_from_the_other_side",
+            CELLAR,
+            Distance(PERSON),
+            FAR,
+        ),
+        same("an_interior_and_the_open", PERSON, Distance(FIELD), FAR),
+        same(
+            "two_grid_cells_of_one_worldspace",
+            FIELD,
+            Distance(FARM),
+            4000,
+        ),
     ]
 }
 
@@ -326,22 +386,14 @@ fn condition(rt: &mut Runtime, subject: u32, ask: Ask, expected: i32) -> Result<
         Ask::Dead => (IS_DEAD, None),
         Ask::Level => (GET_LEVEL, None),
         Ask::DeadCount => (GET_DEAD_COUNT, Some(subject)),
+        Ask::Distance(to) => (GET_DISTANCE, Some(to)),
     };
-    let conds = [Cond {
-        function,
-        operator: Some(Operator::Equal),
-        or: false,
-        swap_subject_target: false,
-        against: Against::Float(expected as f32),
-        params: [
-            p1.map_or(Param::None, |p| Param::Form(Some(g(p)))),
-            Param::None,
-        ],
-        run_on: RunOn::Subject,
-        reference: None,
-        param3: -1,
-        link_keyword: None,
-    }];
+    let value = match ask {
+        Ask::Distance(_) if expected == FAR => f32::MAX,
+        _ => expected as f32,
+    };
+    let p1 = p1.map_or(Param::None, |p| Param::Form(Some(g(p))));
+    let conds = [equals(function, [p1, Param::None], value)];
     let subjects = Subjects::subject(Some(of(rt, subject)));
     let mut e = Evaluator::new();
     let pass = rt.with_queries(|q| e.evaluate(&conds, subjects, q));
@@ -355,6 +407,21 @@ fn condition(rt: &mut Runtime, subject: u32, ask: Ask, expected: i32) -> Result<
     }
 }
 
+fn equals(function: u16, params: [Param; 2], value: f32) -> Cond {
+    Cond {
+        function,
+        operator: Some(Operator::Equal),
+        or: false,
+        swap_subject_target: false,
+        against: Against::Float(value),
+        params,
+        run_on: RunOn::Subject,
+        reference: None,
+        param3: -1,
+        link_keyword: None,
+    }
+}
+
 fn script(rt: &mut Runtime, subject: u32, ask: Ask) -> i32 {
     let form = |f: u32| vec![Value::Object(ObjRef::new(form_handle(g(f)), "Form"))];
     let (class, name, args) = match ask {
@@ -364,11 +431,14 @@ fn script(rt: &mut Runtime, subject: u32, ask: Ask) -> i32 {
         Ask::Dead => ("Actor", "IsDead", Vec::new()),
         Ask::Level => ("Actor", "GetLevel", Vec::new()),
         Ask::DeadCount => ("ActorBase", "GetDeadCount", Vec::new()),
+        Ask::Distance(to) => ("ObjectReference", "GetDistance", form(to)),
     };
     let this = ObjRef::new(form_handle(of(rt, subject)), class);
     match call(rt, this, name, args) {
         Value::Bool(b) => i32::from(b),
         Value::Int(n) => n,
+        Value::Float(f) if f == f32::MAX => FAR,
+        Value::Float(f) if f == f.trunc() => f as i32,
         other => panic!("{name}: {other:?}"),
     }
 }
@@ -458,4 +528,37 @@ fn a_made_actor_that_is_deleted_counts_no_more() {
     assert_eq!(dead_count(&mut rt, PERSON_BASE), 1);
     assert!(rt.delete_reference(other));
     assert_eq!(dead_count(&mut rt, PERSON_BASE), 0);
+}
+
+/// `GetWithinDistance` of the person and `to`, asked for `answer`.
+fn within(rt: &mut Runtime, to: u32, answer: bool) -> bool {
+    let params = [Param::Form(Some(g(to))), Param::Value(100.0)];
+    let conds = [equals(
+        GET_WITHIN_DISTANCE,
+        params,
+        f32::from(u8::from(answer)),
+    )];
+    let subjects = Subjects::subject(Some(g(PERSON)));
+    rt.with_queries(|q| Evaluator::new().evaluate(&conds, subjects, q))
+}
+
+#[test]
+fn within_distance_is_false_across_a_door() {
+    let mut rt = runtime();
+    assert!(within(&mut rt, BESIDE, true));
+    // Same coordinates, another space.
+    assert!(within(&mut rt, CELLAR, false));
+}
+
+#[test]
+fn an_actor_taken_through_a_door_is_near_again() {
+    let mut rt = runtime();
+    assert!(within(&mut rt, CELLAR, false));
+    let at = [3.0, 4.0, 0.0];
+    assert!(rt.set_reference_location(g(PERSON), at, [0.0; 3], g(CELLAR_CELL)));
+    assert!(within(&mut rt, CELLAR, true));
+    assert!(within(&mut rt, BESIDE, false));
+    condition(&mut rt, PERSON, Ask::Distance(CELLAR), 5).expect("near");
+    assert_eq!(script(&mut rt, PERSON, Ask::Distance(CELLAR)), 5);
+    condition(&mut rt, PERSON, Ask::Distance(BESIDE), FAR).expect("left");
 }
