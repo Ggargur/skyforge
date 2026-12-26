@@ -217,7 +217,7 @@ impl<A: AudioOut> Session<A> {
     /// of it, facing it.
     pub fn use_bench(&mut self, bench: GlobalFormId, stand_at: bool) {
         self.play.bench_activation = Some(bench);
-        self.craft_flag = stand_at;
+        self.play.craft_flag = stand_at;
     }
 
     /// The player reads this book, taking one into its inventory first
