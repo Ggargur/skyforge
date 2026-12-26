@@ -12,9 +12,12 @@
 //! through the doors of the spaces around it.
 //!
 //! Unverified: the original's low-process travel follows the navmesh
-//! info map (`NAVI`) and its path costs; here a way is the fewest doors
-//! (the nearest door when several lead to the same space), and a leg
-//! within a space is a straight line.
+//! info map (`NAVI`) and its path costs; here a way is the fewest doors,
+//! and a leg within a space is a straight line. When several doors lead to
+//! the same space it takes the nearest one, but into the space of the goal
+//! it counts the walk on the far side too: Helgen's keep has two front
+//! doors into two halves of one cell, and the nearer one can let out in
+//! the wrong half.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -186,10 +189,13 @@ impl SpaceGraph {
         let mut at = from;
         for hop in chain.windows(2) {
             let (here, next) = (hop[0], hop[1]);
-            let door = self.exits_to(here, next).into_iter().min_by(|a, b| {
-                a.at.distance_squared(at)
-                    .total_cmp(&b.at.distance_squared(at))
-            })?;
+            let last = next == to_space;
+            let cost = |d: &Door| {
+                let on = if last { d.arrival.distance(goal) } else { 0.0 };
+                d.at.distance(at) + on
+            };
+            let doors = self.exits_to(here, next).into_iter();
+            let door = doors.min_by(|a, b| cost(a).total_cmp(&cost(b)))?;
             legs.push(Leg {
                 space: here,
                 from: at,
@@ -396,6 +402,23 @@ mod tests {
         );
         // Not joined.
         assert!(g.route(int(1), Vec3::ZERO, int(99), Vec3::ZERO).is_none());
+    }
+
+    #[test]
+    fn of_two_doors_into_the_goals_space_the_shorter_walk_is_taken() {
+        let mut g = SpaceGraph::new();
+        g.add(
+            ext(10),
+            vec![door(100.0, int(1), 3000.0), door(600.0, int(1), 0.0)],
+        );
+        let way = |goal: f32| {
+            let goal = Vec3::new(goal, 0.0, 0.0);
+            let legs = g.route(ext(10), Vec3::ZERO, int(1), goal).expect("a way");
+            legs[0].to.x
+        };
+        // The farther door lets out by the goal.
+        assert_eq!(way(100.0), 600.0);
+        assert_eq!(way(2900.0), 100.0);
     }
 
     #[test]
