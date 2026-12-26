@@ -42,6 +42,7 @@ use crate::error::Result;
 mod activators;
 mod actor_values;
 mod ai;
+mod alias_gifts;
 mod anim_registrations;
 mod barter;
 mod bodies;
@@ -127,6 +128,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // script's move keeps a rider off its horse, 4 whether the package
     // told its end.
     section!(b"AIPR", 4, ai),
+    // The aliases whose reference had their items.
+    section!(b"ALGV", 1, alias_gifts),
     section!(b"ANRG", 1, anim_registrations),
     section!(b"ASKS", 1, questions),
     // Version 2 added the actors held down and the protected bases.

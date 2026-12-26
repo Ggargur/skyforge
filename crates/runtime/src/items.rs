@@ -335,6 +335,16 @@ impl State {
         self.inventories.held.contains_key(&r)
     }
 
+    /// Whether `r` has an inventory: the player, an actor or a container.
+    pub(crate) fn holds_items(&mut self, r: GlobalFormId) -> bool {
+        let Some((signature, base)) = self.reference(r).map(|s| (s.signature, s.base)) else {
+            return false;
+        };
+        r == self.player
+            || signature == *b"ACHR"
+            || base.is_some_and(|b| self.world.container_info(b).is_some())
+    }
+
     /// Puts the reference `r`, just made, into `holder`'s inventory, as
     /// one picked up is kept. It stays loose where `holder` is no actor
     /// or container, or `r` no item (a leveled list). No script is told.
@@ -343,13 +353,7 @@ impl State {
         let Some(form) = self.reference(r).and_then(|s| s.base) else {
             return;
         };
-        let Some((signature, base)) = self.reference(holder).map(|s| (s.signature, s.base)) else {
-            return;
-        };
-        let holds = holder == self.player
-            || signature == *b"ACHR"
-            || base.is_some_and(|b| self.world.container_info(b).is_some());
-        if holds
+        if self.holds_items(holder)
             && self.item_info(form).is_some()
             && self.inventories.held.len() < MAX_HELD
             && self.give_quietly(holder, form, 1, 0) > 0

@@ -90,6 +90,8 @@ impl State {
         if old == form {
             return;
         }
+        // Another reference (or none): the next one has not been given.
+        a.gave = false;
         let quest = a.quest;
         let index = &mut self.alias_table;
         if let Some(old) = old

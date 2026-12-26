@@ -1071,6 +1071,11 @@ impl State {
             // Only once the quest is sure to start: a refused one leaves
             // nothing in anyone's inventory.
             self.put_made_inside(quest, def, &slots, made_before);
+            // Forced-into targets too: every slot, with what it ended up
+            // holding.
+            for &s in slots.iter().flatten() {
+                self.give_alias_items_of(s, def);
+            }
             return true;
         }
         self.unfilled_aliases += failed.len();

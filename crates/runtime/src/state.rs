@@ -200,6 +200,9 @@ pub(crate) struct AliasSlot {
     /// `FNAM` flags.
     pub flags: u32,
     pub filled: Option<GlobalFormId>,
+    /// Whether the reference filling it was given its items
+    /// ([`crate::alias_items`]).
+    pub gave: bool,
 }
 
 /// Work for the runtime, which owns the VM.
@@ -916,6 +919,7 @@ impl State {
             name: a.name.clone(),
             flags: a.flags,
             filled: None,
+            gave: false,
         });
         self.alias_index.insert((quest, alias), i);
         self.alias_table.add_slot(quest, i);

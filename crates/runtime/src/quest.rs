@@ -76,6 +76,9 @@ impl AliasFill {
     }
 }
 
+/// The most `CNTO` entries read of one alias (the masters' most is 5).
+const MAX_ALIAS_ITEMS: usize = 128;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AliasDef {
     pub id: u32,
@@ -91,6 +94,9 @@ pub struct AliasDef {
     pub spells: Vec<GlobalFormId>,
     /// `ALPC`: the packages the alias gives its actor, in order.
     pub packages: Vec<GlobalFormId>,
+    /// `CNTO`: what the reference placed in the alias is given
+    /// ([`crate::alias_items`]), item or leveled list and count.
+    pub items: Vec<(GlobalFormId, i32)>,
     /// Match conditions.
     pub conditions: Vec<Cond>,
 }
@@ -228,6 +234,12 @@ impl QuestDef {
                     factions: a.factions.iter().filter_map(|f| res(*f)).collect(),
                     packages: a.packages.iter().filter_map(|p| res(*p)).collect(),
                     spells: a.spells.iter().filter_map(|p| res(*p)).collect(),
+                    items: a
+                        .items
+                        .iter()
+                        .take(MAX_ALIAS_ITEMS)
+                        .filter_map(|&(f, n)| Some((res(f)?, n)))
+                        .collect(),
                     conditions: conds(&a.conditions),
                 })
                 .collect();
