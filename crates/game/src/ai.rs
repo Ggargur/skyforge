@@ -1413,6 +1413,11 @@ fn pose_events(
 
 /// The AI of the loaded cells.
 pub struct AiDriver {
+    /// Who is at which bench, and what the benches are to be told.
+    pub bench: crate::bench_use::BenchUse,
+    /// The furniture the player is on or getting off
+    /// ([`crate::player_furniture::PlayerFurniture::in_use`]).
+    pub player_bench: Option<GlobalFormId>,
     pub ai: Ai,
     pub nav: NavWorld,
     refs: RefCache,
@@ -1545,6 +1550,8 @@ impl AiDriver {
             sleepers: HashSet::new(),
             player: None,
             view_graph: None,
+            bench: Default::default(),
+            player_bench: None,
             graphs_told: HashMap::new(),
             graph_events: HashMap::new(),
             anim_events: Vec::new(),
@@ -1951,6 +1958,9 @@ impl AiDriver {
             let used: HashSet<usize> = self.graphs_told.values().copied().collect();
             self.graph_events.retain(|k, _| used.contains(k));
         }
+        // Before their events are passed on: a mill's user pushes from the
+        // first of them.
+        self.watch_benches(rt);
         // In the order raised, one sender's run of events at a time.
         let events = std::mem::take(&mut self.anim_events);
         let mut i = 0;
@@ -1961,6 +1971,9 @@ impl AiDriver {
                 .position(|(w, _)| *w != who)
                 .map_or(events.len(), |n| i + n);
             let r = who.unwrap_or(player);
+            for (_, event) in &events[i..end] {
+                self.bench.hear(r, event);
+            }
             rt.animation_events(r, events[i..end].iter().map(|(_, e)| e.as_str()));
             i = end;
         }
@@ -1983,6 +1996,19 @@ impl AiDriver {
         for perch in std::mem::take(&mut self.opened) {
             rt.send_to_graph(perch, "Open");
         }
+    }
+
+    /// Tells [`AiDriver::bench`] who is at what now.
+    fn watch_benches(&mut self, rt: &Runtime) {
+        let player = (rt.player(), self.player_bench, false);
+        let (furniture, animators) = (&self.ai.furniture, &self.animators);
+        let actors = self.ai.actors().iter().filter_map(|a| {
+            let r = a.reference;
+            let held = animators.get(&r)?.busy();
+            let on = a.pose().and_then(|_| furniture.seat_of(r));
+            (!rt.is_dead(r)).then_some((r, on.map(|s| s.furniture), held))
+        });
+        self.bench.update(actors.chain([player]));
     }
 
     /// Uses `idles` for the furniture animations instead of reading the
@@ -2116,6 +2142,9 @@ impl AiDriver {
         self.flights.clear(&mut self.ai);
         self.opened.clear();
         self.crashes.clear();
+        // The old game's benches went with their graphs.
+        self.bench.clear();
+        self.player_bench = None;
         // A new runtime: it is told of the graphs again.
         self.graphs_told.clear();
         self.anim_events.clear();
@@ -2782,7 +2811,9 @@ impl AiDriver {
             if step.turn.is_finite() && step.turn != 0.0 && self.combat.swing_turns(a.reference) {
                 turns.push((a.reference, a.yaw() + step.turn));
             }
-            if due && runtime.is_some_and(|rt| rt.wants_animation_events(a.reference)) {
+            // Told to the scripts that wait, and to the bench it is at.
+            let heard = on.is_some() || self.bench.at(a.reference);
+            if due && runtime.is_some_and(|rt| heard || rt.wants_animation_events(a.reference)) {
                 let told = self.anim_events.len();
                 for e in anim.raised_events() {
                     queue_event(&mut self.anim_events, told, Some(a.reference), e);

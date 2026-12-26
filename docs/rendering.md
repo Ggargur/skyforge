@@ -821,6 +821,9 @@ not load, and art attached to a reference or worn by an actor keep the
 sequence above. A name the model has no sequence for plays nothing (two
 vanilla models). TODO(unverified): that a sequence's `end` text key is the
 event the graph takes, and what the original plays for a missing name.
+A bench that was used plays what its graph's state says instead
+(`Scene::set_playing`; [scripting](scripting.md), Benches): on its effect, and
+on the nodes of the reference itself where a sequence moves them.
 Activating a reference does not move its effects on to another state yet.
 
 **Particles.** `NiParticleSystem`s are simulated on the CPU, at most 512 a

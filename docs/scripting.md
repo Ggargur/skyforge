@@ -330,11 +330,40 @@ hand places their explosion); `InterruptCast` on an actor;
 the crossbow traps have not been played; falling
 rocks and other traps that are loose bodies; the push of others than the
 player; blocking a trap or a dart; models whose graph plays the NIF's own
-sequences do not move; models that move by themselves stand still until sent
-an event; the clips' sounds; an object that is disabled keeps its graph; an
-object created at run time, and one whose base is not an `ACTI` (furniture,
-traps of another kind), has none. So the lever of Bleak Falls Barrow's
-pillar puzzle, a piece of furniture, does not move when pulled.
+sequences do not move (a bench's do); models that move by themselves stand
+still until sent an event; the clips' sounds; an object that is disabled
+keeps its graph; an object created at run time, and one whose base is not
+an `ACTI`, a dragon perch or a bench (other furniture, traps of another
+kind), has none. So the lever of Bleak Falls Barrow's pillar puzzle, a
+piece of furniture, does not move when pulled.
+
+**Benches** (the workbenches with a graph, and the sawmill) work with
+whoever uses them, the player or another. No public page we know says how, but the
+data does: the vanilla human graph raises `BlacksmithSharpeningWheelSpin`,
+`Bellows`, `Hammer`, `SlavePush`, `MillLogPileLoadStart`, names nothing in it
+waits for and the benches' own graphs take. So the bench is sent every event
+its user's graph raises, from when the user is on its marker until its graph
+is off it. The bench's clips move its nodes (the grindstone's wheel and
+pedal) and its states' model sequences play on its effect and nodes: the
+grindstone's `Sparks`, the forge's `Bellows`, `Hammer`, `Temper` and
+`Discard`, each started over when the user raises its name again. A sequence
+blended beside a clip with no weight plays all the same (TODO(unverified);
+`Sparks` is blended so). Once the user is gone, however it went, the bench is
+sent `IdleForceDefaultState` and `end` and stops being stepped ten seconds
+later, back as it was (TODO(unverified): what the original sends). The
+sawmill's graph takes neither: the log its user loaded lies on the chute
+until its script, woken by the lever, has it cut. A bench that a script has
+sent on is stepped from then, whoever leaves it: the cut takes 49 seconds,
+and the player may sit down there again meanwhile. A bench's states are not
+saved: a load finds nobody at it, and no log on the chute, though the
+sawmill's script may still say one is ready (the next pull of the lever then
+cuts nothing, and the script is back at waiting).
+
+Not done there: the forge's leather bellows is a skinned shape and keeps its
+form while its rope, pulleys and handle move; the smelter rests, for the
+human graph raises nothing its `Pour` or `break` take; the cooking spit has
+not been played; the benches' sounds (#516); other furniture with a graph
+(levers, the dwemer pipes and ports, coffins, shackles).
 
 `ObjectReference.AddDependentAnimatedObjectReference` makes another actor
 play what `PlayIdle` then plays on this one, until

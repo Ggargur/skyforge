@@ -2532,6 +2532,7 @@ impl LiveAi {
                 teleport: None,
                 door: false,
                 activator: false,
+                bench: false,
                 object: None,
                 level: None,
             };
@@ -2752,6 +2753,7 @@ impl LiveAi {
             teleport: None,
             door: false,
             activator: false,
+            bench: false,
             object: None,
             level: None,
         };

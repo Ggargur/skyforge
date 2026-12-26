@@ -316,6 +316,7 @@ fn cell_ref(id: u32, model: &str, x: f32, disabled: bool, parent: Option<u32>) -
         teleport: None,
         door: false,
         activator: false,
+        bench: false,
         object: None,
         level: None,
     }
