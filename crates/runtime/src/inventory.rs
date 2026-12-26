@@ -354,6 +354,8 @@ impl Inventories {
             .filter(|(_, inv)| !inv.items.is_empty())
             .collect();
         self.revision = next_revision();
+        // What the game left behind had not yet told its scripts.
+        self.events.clear();
         let max = MAX_HELD;
         self.filled = items.filled.iter().copied().take(MAX_HOLDERS).collect();
         self.seed = items.seed;
@@ -946,6 +948,30 @@ impl State {
 
     pub(crate) fn queue_inventory_event(&mut self, e: InventoryEvent) {
         push_bounded(&mut self.inventories.events, e);
+    }
+
+    /// `actor` has a spell, power or shout in hand (`on`) or has put it
+    /// away: `OnObjectEquipped` or `OnObjectUnequipped`, with no
+    /// reference. Nothing when the event still waiting for that actor and
+    /// form says the same (a spell of both hands, put in each).
+    pub(crate) fn note_readied(&mut self, actor: GlobalFormId, form: GlobalFormId, on: bool) {
+        let last = self.inventories.events.iter().rev().find_map(|e| match *e {
+            InventoryEvent::Equipped {
+                actor: a,
+                form: f,
+                on,
+                ..
+            } if a == actor && f == form => Some(on),
+            _ => None,
+        });
+        if last != Some(on) {
+            self.queue_inventory_event(InventoryEvent::Equipped {
+                actor,
+                form,
+                item_ref: None,
+                on,
+            });
+        }
     }
 
     pub(crate) fn note_item(&mut self, form: GlobalFormId, count: u32, added: bool) {
