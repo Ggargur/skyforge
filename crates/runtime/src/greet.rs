@@ -37,8 +37,11 @@ impl State {
     /// `actor`: the scene holds it. TODO(unverified): an actor of a scene
     /// that no action names is not held here.
     fn scene_holds(&mut self, actor: GlobalFormId) -> bool {
-        let playing: Vec<_> = self.scenes.playing.keys().copied().collect();
-        playing.into_iter().any(|id| {
+        // With the aliases each began without, which it does not hold.
+        let playing: Vec<_> = (self.scenes.playing.iter())
+            .map(|(&id, p)| (id, p.without.clone()))
+            .collect();
+        playing.into_iter().any(|(id, without)| {
             let Some(def) = self.scene_def(id) else {
                 return false;
             };
@@ -46,7 +49,7 @@ impl State {
                 return false;
             };
             def.actions.iter().any(|a| {
-                u32::try_from(a.alias).is_ok_and(|alias| {
+                !without.contains(&a.alias) && u32::try_from(a.alias).is_ok_and(|alias| {
                     self.alias_slot(quest, alias)
                         .is_some_and(|i| self.aliases[i].filled == Some(actor))
                 })

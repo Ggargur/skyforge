@@ -529,7 +529,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
     let now = def
         .actors
         .iter()
-        .filter(|a| !p.without.contains(&a.alias))
+        .filter(|a| a.behaviour & (ENDS | PAUSES) != 0 && !p.without.contains(&a.alias))
         .fold(0, |n, a| n | (stage.doing(a.alias) & a.behaviour));
     if now & ENDS != 0 {
         finish(def, p, &mut out);
@@ -873,13 +873,10 @@ impl State {
             .collect()
     }
 
-    /// The scenes that have begun with `actor` in them, and its flags in
-    /// each.
-    fn scenes_holding(&mut self, actor: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
-        let begun: Vec<_> = self
-            .scenes
-            .playing
-            .iter()
+    /// Who the scenes that have begun have: each scene with a role of its
+    /// own and the actor in it.
+    fn scene_roles(&mut self) -> Vec<(GlobalFormId, ActorDef, GlobalFormId)> {
+        let begun: Vec<_> = (self.scenes.playing.iter())
             .filter(|(_, p)| p.began)
             .map(|(&s, p)| (s, p.without.clone()))
             .collect();
@@ -888,11 +885,11 @@ impl State {
             let Some(def) = self.scene_def(scene) else {
                 continue;
             };
-            let role = self
-                .scene_cast(&def)
-                .into_iter()
-                .find(|(a, who)| *who == actor && !without.contains(&a.alias));
-            out.extend(role.map(|(a, _)| (scene, a.flags)));
+            let cast = self.scene_cast(&def).into_iter();
+            out.extend(
+                cast.filter(|(a, _)| !without.contains(&a.alias))
+                    .map(|(a, who)| (scene, a, who)),
+            );
         }
         out
     }
@@ -901,10 +898,8 @@ impl State {
     /// says so.
     pub(crate) fn scene_bars_activation(&mut self, actor: GlobalFormId) -> bool {
         self.is_dead(actor) != Some(true)
-            && self
-                .scenes_holding(actor)
-                .iter()
-                .any(|(_, flags)| flags & ACTOR_NO_PLAYER_ACTIVATION != 0)
+            && (self.scene_roles().iter())
+                .any(|(_, a, who)| *who == actor && a.flags & ACTOR_NO_PLAYER_ACTIVATION != 0)
     }
 
     /// Whether scene `def`, about to begin, has its actors: the aliases it
@@ -912,11 +907,15 @@ impl State {
     /// in its way are ended when it is not one itself.
     fn claim_scene_actors(&mut self, def: &SceneDef) -> Option<Vec<i32>> {
         let (mut without, mut stop) = (Vec::new(), Vec::new());
+        let holds = self.scene_roles();
         for (role, actor) in self.scene_cast(def) {
             if actor == self.player || self.is_dead(actor) == Some(true) {
                 continue;
             }
-            let holders = self.scenes_holding(actor);
+            let holders: Vec<_> = (holds.iter())
+                .filter(|(_, _, who)| *who == actor)
+                .map(|(s, ..)| *s)
+                .collect();
             if holders.is_empty() {
                 continue;
             }
@@ -927,11 +926,11 @@ impl State {
             let ends_them = !def.interruptible
                 && holders
                     .iter()
-                    .all(|(s, _)| self.scene_def(*s).is_some_and(|d| d.interruptible));
+                    .all(|s| self.scene_def(*s).is_some_and(|d| d.interruptible));
             if !ends_them {
                 return None;
             }
-            stop.extend(holders.iter().map(|h| h.0));
+            stop.extend(holders);
         }
         for scene in stop {
             self.stop_scene(scene, false);
@@ -1077,8 +1076,8 @@ impl State {
         if force {
             // CK wiki "ForceStart - Scene": the scenes on its actors stop.
             let (cast, player) = (self.scene_cast(&def), self.player);
-            for (_, actor) in cast.into_iter().filter(|(_, a)| *a != player) {
-                for (scene, _) in self.scenes_holding(actor) {
+            for (scene, _, who) in self.scene_roles() {
+                if who != player && cast.iter().any(|(_, a)| *a == who) {
                     self.stop_scene(scene, false);
                 }
             }

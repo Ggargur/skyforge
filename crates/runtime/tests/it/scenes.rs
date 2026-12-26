@@ -57,6 +57,8 @@ const S_SPARE: u32 = 0x0100_0E0C;
 /// With `B`: interruptible, and not.
 const S_SOFT: u32 = 0x0100_0E0D;
 const S_HARD: u32 = 0x0100_0E0E;
+/// With `A`: repeats, and ends at its death or its combat.
+const S_ROUND: u32 = 0x0100_0E0F;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -517,6 +519,7 @@ fn scene_plugin() -> Vec<u8> {
             cast_scene(S_SPARE, 0, 0, 2, 0),
             cast_scene(S_SOFT, 0x10, 1, 0, 0),
             cast_scene(S_HARD, 0, 1, 0, 0),
+            cast_scene(S_ROUND, 8, 0, 0, 0xA),
         ]
         .concat(),
     ));
@@ -1262,4 +1265,22 @@ fn an_actor_kept_by_a_scene_is_not_activated_and_its_fight_holds_the_scene() {
     assert_ne!(left(&mut rt), before);
     rt.stop_scene(own(S_KEEPS));
     assert!(!rt.scene_bars_activation(a));
+}
+
+#[test]
+fn a_repeating_scene_its_actor_would_end_at_once_waits_to_repeat() {
+    let mut rt = cast();
+    let (a, b) = (own(A), own(B));
+    assert!(rt.start_scene(own(S_ROUND), false));
+    secs(&mut rt, 1.0);
+    rt.set_combat_target(a, Some(b));
+    // It ends, and is not begun again at every update.
+    for _ in 0..3 {
+        secs(&mut rt, 1.0);
+        assert!(!rt.scene_playing(own(S_ROUND)));
+        assert_eq!(rt.snapshot().scenes.starting, [own(S_ROUND)]);
+    }
+    rt.set_combat_target(a, None);
+    secs(&mut rt, 1.0);
+    assert!(rt.scene_playing(own(S_ROUND)));
 }
