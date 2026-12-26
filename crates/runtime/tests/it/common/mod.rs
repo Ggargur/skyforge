@@ -923,7 +923,8 @@ pub fn library() -> Vec<Script> {
             .func("", "IsEssential", nat("Bool", &[]))
             .func("", "IsProtected", nat("Bool", &[]))
             .func("", "SetInvulnerable", nat("None", &[b]))
-            .func("", "IsInvulnerable", nat("Bool", &[])),
+            .func("", "IsInvulnerable", nat("Bool", &[]))
+            .func("", "GetDeadCount", nat("Int", &[])),
         Script::new("Idle").extends("Form"),
         Script::new("Actor")
             .extends("ObjectReference")

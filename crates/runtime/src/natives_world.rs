@@ -599,6 +599,13 @@ fn base_is_protected(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.base_protected(base)))
 }
 
+/// `ActorBase.GetDeadCount` ([`State::dead_count`]).
+fn base_dead_count(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let base = this_npc(st, c)?;
+    let dead = st.dead_count(base);
+    Ok(Value::Int(i32::try_from(dead).unwrap_or(i32::MAX)))
+}
+
 /// `ActorBase.GetRace`: the player's base has the race it chose.
 fn base_race(st: &mut State, c: &NativeCall<'_>) -> Res {
     let base = this_npc(st, c)?;
@@ -1202,6 +1209,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "TrapSoul") => trap_soul,
         ("Actor", "Kill" | "KillSilent") => kill,
         ("ActorBase", "IsUnique") => is_unique,
+        ("ActorBase", "GetDeadCount") => base_dead_count,
         ("ActorBase", "GetRace") => base_race,
         ("ActorBase", "GetSex") => base_sex,
         ("ActorBase", "SetEssential") => set_essential,

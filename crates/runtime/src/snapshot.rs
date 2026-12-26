@@ -676,6 +676,8 @@ impl Runtime {
             all_locations: _,
             locations: _,
             cell_locations: _,
+            // Counted from the references' dead flags, which are saved.
+            dead: _,
             regions: _,
             created,
         } = lookups;
@@ -1106,6 +1108,8 @@ impl Runtime {
             st.open_changed.insert(r.id);
             st.note_box(r.id);
         }
+        // The dead flags were written past `set_dead`.
+        st.lookups.dead = None;
 
         for &(id, v) in &snap.globals {
             if !st.set_global(id, v) {

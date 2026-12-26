@@ -10,6 +10,8 @@ use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_records::condition::{Operator, RunOn};
 use sky_runtime::character::Look;
 use sky_runtime::{Runtime, form_handle};
+use sky_world::World;
+use std::sync::Arc;
 
 const PLAYER_BASE: u32 = 0x7;
 const PLAYER_REF: u32 = 0x14;
@@ -23,6 +25,9 @@ const RACE: u32 = 0x810;
 const CHOSEN_RACE: u32 = 0x811;
 const PERSON_BASE: u32 = 0x820;
 const PERSON: u32 = 0xA01;
+const CORPSE_BASE: u32 = 0x821;
+/// Placed dead (record flag 0x200).
+const CORPSE: u32 = 0xA03;
 const CHEST_BASE: u32 = 0x830;
 const CHEST: u32 = 0xA02;
 const RUBY: u32 = 0x840;
@@ -40,6 +45,7 @@ const IS_DEAD: u16 = 46;
 const GET_ITEM_COUNT: u16 = 47;
 const GET_GOLD: u16 = 48;
 const GET_LEVEL: u16 = 80;
+const GET_DEAD_COUNT: u16 = 84;
 const HAS_KEYWORD: u16 = 560;
 
 fn g(id: u32) -> GlobalFormId {
@@ -89,7 +95,11 @@ fn plugin() -> Vec<u8> {
     let person = [contents(&[(GOLD, 5)]), keywords(KW_BASE)].concat();
     top(
         b"NPC_",
-        vec![npc(PLAYER_BASE, 1, Vec::new()), npc(PERSON_BASE, 7, person)],
+        vec![
+            npc(PLAYER_BASE, 1, Vec::new()),
+            npc(PERSON_BASE, 7, person),
+            npc(CORPSE_BASE, 1, Vec::new()),
+        ],
     );
     let misc = |id: u32| named(b"MISC", id, &sub(b"DATA", &words(&[1, 0])));
     top(b"MISC", [GOLD, RUBY, OPAL].map(misc).to_vec());
@@ -123,6 +133,7 @@ fn plugin() -> Vec<u8> {
     let refs = [
         placed(b"ACHR", PERSON, 0x400, PERSON_BASE, [0.0; 3], None, None),
         placed(b"REFR", CHEST, 0x400, CHEST_BASE, [0.0; 3], None, None),
+        placed(b"ACHR", CORPSE, 0x600, CORPSE_BASE, [0.0; 3], None, None),
     ]
     .concat();
     let cell = record(b"CELL", 0, 0x900, &sub(b"DATA", &[1, 0]));
@@ -133,16 +144,20 @@ fn plugin() -> Vec<u8> {
     f
 }
 
-fn runtime() -> Runtime {
+fn world() -> Arc<World<'static>> {
+    world_of(vec![("Test.esm", plugin())])
+}
+
+fn runtime_on(world: Arc<World<'static>>) -> Runtime {
     let mut src = MemorySource::default();
     for s in library() {
         src.insert(s.name(), s.build());
     }
-    Runtime::new(
-        world_of(vec![("Test.esm", plugin())]),
-        src,
-        MemoryLog::default(),
-    )
+    Runtime::new(world, src, MemoryLog::default())
+}
+
+fn runtime() -> Runtime {
+    runtime_on(world())
 }
 
 fn plain(_: &mut Runtime) {}
@@ -160,6 +175,38 @@ fn adds_a_gift(rt: &mut Runtime) {
     call(rt, list, "AddForm", vec![gift]);
 }
 
+fn kills_the_person(rt: &mut Runtime) {
+    assert!(rt.kill(g(PERSON), None));
+}
+
+fn kills_and_brings_back(rt: &mut Runtime) {
+    kills_the_person(rt);
+    // Asked in between: the answer is not kept past the change.
+    assert_eq!(dead_count(rt, PERSON_BASE), 1);
+    call(rt, person(), "Resurrect", Vec::new());
+}
+
+fn person() -> ObjRef {
+    ObjRef::new(form_handle(g(PERSON)), "Actor")
+}
+
+fn dead_count(rt: &mut Runtime, base: u32) -> i32 {
+    script(rt, base, Ask::DeadCount)
+}
+
+/// Another actor of the person's base, made at play.
+fn makes_another(rt: &mut Runtime) -> GlobalFormId {
+    let base = ObjRef::new(form_handle(g(PERSON_BASE)), "ActorBase");
+    let args = vec![Value::Object(base), Value::Int(4), Value::None];
+    match call(rt, person(), "PlaceActorAtMe", args) {
+        Value::Object(o) => match sky_runtime::handle_target(o.handle) {
+            sky_runtime::Target::Form(id) => id,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
 /// The condition function and the native, with the form each is given.
 #[derive(Clone, Copy)]
 enum Ask {
@@ -169,6 +216,8 @@ enum Ask {
     Gold,
     Dead,
     Level,
+    /// `GetDeadCount`, of the base the row is about.
+    DeadCount,
 }
 
 struct Row {
@@ -252,6 +301,16 @@ fn rows() -> Vec<Row> {
         same("the_gold_of_an_actor_never_opened", PERSON, Gold, 5),
         same("is_dead", PERSON, Dead, 0),
         same("get_level", PERSON, Level, 7),
+        same("nobody_died", PERSON_BASE, DeadCount, 0),
+        Row {
+            setup: kills_the_person,
+            ..same("one_was_killed", PERSON_BASE, DeadCount, 1)
+        },
+        Row {
+            setup: kills_and_brings_back,
+            ..same("killed_and_brought_back", PERSON_BASE, DeadCount, 0)
+        },
+        same("one_that_starts_dead", CORPSE_BASE, DeadCount, 0),
     ]
 }
 
@@ -266,6 +325,7 @@ fn condition(rt: &mut Runtime, subject: u32, ask: Ask, expected: i32) -> Result<
         Ask::Gold => (GET_GOLD, None),
         Ask::Dead => (IS_DEAD, None),
         Ask::Level => (GET_LEVEL, None),
+        Ask::DeadCount => (GET_DEAD_COUNT, Some(subject)),
     };
     let conds = [Cond {
         function,
@@ -303,6 +363,7 @@ fn script(rt: &mut Runtime, subject: u32, ask: Ask) -> i32 {
         Ask::Gold => ("ObjectReference", "GetItemCount", form(GOLD)),
         Ask::Dead => ("Actor", "IsDead", Vec::new()),
         Ask::Level => ("Actor", "GetLevel", Vec::new()),
+        Ask::DeadCount => ("ActorBase", "GetDeadCount", Vec::new()),
     };
     let this = ObjRef::new(form_handle(of(rt, subject)), class);
     match call(rt, this, name, args) {
@@ -366,4 +427,35 @@ fn the_runtime_says_the_same_of_a_keyword() {
         let has = rt.actor_has_keyword(who, g(k));
         assert_eq!(i32::from(has), row.script, "{}", row.name);
     }
+}
+
+#[test]
+fn the_dead_count_after_a_load() {
+    let world = world();
+    let mut rt = runtime_on(world.clone());
+    kills_the_person(&mut rt);
+    let mut loaded = runtime_on(world);
+    assert_eq!(dead_count(&mut loaded, PERSON_BASE), 0);
+    loaded.restore(&rt.snapshot());
+    assert_eq!(dead_count(&mut loaded, PERSON_BASE), 1);
+}
+
+#[test]
+fn two_of_one_base_count_two() {
+    let mut rt = runtime();
+    kills_the_person(&mut rt);
+    assert_eq!(dead_count(&mut rt, PERSON_BASE), 1);
+    let other = makes_another(&mut rt);
+    assert!(rt.kill(other, None));
+    assert_eq!(dead_count(&mut rt, PERSON_BASE), 2);
+}
+
+#[test]
+fn a_made_actor_that_is_deleted_counts_no_more() {
+    let mut rt = runtime();
+    let other = makes_another(&mut rt);
+    assert!(rt.kill(other, None));
+    assert_eq!(dead_count(&mut rt, PERSON_BASE), 1);
+    assert!(rt.delete_reference(other));
+    assert_eq!(dead_count(&mut rt, PERSON_BASE), 0);
 }
