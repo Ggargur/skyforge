@@ -237,3 +237,58 @@ fn a_shouter_killed_drawing_breath_does_not_shout() {
     assert!(rt.is_dead(wulfgar));
     assert_eq!(rt.voice_recovery(wulfgar), 0.0);
 }
+
+/// Waits for a phantom that is not in `seen`, and faces it.
+fn next_phantom(r: &mut Headless, seen: &mut BTreeSet<GlobalFormId>) {
+    let mut who = None;
+    r.until("another phantom", 150, |s, _| {
+        let ai = s.ai().expect("ai");
+        let summons = ai.driver.combat.summons();
+        who = summons.iter().map(|s| s.creature).find(|c| !seen.contains(c));
+        who.is_some()
+    });
+    seen.insert(who.expect("seen"));
+    r.wait(120);
+    let at = phantom(r).expect("the phantom");
+    r.face(at + Vec3::Z * 80.0);
+}
+
+/// The player pushes the phantom faced, and its script counts it.
+fn push(r: &mut Headless, hits: f32) {
+    r.hold(KeyCode::KeyZ, 30);
+    r.until("the hit counted", 30, |s, _| {
+        s.runtime().and_then(|rt| rt.global(skyrim(0x0003_DF65))) == Some(hits)
+    });
+}
+
+/// A phantom the player let go by comes back: the trial's scene repeats
+/// while the quest has not reached stage 90, a save in between or not.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_missed_phantom_comes_back() {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+        return;
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    let mq105 = skyrim(0x0002_42BA);
+    assert!(rt.set_stage(mq105, 5));
+    assert!(rt.set_stage(mq105, 80));
+    learn_force(&mut r);
+    move_to(&mut r, skyrim(0x14), skyrim(0x000A_3F5A));
+    let mut seen = BTreeSet::new();
+    next_phantom(&mut r, &mut seen);
+    next_phantom(&mut r, &mut seen);
+    push(&mut r, 1.0);
+    next_phantom(&mut r, &mut seen);
+    push(&mut r, 2.0);
+    r.quicksave();
+    r.wait(300);
+    r.quickload();
+    next_phantom(&mut r, &mut seen);
+    push(&mut r, 3.0);
+    r.until("stage 90", 30, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.quest(mq105))
+            .is_some_and(|q| q.stage >= 90)
+    });
+}
