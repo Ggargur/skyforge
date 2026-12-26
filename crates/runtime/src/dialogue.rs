@@ -250,6 +250,8 @@ pub(crate) enum SayFor {
     Scene,
     /// An actor's own line (hello, idle chatter, a bark).
     Ambient(GlobalFormId),
+    /// A package's `Say` procedure.
+    Package,
 }
 
 /// How the host stages a line a scene has an actor say (all off for a
@@ -268,6 +270,10 @@ pub struct SayStage {
     /// The speaker has just died and this is its last line: the host does
     /// not cut it for the speaker being dead.
     pub dying: bool,
+    /// The request of a scene's looping line of this speaker, over with
+    /// its phase: the host cuts it where it still sounds, or the speaker
+    /// would say two lines at once.
+    pub cuts: Option<u32>,
 }
 
 /// A `ObjectReference.Say` call.
@@ -1705,11 +1711,41 @@ impl crate::Runtime {
             match st.dialogue.say_for.remove(&id) {
                 Some(SayFor::Scene) => st.scene_line_over(id),
                 Some(SayFor::Ambient(a)) => st.ambient_line_over(a),
-                None => {}
+                Some(SayFor::Package) | None => {}
             }
             st.dialogue.say_waiting.remove(&id)
         };
         stack.is_some_and(|s| self.vm.resume(s, Value::None))
+    }
+
+    /// A package has `actor` say a line of `topic` to `to` (its `Say`
+    /// procedure): queued like a script's `Say`. The request's number, for
+    /// [`crate::Runtime::say_pending`]; None when too many lines wait.
+    pub fn say_by_order(
+        &mut self,
+        actor: GlobalFormId,
+        topic: GlobalFormId,
+        to: Option<GlobalFormId>,
+    ) -> Option<u32> {
+        let stage = SayStage {
+            target: to.filter(|&t| t != actor),
+            ..SayStage::default()
+        };
+        lock(&self.shared).queue_say_staged(actor, topic, SayFor::Package, stage)
+    }
+
+    /// Whether the line of `request` is still to be said or being said.
+    pub fn say_pending(&self, request: u32) -> bool {
+        lock(&self.shared)
+            .dialogue
+            .say_speakers
+            .contains_key(&request)
+    }
+
+    /// Whether `actor` is saying a line that is not over, whoever asked
+    /// for it.
+    pub fn is_saying(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).dialogue.speaks_a_line(actor)
     }
 
     /// Builds what a conversation with `speaker` would read from its

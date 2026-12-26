@@ -241,8 +241,12 @@ pub enum Wish {
         on: Option<sky_loadorder::GlobalFormId>,
     },
     /// A `Patrol`: along the chain of linked references from `start`,
-    /// by air where the chain is in the air.
-    Patrol { start: sky_loadorder::GlobalFormId },
+    /// by air where the chain is in the air. `over`: it was flown to its
+    /// end.
+    Patrol {
+        start: sky_loadorder::GlobalFormId,
+        over: bool,
+    },
 }
 
 /// Who ordered a flight: what may end or change it.

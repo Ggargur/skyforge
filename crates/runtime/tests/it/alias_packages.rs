@@ -197,6 +197,17 @@ fn they_come_and_go_with_the_alias_and_the_quest() {
 }
 
 #[test]
+fn a_host_that_knows_nothing_asks_for_every_holder() {
+    let (_, mut rt) = start();
+    rt.take_alias_package_changes();
+    let holders = rt.alias_holders();
+    assert!(holders.contains(&gid(ACTOR)) && holders.is_sorted());
+    let other = form(OTHER);
+    alias_call(&mut rt, HIGH, 3, "ForceRefTo", vec![other]);
+    assert!(rt.alias_holders().contains(&gid(OTHER)));
+}
+
+#[test]
 fn a_save_keeps_them_and_tells_the_new_session() {
     let (world, mut rt) = start();
     let other = form(OTHER);

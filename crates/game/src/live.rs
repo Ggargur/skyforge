@@ -125,8 +125,9 @@
 //!   [`crate::routes::MAX_HOPS`] doors deep.
 //! - Actors of cells never loaded are known only when a package of theirs
 //!   sends them into a shown cell ([`Census`]), and are persistent or
-//!   persist with the player's location: not one a quest alias's package
-//!   or a script sends there.
+//!   persist with the player's location, or when a quest alias or a scene
+//!   gives them a package (`live/sent.rs`): not one a script sends there
+//!   otherwise.
 //! - An actor going home to a cell of the shown space that is not shown
 //!   stays hidden until that cell loads.
 //! - A load door counts as reached within [`LiveConfig::door_reach`].
@@ -139,6 +140,7 @@ mod dress;
 mod followers;
 mod people;
 mod scenes;
+mod sent;
 
 pub use followers::CATCH_UP;
 pub use people::{Census, People, Whereabouts};
@@ -399,6 +401,8 @@ enum Ask {
 enum Answer {
     Cell(GlobalFormId, Option<Box<CellAi>>),
     People(GlobalFormId, Option<Box<People>>),
+    /// Those asked for by name ([`sent`]).
+    Named(Arc<[GlobalFormId]>, Option<Box<People>>),
     Actor(GlobalFormId, GlobalFormId, Option<Box<CellActor>>),
 }
 
@@ -525,6 +529,8 @@ pub struct LiveAi {
     /// Reads of a cell's people asked for and not answered.
     asked_people: HashMap<GlobalFormId, u32>,
     held_people: Vec<(GlobalFormId, People)>,
+    /// Those an alias or a scene sends ([`sent`]).
+    sent: sent::Sent,
     /// Away actors the runtime was not told of ([`people`]).
     unseen: HashSet<GlobalFormId>,
     /// The persist location of each temporary actor read as one of a
@@ -563,6 +569,8 @@ pub struct LiveAi {
     graph: SpaceGraph,
     /// The graph version and space `ways.toward` was built for.
     toward_for: Option<(u64, Option<SpaceKey>, usize)>,
+    /// The graph version the depths in `ways.toward` are of.
+    depths_at: u64,
     /// Offstage actors walking a way through spaces.
     trips: HashMap<GlobalFormId, Trip>,
     /// Running actors walking out of the player's view (their patience
@@ -974,9 +982,11 @@ impl LiveAi {
                 beside.get_or_init(|| Census::read(&beside_world));
             })?;
         let graph = Arc::new(std::sync::Mutex::new(SpaceGraph::new()));
-        let explore_doors = move |world: &World<'_>, c: &mut CellAi| {
-            let spaces = people::spaces_of(world, c);
+        let explore_doors = move |world: &World<'_>, c: &mut CellAi, more: &[SpaceKey]| {
+            let mut spaces = people::spaces_of(world, c);
+            spaces.extend_from_slice(more);
             if let Ok(mut g) = graph.lock() {
+                let budget = budget.max(spaces.len());
                 c.doors = explore(world, &mut g, spaces, budget);
             }
         };
@@ -991,7 +1001,7 @@ impl LiveAi {
                         assets.fill_actor(a);
                     }
                 }
-                people_doors(&people_world, &mut p.read);
+                people_doors(&people_world, &mut p.read, &at.doors);
                 Some(p)
             }))
             .ok()
@@ -1004,7 +1014,7 @@ impl LiveAi {
                     let mut c = read_cell(&world, cell, capsule, assets.as_ref())?;
                     // The doors around the cell's space and its actors'
                     // places, read once.
-                    explore_doors(&world, &mut c);
+                    explore_doors(&world, &mut c, &[]);
                     Some(c)
                 }))
                 .ok()
@@ -1058,7 +1068,12 @@ impl LiveAi {
             .spawn(move || {
                 while let Ok((cell, at)) = people_rx.recv() {
                     let read = people(cell, &at).map(Box::new);
-                    if people_tx.send(Answer::People(cell, read)).is_err() {
+                    let named = !at.named.is_empty() || !at.doors.is_empty();
+                    let answer = match named {
+                        true => Answer::Named(at.named, read),
+                        false => Answer::People(cell, read),
+                    };
+                    if people_tx.send(answer).is_err() {
                         break;
                     }
                 }
@@ -1099,6 +1114,7 @@ impl LiveAi {
             people: HashMap::new(),
             asked_people: HashMap::new(),
             held_people: Vec::new(),
+            sent: Default::default(),
             unseen: HashSet::new(),
             persisting: HashMap::new(),
             player_at: None,
@@ -1119,6 +1135,7 @@ impl LiveAi {
             arrive_waits: HashMap::new(),
             graph: SpaceGraph::new(),
             toward_for: None,
+            depths_at: 0,
             trips: HashMap::new(),
             detours: HashMap::new(),
             rng: sky_ai::Rng::new(0x5eed_1ea5),
@@ -1418,6 +1435,7 @@ impl LiveAi {
         self.written.clear();
         self.people.clear();
         self.asked_people.clear();
+        self.sent = sent::Sent::after_a_load();
         self.unseen.clear();
         self.persisting.clear();
         self.player_at = None;
@@ -1476,7 +1494,7 @@ impl LiveAi {
         let cells = self.pending.len() + self.held.len();
         let asked: u32 = self.asked_people.values().sum();
         let people = asked as usize + self.held_people.len();
-        cells + people + self.asked.len() + self.arrived.len()
+        cells + people + self.asked.len() + self.arrived.len() + self.sent.pending()
     }
 
     /// Actors whose records are kept.
@@ -1578,6 +1596,7 @@ impl LiveAi {
         if !starting {
             self.follow_aliases(world, host.as_deref_mut());
             self.follow_scenes(world, host.as_deref_mut());
+            self.ask_sent();
             self.refresh_ways(world, host.as_deref(), here);
             for (cell, read) in std::mem::take(&mut self.held) {
                 self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
@@ -1591,6 +1610,7 @@ impl LiveAi {
             for (cell, read) in people {
                 self.add_people(world, cell, read, host.as_deref_mut(), &time);
             }
+            self.add_sent(world, host.as_deref_mut(), &time);
             for actor in std::mem::take(&mut self.arrived) {
                 self.add_arrival(world, actor, host.as_deref_mut(), &time);
             }
@@ -1927,6 +1947,14 @@ impl LiveAi {
         let key = (self.graph.version(), here, self.known.len());
         if self.toward_for != Some(key) {
             self.toward_for = Some(key);
+            let given: Vec<SpaceKey> = (self.known.values())
+                .flat_map(|k| {
+                    let directed = k.scene.iter().map(|s| &s.given);
+                    directed.chain(&k.aliased).flat_map(|a| a.places.all())
+                })
+                .map(|p| p.space)
+                .collect();
+            self.ask_doors(given.into_iter());
             let places: HashSet<SpaceKey> = self
                 .known
                 .values()
@@ -1937,10 +1965,19 @@ impl LiveAi {
                     own.chain(aliased).map(|p| p.space)
                 })
                 .collect();
+            // Worked out once for each place while the doors known do not
+            // change: hundreds of actors name many.
+            let mut toward = std::mem::take(&mut self.ways.toward);
+            if std::mem::replace(&mut self.depths_at, key.0) != key.0 {
+                toward.clear();
+            }
             self.ways.toward = places
                 .into_iter()
                 .filter(|s| Some(*s) != here)
-                .map(|s| (s, self.graph.depths(s)))
+                .map(|s| {
+                    let depths = toward.remove(&s);
+                    (s, depths.unwrap_or_else(|| self.graph.depths(s)))
+                })
                 .collect();
         }
     }
@@ -1973,16 +2010,6 @@ impl LiveAi {
         self.driver.set_alias_packages(actor, list.collect());
         // A place in another space: how far it is is found anew.
         self.toward_for = None;
-    }
-
-    /// Follows the aliases that changed since the last frame.
-    fn follow_aliases(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>) {
-        let Some(rt) = host.and_then(ScriptHost::runtime_mut) else {
-            return;
-        };
-        for actor in rt.take_alias_package_changes() {
-            self.sync_alias(world, rt, actor);
-        }
     }
 
     /// Drops what was read about an actor.
@@ -2078,6 +2105,9 @@ impl LiveAi {
         for id in self.cell_actors.remove(&cell).unwrap_or_default() {
             if !self.away.contains_key(&id) {
                 self.forget_known(id);
+                if self.sent.followed.contains(&id) {
+                    self.follow_sent(id);
+                }
             }
         }
     }
@@ -2120,6 +2150,10 @@ impl LiveAi {
                             self.keep_doors(p.read.doors);
                         }
                     }
+                    continue;
+                }
+                Answer::Named(named, read) => {
+                    self.sent_read(&named, read.map(|p| *p));
                     continue;
                 }
                 Answer::Actor(id, base, read) => {
@@ -2194,7 +2228,7 @@ impl LiveAi {
         let Some(space) = space_now(world, rt, id) else {
             return;
         };
-        let w = self.away_from_runtime(rt, id, space, time);
+        let w = self.found_away(rt, id, space, time);
         self.away.insert(id, w);
         h.set_away(id, w.out);
         self.dirty = true;
@@ -2370,7 +2404,7 @@ impl LiveAi {
                 // The runtime has it elsewhere (moved before, by the AI or
                 // a script): away.
                 let Some(space) = now else { continue };
-                let w = self.away_from_runtime(rt, id, space, time);
+                let w = self.found_away(rt, id, space, time);
                 self.away.insert(id, w);
                 h.set_away(id, true);
                 h.release(id);
@@ -3051,13 +3085,20 @@ impl LiveAi {
                 self.unseen.remove(&id);
             }
             // Moved to another space, or moved while not running.
-            let away = space.map(|s| self.away_from_runtime(rt, id, s, time));
+            let mut away = space.map(|s| self.away_from_runtime(rt, id, s, time));
             let moved = match (self.away.get(&id), &away) {
                 (Some(old), Some(new)) => old.space != new.space || old.at.distance(new.at) > 1.0,
                 _ => true,
             };
             if !moved {
                 continue;
+            }
+            // A trip under way would put him back: it is chosen anew
+            // from where he was moved.
+            if self.trips.remove(&id).is_some()
+                && let Some(w) = &mut away
+            {
+                w.package = None;
             }
             if running {
                 self.driver.remove_actor(id);
