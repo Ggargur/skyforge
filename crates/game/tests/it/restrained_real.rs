@@ -1,0 +1,65 @@
+//! `Actor.SetRestrained` on an actor who is not the player: one walking in
+//! the Bannered Mare stops where he is, through a save and load, and walks
+//! on once let go.
+
+use glam::Vec3;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::session::Session;
+use sky_loadorder::GlobalFormId;
+
+use crate::common::Headless;
+use crate::common::real::{self, Place};
+
+fn feet(s: &Session<FakeAudio>, who: GlobalFormId) -> Option<Vec3> {
+    let actors = s.ai()?.driver.ai.actors();
+    actors.iter().find(|a| a.reference == who).map(|a| a.feet())
+}
+
+/// Someone on a walk, with its speed.
+fn walker(s: &Session<FakeAudio>) -> Option<GlobalFormId> {
+    let actors = s.ai()?.driver.ai.actors();
+    actors.iter().find(|a| a.speed() > 40.0).map(|a| a.reference)
+}
+
+fn restrain(r: &mut Headless, who: GlobalFormId, on: bool) {
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.edit_controls(|c| {
+        if on {
+            c.restrained.insert(who);
+        } else {
+            c.restrained.remove(&who);
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_restrained_walker_stands_through_a_load_and_walks_on_when_let_go() {
+    let Some(mut r) = real::start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    let mut who = None;
+    r.until("someone walking", 180, |s, _| {
+        who = walker(s);
+        who.is_some()
+    });
+    let who = who.expect("a walker");
+    restrain(&mut r, who, true);
+    r.wait(2);
+    let at = feet(&r.session, who).expect("there");
+    r.wait(300);
+    assert_eq!(feet(&r.session, who), Some(at), "walked while restrained");
+
+    r.quicksave();
+    r.quickload();
+    r.wait(10);
+    let loaded = feet(&r.session, who).expect("there after the load");
+    r.wait(300);
+    let still = feet(&r.session, who).expect("there");
+    assert!(loaded.distance(still) < 1.0, "walked after the load: {still}");
+
+    restrain(&mut r, who, false);
+    r.until("walking on", 60, |s, _| {
+        feet(s, who).is_some_and(|f| f.distance(still) > 30.0)
+    });
+}

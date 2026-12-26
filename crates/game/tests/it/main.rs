@@ -123,6 +123,7 @@ mod saves;
 mod saves_real;
 mod scene_actors_real;
 mod scene_packages_real;
+mod restrained_real;
 mod script_events_real;
 mod scripted;
 mod scripts;

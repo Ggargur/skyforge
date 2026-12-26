@@ -1,7 +1,7 @@
 //! The AI tick on a synthetic world: an innkeeper's day over game hours,
 //! with and without a physics floor.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
@@ -901,6 +901,57 @@ fn a_held_actor_stands_still_until_let_go() {
         "never reached the chair: {:?}",
         a.feet()
     );
+}
+
+/// `Actor.SetRestrained`: it neither walks nor turns, whatever its
+/// package or a fight orders, and goes on once let go.
+#[test]
+fn a_restrained_actor_neither_walks_nor_turns_until_let_go() {
+    use sky_ai::Order;
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    ai.add(spec(start));
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut ticks = |ai: &mut Ai, n: usize| {
+        for _ in 0..n {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: noon,
+                    nav: &nav,
+                    collision: None,
+                    player: start,
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+        }
+    };
+    let go = Order::Go {
+        goal: Vec3::new(2400.0, 2400.0, 0.0),
+        gait: Gait::Walk,
+        tolerance: 48.0,
+        face: None,
+    };
+    ai.set_combat(gid(0x50), Some(go));
+    ticks(&mut ai, 30);
+    let (at, yaw) = (ai.actors()[0].feet(), ai.actors()[0].yaw());
+    assert_ne!(at, start, "walks");
+    ai.set_restrained(&BTreeSet::from([gid(0x50)]));
+    ticks(&mut ai, 120);
+    ai.set_combat(gid(0x50), Some(Order::Face(yaw + 2.0)));
+    ticks(&mut ai, 60);
+    let a = &ai.actors()[0];
+    assert_eq!((a.feet(), a.yaw()), (at, yaw), "restrained");
+    ai.set_restrained(&BTreeSet::new());
+    ai.set_combat(gid(0x50), Some(go));
+    ticks(&mut ai, 60);
+    assert_ne!(ai.actors()[0].feet(), at, "let go");
 }
 
 #[test]

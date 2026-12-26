@@ -2444,6 +2444,7 @@ impl AiDriver {
                 self.driven.ai.evaluate_package(a);
             }
             self.sync_stances(rt);
+            rt.with_restrained(|r| self.ai.set_restrained(r));
             self.combat.sync_player(f.world, rt);
             self.combat.think(
                 &mut self.ai,
@@ -2694,7 +2695,7 @@ impl AiDriver {
             &foes,
             &|r| combat.flight_style(r),
             &patrols,
-            &|r| rt.allowed_to_fly(r),
+            &|r| rt.allowed_to_fly(r) && !rt.is_restrained(r),
         );
     }
 

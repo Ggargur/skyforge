@@ -211,6 +211,17 @@ impl Runtime {
             .view(st.controls.restrained.contains(&st.player))
     }
 
+    /// Whether a script restrains `actor` (`Actor.SetRestrained`).
+    pub fn is_restrained(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).controls.restrained.contains(&actor)
+    }
+
+    /// Tells `told` all who are restrained, without a copy for the host
+    /// to keep.
+    pub fn with_restrained(&self, told: impl FnOnce(&BTreeSet<GlobalFormId>)) {
+        told(&lock(&self.shared).controls.restrained);
+    }
+
     /// Changes what is kept, as the natives do (for tools and tests).
     pub fn edit_controls(&mut self, edit: impl FnOnce(&mut ControlsState)) {
         edit(&mut lock(&self.shared).controls);
@@ -390,9 +401,10 @@ fn fade_out_game(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
-/// Not done: a restrained actor does not move, but goes on thinking and
-/// talking (CK wiki "SetRestrained - Actor"); here the AI does not hold a
-/// restrained NPC, only the player's restraint acts.
+/// A restrained actor does not move, but goes on thinking and talking (CK
+/// wiki "SetRestrained - Actor"): the player's controls read the set
+/// ([`PlayerControls`]), the host's AI holds the others. Not done: the
+/// page's "unflags it as unconscious" (`SetUnconscious` is not bound).
 fn set_restrained(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_form(c)?;
     let set = &mut st.controls.restrained;

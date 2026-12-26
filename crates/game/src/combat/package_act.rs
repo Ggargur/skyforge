@@ -449,6 +449,7 @@ impl Combat {
         !rt.is_dead(id)
             && !rt.is_disabled(id)
             && !rt.magic_flags(id).paralyzed
+            && !rt.is_restrained(id)
             && !ai.is_held(id)
             && ai.combat(id).is_none()
             // One whose package ignores a fight still counts as in it.

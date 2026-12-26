@@ -57,7 +57,7 @@
 //! (an actor moves along where it faces, slowing while it turns: no
 //! strafing).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -744,6 +744,8 @@ pub struct Ai {
     /// and those removed actors had not taken. Kept until the actor is
     /// added again, with no age limit (bounded by [`MAX_MEMORIES`]).
     memories: HashMap<GlobalFormId, ActorMemory>,
+    /// Who a script restrains ([`Ai::set_restrained`]).
+    restrained: BTreeSet<GlobalFormId>,
 }
 
 /// Memories kept at most for actors not added yet.
@@ -774,6 +776,7 @@ impl Ai {
             frame: 0,
             resume: None,
             memories: HashMap::new(),
+            restrained: BTreeSet::new(),
         }
     }
 
@@ -1042,6 +1045,17 @@ impl Ai {
     /// Whether an actor is on a walk asked by [`Ai::detour`].
     pub fn on_detour(&self, reference: GlobalFormId) -> bool {
         self.actor(reference).is_some_and(|a| a.detour.is_some())
+    }
+
+    /// The actors a script restrains (`Actor.SetRestrained`), all of them
+    /// at once: they go on picking packages and talk, but neither walk nor
+    /// turn (CK wiki "SetRestrained - Actor"). A knocked down one still
+    /// falls and gets up. TODO(unverified): that the original keeps the
+    /// heading too.
+    pub fn set_restrained(&mut self, restrained: &BTreeSet<GlobalFormId>) {
+        if self.restrained != *restrained {
+            self.restrained.clone_from(restrained);
+        }
     }
 
     /// Holds `reference` where it is (`held`) or lets it go on: a held
@@ -1610,6 +1624,24 @@ impl Ai {
                 );
                 continue;
             }
+            // Restrained: stands as it is, and its package is still
+            // chosen. One knocked down is moved as any other.
+            let knocked = matches!(&a.body, Body::Physics(p) if p.knocked());
+            if !knocked && !a.mounted && self.restrained.contains(&a.reference) {
+                a.pending = 0.0;
+                a.halt();
+                a.blend.update(0.0, f.dt);
+                evaluate_package(
+                    a,
+                    &f.time,
+                    f.dt,
+                    &self.config,
+                    host,
+                    &mut events,
+                    &mut self.furniture,
+                );
+                continue;
+            }
             if let Some(heading) = a.talking.filter(|_| !a.mounted) {
                 // Stands (the walk clips wind down) and turns to the
                 // player; the package waits.
@@ -1658,7 +1690,11 @@ impl Ai {
                 crowd: if near { &crowd } else { &[] },
             };
             match horse.and_then(|h| self.actors.get_disjoint_mut([idx, h]).ok()) {
-                Some([rider, horse]) => tick_mounted(rider, horse, &mut world),
+                Some([rider, horse]) => {
+                    let still = self.restrained.contains(&horse.reference)
+                        || self.restrained.contains(&rider.reference);
+                    tick_mounted(rider, horse, still, &mut world)
+                }
                 None => tick_actor(&mut self.actors[idx], &mut world),
             }
             let a = &mut self.actors[idx];
@@ -2183,7 +2219,12 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
 /// TODO(unverified): that the original hands the horse the whole package;
 /// the rider only stands while it talks, and takes no furniture from the
 /// saddle.
-fn tick_mounted(rider: &mut AiActor, horse: &mut AiActor, t: &mut Tick<'_, '_>) {
+fn tick_mounted(
+    rider: &mut AiActor,
+    horse: &mut AiActor,
+    restrained: bool,
+    t: &mut Tick<'_, '_>,
+) {
     t.evaluate(rider);
     // A package that does not ask: it gets off at the next tick.
     if !rider.choice.as_ref().is_some_and(|c| c.allow.ride) {
@@ -2192,7 +2233,7 @@ fn tick_mounted(rider: &mut AiActor, horse: &mut AiActor, t: &mut Tick<'_, '_>) 
         let (at, status) = (horse.feet(), horse.status);
         let (order, how) = decide(rider, at, status, t);
         let order = match order {
-            _ if rider.talking.is_some() => Order::Stand,
+            _ if restrained || rider.talking.is_some() => Order::Stand,
             Order::Use(_) => Order::Stand,
             order => order,
         };
