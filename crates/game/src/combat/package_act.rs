@@ -73,8 +73,11 @@ impl Combat {
             // One saying its line is in a talk: its own.
             let talking = u.line.is_none() && ai.is_talking(id);
             if !asked || talking || !self.can_act(ai, rt, id) {
-                if !u.gone && matches!(u.act.deed, Deed::Shout(_)) {
-                    self.spells.owe(id, "shoutStop");
+                if !u.gone {
+                    // A line not asked for yet leaves nothing to stop.
+                    if matches!(u.act.deed, Deed::Shout(_)) {
+                        self.spells.owe(id, "shoutStop");
+                    }
                 } else if asked {
                     // It is not shouted a second time.
                     ai.acted(id);

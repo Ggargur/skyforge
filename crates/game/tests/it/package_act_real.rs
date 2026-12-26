@@ -347,4 +347,46 @@ fn a_follower_says_his_line_and_his_package_is_done() {
         !pending
     });
     assert!(spoke && over, "spoke {spoke}, over {over}");
+    // Once: the package does not have him say it over and over.
+    r.wait(600);
+    let ai = r.session.ai().expect("ai");
+    assert!(ai.driver.ai.act_pending(faendal).is_none());
+}
+
+/// Headtrack Player (#279): in the trial's scene the Greybeards' heads are
+/// on the player, from farther than anyone looks up on his own
+/// (`fAIBestHeadTrackDistance` halved indoors: 250).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_greybeards_head_follows_the_player_as_the_scene_says() {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+        return;
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    let mq105 = skyrim(0x0002_42BA);
+    assert!(rt.set_stage(mq105, 5));
+    assert!(rt.set_stage(mq105, 80));
+    move_to(&mut r, skyrim(0x14), skyrim(0x000A_3F5A));
+    let me = skyrim(0x14);
+    let rt = r.session.runtime_mut().expect("runtime");
+    // Borri, who only "looks at player" in this scene and says nothing.
+    let greybeards = [rt.alias_ref(mq105, 34).expect("Borri")];
+    let from = r.feet();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut seen = None;
+    while seen.is_none() && std::time::Instant::now() < end {
+        r.wait(1);
+        let looks = r.session.runtime().expect("runtime").scene_looks();
+        let ai = r.session.ai().expect("ai");
+        seen = greybeards.iter().copied().find(|&id| {
+            let far = (ai.driver.ai.actor(id)).map(|a| a.feet().distance(from));
+            let look = r.scene.looks.get(&sky_game::adapt::actor_key(id));
+            if looks.contains(&(id, me)) {}
+            looks.contains(&(id, me)) && far.is_some_and(|d| d > 260.0) && look.is_some()
+        });
+    }
+    assert!(
+        seen.is_some(),
+        "no far Greybeard has its head on the player"
+    );
 }

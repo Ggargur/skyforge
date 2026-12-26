@@ -934,7 +934,10 @@ impl State {
             let (Some(quest), Some(p)) = (def.quest, self.scenes.playing.get(&id)) else {
                 continue;
             };
-            let looks: Vec<(i32, usize)> = p.looks.iter().map(|(&a, &i)| (a, i)).collect();
+            let looks: Vec<(i32, usize)> = (p.looks.iter())
+                .filter(|(a, _)| !p.without.contains(a))
+                .map(|(&a, &i)| (a, i))
+                .collect();
             for (alias, i) in looks {
                 let mut filled = |alias: i32| {
                     let slot = self.alias_slot(quest, u32::try_from(alias).ok()?)?;
@@ -1910,6 +1913,10 @@ mod tests {
         assert_eq!((p.phase, p.acts[0]), (1, Act::Done));
         p.said(0, Some(1.0));
         assert_eq!(p.acts[0], Act::Done, "a late report starts nothing");
+        // Saved while it loops, it is not done: the line is said again.
+        let mut loaded = Playing::restored(&def, 0, &[], &[]);
+        f.gates_open = false;
+        assert_eq!(lines(&run(&def, &mut loaded, 0.0, &mut f)), 1);
     }
 
     #[test]
