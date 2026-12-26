@@ -272,6 +272,10 @@ fn an_actor_is_essential_through_its_template_until_a_script_says_not() {
     let heir = own(HEIR_REF);
     assert!(rt.is_essential(heir));
     assert!(rt.is_ghost(heir) && rt.is_invulnerable(heir));
+    // A script's word lies on the record's mark.
+    rt.set_ghost(heir, false);
+    assert!(rt.set_invulnerable(heir, false));
+    assert!(!rt.is_ghost(heir) && !rt.is_invulnerable(heir));
     let before = rt.snapshot();
     assert!(rt.set_essential(heir, false));
     assert!(!rt.is_essential(heir));
