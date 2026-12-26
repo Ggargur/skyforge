@@ -16,6 +16,8 @@ const GUARD: u32 = 0xA11;
 const QUEST: u32 = 0xD20;
 /// A quest that refuses to start after making its item.
 const REFUSED: u32 = 0xD21;
+/// A quest whose made items are Initially Disabled.
+const LATER: u32 = 0xD22;
 
 /// Aliases: 0 the chest, 1 an item made in it, 2 the guard, 3 one in it.
 fn quest_aliases(required_nothing: bool) -> Vec<u8> {
@@ -41,6 +43,28 @@ fn quest_aliases(required_nothing: bool) -> Vec<u8> {
         v.extend(alias(4, "Nothing", b"ALFR", 0));
     }
     v
+}
+
+/// Aliases: 0 the chest, 1 an item made at it, 2 one made in it, both
+/// Initially Disabled.
+fn later_aliases() -> Vec<u8> {
+    let made = |id: u32, at: u32| {
+        [
+            sub(b"ALST", &u32s(id)),
+            sub(b"ALID", &zstr("Later")),
+            sub(b"FNAM", &u32s(0x8000)),
+            sub(b"ALCO", &u32s(ITEM)),
+            sub(b"ALCA", &u32s(at)),
+            sub(b"ALED", &[]),
+        ]
+        .concat()
+    };
+    [
+        alias(0, "Chest", b"ALFR", CHEST),
+        made(1, 0),
+        made(2, 0x8000_0000),
+    ]
+    .concat()
 }
 
 fn booted() -> (Runtime, MemoryLog) {
@@ -105,6 +129,17 @@ fn booted() -> (Runtime, MemoryLog) {
         &[
             record(b"QUST", 0, QUEST, &quest),
             record(b"QUST", 0, REFUSED, &refused),
+            record(
+                b"QUST",
+                0,
+                LATER,
+                &[
+                    sub(b"EDID", &zstr("Later")),
+                    sub(b"DNAM", &dnam(0)),
+                    later_aliases(),
+                ]
+                .concat(),
+            ),
         ]
         .concat(),
     ));
@@ -390,4 +425,33 @@ fn a_spent_item_does_not_come_back_when_its_holder_is_deleted() {
     assert_eq!(rt.remove_item(holder, item, 1), 1);
     assert!(rt.delete_reference(holder));
     assert!(is_disabled(&mut rt, made), "gone with what spent it");
+}
+
+/// CK wiki "Quest Alias Tab": the reference is disabled when it is
+/// created; "Using the Vanilla Courier": not one in an inventory.
+#[test]
+fn an_initially_disabled_alias_makes_its_reference_disabled() {
+    let (mut rt, _) = booted();
+    assert!(rt.start_quest(gid(LATER)));
+    let at = rt.alias_ref(gid(LATER), 1).expect("filled");
+    let inside = rt.alias_ref(gid(LATER), 2).expect("filled");
+    assert!(is_disabled(&mut rt, at));
+    assert!(rt.is_held(inside));
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert!(is_disabled(&mut copy, at), "still waiting after a load");
+    on(&mut copy, at, "Enable", vec![false.into()]);
+    assert!(!is_disabled(&mut copy, at));
+    // The one inside was never disabled: it lies there if its holder goes.
+    let player = copy.player();
+    let item = gid(ITEM);
+    assert_eq!(copy.transfer(gid(CHEST), player, item, 2), 2);
+    assert!(copy.drop_item(player, item, 2).is_some());
+    assert!(!copy.is_held(inside));
+    assert!(!is_disabled(&mut copy, inside));
+    let holder = rt.place_at(gid(GUARD_BASE), gid(GUARD), 1).expect("placed");
+    assert_eq!(rt.transfer(gid(CHEST), holder, item, 2), 2);
+    assert!(rt.delete_reference(holder));
+    assert!(!is_disabled(&mut rt, inside));
 }

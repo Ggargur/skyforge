@@ -343,6 +343,12 @@ impl State {
             && self.give_quietly(holder, form, 1, 0) > 0
         {
             self.inventories.held.insert(r, holder);
+            // Disabling what is in an inventory does not work (CK wiki
+            // "Using the Vanilla Courier"): an Initially Disabled one is
+            // made enabled there.
+            if let Some(s) = self.reference(r) {
+                s.disabled = false;
+            }
         }
     }
 
