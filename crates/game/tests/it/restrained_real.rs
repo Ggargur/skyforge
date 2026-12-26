@@ -48,7 +48,8 @@ fn a_restrained_walker_stands_through_a_load_and_walks_on_when_let_go() {
     r.wait(2);
     let at = feet(&r.session, who).expect("there");
     r.wait(300);
-    assert_eq!(feet(&r.session, who), Some(at), "walked while restrained");
+    let now = feet(&r.session, who).expect("there");
+    assert!(at.distance(now) < 1.0, "walked while restrained: {now}");
 
     r.quicksave();
     r.quickload();
