@@ -33,7 +33,7 @@
 //! - one without either, in the air, comes down: at the perch its package
 //!   sits at, or where it is. The line to a perch that does not open is
 //!   laid on its heading, and laid again from where it is when it is still
-//!   flying after [`APPROACH_PATIENCE`] seconds: it can circle beside a
+//!   flying after `APPROACH_PATIENCE` seconds: it can circle beside a
 //!   line for ever;
 //! - one that may not fly (Dragonrend, `SetAllowFlying`) does so whatever
 //!   else it has, and does not take off until it may.
