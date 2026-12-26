@@ -653,6 +653,17 @@ The load doors between spaces form a graph, read from door references
 | It is offstage | Walks its route at walking speed, crossing each door at once |
 | No route is known | Moves at once |
 
+**A guide waits on the other side of a load door.** While the player is in
+another space, the `GetWithinDistance` branch of a guide's template is false
+and its tree turns to `Travel`. A guide (a package that escorts the player)
+who stands where a load door from the player's space lets out, and is headed
+elsewhere, does not walk on: the player follows and finds the guide there,
+whose tree then escorts again. Its cell loading does not put it at the place
+it leads to either. Nothing of this is saved; positions tell it.
+TODO(unverified): no public source says what the original does here (the CK
+wiki's [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)) page only warns
+that the procedure breaks across load doors).
+
 **No actor appears or vanishes within 8192 units of the player.** One
 arriving nearby comes out of a load door and walks. Otherwise it waits, and
 after 60 s it walks out of view first, then goes. The exception is a temporary

@@ -2993,3 +2993,70 @@ fn crossing_the_edge_of_his_location_leaves_one_of_him() {
     settle(&mut g);
     assert_eq!((g.ai.unseen(), g.ai.known()), (0, 1));
 }
+
+/// Where the guide leads, far from the door outside.
+const FAR_GOAL: Vec3 = Vec3::new(7000.0, 9100.0, 0.0);
+
+/// The innkeeper as a guide: she escorts the player into town.
+fn guide_reader() -> CellReader {
+    let floor = Arc::new(floor_mesh(0x7001, Vec3::new(-600.0, -200.0, 0.0), 12));
+    let doors = records_with_doors(Duration::ZERO);
+    Arc::new(move |cell: GlobalFormId| {
+        let mut read = doors(cell)?;
+        if cell == gid(fx::INN) {
+            read.navmeshes = vec![Arc::clone(&floor)];
+            let a = &mut read.actors[0];
+            let mut lead = a.spec.packages.remove(1);
+            lead.id = gid(0x1003);
+            lead.procedure = ProcedureKind::Escort;
+            lead.target = Some(Target::Reference(gid(0x14)));
+            lead.location = Some(PackageLocation {
+                place: Location::NearReference(gid(fx::TOWN_INN_DOOR)),
+                radius: 0.0,
+            });
+            a.spec.packages = vec![lead];
+            a.places = vec![own(Some(Place {
+                space: SpaceKey::Exterior(gid(fx::TOWN)),
+                at: FAR_GOAL,
+                cell: Some(gid(fx::TOWN_CELL)),
+                radius: 0.0,
+            }))];
+        }
+        Some(read)
+    })
+}
+
+/// A guide who goes through a load door ahead of the player waits on the
+/// other side, not walking on to where she leads, and takes him on from
+/// there.
+#[test]
+fn a_guide_who_went_through_a_door_first_waits_on_the_other_side() {
+    let mut g = Game::with(10.0, guide_reader());
+    g.player = BAR;
+    // Near the door, she is through at once: she walks, never moved to
+    // where she leads as her cell loads.
+    g.until(|g| !g.running() && g.ai.away(gid(ACTOR)).is_some());
+    let out = g.ai.away(gid(ACTOR)).expect("away");
+    assert_eq!(out.space, SpaceKey::Exterior(gid(fx::TOWN)));
+    for _ in 0..600 {
+        g.frame();
+    }
+    let waits = g.ai.away(gid(ACTOR)).expect("away").at;
+    assert!(waits.distance(out.at) < 160.0, "walked on to {waits}");
+    // A load keeps nothing of the wait: it is told by where she stands.
+    g.ai.loaded(Vec::new());
+    for _ in 0..100 {
+        g.frame();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let loaded = g.ai.away(gid(ACTOR)).expect("away").at;
+    assert!(loaded.distance(waits) < 1.0, "walked on to {loaded}");
+    // The player follows: she leads on.
+    g.go_to_town();
+    g.player = out.at;
+    g.until(|g| g.running());
+    let ai = &g.ai.driver.ai;
+    let a = ai.actor(gid(ACTOR)).expect("running");
+    assert_eq!(a.package().map(|p| p.id), Some(gid(0x1003)));
+    assert!(a.feet().distance(waits) < 160.0, "from where she waited");
+}

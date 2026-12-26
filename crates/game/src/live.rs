@@ -91,6 +91,13 @@
 //!   in front of it) goes on from the door's far side the same way.
 //!   Coming into a shown cell through a door (or unseen), a trip ends
 //!   and the actor runs there; one at home walks on to its place.
+//! - **Guides**: a package that escorts the player (its own procedure or
+//!   a branch's) does not walk on without the player. Where it stands as
+//!   a load door from the player's space lets out (within
+//!   [`LiveConfig::door_reach`]) and it is headed elsewhere, it waits; its
+//!   cell loading does not put it where it leads. Nothing of the wait is
+//!   saved: it is told by where the guide and the player are.
+//!   TODO(unverified): what the original does with a guide at a load door.
 //! - **Arriving near the player**: an actor never appears or vanishes
 //!   within [`LiveConfig::pop_radius`] of the player, save one read as
 //!   the player comes into its persist location. A move into the
@@ -1497,7 +1504,7 @@ impl LiveAi {
             self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
-            self.travel(world, host.as_deref_mut(), dt);
+            self.travel(world, host.as_deref_mut(), &time, dt);
             self.bound_away(host.as_deref_mut());
         }
         for (key, m, pose) in self.driver.motions() {
@@ -2224,7 +2231,14 @@ impl LiveAi {
                 a.spec.yaw = yaw_of(p.angle);
             }
             if let Some((package, Some(place))) = chosen {
-                if Some(place.space) != a.home {
+                // A guide walks: the player is to follow it.
+                let guides = self.known.get(&id).is_some_and(|k| {
+                    let player = h.runtime().map(Runtime::player);
+                    Self::chosen_package(k, id, h.runtime(), time)
+                        .zip(player)
+                        .is_some_and(|((p, ..), player)| p.leads(player))
+                });
+                if Some(place.space) != a.home && !guides {
                     // Not loaded until now: it has been there all along.
                     self.move_hidden(world, h, id, place, Some(package), a.spec.yaw);
                     stats.moved += 1;
@@ -2232,7 +2246,8 @@ impl LiveAi {
                 }
                 let far = place.at.distance(a.spec.feet) > place.radius + self.cfg.load_snap;
                 let unmoved = a.spec.feet.distance(record_feet) < 1.0;
-                if far && unmoved {
+                // (A place in another space is no point to stand at.)
+                if far && unmoved && Some(place.space) == a.home {
                     // Where its package has it at its first load.
                     if let Some(rt) = h.runtime_mut() {
                         let cell = cell_at(world, place.space, place.at).or(place.cell);
@@ -3139,11 +3154,53 @@ impl LiveAi {
         true
     }
 
+    /// Whether `id`, a guide, waits for the player at `w`: it stands where
+    /// a load door from the player's space lets out, and its package
+    /// leads the player to a place that is not back there (see the module
+    /// docs).
+    fn waits_behind_door(
+        &self,
+        rt: &Runtime,
+        id: GlobalFormId,
+        w: &Away,
+        time: &GameTime,
+    ) -> bool {
+        let Some(here) = self.here.filter(|h| *h != w.space) else {
+            return false;
+        };
+        let reach = self.cfg.door_reach;
+        let doors = self.graph.exits_to(here, w.space);
+        if !doors.iter().any(|d| d.arrival.distance(w.at) <= reach) {
+            return false;
+        }
+        self.known
+            .get(&id)
+            .and_then(|k| Self::chosen_package(k, id, Some(rt), time))
+            .is_some_and(|(p, place, _)| {
+                p.leads(rt.player()) && place.is_some_and(|pl| pl.space != here)
+            })
+    }
+
+    /// The guide `id` stops where it is until the player comes: no trip,
+    /// its package to be chosen again.
+    fn wait_for_player(&mut self, id: GlobalFormId) {
+        if let Some(w) = self.away.get_mut(&id) {
+            w.package = None;
+            w.target = w.at;
+        }
+    }
+
     /// Offstage actors on their way walk on (see [`Trip`]). Coming into
     /// a shown cell of the space shown through a door (or unseen), or at
     /// the end, the trip ends: a visitor shows there, an actor back home
     /// runs; arriving where the player looks, it waits until unseen.
-    fn travel(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>, dt: f32) {
+    fn travel(
+        &mut self,
+        world: &World<'_>,
+        host: Option<&mut ScriptHost>,
+        time: &GameTime,
+        dt: f32,
+    ) {
         let Some(h) = host else {
             return;
         };
@@ -3160,6 +3217,12 @@ impl LiveAi {
             };
             if h.runtime().is_some_and(|rt| still(rt, id)) {
                 self.trips.insert(id, trip);
+                continue;
+            }
+            if h.runtime()
+                .is_some_and(|rt| self.waits_behind_door(rt, id, &w, time))
+            {
+                self.wait_for_player(id);
                 continue;
             }
             let was = (w.space, w.cell);
@@ -3253,10 +3316,23 @@ impl LiveAi {
             if rt.is_some_and(|rt| still(rt, id)) {
                 continue;
             }
-            let Some((package, place)) = Self::chosen(k, id, rt, time) else {
+            let Some((chosen, place, _)) = Self::chosen_package(k, id, rt, time) else {
                 continue;
             };
-            if w.package == Some(package) {
+            let package = chosen.id;
+            // A guide that waited, in the player's space now, is to run
+            // where it stands (`start_visits`), not walk on offstage.
+            if w.package.is_none()
+                && self.here == Some(w.space)
+                && rt.is_some_and(|rt| chosen.leads(rt.player()))
+                && cell_at(world, w.space, w.at).is_some_and(|c| self.active.contains_key(&c))
+            {
+                self.dirty = true;
+                continue;
+            }
+            if w.package == Some(package)
+                || rt.is_some_and(|rt| self.waits_behind_door(rt, id, &w, time))
+            {
                 continue;
             }
             let Some(place) = place.filter(|p| p.space != w.space || p.at.distance(w.target) > 1.0)
