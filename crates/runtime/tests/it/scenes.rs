@@ -51,12 +51,9 @@ const S_BEGINS: u32 = 0x0100_0E09;
 const Q_CAST: u32 = 0x0100_0D23;
 /// With `A`: waits out its combat, and keeps it from being activated.
 const S_KEEPS: u32 = 0x0100_0E0A;
-/// Wants `A`; the second can do without.
+/// With `A`, who is "Optional" in the second.
 const S_WANTS: u32 = 0x0100_0E0B;
 const S_SPARE: u32 = 0x0100_0E0C;
-/// With `B`: interruptible, and not.
-const S_SOFT: u32 = 0x0100_0E0D;
-const S_HARD: u32 = 0x0100_0E0E;
 /// With `A`: repeats, and ends at its death or its combat.
 const S_ROUND: u32 = 0x0100_0E0F;
 const T_A: u32 = 0x0100_1100;
@@ -493,8 +490,7 @@ fn scene_plugin() -> Vec<u8> {
         Q_VARS,
         8,
         &[(vec![], vec![])],
-        // No actor: `S_BEGINS` has alias 0 while it plays.
-        &[],
+        &[0],
         &[timer(0, 0.0)],
         Some(talk_fragments()),
         &[go_not_set.clone()],
@@ -526,8 +522,6 @@ fn scene_plugin() -> Vec<u8> {
             cast_scene(S_KEEPS, 0, 0, 1, 4),
             cast_scene(S_WANTS, 0, 0, 0, 0),
             cast_scene(S_SPARE, 0, 0, 2, 0),
-            cast_scene(S_SOFT, 0x10, 1, 0, 0),
-            cast_scene(S_HARD, 0, 1, 0, 0),
             cast_scene(S_ROUND, 8, 0, 0, 0xA),
         ]
         .concat(),
@@ -1207,53 +1201,26 @@ fn cast() -> Runtime {
 }
 
 #[test]
-fn a_scene_waits_for_an_actor_another_has_unless_it_can_do_without() {
+fn a_scene_starts_without_an_optional_actor_another_has() {
     let mut rt = cast();
     assert!(rt.start_scene(own(S_KEEPS), false));
-    secs(&mut rt, 1.0);
     assert!(rt.start_scene(own(S_WANTS), false));
     assert!(rt.start_scene(own(S_SPARE), false));
-    secs(&mut rt, 1.0);
-    let began = |rt: &mut Runtime, s| {
+    let without = |rt: &mut Runtime, s| {
         let snap = rt.snapshot().scenes;
-        snap.playing.iter().any(|p| p.scene == own(s) && p.began)
+        let p = snap.playing.into_iter().find(|p| p.scene == own(s));
+        p.expect("playing").without
     };
-    assert!(rt.scene_playing(own(S_WANTS)));
-    assert!(!began(&mut rt, S_WANTS));
+    assert!(without(&mut rt, S_WANTS).is_empty());
+    assert_eq!(without(&mut rt, S_SPARE), [0]);
+    // A save keeps it.
     let snap = rt.snapshot();
-    let spare = snap.scenes.playing.iter().find(|p| p.scene == own(S_SPARE));
-    assert_eq!(
-        spare.map(|p| (p.began, &p.without[..])),
-        Some((true, &[0][..]))
-    );
-    // A save keeps both as they are.
     rt.restore(&snap);
     assert_eq!(rt.snapshot().scenes, snap.scenes);
-    secs(&mut rt, 1.0);
-    assert!(!began(&mut rt, S_WANTS));
-    rt.stop_scene(own(S_KEEPS));
-    secs(&mut rt, 1.0);
-    assert!(began(&mut rt, S_WANTS));
-}
-
-#[test]
-fn an_interruptible_scene_ends_for_another_and_force_start_ends_any() {
-    let mut rt = cast();
-    assert!(rt.start_scene(own(S_SOFT), false));
-    secs(&mut rt, 1.0);
-    assert!(rt.start_scene(own(S_HARD), false));
-    secs(&mut rt, 1.0);
-    assert!(!rt.scene_playing(own(S_SOFT)));
-    assert!(rt.scene_playing(own(S_HARD)));
-    // An interruptible one ends nothing: it waits.
-    assert!(rt.start_scene(own(S_SOFT), false));
-    secs(&mut rt, 1.0);
-    assert!(rt.scene_playing(own(S_HARD)) && rt.scene_playing(own(S_SOFT)));
-    assert!(rt.start_scene(own(S_KEEPS), false));
-    secs(&mut rt, 1.0);
-    assert!(rt.start_scene(own(S_WANTS), true));
-    assert!(!rt.scene_playing(own(S_KEEPS)));
-    assert!(rt.scene_playing(own(S_HARD)));
+    // `ForceStart` leaves nobody out.
+    rt.stop_scene(own(S_SPARE));
+    assert!(rt.start_scene(own(S_SPARE), true));
+    assert!(without(&mut rt, S_SPARE).is_empty());
 }
 
 #[test]
@@ -1262,8 +1229,6 @@ fn an_actor_kept_by_a_scene_is_not_activated_and_its_fight_holds_the_scene() {
     let (a, b) = (own(A), own(B));
     assert!(!rt.scene_bars_activation(a));
     assert!(rt.start_scene(own(S_KEEPS), false));
-    // Not before it has begun.
-    assert!(!rt.scene_bars_activation(a));
     secs(&mut rt, 1.0);
     assert!(rt.scene_bars_activation(a));
     assert!(!rt.scene_bars_activation(b));

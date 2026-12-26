@@ -35,14 +35,12 @@ pub const SCENE_SHOW_ALL_TEXT: u32 = 0x4;
 /// Scene flag: "Repeat Conditions While True". CK wiki "Scenes Tab": when
 /// the scene ends its conditions are asked, and if true it starts again.
 pub const SCENE_REPEAT_CONDITIONS: u32 = 0x8;
-/// Scene flag: "Interruptible" (CK wiki "Scenes Tab": it ends when a scene
-/// without the flag tries to start with one of its actors).
-pub const SCENE_INTERRUPTIBLE: u32 = 0x10;
 
 /// Actor flag (`LNAM`; names from xEdit's TES5 definitions, meaning from
 /// the CK wiki's "Scenes Tab", "Edit Actor Flags").
 pub const ACTOR_NO_PLAYER_ACTIVATION: u32 = 0x1;
-/// Actor flag: the scene does not wait for the actor to be free.
+/// Actor flag "Optional": the scene starts without an actor who is in
+/// another.
 pub const ACTOR_OPTIONAL: u32 = 0x2;
 
 /// Behaviour flags (`DNAM`; xEdit's TES5 definitions): the scene ends at
@@ -149,9 +147,6 @@ impl Scen<'_> {
     }
     pub fn repeats(&self) -> bool {
         self.flags & SCENE_REPEAT_CONDITIONS != 0
-    }
-    pub fn interruptible(&self) -> bool {
-        self.flags & SCENE_INTERRUPTIBLE != 0
     }
     pub fn shows_all_text(&self) -> bool {
         self.flags & SCENE_SHOW_ALL_TEXT != 0

@@ -64,15 +64,14 @@
 //! ([`crate::Runtime::dialogue_with`]); a greeting said with the player
 //! left free is not one (TODO(unverified)).
 //!
-//! An actor in a scene that has begun is taken: another scene with it in
-//! its list waits to begin until it is free, unless its flags there say
-//! "Optional", and then begins without it, its actions done (CK wiki
-//! "Scenes Tab", "Edit Actor Flags"). A scene without the "Interruptible"
-//! flag ends interruptible ones instead of waiting (the same page), and
-//! `ForceStart` ends every scene on its actors (CK wiki "ForceStart -
-//! Scene"). The player and the dead are not waited for
-//! (TODO(unverified)). "No Player Activation": while the scene that has it
-//! plays, the actor cannot be activated
+//! An actor flagged "Optional" who is in another playing scene when this
+//! one starts is left out of it: his actions are done and his states are
+//! not this scene's (CK wiki "Scenes Tab", "Edit Actor Flags").
+//! `ForceStart` leaves nobody out, as the original stops the other scenes
+//! (CK wiki "ForceStart - Scene"). TODO(#514): that stop, the wait of a
+//! scene for an actor that is not "Optional", and the "Interruptible"
+//! flag: here two scenes can have one actor. "No Player Activation": while
+//! the scene that has it plays, the actor cannot be activated
 //! ([`crate::Runtime::scene_bars_activation`]).
 //!
 //! The scene's script fragments run at its beginning and end and at the
@@ -209,7 +208,6 @@ pub(crate) struct SceneDef {
     pub repeats: bool,
     /// "Show All Text": the subtitles show at any distance.
     pub show_all_text: bool,
-    pub interruptible: bool,
     pub actors: Vec<ActorDef>,
     pub conditions: Vec<Cond>,
     pub phases: Vec<PhaseDef>,
@@ -324,7 +322,6 @@ impl SceneDef {
                 stops_quest_on_end: s.stops_quest_on_end(),
                 repeats: s.repeats(),
                 show_all_text: s.shows_all_text(),
-                interruptible: s.interruptible(),
                 actors: s
                     .actors
                     .iter()
@@ -398,7 +395,7 @@ pub(crate) struct Playing {
     /// The completion fragment of the phase before has not finished: its
     /// stacks, none until the VM was given it.
     after: Option<Vec<u64>>,
-    /// Aliases of "Optional" actors another scene had when this one began:
+    /// Aliases of "Optional" actors another scene had when this one started:
     /// it plays without them. Ascending.
     pub without: Vec<i32>,
 }
@@ -873,23 +870,17 @@ impl State {
             .collect()
     }
 
-    /// Who the scenes that have begun have: each scene with a role of its
-    /// own and the actor in it.
-    fn scene_roles(&mut self) -> Vec<(GlobalFormId, ActorDef, GlobalFormId)> {
-        let begun: Vec<_> = (self.scenes.playing.iter())
-            .filter(|(_, p)| p.began)
+    /// Who the playing scenes have: each role and the actor in it.
+    fn scene_roles(&mut self) -> Vec<(ActorDef, GlobalFormId)> {
+        let playing: Vec<_> = (self.scenes.playing.iter())
             .map(|(&s, p)| (s, p.without.clone()))
             .collect();
         let mut out = Vec::new();
-        for (scene, without) in begun {
-            let Some(def) = self.scene_def(scene) else {
-                continue;
-            };
-            let cast = self.scene_cast(&def).into_iter();
-            out.extend(
-                cast.filter(|(a, _)| !without.contains(&a.alias))
-                    .map(|(a, who)| (scene, a, who)),
-            );
+        for (scene, without) in playing {
+            if let Some(def) = self.scene_def(scene) {
+                let cast = self.scene_cast(&def).into_iter();
+                out.extend(cast.filter(|(a, _)| !without.contains(&a.alias)));
+            }
         }
         out
     }
@@ -899,46 +890,30 @@ impl State {
     pub(crate) fn scene_bars_activation(&mut self, actor: GlobalFormId) -> bool {
         self.is_dead(actor) != Some(true)
             && (self.scene_roles().iter())
-                .any(|(_, a, who)| *who == actor && a.flags & ACTOR_NO_PLAYER_ACTIVATION != 0)
+                .any(|(a, who)| *who == actor && a.flags & ACTOR_NO_PLAYER_ACTIVATION != 0)
     }
 
-    /// Whether scene `def`, about to begin, has its actors: the aliases it
-    /// begins without, or none while it has to wait. Interruptible scenes
-    /// in its way are ended when it is not one itself.
-    fn claim_scene_actors(&mut self, def: &SceneDef) -> Option<Vec<i32>> {
-        let (mut without, mut stop) = (Vec::new(), Vec::new());
-        let holds = self.scene_roles();
-        for (role, actor) in self.scene_cast(def) {
-            if actor == self.player || self.is_dead(actor) == Some(true) {
-                continue;
-            }
-            let holders: Vec<_> = (holds.iter())
-                .filter(|(_, _, who)| *who == actor)
-                .map(|(s, ..)| *s)
-                .collect();
-            if holders.is_empty() {
-                continue;
-            }
-            if role.flags & ACTOR_OPTIONAL != 0 {
-                without.push(role.alias);
-                continue;
-            }
-            let ends_them = !def.interruptible
-                && holders
-                    .iter()
-                    .all(|s| self.scene_def(*s).is_some_and(|d| d.interruptible));
-            if !ends_them {
-                return None;
-            }
-            stop.extend(holders);
+    /// The aliases scene `def`, about to start, does without: the
+    /// "Optional" actors another scene has.
+    fn scene_leaves_out(&mut self, def: &SceneDef) -> Vec<i32> {
+        let cast = self.scene_cast(def);
+        if cast.iter().all(|(a, _)| a.flags & ACTOR_OPTIONAL == 0) {
+            return Vec::new();
         }
-        for scene in stop {
-            self.stop_scene(scene, false);
-        }
-        without.sort_unstable();
-        without.dedup();
-        without.truncate(MAX_ACTORS);
-        Some(without)
+        let taken = self.scene_roles();
+        let player = self.player;
+        let mut out: Vec<i32> = cast
+            .into_iter()
+            .filter(|(a, who)| {
+                a.flags & ACTOR_OPTIONAL != 0
+                    && *who != player
+                    && taken.iter().any(|(_, t)| t == who)
+            })
+            .map(|(a, _)| a.alias)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The quest a package belongs to (`QNAM`), read once.
@@ -1073,15 +1048,7 @@ impl State {
         if !force && !self.evaluate(quest, &def.conditions, None, vm) {
             return false;
         }
-        if force {
-            // CK wiki "ForceStart - Scene": the scenes on its actors stop.
-            let (cast, player) = (self.scene_cast(&def), self.player);
-            for (scene, _, who) in self.scene_roles() {
-                if who != player && cast.iter().any(|(_, a)| *a == who) {
-                    self.stop_scene(scene, false);
-                }
-            }
-        } else if def.repeats {
+        if !force && def.repeats {
             // One its actors would end at once waits to repeat, rather
             // than starting and ending at every update; with one of them
             // dead it does not repeat.
@@ -1096,7 +1063,11 @@ impl State {
                 return false;
             }
         }
-        self.scenes.playing.insert(id, Playing::new(&def));
+        let mut p = Playing::new(&def);
+        if !force {
+            p.without = self.scene_leaves_out(&def);
+        }
+        self.scenes.playing.insert(id, p);
         true
     }
 
@@ -1154,13 +1125,6 @@ impl State {
             let Some(mut p) = self.scenes.playing.remove(&id) else {
                 continue;
             };
-            if !p.began {
-                let Some(without) = self.claim_scene_actors(&def) else {
-                    self.scenes.playing.insert(id, p);
-                    continue;
-                };
-                p.without = without;
-            }
             let out = step(
                 &def,
                 &mut p,

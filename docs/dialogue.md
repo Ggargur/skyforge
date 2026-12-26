@@ -319,7 +319,9 @@ does with the flag and the distance it otherwise uses.
 
 The player-dialogue and combat action types (3 and 4) are not played, and the masters have none
 (of 16276 actions, 11894 are dialogue, 3496 package and 886 timer). Not done: repeating
-lines (action flag "Looping") and a scene that starts later when its conditions become true.
+lines (action flag "Looping"), a scene that starts later when its conditions become true, and
+(#514) a scene's wait for an actor another has, the "Interruptible" flag (55 scenes) and
+`ForceStart` stopping the scenes on its actors.
 
 ### Actors
 
@@ -335,11 +337,9 @@ Behavior"; bit names from xEdit's TES5 definitions):
 
 A held scene keeps its phase: no timer or wait runs and no action begins; a line already begun
 is said to its end. Nothing about the hold is saved, it is asked again after a load, and the
-phase's packages are given again. An actor in a scene that has begun is taken: another scene
-with it waits to begin, unless the actor is "Optional" there (56 scenes), in which case it
-begins without that actor. A scene without the "Interruptible" flag (55 have it) ends
-interruptible ones instead, and `ForceStart` ends any scene on its actors. "No Player
-Activation" (213 scenes) keeps the actor from being activated while the scene plays; the HUD
+phase's packages are given again. An actor flagged "Optional" (56 scenes) who is in another
+playing scene when this one starts is left out of it. "No Player Activation" (213 scenes) keeps
+the actor from being activated while the scene plays; the HUD
 says `sSceneBlockingActorActivation`. Not verified: what the flags' words leave open, listed in
 the module docs of [`scenes.rs`](../crates/runtime/src/scenes.rs).
 
