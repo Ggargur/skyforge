@@ -325,6 +325,13 @@ player. The scene flag `0x4` is "Show All Text" (UESP's `SCEN` page): the subtit
 show at any distance instead of within 1500 units. Not verified: that this is what the original
 does with the flag and the distance it otherwise uses.
 
+The head stays on that target once the line is over, until another action of the actor names
+one or the scene ends (CK wiki "Scenes Tab"); the action flag "Headtrack Player" (`0x20000`,
+1081 actions, many of them without a topic) names the player. The host turns the head only while
+the target is in front and the actor neither fights nor has its head tracking off; a line being
+said comes first. It is not saved: after a load it is that of the last such action of the phases
+so far (also one of a skipped phase).
+
 The player-dialogue and combat action types (3 and 4) are not played, and the masters have none
 (of 16276 actions, 11894 are dialogue, 3496 package and 886 timer). Not done: a scene that
 starts later when its conditions become true, and

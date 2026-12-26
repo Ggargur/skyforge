@@ -244,7 +244,10 @@ fn next_phantom(r: &mut Headless, seen: &mut BTreeSet<GlobalFormId>) {
     r.until("another phantom", 150, |s, _| {
         let ai = s.ai().expect("ai");
         let summons = ai.driver.combat.summons();
-        who = summons.iter().map(|s| s.creature).find(|c| !seen.contains(c));
+        who = summons
+            .iter()
+            .map(|s| s.creature)
+            .find(|c| !seen.contains(c));
         who.is_some()
     });
     seen.insert(who.expect("seen"));

@@ -206,6 +206,14 @@ fn arngeir_repeats_his_line_while_the_phantom_stands() {
             break;
         }
     }
+    // Borri's "Look at player" actions (no topic) keep his head on the
+    // player (action flag "Headtrack Player").
+    let borri = rt.alias_ref(MQ105, 34).expect("Borri");
+    assert!(
+        rt.scene_looks().contains(&(borri, PLAYER)),
+        "{:?}",
+        rt.scene_looks()
+    );
     eprintln!("said at {said:?}");
     assert!(said.len() >= 2, "{said:?}");
     assert!(said.windows(2).all(|w| w[1] - w[0] >= 20), "{said:?}");
