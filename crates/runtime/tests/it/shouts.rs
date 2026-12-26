@@ -306,3 +306,32 @@ fn push_actor_away_asks_the_game_to_push() {
     );
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
+
+#[test]
+fn knock_area_effect_asks_the_game_to_knock_around() {
+    use sky_runtime::magic::MagicEvent;
+    let (mut rt, log) = booted();
+    let p = rt.player();
+    rt.take_magic_events();
+    for (magnitude, radius) in [
+        (3.0, 500.0),
+        // Nothing to knock with, or nobody within reach.
+        (0.0, 500.0),
+        (-1.0, 500.0),
+        (f32::NAN, 500.0),
+        (1.0, 0.0),
+        (1.0, f32::INFINITY),
+    ] {
+        let args = vec![Value::Float(magnitude), Value::Float(radius)];
+        call(&mut rt, actor(p), "KnockAreaEffect", args);
+    }
+    assert_eq!(
+        rt.take_magic_events(),
+        vec![MagicEvent::Knock {
+            source: p,
+            magnitude: 1.0,
+            radius: 500.0
+        }]
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}

@@ -854,6 +854,14 @@ fn push_actor_away(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+/// `KnockAreaEffect(afMagnitude, afRadius)`: the game knocks the actors
+/// around this reference.
+fn knock_area_effect(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let source = this_form(c)?;
+    st.knock_area(source, float(c, 0, 0.0), float(c, 1, 0.0));
+    Ok(Value::None)
+}
+
 /// `Spell.Cast(akSource, akTarget)` and `Scroll.Cast`: the source is
 /// blamed when it is an actor.
 fn spell_cast(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -1255,6 +1263,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetVoiceRecoveryTime") => get_voice_recovery_time,
         ("Actor", "SetVoiceRecoveryTime") => set_voice_recovery_time,
         ("ObjectReference", "PushActorAway") => push_actor_away,
+        ("ObjectReference", "KnockAreaEffect") => knock_area_effect,
         ("Spell" | "Scroll", "Cast") => spell_cast,
         ("Spell", "RemoteCast") => spell_remote_cast,
         ("Spell", "IsHostile") => spell_is_hostile,

@@ -914,6 +914,11 @@ pub fn library() -> Vec<Script> {
                 "",
                 "PushActorAway",
                 nat("None", &[("a", "Actor"), ("k", "Float")]),
+            )
+            .func(
+                "",
+                "KnockAreaEffect",
+                nat("None", &[("m", "Float"), ("r", "Float")]),
             ),
         Script::new("ActorBase")
             .extends("Form")

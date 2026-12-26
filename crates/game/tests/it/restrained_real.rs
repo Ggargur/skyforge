@@ -63,3 +63,35 @@ fn a_restrained_walker_stands_through_a_load_and_walks_on_when_let_go() {
         feet(s, who).is_some_and(|f| f.distance(still) > 30.0)
     });
 }
+
+/// The graphs of those within `radius` of the player that stagger.
+fn staggering(s: &Session<FakeAudio>) -> usize {
+    let Some(ai) = s.ai() else { return 0 };
+    let actors = ai.driver.ai.actors().iter();
+    actors
+        .filter_map(|a| ai.driver.animator(a.reference))
+        .filter(|g| {
+            g.states()
+                .iter()
+                .any(|n| n.to_ascii_lowercase().contains("stagger"))
+        })
+        .count()
+}
+
+/// `ObjectReference.KnockAreaEffect`, as `HelgenHallCollapseScript` calls
+/// it: the people about the source stagger.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_knock_around_the_player_staggers_the_people_of_an_inn() {
+    let Some(mut r) = real::start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    r.wait(300);
+    assert_eq!(staggering(&r.session), 0);
+    let rt = r.session.runtime_mut().expect("scripts");
+    let me = rt.player();
+    rt.knock_area(me, 1.0, 4096.0);
+    r.until("a stagger", 30, |s, _| staggering(s) > 0);
+    eprintln!("{} stagger", staggering(&r.session));
+    r.until("all over it", 30, |s, _| staggering(s) == 0);
+}

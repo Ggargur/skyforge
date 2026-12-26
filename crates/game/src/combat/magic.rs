@@ -1179,26 +1179,12 @@ impl Combat {
             match e {
                 MagicEvent::Stagger {
                     target, magnitude, ..
-                } => {
-                    if target == player.0 {
-                        self.player_end_swing();
-                    }
-                    // As with a blow: not one going down, or one held
-                    // by a killmove or paralysis.
-                    if let Some(f) = self.fighters.get_mut(&target)
-                        && !matches!(
-                            f.phase,
-                            Phase::Paired
-                                | Phase::Paralyzed
-                                | Phase::Down
-                                | Phase::Fleeing
-                                | Phase::Drawing
-                        )
-                    {
-                        self.spells.cancel(target);
-                        f.stagger_by(magnitude);
-                    }
-                }
+                } => self.spell_stagger(player.0, target, magnitude),
+                MagicEvent::Knock {
+                    source,
+                    magnitude,
+                    radius,
+                } => self.knock_area(ai, rt, player, source, magnitude, radius),
                 MagicEvent::Push {
                     source,
                     target,
@@ -1330,6 +1316,56 @@ impl Combat {
             ai.actor(id)
                 .map(|a| a.feet())
                 .or_else(|| rt.position(id).map(Vec3::from))
+        }
+    }
+
+    /// `target` is staggered with `magnitude` by a spell or a knock.
+    fn spell_stagger(&mut self, player: GlobalFormId, target: GlobalFormId, magnitude: f32) {
+        if target == player {
+            self.player_end_swing();
+        }
+        // As with a blow: not one going down, or one held by a killmove or
+        // paralysis.
+        if let Some(f) = self.fighters.get_mut(&target)
+            && !matches!(
+                f.phase,
+                Phase::Paired | Phase::Paralyzed | Phase::Down | Phase::Fleeing | Phase::Drawing
+            )
+        {
+            self.spells.cancel(target);
+            f.stagger_by(magnitude);
+        }
+    }
+
+    /// `source` knocks the actors within `radius` (`KnockAreaEffect`): each
+    /// running one but itself, and the player, is staggered with
+    /// `magnitude`. The game's scripts call it a stagger
+    /// (`dragonActorSCRIPT`, `HelgenHallCollapseScript`). TODO(unverified):
+    /// whether it also throws them back or down, or moves loose things, and
+    /// that the radius is from their feet.
+    fn knock_area(
+        &mut self,
+        ai: &Ai,
+        rt: &Runtime,
+        player: (GlobalFormId, Vec3),
+        source: GlobalFormId,
+        magnitude: f32,
+        radius: f32,
+    ) {
+        if source != player.0 && !rt.same_space(source, player.0) {
+            return;
+        }
+        let Some(from) = Self::place_of(ai, rt, player, source) else {
+            return;
+        };
+        let near: Vec<GlobalFormId> = (ai.actors().iter())
+            .map(|a| (a.reference, a.feet()))
+            .chain([player])
+            .filter(|&(id, at)| id != source && at.distance(from) <= radius && !rt.is_dead(id))
+            .map(|(id, _)| id)
+            .collect();
+        for id in near {
+            self.spell_stagger(player.0, id, magnitude);
         }
     }
 

@@ -1234,6 +1234,17 @@ impl Runtime {
         lock(&self.shared).push_actor_away(source, target, force);
     }
 
+    /// `KnockAreaEffect`: the game knocks the actors around `source`
+    /// ([`crate::magic::MagicEvent::Knock`]).
+    pub fn knock_area(&mut self, source: GlobalFormId, magnitude: f32, radius: f32) {
+        lock(&self.shared).knock_area(source, magnitude, radius);
+    }
+
+    /// Whether the two stand in one interior or one worldspace.
+    pub fn same_space(&self, a: GlobalFormId, b: GlobalFormId) -> bool {
+        lock(&self.shared).same_space(a, b)
+    }
+
     /// Disables or enables a reference without an enable parent, as a
     /// script's `Disable` / `Enable` (a summoned creature that goes).
     /// Whether it changed.
