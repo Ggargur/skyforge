@@ -7,7 +7,6 @@ use glam::Vec3;
 use sky_game::combat::Difficulty;
 use sky_loadorder::GlobalFormId;
 
-use crate::live_real::data_dir;
 use crate::traps_real::Walker;
 
 const LEVER: GlobalFormId = GlobalFormId(0x000a_a8c3);
@@ -16,9 +15,8 @@ const AT: Vec3 = Vec3::new(5050.0, -900.0, -760.0);
 
 /// The player before the lever, not healing, so that each dart shows.
 fn before_the_lever(fps: u32) -> Option<Walker> {
-    let data = data_dir()?;
     let adept = Difficulty::Adept;
-    let mut w = Walker::cell(&data, "BleakFallsBarrow01", AT, 270.0, fps, adept);
+    let mut w = Walker::cell("BleakFallsBarrow01", AT, 270.0, fps, adept)?;
     let rt = w.r.session.runtime_mut().expect("scripts");
     let me = rt.player();
     rt.set_actor_value(me, "HealRate", 0.0);

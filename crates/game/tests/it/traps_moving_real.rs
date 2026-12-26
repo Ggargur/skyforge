@@ -9,14 +9,11 @@ use glam::Vec3;
 use sky_game::combat::Difficulty;
 use sky_loadorder::GlobalFormId;
 
-use crate::live_real::data_dir;
 use crate::traps_real::Walker;
 
 /// A player of `cell` at `start` (feet), looking along `yaw` degrees.
 fn at(cell: &str, start: Vec3, yaw: f32) -> Option<Walker> {
-    let data = data_dir()?;
-    let adept = Difficulty::Adept;
-    Some(Walker::cell(&data, cell, start, yaw, 60, adept))
+    Walker::cell(cell, start, yaw, 60, Difficulty::Adept)
 }
 
 /// Every hit took `damage`, and there were `count` of them.

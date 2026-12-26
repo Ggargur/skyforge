@@ -4,18 +4,12 @@
 //! explosions_real:: -- --ignored --nocapture`.
 
 use glam::Vec3;
-use sky_game::adapt::EYE_HEIGHT;
-use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
-use sky_game::exterior::open_worldspace;
-use sky_game::session::{Input, Session, SessionConfig};
-use sky_game::sink::RecordingScene;
+use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::traps::Touch;
 
-use crate::common::Headless;
-use crate::live_real::data_dir;
+use crate::common::real::{self, Place};
 use crate::traps_real::Walker;
 
 /// The lever of the ballista of `WarehouseTraps` (ref `0006DA4B`, at
@@ -35,8 +29,7 @@ const PILLAR_REF: GlobalFormId = GlobalFormId(0x0001_fb62);
 const PILLAR: Vec3 = Vec3::new(6272.0, 1152.0, 480.0);
 
 fn warehouse(at: Vec3, fps: u32) -> Option<Walker> {
-    let data = data_dir()?;
-    let mut w = Walker::cell(&data, "WarehouseTraps", at, 0.0, fps, Difficulty::Adept);
+    let mut w = Walker::cell("WarehouseTraps", at, 0.0, fps, Difficulty::Adept)?;
     let rt = w.r.session.runtime_mut().expect("scripts");
     let me = rt.player();
     rt.set_actor_value(me, "HealRate", 0.0);
@@ -159,26 +152,11 @@ fn the_openings_fake_explosions_and_a_wisps_death_give_and_take_nothing() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_kynesgrove_dragon_is_not_thrown_down_by_its_mounds_explosion() {
-    let Some(data) = data_dir() else {
-        return;
-    };
     // Beside and over `MQ106DragonMoundREF` (`000CAF88`).
     let mound = Vec3::new(146_095.0, 13_652.0, -8_669.0);
     let feet = mound + Vec3::new(-1500.0, -400.0, 400.0);
-    let setup = open_worldspace(&data, None, None, "Tamriel", (35, 3)).expect("Tamriel");
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = SessionConfig::<FakeAudio>::default();
-    config.saves.dir = dir.path().to_path_buf();
-    config.saves.autosave = false;
-    config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
-    config.ui.on = false;
-    config.lod = false;
-    config.start_pos = Some(feet + Vec3::Z * EYE_HEIGHT);
-    let mut r = Headless {
-        session: Session::exterior(setup, config),
-        scene: RecordingScene::default(),
-        dir,
+    let Some(mut r) = real::start(Place::Spot("Tamriel", feet), |_| {}) else {
+        return;
     };
     r.until("the player to stand", 120, |s, _| {
         s.runtime().is_some() && s.player_grounded() && !s.world_paused()

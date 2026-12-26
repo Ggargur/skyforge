@@ -14,7 +14,6 @@ use glam::Vec3;
 use sky_game::adapt::EYE_HEIGHT;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
-use sky_game::controls::ControlSettings;
 use sky_game::saves;
 use sky_game::session::{FrameView, Input, Pointer, Session, SessionConfig};
 use sky_game::setup::{CellSetup, assemble_interior};
@@ -143,7 +142,8 @@ impl Headless {
         self.frame(&Input::release(key));
     }
 
-    /// The player's feet: the camera less the eye's height.
+    /// The player's feet: the eye less its height, in every walking stance.
+    /// While flying it is only a point under the free camera.
     pub fn feet(&self) -> Vec3 {
         self.session.camera().position - Vec3::Z * EYE_HEIGHT
     }
@@ -159,12 +159,13 @@ impl Headless {
 
     /// The mouse motion that turns the eye to `point` in one frame.
     fn mouse_to(&self, point: Vec3) -> Input {
-        let rate = ControlSettings::default().turn(0.0, 0.0).2;
+        // `up` is -1 when the mouse is inverted.
+        let (_, up, rate) = self.session.controls().turn(1.0, 1.0);
         let (turn, tilt) = self.off(point);
         Input {
             pointer: vec![Pointer::Motion {
                 dx: -turn / rate,
-                dy: -tilt / rate,
+                dy: -tilt / (rate * up),
             }],
             ..Input::default()
         }
@@ -172,7 +173,8 @@ impl Headless {
 
     /// Turns the player's eye to `point` with the mouse. Fails if it does
     /// not get there, as when a menu is up or looking is disabled: the
-    /// session then drops the mouse.
+    /// session then drops the mouse. It turns the standing eye to the point,
+    /// so the crosshair is on it only in first person and standing.
     pub fn face(&mut self, point: Vec3) {
         for _ in 0..8 {
             self.frame(&self.mouse_to(point));
