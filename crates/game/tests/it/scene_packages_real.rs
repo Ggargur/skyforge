@@ -2,7 +2,7 @@
 //! quests' aliases, over the game's data.
 
 use glam::Vec3;
-use sky_ai::{AiHost, Location, ProcedureKind, Target};
+use sky_ai::{Activity, AiHost, Location, ProcedureKind, Target};
 use sky_game::ai::{GameHost, RefCache, load_package};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
@@ -160,4 +160,70 @@ fn the_leader_of_a_group_leads_and_the_others_follow() {
             "{chosen:?}"
         );
     }
+}
+
+/// Ralof's `MQ102RalofEscortPlayerToRiverwood` (template
+/// `EscortPlayerWhenNear`), with the player beside him: he escorts her,
+/// waiting when she does not follow, instead of running ahead.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_guide_waits_for_the_player_he_escorts() {
+    const MQ102B: GlobalFormId = GlobalFormId(0x0002_610A);
+    const MQ102: GlobalFormId = GlobalFormId(0x0004_E50D);
+    const RALOF: GlobalFormId = GlobalFormId(0x0002_BF9E);
+    const ESCORT: GlobalFormId = GlobalFormId(0x0005_4219);
+    // On the road into Riverwood: a marker there, and where it stands.
+    const ROAD: GlobalFormId = GlobalFormId(0x0010_9C30);
+    let spot = Vec3::new(13548.0, -50786.0, 275.0);
+    let Some(mut r) = start(Place::Spot("Tamriel", spot), |_| {}) else {
+        return;
+    };
+    assert!(rt(&mut r).start_quest(MQ102B));
+    assert!(rt(&mut r).set_stage(MQ102B, 20));
+    // Past the way out of the keep, which `MQ102` 5 to 14 asks of him.
+    assert!(rt(&mut r).set_stage(MQ102, 15));
+    r.wait(60);
+    // Both onto the road: the stages left them up by Helgen.
+    for who in [rt(&mut r).player(), RALOF] {
+        move_to(rt(&mut r), who, ROAD);
+        r.wait(60);
+    }
+    let ralof = |r: &Headless| {
+        let ai = &r.session.ai()?.driver.ai;
+        let a = ai.actor(RALOF)?;
+        Some((
+            a.package()?.id,
+            a.procedure_kind()?.clone(),
+            a.feet(),
+            a.activity()?,
+        ))
+    };
+    r.until("Ralof's escort", 60, |s, _| {
+        s.ai()
+            .and_then(|ai| ai.driver.ai.actor(RALOF)?.package())
+            .is_some_and(|p| p.id == ESCORT)
+    });
+    let (_, kind, from, _) = ralof(&r).expect("Ralof");
+    assert_eq!(kind, ProcedureKind::Escort);
+    // The player stays: he goes on ahead a little and waits.
+    r.wait(900);
+    let (_, _, at, doing) = ralof(&r).expect("Ralof");
+    let ahead = at.truncate().distance(r.feet().truncate());
+    eprintln!("from {from} to {at}, {ahead} ahead, {doing:?}");
+    assert!(ahead < 800.0, "he ran ahead: {ahead}");
+    assert_eq!(doing, Activity::Going, "waiting is not arriving");
+    // Beside him again, he goes on.
+    let player = rt(&mut r).player();
+    move_to(rt(&mut r), player, RALOF);
+    r.wait(300);
+    let (_, _, on, _) = ralof(&r).expect("Ralof");
+    assert!(on.distance(at) > 200.0, "he stayed at {at}: {on}");
+}
+
+/// `ObjectReference.MoveTo`.
+fn move_to(rt: &mut Runtime, who: GlobalFormId, to: GlobalFormId) {
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let to = Value::Object(object(to));
+    rt.vm_mut().call_method(object(who), "MoveTo", vec![to]);
+    rt.run_ops(1_000_000);
 }
