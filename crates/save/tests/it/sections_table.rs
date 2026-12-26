@@ -62,6 +62,7 @@ fn world_state() -> sky_save::WorldState {
                 side: Some(sky_ai::furniture::Side::Left),
                 unseated: false,
                 told: false,
+                branch: None,
             },
             ActorMemory {
                 reference: gid(BOSS),
@@ -74,6 +75,7 @@ fn world_state() -> sky_save::WorldState {
                 side: None,
                 unseated: true,
                 told: true,
+                branch: Some(3),
             },
         ],
         bodies: vec![BodyState {
@@ -660,7 +662,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 #[rustfmt::skip]
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"ACTV", 1, 25, 0x88b940e7b5bc008b),
-    (*b"AIPR", 4, 102, 0x8cdacb9f561e138e),
+    (*b"AIPR", 5, 105, 0xcc4d086bc6543513),
     (*b"ALGV", 1, 11, 0xfb45186a3ed2f6e2),
     (*b"ANRG", 1, 11, 0xe96e9daa4bdd1dd8),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),

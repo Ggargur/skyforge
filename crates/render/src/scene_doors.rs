@@ -48,11 +48,16 @@ pub(super) struct DoorPose {
 impl DoorPose {
     /// The transform of the shape at NIF block `block`, relative to the
     /// model, given its `rest` transform (None: not a leaf of the graph).
+    #[cfg(test)]
     pub fn shape(&self, block: u32, rest: Mat4) -> Mat4 {
-        match self.graph.node_of(block) {
-            Some(n) => self.delta[n] * rest,
-            None => rest,
-        }
+        self.moved(block, rest).unwrap_or(rest)
+    }
+
+    /// [`shape`](Self::shape), or None for a block the pose leaves where
+    /// the model has it: a graph's clips may have moved that one.
+    pub fn moved(&self, block: u32, rest: Mat4) -> Option<Mat4> {
+        let delta = self.delta.get(self.graph.node_of(block)?)?;
+        (!delta.abs_diff_eq(Mat4::IDENTITY, 1e-4)).then(|| *delta * rest)
     }
 }
 
@@ -112,19 +117,16 @@ impl DoorPose {
         playing: &Playing,
         seconds: f64,
     ) -> Option<DoorPose> {
-        let moves = |seq: &usize| {
-            let tracks = graph
-                .sequences
-                .get(*seq)
-                .into_iter()
-                .flat_map(|s| &s.tracks);
+        let moves = |seq: usize| {
+            let tracks = graph.sequences.get(seq).into_iter().flat_map(|s| &s.tracks);
             tracks
                 .into_iter()
                 .any(|t| matches!(t.target, Target::Node(_)))
         };
-        let mut named = playing.sequences.iter().filter_map(|n| graph.sequence(n));
-        let seq = named.find(moves)?;
-        Some(DoorPose::of(graph, seq, seconds.max(0.0)))
+        let mut named = (playing.sequences.iter().enumerate())
+            .filter_map(|(i, n)| Some((i, graph.sequence(n)?)));
+        let (i, seq) = named.find(|&(_, s)| moves(s))?;
+        Some(DoorPose::of(graph, seq, playing.seconds(i, seconds)))
     }
 
     /// The pose of a moving instance held `seconds` into the sequence
@@ -186,7 +188,7 @@ impl Scene {
         }
     }
 
-    /// Has the bench placed as `model` at `transform` play `playing`: its
+    /// Has the object placed as `model` at `transform` play `playing`: its
     /// effect's particles and shaders, and the nodes the sequences move.
     /// A new [`Playing::cue`] starts them from now. None puts it back as
     /// its graph starts.
@@ -423,6 +425,7 @@ mod tests {
         let rest = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(p.shape(99, rest), rest);
         assert_eq!(p.shape(0, rest), rest, "the root stays");
+        assert_eq!(p.moved(0, rest), None, "left to the graph's clips");
     }
 
     #[test]

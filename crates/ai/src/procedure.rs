@@ -41,9 +41,12 @@
 //! to [`SEAT_TRIES`] in a row. A marker whose entry is off the navmesh
 //! (a seat up on a cart) is taken once the actor is within [`USE_REACH`]
 //! of its entry in plan view.
-//! - Escort: walk to the centre, waiting (facing the target) while the
-//!   target is farther than the package's waiting distance until it is
-//!   [`ESCORT_SLACK`] inside it.
+//! - Escort: go to the centre at the package's speed, waiting (facing the
+//!   target) while the target is farther than the package's waiting
+//!   distance until it is [`ESCORT_SLACK`] inside it.
+//! - Travel: go to the centre, then stand. One that finds no way (the
+//!   navmesh there not loaded) waits [`TRAVEL_RETRY`], longer each time, and asks
+//!   again.
 //! - Flee: run to the centre when the package has one, else away from the
 //!   target until [`FLEE_SAFE`] from it.
 //! - UseItemAt: go to the target (else the centre) and stand facing it.
@@ -57,18 +60,26 @@
 //! their timings): the idle and use times, the chance to use a marker,
 //! the minimum radius ([`MIN_RADIUS`]), the follow, escort, flee and talk
 //! distances, the end of a patrol that does not loop, and what a failed
-//! move does (sandbox idles briefly and picks another point; the others
-//! stand).
+//! move does (sandbox idles briefly and picks another point; a travel and
+//! an escort ask again; the others stand).
 
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::Gait;
 
 use crate::furniture::{Furniture, FurnitureSet, Marker, MarkerUse, Seat};
+use crate::locomotion::within;
 use crate::navmesh::NavWorld;
 use crate::package::ProcedureKind;
 use crate::rng::Rng;
 
+/// Seconds a travel that found no way waits before it asks again, twice as
+/// long after each failure in a row, [`TRAVEL_SLOWER`] times at most: a way
+/// that is searched for and not there costs the whole mesh it is on.
+/// TODO(unverified): the original's; no public source gives one.
+pub const TRAVEL_RETRY: (f32, f32) = (2.0, 4.0);
+/// How many times [`TRAVEL_RETRY`] is doubled.
+pub const TRAVEL_SLOWER: u8 = 2;
 /// Seconds a sandboxing actor idles between walks.
 pub const SANDBOX_IDLE: (f32, f32) = (4.0, 14.0);
 /// Chance that a sandboxing actor uses a marker rather than walks.
@@ -394,6 +405,12 @@ impl Procedure {
         match self.phase {
             // An escort that turns to wait is still on its way.
             Phase::Facing(_) if self.kind == ProcedureKind::Escort => Activity::Going,
+            // One that idles between two tries of its way is too.
+            Phase::Idle { .. }
+                if matches!(self.kind, ProcedureKind::Travel | ProcedureKind::Escort) =>
+            {
+                Activity::Going
+            }
             Phase::Start => Activity::Starting,
             Phase::Going { .. } => Activity::Going,
             Phase::Idle { .. } => Activity::Idling,
@@ -403,17 +420,21 @@ impl Procedure {
         }
     }
 
-    /// Whether the procedure has done what it is for: a travel that
-    /// stands, a patrol that does not repeat at the end of its chain. None
-    /// for the procedures whose end is not told apart. A travel also
-    /// stands where it failed: whether it arrived is the caller's to say
-    /// ([`crate::Ai`] looks at where the actor is).
+    /// Whether the procedure has done what it is for: a travel or an
+    /// escort that stands (CK wiki "Escort (Procedure)": it completes when
+    /// the escorting actor reaches the destination; one that turns to wait
+    /// is still on its way), a patrol that does not repeat at the end of
+    /// its chain. None for the procedures whose end is not told apart. A
+    /// travel also stands where the way out leads (a door): whether it
+    /// arrived is the caller's to say ([`crate::Ai`] looks at where the
+    /// actor is).
     ///
     /// TODO(unverified): which procedures the game counts as done.
     pub fn finished(&self, repeat: bool) -> Option<bool> {
         let there = matches!(self.phase, Phase::Standing | Phase::Facing(_));
         match self.kind {
             ProcedureKind::Travel | ProcedureKind::Activate => Some(there),
+            ProcedureKind::Escort => Some(self.phase == Phase::Standing),
             ProcedureKind::Patrol if !repeat => Some(self.patrol_over()),
             _ => None,
         }
@@ -532,6 +553,13 @@ impl Procedure {
                 Some(match then {
                     Then::Idle if failed => self.idle(i.rng, (1.0, 3.0)),
                     Then::Idle => self.idle(i.rng, SANDBOX_IDLE),
+                    // A way not there yet: asked again after a while.
+                    Then::Stand if failed && self.kind == ProcedureKind::Travel => {
+                        let slower = f32::from(1_u8 << self.tries.min(TRAVEL_SLOWER));
+                        self.tries = self.tries.saturating_add(1);
+                        let (min, max) = TRAVEL_RETRY;
+                        self.idle(i.rng, (min * slower, max * slower))
+                    }
                     Then::Sleep if !failed => {
                         self.phase = Phase::Sleeping;
                         Order::Stand
@@ -872,6 +900,10 @@ impl Procedure {
         if let Some(o) = self.going(i) {
             return o;
         }
+        // Only a travel idles here: between two tries of its way.
+        if let Some(o) = self.retry(i) {
+            return o;
+        }
         match self.phase {
             Phase::Start => {
                 let Some(centre) = i.centre else {
@@ -1028,9 +1060,7 @@ impl Procedure {
             return self.follow(i);
         };
         let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
-        if i.at.truncate().distance(centre.truncate()) <= tolerance
-            || matches!(self.phase, Phase::Standing)
-        {
+        if within(i.at, centre, tolerance) || matches!(self.phase, Phase::Standing) {
             return self.stand();
         }
         if let Some(target) = i.target {
@@ -1049,7 +1079,7 @@ impl Procedure {
         if let Some(order) = self.retry(i) {
             return order;
         }
-        self.go(centre, Gait::Walk, tolerance, Then::Stand)
+        self.go(centre, i.gait, tolerance, Then::Stand)
     }
 
     fn flee(&mut self, i: &mut ProcInput<'_>) -> Order {
@@ -1953,6 +1983,37 @@ mod tests {
         assert_eq!(p.activity(), Activity::Standing);
     }
 
+    /// Over its place or under it is not at it: it would stand there for
+    /// good, its end never told.
+    #[test]
+    fn an_escort_beside_its_place_on_another_level_goes_on() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Escort);
+        let above = Some(Vec3::new(200.0, 0.0, 200.0));
+        let o = sim.tick(&mut p, above, 256.0, None);
+        assert!(matches!(o, Order::Go { .. }), "{o:?}");
+    }
+
+    /// CK wiki "Package Flags": the preferred speed is kept throughout the
+    /// package.
+    #[test]
+    fn an_escort_goes_at_its_package_s_speed() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Escort);
+        // The stand-in world's package gait is a run.
+        let o = sim.tick(&mut p, Some(Vec3::new(900.0, 0.0, 0.0)), 0.0, None);
+        assert!(
+            matches!(
+                o,
+                Order::Go {
+                    gait: Gait::Run,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+    }
+
     /// A walk that failed (a step, a body in the way) is taken up again:
     /// whoever waits for the escort to arrive would wait for ever.
     #[test]
@@ -2021,16 +2082,32 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_move_makes_travel_stand_and_sandbox_retry() {
+    fn a_failed_move_makes_travel_wait_and_sandbox_retry() {
         let mut sim = Sim::new(Vec3::ZERO);
         let mut p = Procedure::new(ProcedureKind::Travel);
-        sim.tick(&mut p, Some(Vec3::new(900.0, 0.0, 0.0)), 0.0, None);
+        let goal = Some(Vec3::new(900.0, 0.0, 0.0));
+        sim.tick(&mut p, goal, 0.0, None);
         sim.status = MoveStatus::Failed;
-        assert_eq!(
-            sim.tick(&mut p, Some(Vec3::new(900.0, 0.0, 0.0)), 0.0, None),
-            Order::Stand
-        );
-        assert_eq!(p.activity(), Activity::Standing);
+        assert_eq!(sim.tick(&mut p, goal, 0.0, None), Order::Stand);
+        // Still on its way, and it asks again after a while.
+        assert_eq!(p.activity(), Activity::Going);
+        assert_eq!(p.finished(true), Some(false));
+        sim.status = MoveStatus::Idle;
+        let waited = (1..200)
+            .find(|_| matches!(sim.tick(&mut p, goal, 0.0, None), Order::Go { .. }))
+            .expect("asks again");
+        // Ticks of 0.1 s.
+        assert!((15..=50).contains(&waited), "{waited}");
+        // Each failure in a row waits twice as long, up to four times.
+        for (low, high) in [(35, 90), (75, 170), (75, 170)] {
+            sim.status = MoveStatus::Failed;
+            sim.tick(&mut p, goal, 0.0, None);
+            sim.status = MoveStatus::Idle;
+            let waited = (1..400)
+                .find(|_| matches!(sim.tick(&mut p, goal, 0.0, None), Order::Go { .. }))
+                .expect("asks again");
+            assert!((low..=high).contains(&waited), "{waited}");
+        }
 
         let mut p = Procedure::new(ProcedureKind::Sandbox);
         // Outside the area: goes.
