@@ -111,6 +111,7 @@ mod race_menu_real;
 mod regard_real;
 mod saves;
 mod saves_real;
+mod scene_packages_real;
 mod scripted;
 mod scripts;
 mod scripts_real;

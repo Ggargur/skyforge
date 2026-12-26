@@ -630,6 +630,30 @@ impl Package {
         Some(PackageLocation { place, radius: 0.0 })
     }
 
+    /// The aliases its locations and targets name, each once: what
+    /// [`Package::bind_aliases`] asks for. Empty after all are bound.
+    pub fn aliases(&self) -> Vec<i32> {
+        let choices = self.tree.iter().flat_map(|t| &t.choices);
+        let all = std::iter::once((self.location, self.target))
+            .chain(choices.map(|c| (c.location, c.target)));
+        let mut out: Vec<i32> = all
+            .flat_map(|(l, t)| {
+                let place = match l.map(|l| l.place) {
+                    Some(Location::Alias(a)) => Some(a),
+                    _ => None,
+                };
+                let target = match t {
+                    Some(Target::Alias(a)) => Some(a),
+                    _ => None,
+                };
+                place.into_iter().chain(target)
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Puts the references `filled` gives in the places of the alias
     /// locations and targets; an empty alias stays as it is.
     pub fn bind_aliases(&mut self, filled: &dyn Fn(i32) -> Option<GlobalFormId>) {
