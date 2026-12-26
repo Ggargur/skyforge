@@ -133,7 +133,9 @@ impl Mover {
     /// the foot of a ledge ([`Path::landings`]).
     pub fn landing(&self) -> Option<Vec3> {
         let path = self.path.as_ref()?;
-        path.landings.contains(&self.next).then(|| self.next_corner())?
+        path.landings
+            .contains(&self.next)
+            .then(|| self.next_corner())?
     }
 
     /// Whether feet at `at` are within the tolerance of the goal.
@@ -255,7 +257,11 @@ impl Mover {
             let on = self.next_corner().map(|c| flat(c - at));
             let on = on.filter(|on| on.length() > CORNER_RADIUS);
             if let Some(on) = on.and_then(Vec2::try_normalize) {
-                let side = if self.repaths.is_multiple_of(2) { 1.0 } else { -1.0 };
+                let side = if self.repaths.is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                };
                 return Steer::Go {
                     direction: (on.perp() * side - on).normalize(),
                     gait: self.gait,
