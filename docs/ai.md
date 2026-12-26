@@ -203,10 +203,17 @@ package is read again and its procedure starts anew, with no package events;
 an empty alias stands for the editor location, as in an alias's package (both
 TODO(unverified)). Nothing of it is saved: a load gives the package anew.
 
+A scene's package leads through load doors as an actor's own does, on screen
+and off: where an actor's place is chosen, it is tried before the alias and
+own packages, at any hour, when its conditions pass. An actor offstage that
+reaches the place of its scene's `Travel` package is reported to the scene as
+arrived. So Borri comes out of High Hrothgar to teach Whirlwind Sprint.
+
 Not yet: the override package lists of an alias (`SPOR`, `OCOR`, `GWOR`,
 `ECOR`), location-alias places, alias targets of an actor's own packages, and
-the load doors toward a place only an alias package names (they are known once
-the space they are in has been read).
+the load doors toward a place only an alias or scene package names (they are
+known once the space they are in has been read). An actor of a cell never
+read is not moved by a scene's package either.
 
 ## Procedures
 

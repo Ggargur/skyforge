@@ -319,3 +319,79 @@ fn move_to(rt: &mut Runtime, who: GlobalFormId, to: GlobalFormId) {
     rt.vm_mut().call_method(object(who), "MoveTo", vec![to]);
     rt.run_ops(1_000_000);
 }
+
+const MQ105: GlobalFormId = GlobalFormId(0x0002_42BA);
+const BORRI_TEACHES: GlobalFormId = GlobalFormId(0x0002_F7AF);
+/// `MQ105BorriTeachWordPackage`: travel to a marker in the courtyard.
+const BORRI_OUT: GlobalFormId = GlobalFormId(0x0002_F7B0);
+const BORRI: GlobalFormId = GlobalFormId(0x0008_86B4);
+const COURTYARD_MARKER: GlobalFormId = GlobalFormId(0x000A_5471);
+
+/// Borri teaches Wuld in the courtyard: only his scene package leads him
+/// out of the hall, through its load door, while the player stays inside.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_scene_package_leads_through_a_load_door() {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+        return;
+    };
+    assert!(rt(&mut r).start_quest(MQ105));
+    r.wait(30);
+    assert_eq!(rt(&mut r).alias_ref(MQ105, 34), Some(BORRI), "Borri");
+    assert!(rt(&mut r).start_scene(BORRI_TEACHES, true));
+    r.until("Borri on his way out", 120, |s, _| {
+        s.ai().is_some_and(|ai| ai.away(BORRI).is_some())
+    });
+    let marker = rt(&mut r).position(COURTYARD_MARKER).expect("the marker");
+    let marker = Vec3::from(marker);
+    // Offstage he walks the rest of the way, and stays out.
+    r.until("Borri in the courtyard", 240, |s, _| {
+        let rt = s.runtime_mut().expect("scripts");
+        rt.position(BORRI)
+            .is_some_and(|p| Vec3::from(p).distance(marker) < 200.0)
+    });
+    // A load binds it anew: he does not go back in.
+    r.quicksave();
+    r.quickload();
+    r.wait(300);
+    let at = Vec3::from(rt(&mut r).position(BORRI).expect("Borri"));
+    assert!(at.distance(marker) < 200.0, "gone back: {at}");
+    // The player comes out: he is there, on the scene's package.
+    let player = rt(&mut r).player();
+    move_to(rt(&mut r), player, COURTYARD_MARKER);
+    r.until("Borri run in the courtyard", 120, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.scene_package(BORRI) == Some(BORRI_OUT))
+    });
+    r.wait(120);
+    let at = Vec3::from(rt(&mut r).position(BORRI).expect("Borri"));
+    assert!(at.distance(marker) < 300.0, "gone off: {at}");
+}
+
+/// Off screen too: the player waits in the courtyard when the scene
+/// starts, and Borri, in the hall no longer shown, comes out to it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_scene_package_leads_through_a_load_door_off_screen() {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+        return;
+    };
+    assert!(rt(&mut r).start_quest(MQ105));
+    r.wait(30);
+    let marker = rt(&mut r).position(COURTYARD_MARKER).expect("the marker");
+    let marker = Vec3::from(marker);
+    let player = rt(&mut r).player();
+    move_to(rt(&mut r), player, COURTYARD_MARKER);
+    r.until("the courtyard", 120, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.actor(BORRI).is_none() && ai.offstage(BORRI).is_some())
+    });
+    assert!(rt(&mut r).start_scene(BORRI_TEACHES, true));
+    r.until("Borri in the courtyard", 240, |s, _| {
+        s.ai().is_some_and(|ai| {
+            let ai = &ai.driver.ai;
+            ai.actor(BORRI)
+                .is_some_and(|a| a.feet().distance(marker) < 300.0)
+        })
+    });
+}

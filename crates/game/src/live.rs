@@ -57,6 +57,7 @@
 //!
 //! # Places in another space
 //!
+//! A package a scene gives is tried first (`live/scenes.rs`).
 //! Each package's place is resolved from the records to a space and a
 //! point ([`Place`]). The method, after UESP and the CK wiki ("AI
 //! packages" run offscreen at low process, `Actor.MoveToPackageLocation`):
@@ -136,6 +137,7 @@
 mod dress;
 mod followers;
 mod people;
+mod scenes;
 
 pub use followers::CATCH_UP;
 pub use people::{Census, People, Whereabouts};
@@ -298,6 +300,8 @@ struct Known {
     places: Vec<Places>,
     /// The packages its quest aliases give it, tried before its own.
     aliased: Vec<Aliased>,
+    /// The package a scene gives it, tried before those.
+    scene: Option<scenes::Directed>,
     home: Option<SpaceKey>,
     /// What it fights with ([`crate::combat`]).
     gear: crate::combat::Gear,
@@ -541,6 +545,8 @@ pub struct LiveAi {
     /// When running actors began waiting for a door out, and offstage
     /// actors for a way in near the player.
     leave_waits: HashMap<GlobalFormId, Wait>,
+    /// The actors whose [`Known::scene`] is set ([`LiveAi::follow_scenes`]).
+    directed: Vec<GlobalFormId>,
     arrive_waits: HashMap<GlobalFormId, Wait>,
     /// The load doors between spaces known so far.
     graph: SpaceGraph,
@@ -746,7 +752,11 @@ fn place_of(
     package: &sky_ai::Package,
     location: Option<PackageLocation>,
 ) -> Option<Place> {
-    if let Some(a) = known.aliased.iter().find(|a| a.package.id == package.id) {
+    let directed = known.scene.iter().map(|s| &s.given);
+    if let Some(a) = directed
+        .chain(&known.aliased)
+        .find(|a| a.package.id == package.id)
+    {
         return a.places.at(package, location);
     }
     let i = known
@@ -981,6 +991,7 @@ impl LiveAi {
             player: Vec3::ZERO,
             view: Vec3::ZERO,
             leave_waits: HashMap::new(),
+            directed: Vec::new(),
             arrive_waits: HashMap::new(),
             graph: SpaceGraph::new(),
             toward_for: None,
@@ -1291,6 +1302,7 @@ impl LiveAi {
         self.toward_for = None;
         self.cursor = None;
         self.dirty = true;
+        self.directed.clear();
         self.leave_waits.clear();
         self.arrive_waits.clear();
         self.trips.clear();
@@ -1441,6 +1453,7 @@ impl LiveAi {
         let starting = host.as_deref().is_some_and(|h| !h.is_running());
         if !starting {
             self.follow_aliases(world, host.as_deref_mut());
+            self.follow_scenes(world, host.as_deref_mut());
             self.refresh_ways(world, host.as_deref(), here);
             for (cell, read) in std::mem::take(&mut self.held) {
                 self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
@@ -1783,7 +1796,8 @@ impl LiveAi {
                 .known
                 .values()
                 .flat_map(|k| {
-                    let aliased = k.aliased.iter().flat_map(|a| a.places.all());
+                    let directed = k.scene.iter().map(|s| &s.given);
+                    let aliased = directed.chain(&k.aliased).flat_map(|a| a.places.all());
                     let own = k.places.iter().flat_map(Places::all);
                     own.chain(aliased).map(|p| p.space)
                 })
@@ -2033,6 +2047,7 @@ impl LiveAi {
             return;
         };
         self.sync_alias(world, rt, id);
+                self.sync_scene(world, rt, id);
         let Some(space) = space_now(world, rt, id) else {
             return;
         };
@@ -2053,6 +2068,7 @@ impl LiveAi {
                 project: a.project.clone(),
                 places: a.places.clone(),
                 aliased: Vec::new(),
+                scene: None,
                 home: a.home,
                 gear: a.gear.clone(),
             },
@@ -2096,6 +2112,15 @@ impl LiveAi {
             };
             places.at(p, location)
         };
+        if let Some(a) = known.scene.as_ref().map(|s| &s.given)
+            && runtime.is_some_and(|rt| {
+                // Whatever the time of day.
+                rt.package_conditions_pass(Some(a.quest), actor, &a.package.conditions)
+            })
+        {
+            let at = place(&a.package, Some(a.quest), &a.places);
+            return Some((&a.package, at, Some(a.quest)));
+        }
         for a in &known.aliased {
             let passes = sky_ai::select(std::slice::from_ref(&a.package), time, |p| {
                 runtime.is_some_and(|rt| {
@@ -2183,6 +2208,7 @@ impl LiveAi {
             // What its aliases give it, before it is chosen or run.
             if let Some(rt) = host.as_deref().and_then(ScriptHost::runtime) {
                 self.sync_alias(world, rt, id);
+                self.sync_scene(world, rt, id);
             }
             let Some(h) = host.as_deref_mut() else {
                 if !never {
@@ -2950,6 +2976,11 @@ impl LiveAi {
         let here = self.here?;
         let p = a.package()?;
         let k = self.known.get(&a.reference)?;
+        // A scene's package not given yet: not off for another before.
+        let given = self.driver.ai.scene_package(a.reference);
+        if (k.scene.as_ref()).is_some_and(|s| given != Some(s.given.package.id)) {
+            return None;
+        }
         let place = place_run(k, a)?;
         (place.space != here).then_some((p.id, place))
     }
