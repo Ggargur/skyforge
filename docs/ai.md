@@ -203,7 +203,8 @@ cell. One disabled, or sent where the player looks, stays at home until his
 turn offstage takes him there. One no alias and no scene gives a package any
 more, whom the runtime was never told of, goes home. One whom the runtime has
 short of his package's place after a load, saved on his way there, sets out
-again.
+again, as does one a script moves while he is away. Nobody offstage in a cell
+still being read sets out until it is in.
 
 ### Aliases of a scene's package
 

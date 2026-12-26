@@ -3084,8 +3084,9 @@ impl LiveAi {
                 }
                 self.unseen.remove(&id);
             }
-            // Moved to another space, or moved while not running.
-            let mut away = space.map(|s| self.away_from_runtime(rt, id, s, time));
+            // Moved to another space, or moved while not running. One
+            // still sent somewhere sets out again from there.
+            let mut away = space.map(|s| self.found_away(rt, id, s, time));
             let moved = match (self.away.get(&id), &away) {
                 (Some(old), Some(new)) => old.space != new.space || old.at.distance(new.at) > 1.0,
                 _ => true,
@@ -3531,6 +3532,10 @@ impl LiveAi {
             let (Some(w), Some(k)) = (self.away.get(&id).copied(), self.known.get(&id)) else {
                 continue;
             };
+            // His cell is being read: no floor under him yet to set out on.
+            if w.cell.is_some_and(|c| self.pending.contains(&c)) {
+                continue;
+            }
             let rt = h.runtime();
             if rt.is_some_and(|rt| still(rt, id)) {
                 continue;

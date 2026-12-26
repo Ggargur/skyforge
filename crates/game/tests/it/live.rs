@@ -3197,3 +3197,35 @@ fn a_guide_left_behind_at_the_second_door_comes_through_it_too() {
         at.is_some_and(|s| s != town)
     });
 }
+
+/// One offstage in a cell shown but still being read does not set out from
+/// it: there is no floor under her yet.
+#[test]
+fn one_in_a_cell_still_being_read_does_not_set_out() {
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let inn = records();
+    let reader: CellReader = Arc::new(move |cell: GlobalFormId| {
+        if cell == gid(fx::TOWN_CELL) {
+            let _ = held
+                .lock()
+                .map(|rx| rx.recv_timeout(Duration::from_secs(60)));
+        }
+        inn(cell)
+    });
+    let mut g = Game::with(22.5, reader);
+    // In bed in the town, the inn's cell the only one shown.
+    g.until(|g| g.ai.offstage(gid(ACTOR)).is_some());
+    let at = |g: &Game| g.ai.offstage(gid(ACTOR)).map(|w| w.at);
+    let bed = at(&g);
+    g.go_to_town();
+    g.player = Vec3::new(9000.0, 0.0, 0.0);
+    g.hour = 6.5;
+    for _ in 0..30 {
+        g.frame();
+    }
+    assert!(g.ai.pending() > 0, "the town is in already");
+    assert_eq!(at(&g), bed, "set out without a floor");
+    release.send(()).expect("the reader");
+    g.until(|g| at(g) != bed);
+}
