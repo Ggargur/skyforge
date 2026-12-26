@@ -6,7 +6,7 @@ use std::time::Instant;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Teleport;
 
-use super::Session;
+use super::{Session, favor};
 use crate::audio::AudioOut;
 use crate::player::Act;
 use crate::sink::SceneSink;
@@ -69,6 +69,21 @@ pub(super) struct GameInPlay {
     pub(super) opening_wanted: bool,
     /// The wait after the death is over: load the last save this frame.
     pub(super) reload_after_death: bool,
+    /// I was pressed: the inventory menu opens.
+    pub(super) inventory_request: bool,
+    /// P was pressed: the magic menu opens.
+    pub(super) magic_request: bool,
+    /// The player is put at the bench when its menu opens
+    /// ([`Session::use_bench`]).
+    pub(super) craft_flag: bool,
+    /// Space pressed while walking, until the next physics frame.
+    pub(super) jump: bool,
+    /// Bounty notices raised before the string tables were read.
+    pub(super) held_notices: crate::crime::HeldNotices,
+    /// The follower's favour as the host carries it out (`favor`).
+    pub(super) favor_run: Option<favor::Run>,
+    /// When the activate key was pressed, until handled.
+    pub(super) activate: Option<Instant>,
 }
 
 impl<A: AudioOut> Session<A> {
@@ -78,7 +93,7 @@ impl<A: AudioOut> Session<A> {
         // The conversation, then the heads it turned.
         self.end_talk(scene);
         self.heads.clear(scene);
-        self.trap_contacts = Default::default();
+        self.trap_contacts.clear();
         // Its message boxes: one left up would hold the loaded world still.
         if let Some(ui) = self.ui.as_mut() {
             ui.clear_messages();
@@ -133,6 +148,9 @@ impl<A: AudioOut> Session<A> {
         {
             m.take_down();
         }
+        // The walk of a follower's favour is a detour of its actor in
+        // the AI, which the load drops with every actor (`LiveAi::loaded`):
+        // nothing of `play.favor_run` is given back here.
         self.forget_game_in_play();
     }
 
@@ -284,15 +302,6 @@ impl<A: AudioOut> Session<A> {
             constellation: _,
             sky_menu: _,
             sky_menu_was_open: _,
-
-            // The game's, but a load does not clear them yet.
-            inventory_request: _,
-            magic_request: _,
-            activate: _,
-            jump: _,
-            craft_flag: _,
-            favor_run: _,
-            held_notices: _,
         } = self;
         *play = GameInPlay::default();
         // Spaces prefetched or just left hold bodies picked for it.

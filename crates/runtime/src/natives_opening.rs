@@ -5,9 +5,9 @@
 //! shows help messages ([`Message::Help`]). Neither is saved.
 //!
 //! `ShowAsHelpMessage` and `ResetHelpMessage` are as the CK wiki's pages of
-//! them describe (read as search excerpts). The others do what their names
-//! and the game's scripts' use of them say.
-//! TODO(unverified): their CK wiki pages were not read.
+//! them describe (read as search excerpts), and `GetDistance` as its page
+//! says. The others do what their names and the game's scripts' use of them
+//! say. TODO(unverified): their CK wiki pages were not read.
 
 use sky_papyrus::{NativeCall, Value};
 use sky_world::CellSpace;
