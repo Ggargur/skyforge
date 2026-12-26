@@ -265,3 +265,92 @@ fn a_reset_container_and_a_deleted_holder_keep_the_item() {
     let lying = rt.loose_item(made).expect("lies where its holder was");
     assert_eq!(lying.base, item);
 }
+
+fn object(id: sky_loadorder::GlobalFormId) -> Value {
+    Value::Object(ObjRef::new(form_handle(id), "ObjectReference"))
+}
+
+/// Calls `function` on the reference `on`.
+fn on(rt: &mut Runtime, on: sky_loadorder::GlobalFormId, function: &str, args: Vec<Value>) {
+    let who = ObjRef::new(form_handle(on), "ObjectReference");
+    call(rt, who, function, args);
+}
+
+fn remove(
+    rt: &mut Runtime,
+    from: sky_loadorder::GlobalFormId,
+    what: sky_loadorder::GlobalFormId,
+    to: Value,
+) {
+    let args = vec![object(what), Value::Int(1), true.into(), to];
+    on(rt, from, "RemoveItem", args);
+}
+
+/// `RemoveItem` of the reference takes that one out and deletes it, or
+/// moves it to the other container (CK wiki "RemoveItem -
+/// ObjectReference").
+#[test]
+fn a_script_removes_the_held_reference_by_name() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let player = rt.player();
+    rt.add_item(player, item, 2);
+    // Not in this inventory: nothing happens.
+    remove(&mut rt, player, made, Value::None);
+    assert_eq!(rt.item_count(player, item), 2);
+    assert_eq!(rt.item_count(gid(CHEST), item), 1);
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    moves(&mut rt);
+    // To another container: itself.
+    remove(&mut rt, player, made, object(gid(GUARD)));
+    assert_eq!(rt.item_count(player, item), 2);
+    assert_eq!(rt.item_count(gid(GUARD), item), 2);
+    assert_eq!(moves(&mut rt), 1);
+    // Without one: gone for good, one of them, and it was told nothing.
+    remove(&mut rt, gid(GUARD), made, Value::None);
+    assert_eq!(rt.item_count(gid(GUARD), item), 1);
+    assert_eq!(moves(&mut rt), 0, "destroyed: no OnContainerChanged");
+    assert!(!rt.is_held(made));
+    assert!(is_disabled(&mut rt, made));
+    assert_eq!(rt.alias_ref(gid(QUEST), 1), Some(made));
+    assert_ne!(rt.drop_item(gid(GUARD), item, 1), Some(made));
+}
+
+fn is_disabled(rt: &mut Runtime, r: sky_loadorder::GlobalFormId) -> bool {
+    let who = ObjRef::new(form_handle(r), "ObjectReference");
+    matches!(call(rt, who, "IsDisabled", vec![]), Value::Bool(true))
+}
+
+/// CK wiki "MoveTo - ObjectReference": a reference in a container is taken
+/// out of it. "Using the Vanilla Courier": disabling one does not work.
+#[test]
+fn a_script_moves_disables_and_deletes_a_held_reference() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let other = rt.alias_ref(gid(QUEST), 3).expect("filled");
+    on(&mut rt, made, "Disable", vec![false.into()]);
+    assert_eq!(rt.item_count(gid(CHEST), item), 1);
+    let player = rt.player();
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    assert_eq!(rt.drop_item(player, item, 1), Some(made));
+    assert!(rt.pick_up(made, player).is_some());
+    moves(&mut rt);
+    let args = vec![
+        object(gid(GUARD)),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        true.into(),
+    ];
+    on(&mut rt, made, "MoveTo", args);
+    assert_eq!(rt.item_count(player, item), 0);
+    assert!(!rt.is_held(made) && !is_disabled(&mut rt, made));
+    assert_eq!(rt.loose_item(made).expect("lies there").base, item);
+    assert_eq!(moves(&mut rt), 1);
+    // `Delete` of the guard's: its count goes too.
+    on(&mut rt, other, "Delete", vec![]);
+    assert_eq!(rt.item_count(gid(GUARD), item), 0);
+    assert!(!rt.is_held(other) && is_disabled(&mut rt, other));
+}

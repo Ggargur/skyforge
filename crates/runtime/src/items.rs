@@ -485,6 +485,62 @@ impl State {
         })
     }
 
+    /// A script takes the reference `r` out of whoever holds it, one item
+    /// with it: `to_world`, it is put where its holder is (CK wiki "MoveTo -
+    /// ObjectReference"), else it is destroyed (CK wiki "RemoveItem -
+    /// ObjectReference"), its scripts told nothing. How many the holder
+    /// lost: none when the item was spent. None when nobody holds `r`.
+    pub(crate) fn take_out(&mut self, r: GlobalFormId, to_world: bool) -> Option<u32> {
+        let holder = self.inventories.held.remove(&r)?;
+        let form = self.reference(r)?.base?;
+        let how = Move {
+            item_ref: Some(r),
+            ..Move::default()
+        };
+        let (taken, stolen) = self.take(holder, form, 1, how);
+        let at = self.reference(holder).map(|s| (s.position, s.angle));
+        let cell = self.parent_cell(holder);
+        if let Some(s) = self.reference(r) {
+            if let Some((p, a)) = at {
+                s.position = p;
+                s.angle = [0.0, 0.0, a[2]];
+            }
+            s.cell = cell.or(s.cell);
+            s.disabled = !to_world;
+            s.enable_parent = None;
+        }
+        if to_world {
+            self.lie(r, 1, stolen);
+            self.queue_inventory_event(InventoryEvent::ContainerChanged {
+                item_ref: r,
+                new: None,
+                old: Some(holder),
+            });
+        } else {
+            self.crafting.popped.clear();
+            self.inventories.stacks.remove(&r);
+            self.inventories.dropped.remove(&r);
+        }
+        self.note_enable_flip(r);
+        Some(taken)
+    }
+
+    /// Notes that `r` lies in the world standing for `count` items,
+    /// `stolen` of them: kept for every drop, how many it stands for, and
+    /// that it was dropped (whose it is, see `owner_of`). The improvements
+    /// and used charge of the copies just taken lie with it.
+    fn lie(&mut self, r: GlobalFormId, count: u32, stolen: u32) {
+        let stacks = &mut self.inventories.stacks;
+        if stacks.len() < MAX_HELD || stacks.contains_key(&r) {
+            stacks.insert(r, (count, stolen));
+        }
+        let popped = std::mem::take(&mut self.crafting.popped);
+        self.inventories.dropped.remove(&r);
+        if !popped.is_empty() && self.inventories.dropped.len() < MAX_HELD {
+            self.inventories.dropped.insert(r, popped);
+        }
+    }
+
     /// `holder` drops `count` of `form`: a reference stands for them where
     /// the holder is (the one it picked up, for a single item it held,
     /// else a new one for the stack). None when it has none.
@@ -536,17 +592,7 @@ impl State {
             s.disabled = false;
             s.enable_parent = None;
         }
-        // Kept for every drop: how many it stands for, and that it was
-        // dropped (whose it is, see `owner_of`).
-        if self.inventories.stacks.len() < MAX_HELD || self.inventories.stacks.contains_key(&r) {
-            self.inventories.stacks.insert(r, (taken, stolen));
-        }
-        // Its copies' improvements and used charge lie with it.
-        let popped = std::mem::take(&mut self.crafting.popped);
-        self.inventories.dropped.remove(&r);
-        if !popped.is_empty() && self.inventories.dropped.len() < MAX_HELD {
-            self.inventories.dropped.insert(r, popped);
-        }
+        self.lie(r, taken, stolen);
         self.note_enable_flip(r);
         Some(r)
     }

@@ -108,6 +108,7 @@ fn move_to_my_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
         return Ok(Value::None);
     };
     let cell = st.world.reference_cell(id);
+    st.take_out(id, true);
     st.put(id, home.position, home.angle, cell, cell.unwrap_or(id));
     Ok(Value::None)
 }

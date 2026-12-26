@@ -355,8 +355,19 @@ reference down. A script's `AddItem` of a held reference takes it out of
 whoever has it (CK wiki "AddItem - ObjectReference"). Where the holder is neither (one static) or the object is a
 leveled list (24), it lies at the holder instead.
 
+A script that names a held reference reaches the inventory. `RemoveItem`
+takes that one item out and deletes it, or moves it to the other container
+(CK wiki "RemoveItem - ObjectReference"): this is how 133 of the game's
+scripts take their thing back, as `MQ103` does with the Dragonstone.
+`MoveTo` and `MoveToMyEditorLocation` take it out of the inventory and put it
+where it is sent (CK wiki "MoveTo - ObjectReference"). `Disable` does
+nothing to it (CK wiki "Using the Vanilla Courier"). `Delete` takes it out
+for good (TODO(unverified): the CK wiki only says a delete waits while an
+alias holds the reference).
+
 While an alias holds it, the reference goes with the last item of its form
-that leaves an inventory, and with a stack dropped whole. A reset holder keeps
+that leaves an inventory, and with a stack dropped whole; a drop of one out
+of several puts the alias's reference down first. A reset holder keeps
 it, and a deleted one leaves it lying where it stood. The marker of a quest
 target somebody or something carries is on the carrier, and there is none
 while the player carries it.

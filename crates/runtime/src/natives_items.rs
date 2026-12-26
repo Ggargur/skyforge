@@ -103,6 +103,17 @@ fn remove_item(st: &mut State, c: &NativeCall<'_>) -> Res {
         st.fill_inventory(o);
     }
     let player = st.player;
+    if st.form_type(form) == "ObjectReference" || st.reference(form).is_some() {
+        if let Some(base) = st.reference(form).and_then(|r| r.base) {
+            let moved = remove_reference(st, holder, form, other);
+            if !silent && holder == player {
+                st.note_item(base, moved, false);
+            } else if !silent && other == Some(player) {
+                st.note_item(base, moved, true);
+            }
+        }
+        return Ok(Value::None);
+    }
     for item in items_of(st, form) {
         let moved = match other {
             Some(o) => st.transfer(holder, o, item, count),
@@ -117,6 +128,25 @@ fn remove_item(st: &mut State, c: &NativeCall<'_>) -> Res {
         }
     }
     Ok(Value::None)
+}
+
+/// `RemoveItem` naming the reference `r`: if `holder` has it, it goes to
+/// `other`, or is deleted (CK wiki "RemoveItem - ObjectReference"). How
+/// many items left `holder`.
+/// TODO(unverified): one item, whatever `aiCount` says.
+fn remove_reference(
+    st: &mut State,
+    holder: GlobalFormId,
+    r: GlobalFormId,
+    other: Option<GlobalFormId>,
+) -> u32 {
+    if st.inventories.held.get(&r) != Some(&holder) {
+        return 0;
+    }
+    match other {
+        Some(o) => st.move_reference(r, o).map_or(0, |p| p.count),
+        None => st.take_out(r, false).unwrap_or(0),
+    }
 }
 
 /// `GetItemCount(akItem)`.
