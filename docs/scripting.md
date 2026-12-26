@@ -514,8 +514,9 @@ where actors walk, and a script's `MoveTo` or `SetPosition` counts too. It
 reaches the actor's scripts, the aliases holding it and the magic effects on
 it. Either location may be None.
 
-- Not sent for where someone was first: the player's first cell of a new game
-  or a load, an actor the host places for the first time
+- Not sent for where someone was first: the player's first cell of a session,
+  the cell a new game's opening takes him from,
+  a load, an actor the host places for the first time
   (TODO(unverified): what the original sends there), and not for a reset or a
   respawn that takes an actor home.
 - Not sent for an actor in the air; on landing the location he took off from

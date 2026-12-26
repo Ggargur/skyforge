@@ -379,6 +379,9 @@ pub(crate) struct State {
     /// The cell the player is in, as the host tells it (not saved: told
     /// again every frame).
     pub(crate) player_cell: Option<GlobalFormId>,
+    /// Where the player stands is not where the story has him: his next
+    /// change of cell is his first placing ([`crate::location_events`]).
+    pub(crate) player_unplaced: bool,
     /// Actors in the air and the location each took off from
     /// ([`crate::location_events`]).
     pub(crate) in_flight: std::collections::HashMap<GlobalFormId, Option<GlobalFormId>>,
@@ -548,6 +551,7 @@ impl State {
             timers: Vec::new(),
             game_updates_held: false,
             player_cell: None,
+            player_unplaced: false,
             in_flight: Default::default(),
             clock_real: 0.0,
             clock_game: 0.0,

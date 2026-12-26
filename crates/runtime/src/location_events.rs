@@ -11,7 +11,8 @@
 //! it, then the scripts of the magic effects on it.
 //!
 //! Nothing is sent when nothing is known of where someone was: the player's
-//! first cell of a session (a new game, a load), and an actor the host
+//! first cell of a session, the one a new game's opening takes him from
+//! ([`crate::Runtime::player_not_placed_yet`]), and an actor the host
 //! places for the first time ([`crate::Runtime::place_reference`]).
 //! TODO(unverified): whether the original sends it there. Nor is it sent
 //! when a reset or a respawn takes an actor home.
@@ -126,6 +127,12 @@ impl crate::Runtime {
             let to = st.current_location(id);
             st.location_changed(id, from, to);
         }
+    }
+
+    /// The player stands where the host happened to put him (a new game,
+    /// until the opening moves him): leaving there tells him nothing.
+    pub fn player_not_placed_yet(&mut self) {
+        crate::natives::lock(&self.shared).player_unplaced = true;
     }
 
     /// Sends the event of `actor`'s change of location.

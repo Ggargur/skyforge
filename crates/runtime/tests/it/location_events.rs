@@ -93,6 +93,18 @@ fn the_player_hears_of_each_change_but_not_of_where_he_was_first() {
 }
 
 #[test]
+fn leaving_where_a_new_game_happened_to_put_him_tells_him_nothing() {
+    let (mut rt, _) = booted();
+    rt.set_player_cell(Some(gid(HOUSE)));
+    rt.player_not_placed_yet();
+    rt.set_player_cell(Some(gid(HOUSE)));
+    rt.set_player_cell(Some(gid(FARM)));
+    assert!(heard(&mut rt).is_empty());
+    rt.set_player_cell(Some(gid(HOUSE)));
+    assert_eq!(heard(&mut rt), ["player farm > house"]);
+}
+
+#[test]
 fn an_actor_the_host_walks_or_takes_away_hears_of_it() {
     let (mut rt, _) = booted();
     walk(&mut rt, 200.0);

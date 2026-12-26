@@ -565,6 +565,7 @@ impl Runtime {
             player: _,
             player_base: _,
             player_cell: _,
+            player_unplaced: _,
             // Who flies is the host's to say again.
             in_flight: _,
             player_marker,
@@ -1085,6 +1086,7 @@ impl Runtime {
         // The host says again where the player is and who flies: what the
         // game left behind knew must not make a change of location.
         st.player_cell = None;
+        st.player_unplaced = false;
         st.in_flight.clear();
         st.lookups.created = snap.created_refs;
         for r in &snap.refs {

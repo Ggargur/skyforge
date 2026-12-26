@@ -1302,6 +1302,7 @@ impl Runtime {
         let player = st.player;
         if let (Some(was), Some(now)) = (was, cell)
             && was != now
+            && !std::mem::take(&mut st.player_unplaced)
         {
             let (from, to) = (st.location_of_cell(was), st.location_of_cell(now));
             st.location_changed(player, from, to);
