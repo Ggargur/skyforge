@@ -825,7 +825,8 @@ fn unknown_functions_pass_and_are_counted() {
 /// The list of functions is the match's, so what reads it is not misled.
 #[test]
 fn every_evaluated_function_is_listed() {
-    let source = include_str!("eval.rs");
+    // A checkout on Windows may end its lines with CRLF.
+    let source = include_str!("eval.rs").replace("\r\n", "\n");
     let body = &source[source.find("\nfn function(").expect("the match")..];
     let body = &body[..body.find("\n    })\n}").expect("its end")];
     let mut arms: Vec<u16> = body
