@@ -3564,6 +3564,11 @@ mod tests {
         // Both let out as near the goal: the one nearer the walker.
         assert_eq!(taken(0.0, 1500.0), 100.0);
         assert_eq!(taken(900.0, 1500.0), 600.0);
+        // Hostile places still pick a door.
+        for x in [f32::NAN, f32::INFINITY, 1e30] {
+            let at = Some(Vec3::splat(x));
+            assert!(ways.door_to(hall, at, at).is_some(), "{x}");
+        }
     }
 
     /// With no shown door into a place's interior, a door into the
