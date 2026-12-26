@@ -1,6 +1,6 @@
 //! Helgen's keep on the real data: from the yard through a front door after
-//! Hadvar or Ralof, the hands cut free, the gear in the first room and, on
-//! Ralof's side, the first fight, with no stage set. The test here plays both sides with the menus from a save
+//! Hadvar or Ralof, the hands cut free, the gear in the first room and the
+//! first fight of each side, with no stage set. The test here plays both sides with the menus from a save
 //! made at the choice, and loads at the stages on the way; the walk from a
 //! new game goes on into the keep in `opening_unbroken_real.rs`.
 
@@ -194,13 +194,19 @@ pub(crate) fn open_the_gear(r: &mut Headless, side: Side, turns: f32) {
     for _ in 0..30 {
         step(r, &Input::default());
     }
-    // The guide may stand in the way of one side of the body.
-    for off in [Vec3::Z * 10.0, Vec3::new(-30.0, -30.0, -10.0)] {
-        r.face(at + off);
-        r.tap(KeyCode::KeyE);
-        r.wait(60);
-        if done(&r.session, 257) {
-            break;
+    // The guide may stand in the way of one side of the body: aim at
+    // others, then from another spot.
+    'spots: for spot in [None, Some((-80.0, 0.0)), Some((0.0, -80.0)), Some((80.0, 0.0))] {
+        if let Some((x, y)) = spot {
+            walk_up(r, &mut follower, at + Vec3::new(x, y, 0.0), 45.0);
+        }
+        for off in [Vec3::Z * 10.0, Vec3::new(-30.0, -30.0, -10.0)] {
+            r.face(at + off);
+            r.tap(KeyCode::KeyE);
+            r.wait(60);
+            if done(&r.session, 257) {
+                break 'spots;
+            }
         }
     }
     assert!(done(&r.session, 257), "not opened: {side:?}");
@@ -272,12 +278,23 @@ fn look(r: &Headless, side: Side) -> Before {
     }
 }
 
-/// Saves at the stage just reached, plays on a little and loads: the
-/// controls, the guide, the scene and the enemies are as they were.
-fn load_here(r: &mut Headless, side: Side, name: &str, enemies: bool) {
-    for _ in 0..30 {
+/// Steps until the guide has stood still for two seconds (or a minute).
+fn let_him_stand(r: &mut Headless, side: Side) {
+    let guide = alias(r, side.guide());
+    let (mut was, mut still, mut frames) = (position(r, guide), 0, 0);
+    while still < 30 && frames < 900 {
         step(r, &Input::default());
+        let at = position(r, guide);
+        still = if at.distance(was) < 2.0 { still + 1 } else { 0 };
+        (was, frames) = (at, frames + 1);
     }
+}
+
+/// Saves at the stage just reached, once the guide stands, plays on a
+/// little and loads: the controls, the guide, the scene and the enemies
+/// are as they were.
+fn load_here(r: &mut Headless, side: Side, name: &str, enemies: bool) {
+    let_him_stand(r, side);
     let was = look(r, side);
     assert!(was.scene.is_some(), "{name}: no scene");
     save_as(r, name);
@@ -338,6 +355,55 @@ fn first_fight(r: &mut Headless) {
     assert!(!way_on_locked(r), "the way on is locked");
 }
 
+/// After Hadvar through the first gate (265) and the second (267, 268) to
+/// the prisoners, who turn on them (270). From there the player only
+/// stands, made hard to kill: the fight is Hadvar's (280), and so is the
+/// way on (300).
+fn hadvars_first_fight(r: &mut Headless, turns: f32) {
+    let me = player(r);
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.set_actor_value(me, "Health", 100_000.0);
+    let mut follower = Follower::turning(turns);
+    follower.other = Some(Side::Hadvar.guide());
+    let follow = |r: &mut Headless, follower: &mut Follower, stage| {
+        let mut frames = 0;
+        while !done(&r.session, stage) {
+            assert!(
+                frames < 9000,
+                "no {stage}: me {} Hadvar {}",
+                position(r, me),
+                position(r, alias(r, Side::Hadvar.guide()))
+            );
+            follower.frame(r);
+            frames += 1;
+        }
+    };
+    follow(r, &mut follower, 268);
+    follower.stop(r);
+    // His package to pull the second gate's lever is still the scene's:
+    // after the load he must not leave for his alias's patrol outside.
+    load_here(r, Side::Hadvar, "second gate", true);
+    follow(r, &mut follower, 270);
+    follower.stop(r);
+    let mut frames = 0;
+    while !done(&r.session, 300) {
+        assert!(
+            frames < 9000,
+            "no 300: Hadvar {}",
+            position(r, alias(r, Side::Hadvar.guide()))
+        );
+        step(r, &Input::default());
+        frames += 1;
+    }
+    for stage in [265, 267, 268, 270, 280] {
+        assert!(done(&r.session, stage), "no {stage}");
+    }
+    for enemy in ENEMIES[Side::Hadvar as usize] {
+        let rt = r.session.runtime().expect("scripts");
+        assert!(rt.is_dead(alias(r, enemy)), "alias {enemy} alive");
+    }
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
@@ -368,9 +434,12 @@ fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
         let quest = r.session.runtime().and_then(|rt| rt.quest(OPENING_QUEST));
         let stages = quest.expect("the quest").stages_done;
         assert_eq!(stages.contains(&210), side == Side::Hadvar, "{stages:?}");
+        match side {
+            Side::Hadvar => hadvars_first_fight(&mut r, turns),
+            Side::Ralof => first_fight(&mut r),
+        }
+        load_here(&mut r, side, "won", false);
         if side == Side::Ralof {
-            first_fight(&mut r);
-            load_here(&mut r, side, "won", false);
             assert!(!way_on_locked(&r), "locked again");
         }
     }

@@ -281,7 +281,7 @@ pub(crate) struct Follower {
     /// Whether it last walked to the carpet inside the tower's door.
     at_carpet: bool,
     /// The alias of `MQ101` it follows, when that is not Ralof.
-    other: Option<u32>,
+    pub(crate) other: Option<u32>,
     /// It comes up to the one followed, who has stopped.
     close: bool,
 }
@@ -336,7 +336,7 @@ impl Follower {
         }
     }
 
-    fn frame(&mut self, r: &mut Headless) {
+    pub(crate) fn frame(&mut self, r: &mut Headless) {
         use std::f32::consts::{PI, TAU};
         let me = r.session.runtime().expect("scripts").player();
         let here = position(r, me);
