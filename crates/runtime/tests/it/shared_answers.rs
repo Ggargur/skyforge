@@ -29,6 +29,8 @@ const RUBY: u32 = 0x840;
 const OPAL: u32 = 0x841;
 const GEMS: u32 = 0x842;
 const TWICE: u32 = 0x843;
+/// Empty in its record, as `Favor110GiftList` is: scripts fill it.
+const GIFTS: u32 = 0x844;
 const EFFECT: u32 = 0x850;
 const SPELL: u32 = 0x860;
 const POTION: u32 = 0x861;
@@ -100,7 +102,11 @@ fn plugin() -> Vec<u8> {
     };
     top(
         b"FLST",
-        vec![list(GEMS, &[RUBY, OPAL]), list(TWICE, &[RUBY, RUBY])],
+        vec![
+            list(GEMS, &[RUBY, OPAL]),
+            list(TWICE, &[RUBY, RUBY]),
+            list(GIFTS, &[]),
+        ],
     );
     let held = contents(&[(RUBY, 2), (OPAL, 3)]);
     top(b"CONT", vec![named(b"CONT", CHEST_BASE, &held)]);
@@ -146,6 +152,12 @@ fn chooses_a_race(rt: &mut Runtime) {
         race: g(CHOSEN_RACE),
         female: false,
     }));
+}
+
+fn adds_a_gift(rt: &mut Runtime) {
+    let list = ObjRef::new(form_handle(g(GIFTS)), "FormList");
+    let gift = Value::Object(ObjRef::new(form_handle(g(OPAL)), "Form"));
+    call(rt, list, "AddForm", vec![gift]);
 }
 
 /// The condition function and the native, with the form each is given.
@@ -232,6 +244,10 @@ fn rows() -> Vec<Row> {
         ),
         same("a_form_list_is_summed", CHEST, Count(GEMS), 5),
         same("a_form_listed_twice", CHEST, Count(TWICE), 4),
+        Row {
+            setup: adds_a_gift,
+            ..same("a_form_a_script_listed", CHEST, Count(GIFTS), 3)
+        },
         same("a_chest_never_opened", CHEST, Count(OPAL), 3),
         same("the_gold_of_an_actor_never_opened", PERSON, Gold, 5),
         same("is_dead", PERSON, Dead, 0),
