@@ -191,7 +191,7 @@ const ON_INPUT: [u16; 6] = [14, 35, 46, 72, 353, 650];
 /// Puts what `c` asks about the package's own inputs (`chain`, instance
 /// first) in its place, where the condition can be answered: the run-on
 /// of an input naming a reference, the linked reference, the actor or an
-/// alias; `IsLinkedTo`'s input likewise; `GetNumericPackageData`'s value
+/// alias; `IsLinkedTo`'s and `GetIsReference`'s input likewise; `GetNumericPackageData`'s value
 /// (0 for an input without a number: CK wiki "GetNumericPackageData").
 /// Inputs of other kinds (an object type, a list) are left as they are.
 fn bind_inputs(c: &mut Cond, chain: &[&[RawValue]]) {
@@ -207,7 +207,8 @@ fn bind_inputs(c: &mut Cond, chain: &[&[RawValue]]) {
         let value = input(i).and_then(|v| v.number.or(v.flag.map(f32::from)));
         c.params[0] = Param::Value(value.unwrap_or(0.0));
     }
-    if c.function == 650
+    // `GetIsReference` (136) and `IsLinkedTo` (650) name an input.
+    if matches!(c.function, 136 | 650)
         && let Param::Packdata(i) = c.params[0]
     {
         c.params[0] = match input(i).and_then(|v| v.target) {

@@ -66,14 +66,16 @@ holds:
 - run-on: a reference, the linked reference, the actor itself or an alias, for
   `GetActorValue`, `GetDisabled`, `GetDead`, `GetIsID`, `IsActor` and
   `IsLinkedTo`;
-- `IsLinkedTo`'s input parameter, likewise;
+- the input parameter of `IsLinkedTo` and `GetIsReference`, likewise. The
+  second is how a `GroupMovement` package tells its members apart: the one
+  in "Actor1" patrols or travels and the others follow him;
 - `GetNumericPackageData`: the input's number, a bool as 0 or 1, else 0 (CK
   wiki "GetNumericPackageData").
 
 Anything else stays unanswered, and a branch that needs it does not run: inputs
 that are object types or lists, the other functions run on an input, and input
 parameters of the other functions (`GetWithinDistance`, `GetDetected`,
-`GetIsReference`, `GetWithinPackageLocation`...).
+`GetWithinPackageLocation`...).
 
 ### Where an actor stands when its cell loads
 

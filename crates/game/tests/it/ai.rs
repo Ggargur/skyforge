@@ -233,8 +233,11 @@ fn asking_package() -> Vec<u8> {
     b.extend(sub(b"CITC", &u32s(&[0])));
     b.extend(sub(b"PRCB", &u32s(&[2, 0])));
     b.extend(sub(b"ANAM", &zstr("Procedure")));
-    b.extend(sub(b"CITC", &u32s(&[5])));
+    b.extend(sub(b"CITC", &u32s(&[7])));
     b.extend(ctda(0x08, 650, 16, 6, 17));
+    // `GetIsReference` of the alias input, and of the number.
+    b.extend(ctda(0x08, 136, 18, 0, u32::MAX));
+    b.extend(ctda(0x08, 136, 19, 0, u32::MAX));
     b.extend(ctda(0, 353, 0, 6, 16));
     b.extend(ctda(0, 46, 0, 6, 18));
     b.extend(ctda(0, 612, 19, 0, u32::MAX));
@@ -263,11 +266,13 @@ fn what_a_branch_asks_about_an_input_is_put_in_its_place() {
             _ => None,
         })
         .expect("conditions");
-    let [linked, actor, dead, number, other] = &conditions[..] else {
+    let [linked, leader, no_one, actor, dead, number, other] = &conditions[..] else {
         panic!("{conditions:?}");
     };
     assert_eq!(linked.run_on, RunOn::Subject);
     assert_eq!(linked.params[0], Param::Linked(None));
+    assert_eq!(leader.params[0], Param::Alias(7));
+    assert_eq!(no_one.params[0], Param::Packdata(19), "names nobody");
     assert_eq!(
         (actor.run_on, actor.link_keyword),
         (RunOn::LinkedReference, None)

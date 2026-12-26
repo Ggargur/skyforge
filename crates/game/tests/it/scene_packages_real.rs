@@ -1,7 +1,9 @@
-//! The packages scenes give their actors, over the game's data.
+//! The packages scenes give their actors, and the group packages of the
+//! quests' aliases, over the game's data.
 
 use glam::Vec3;
-use sky_ai::Location;
+use sky_ai::{AiHost, Location, ProcedureKind, Target};
+use sky_game::ai::{GameHost, RefCache, load_package};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::{Runtime, form_handle};
@@ -113,4 +115,49 @@ fn force(rt: &mut Runtime, alias: u32, to: GlobalFormId) {
     };
     let to = Value::Object(object(to, "ObjectReference"));
     call(a, "ForceRefTo", vec![to]);
+}
+
+/// `MQ104SoldiersFollowIrileth` (template `GroupMovement`): the one in
+/// its "Actor1" input, Irileth, leads and the others follow her.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_leader_of_a_group_leads_and_the_others_follow() {
+    const FOLLOW_IRILETH: GlobalFormId = GlobalFormId(0x000A_2030);
+    let Some(mut r) = start(Place::Cell("WhiterunDragonsreach"), |_| {}) else {
+        return;
+    };
+    assert!(rt(&mut r).start_quest(MQ104));
+    r.wait(30);
+    let world = r.session.world().clone();
+    let package = load_package(&world, FOLLOW_IRILETH).expect("package");
+    let mut refs = RefCache::default();
+    let chosen = [IRILETH, 25, 30, 31, 42].map(|alias| {
+        let rt = rt(&mut r);
+        let actor = rt.alias_ref(MQ104, alias).expect("filled");
+        let mut bound = package.clone();
+        bound.bind_aliases(&|a| rt.alias_ref(MQ104, u32::try_from(a).ok()?));
+        let owners = [(actor, vec![(MQ104, bound.clone())])].into();
+        let mut host = GameHost {
+            world: &world,
+            refs: &mut refs,
+            runtime: Some(rt),
+            ways: None,
+            nav: None,
+            owners: Some(&owners),
+        };
+        let choice = bound.resolve(
+            &mut |c| host.branch_conditions_pass(actor, FOLLOW_IRILETH, c),
+            0,
+        );
+        (choice.procedure, choice.target)
+    });
+    let irileth = rt(&mut r).alias_ref(MQ104, IRILETH).expect("filled");
+    assert_ne!(chosen[0].0, ProcedureKind::Follow, "{chosen:?}");
+    for member in &chosen[1..] {
+        assert_eq!(
+            *member,
+            (ProcedureKind::Follow, Some(Target::Reference(irileth))),
+            "{chosen:?}"
+        );
+    }
 }
