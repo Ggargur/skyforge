@@ -7,6 +7,7 @@ mod actors_real;
 mod additive_real;
 mod ai;
 mod ai_real;
+mod alias_disabled_real;
 mod alias_items_real;
 mod alternate_textures_real;
 mod ambush_real;
