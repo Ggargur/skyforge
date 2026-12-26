@@ -253,6 +253,10 @@ struct Shake {
     held: bool,
 }
 
+mod dash;
+
+pub use dash::{MAX_DASH, MAX_DASH_TIME};
+
 /// The player character. See the module docs.
 pub struct Player {
     cfg: PlayerConfig,
@@ -282,6 +286,8 @@ pub struct Player {
     can_swim: bool,
     swimming: bool,
     fall: Fall,
+    /// [`Player::dash`].
+    dash: Option<dash::Dash>,
 }
 
 /// How fast a pushed character's slide slows on the ground (game units
@@ -332,6 +338,7 @@ impl Player {
             can_swim: false,
             swimming: false,
             fall: Fall::default(),
+            dash: None,
         }
     }
 
@@ -464,12 +471,14 @@ impl Player {
         self.shake = None;
         self.swimming = false;
         self.fall = Fall::default();
+        self.dash = None;
     }
 
     /// Forgets the fall under way: it has fallen nothing before it next
     /// stands (a load).
     pub fn forget_fall(&mut self) {
         self.fall = Fall::default();
+        self.dash = None;
     }
 
     /// The highest fall that ended since the last call (game units): see
@@ -495,6 +504,7 @@ impl Player {
             return;
         }
         self.drop_shake();
+        self.dash = None;
         self.knock += velocity.truncate();
         if velocity.z > 0.0 {
             self.vz = self.vz.max(to_havok(velocity.z));
@@ -628,6 +638,9 @@ impl Player {
     /// One fixed step of `dt` seconds through `world`: the player pushes
     /// the dynamic bodies it walks into.
     pub fn step(&mut self, world: &mut CollisionWorld, input: &MoveInput, dt: f32) {
+        if self.dash_step(world, dt) {
+            return;
+        }
         self.prev_feet = self.feet;
         let was = self.swimming;
         self.swimming = self.can_swim && self.deep(world);

@@ -368,6 +368,32 @@ stagger, paralysis, a load) sends `shoutStop`, as does a graph that takes
 no exhale where it is. A push on the player also ends its casting hands and
 its bow's draw in the graph, and so does a load.
 
+### Whirlwind Sprint
+
+Its three spells (`VoiceWhirlwindSprint1` to `3`, `0002F7BE` to `C0`) have an
+effect of the script archetype with no script, so the movement is the
+engine's. The `IDLE` records `VoiceWhirlwindSprintShort`, `Medium` and `Long`
+(conditions `GetCurrentShoutVariation` 0, 1, 2) send `ShoutSprintMediumStart`,
+`ShoutSprintLongStart` and `ShoutSprintLongestStart`, and the human graphs
+play `whirlwindsprint_medium`, `_long` and `_longest.hkx` on them. The clips
+carry root motion: 1000, 1500 and 2000 units in 0.567 s, in proportion to the
+50, 75 and 100 feet of UESP
+[Skyrim:Whirlwind Sprint](https://en.uesp.net/wiki/Skyrim:Whirlwind_Sprint).
+
+The player is carried along that motion (the third person project's) the way
+it faces as the shout goes: level, without gravity, climbing what it can walk,
+and off a ledge it stays in the air until the dash ends and falls from there.
+It is swept: walls, shut gates and actors are in its way as in a walk's (it
+slides along or round them), triggers on the way are entered and left. The walk keys and the jump do nothing meanwhile. A push,
+paralysis, death, a door, a script's move and a load end it; nothing of it is
+saved. Water deep enough to swim in ends it too, and there is none out of a
+seat or a saddle. TODO(unverified): the sliding along walls and round actors,
+what water does, and that the variation and not the spell gives the distance
+(`MQ105WhirlwindSprintShout` casts the first word's spell for all three).
+
+Not done: an NPC is not moved. In a fight it shouts only what is hostile, and
+the `Shout` package procedure (Wulfgar's demonstration) only stands.
+
 ### Casting a power
 
 The human graphs have no state, event or clip of their own for a power (third

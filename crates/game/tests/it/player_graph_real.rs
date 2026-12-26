@@ -1778,3 +1778,47 @@ fn the_first_person_camera_node_goes_down_in_a_crouch() {
     let guarding = height(&g);
     assert!(guarding > 119.0, "{guarding}: {:?}", g.states());
 }
+
+/// Whirlwind Sprint's events play its clips, weapons away or out and
+/// sneaking, and the clips' root motion goes as far as UESP's 50, 75 and
+/// 100 feet at 20 units each.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_players_graph_plays_the_whirlwind_sprint_and_its_clips_give_the_way() {
+    let Some((project, _vfs)) = male() else {
+        return;
+    };
+    for (words, far) in [(1, 1000.0), (2, 1500.0), (3, 2000.0)] {
+        let curve = sky_game::combat::shout::sprint_curve(&project, words);
+        let last = curve.last().copied().expect("root motion");
+        assert!((last.0 - 0.566667).abs() < 0.01, "{last:?}");
+        assert!((last.1 - far).abs() < 0.1, "{words}: {last:?}");
+    }
+    let events = [
+        "ShoutSprintMediumStart",
+        "ShoutSprintLongStart",
+        "ShoutSprintLongestStart",
+    ];
+    for (event, clip) in events.iter().zip(["medium", "long", "longest"]) {
+        for (drawn, sneaking) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut g = PlayerGraph::new(Arc::clone(&project));
+            let mut f = PlayerFrame {
+                sneaking,
+                drawn: drawn.then(Hands::default),
+                grounded: true,
+                ..PlayerFrame::default()
+            };
+            go(&mut g, &mut f, 0.0, 2.0);
+            g.send_owed("shoutStart");
+            g.send_owed(event);
+            go(&mut g, &mut f, 0.0, 0.2);
+            let now = playing(&g);
+            let want = format!("whirlwindsprint_{clip}.hkx");
+            assert!(
+                now.iter().any(|c| c.ends_with(&want)),
+                "{event} drawn {drawn} sneaking {sneaking}: {now:?} {:?}",
+                g.states()
+            );
+        }
+    }
+}

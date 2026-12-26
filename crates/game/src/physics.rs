@@ -811,6 +811,16 @@ impl Rig {
         }
     }
 
+    /// [`Player::dash`], for the walking player with its collision there.
+    pub fn dash(&mut self, dir: Vec2, keys: &[(f32, f32)]) -> bool {
+        self.mode == Mode::Walk && self.held_since.is_none() && self.player.dash(dir, keys)
+    }
+
+    /// Ends a dash under way.
+    pub fn end_dash(&mut self) {
+        self.player.end_dash();
+    }
+
     /// The fall the walking player landed from since the last call (game
     /// units).
     pub fn take_fall(&mut self) -> Option<f32> {
