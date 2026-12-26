@@ -39,7 +39,11 @@
 //!   [`crate::Runtime::scene_package_holds`]): Hadvar's package to pull a
 //!   lever holds while the gate is shut, and he does not turn to his own
 //!   patrol once it opens. Which of a stack of several is given is still
-//!   the first. It holds the end phase back until the actor has
+//!   the first. An actor has one scene package, the last given; when that
+//!   one is let go, another scene's action still running for the actor
+//!   gives its own again (Helgen's intro scene ends while the next one has
+//!   the guide escort the player; TODO(unverified): the original's rule).
+//!   It holds the end phase back until the actor has
 //!   arrived ([`crate::Runtime::scene_package_arrived`]), at most
 //!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
 //!   package being done.
@@ -1165,6 +1169,7 @@ impl State {
     }
 
     fn apply_scene_effects(&mut self, id: GlobalFormId, def: &SceneDef, out: Vec<Effect>) {
+        let mut let_go = Vec::new();
         for e in out {
             match e {
                 Effect::Say {
@@ -1202,9 +1207,13 @@ impl State {
                     }
                 }
                 Effect::LetGo { action } => {
-                    self.scenes
-                        .packages
-                        .retain(|_, (s, a, _)| !(*s == id && *a == action));
+                    self.scenes.packages.retain(|&actor, (s, a, _)| {
+                        let gone = *s == id && *a == action;
+                        if gone {
+                            let_go.push(actor);
+                        }
+                        !gone
+                    });
                     self.scenes.keep_verdicts();
                 }
                 Effect::Fragment(f) => self.scenes.work.push(SceneWork::Fragment(id, f, None)),
@@ -1227,6 +1236,7 @@ impl State {
                 }
             }
         }
+        self.give_back(let_go);
     }
 
     /// Stops scene `id`'s quest `q` once the end fragment just queued has
@@ -1298,6 +1308,42 @@ impl State {
         }
         let p = self.scenes.playing.get(&id);
         Some(p.is_some_and(|p| complete_actions(&def, p).contains(&action)))
+    }
+
+    /// An actor has one scene package: the last given. When that one is
+    /// let go, a scene still running a package action for it gives its
+    /// own again, begun as it was (TODO(unverified): what the original
+    /// does with an actor two scenes have).
+    fn give_back(&mut self, mut actors: Vec<GlobalFormId>) {
+        actors.retain(|a| !self.scenes.packages.contains_key(a));
+        if actors.is_empty() {
+            return;
+        }
+        let ids: Vec<_> = self.scenes.playing.keys().copied().collect();
+        for id in ids {
+            let (Some(def), Some(p)) = (self.scene_def(id), self.scenes.playing.get(&id)) else {
+                continue;
+            };
+            let running: Vec<_> = (def.actions.iter().zip(&p.acts).enumerate())
+                .filter_map(|(i, (a, act))| match (&a.kind, act) {
+                    (ActionKind::Package(package), Act::Package { .. }) => {
+                        Some((i, a.alias, *package))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let quest = def.quest.unwrap_or(GlobalFormId::NULL);
+            for (action, alias, package) in running {
+                let alias = u32::try_from(alias).ok();
+                let actor = alias
+                    .and_then(|a| self.alias_slot(quest, a))
+                    .and_then(|slot| self.aliases[slot].filled);
+                if let Some(actor) = actor.filter(|a| actors.contains(a)) {
+                    self.scenes.packages.insert(actor, (id, action, package));
+                    self.scenes.verdicts.insert(actor, true);
+                }
+            }
+        }
     }
 
     /// The host says `actor` reached its scene package.

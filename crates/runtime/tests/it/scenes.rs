@@ -59,6 +59,9 @@ const S_ROUND: u32 = 0x0100_0E0F;
 /// One package action for `A`, of `Q_CAST`.
 const S_PACK: u32 = 0x0100_0E10;
 const PACKAGE: u32 = 0x0100_0F00;
+/// Another package action for `A`, in a scene of its own.
+const S_PACK_2: u32 = 0x0100_0E11;
+const PACKAGE_2: u32 = 0x0100_0F01;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -524,10 +527,28 @@ fn scene_plugin() -> Vec<u8> {
         None,
         &[],
     );
+    let package_2 = Act {
+        topic: PACKAGE_2,
+        ..Act {
+            kind: 1,
+            ..timer(0, 0.0)
+        }
+    };
+    let pack_2 = scene(
+        S_PACK_2,
+        Q_CAST,
+        0,
+        &[(vec![], vec![])],
+        &[0],
+        &[package_2],
+        None,
+        &[],
+    );
     f.extend(group(
         *b"SCEN",
         0,
         &[
+            pack_2,
             pack,
             talk,
             gated,
@@ -1331,4 +1352,23 @@ fn a_scene_package_stays_after_its_conditions_stop_holding() {
     rt.run_ops(1_000_000);
     start(&mut rt);
     assert_eq!(holds(&rt, a, pack), Some(false));
+}
+
+/// An actor of two scenes runs the later package, and the earlier one
+/// again once the later scene lets it go.
+#[test]
+fn a_package_let_go_gives_back_the_one_of_the_scene_still_running() {
+    let a = own(A);
+    let mut rt = fresh();
+    rt.start_quest(own(Q_CAST));
+    rt.run_ops(1_000_000);
+    for scene in [S_PACK, S_PACK_2] {
+        call(&mut rt, scene, "ForceStart", vec![]);
+        secs(&mut rt, 0.1);
+    }
+    assert_eq!(rt.scene_packages(), [(a, own(PACKAGE_2))]);
+    rt.stop_scene(own(S_PACK_2));
+    assert_eq!(rt.scene_packages(), [(a, own(PACKAGE))]);
+    rt.stop_scene(own(S_PACK));
+    assert_eq!(rt.scene_packages(), []);
 }

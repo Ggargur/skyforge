@@ -209,7 +209,9 @@ Helgen's keep Hadvar's package to pull a lever holds while the gate is shut,
 and he does not turn to his alias's patrol, out in the worldspace, once it
 opens. One given again after a load runs without being asked. In the masters
 617 of the 3496 package actions give a conditioned package first. Which of
-a stack of several (54 actions) is given is still the first.
+a stack of several (54 actions) is given is still the first. An actor two
+scenes gave packages runs the later one, and the earlier one again once the
+later lets go (TODO(unverified)).
 
 A scene's package leads through load doors as an actor's own does, on screen
 and off: where an actor's place is chosen, it is tried before the alias and
