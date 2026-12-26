@@ -192,6 +192,29 @@ fn wulfgar_sprints_by_his_package() {
     assert!(ai.driver.ai.act_pending(wulfgar).is_none(), "done");
 }
 
+/// One spoken to right after his shout went has shouted: his package is
+/// done, and he does not begin again after the talk.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_talk_right_after_the_shout_does_not_have_him_shout_again() {
+    let feet = TRIAL_START + Vec3::new(250.0, 0.0, 0.0);
+    let Some((mut r, wulfgar)) = wulfgar_with_his_package(feet) else {
+        return;
+    };
+    r.until("the shout", 60, |s, _| {
+        s.runtime()
+            .is_some_and(|rt| rt.voice_recovery(wulfgar) > 0.0)
+    });
+    let ai = |r: &mut Headless, heading| {
+        let ai = &mut r.session.ai_mut().expect("ai").driver.ai;
+        ai.talk(wulfgar, heading);
+        ai.act_pending(wulfgar).is_some()
+    };
+    assert!(ai(&mut r, Some(0.0)), "the shout is not over yet");
+    r.wait(5);
+    assert!(!ai(&mut r, None), "done");
+}
+
 /// One killed while he draws breath shouts nothing and goes nowhere.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]

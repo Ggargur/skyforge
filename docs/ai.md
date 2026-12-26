@@ -307,7 +307,8 @@ whether it has it or not: in the masters no NPC but test ones is given
 which these packages name. All its words are used, its voice must have
 recovered, and with `HoldWhenBlocked` it waits while someone else stands in
 front of it, nearer than the target. A fight, death, paralysis, a talk or
-another package breaks it off; a save made meanwhile starts it over.
+another package breaks it off, and it starts over after; once the shout went, the
+package is done instead. A save made before the package's end starts it over.
 
 This is what `MQ105` needs: the phantoms Einarth, Borri and Wulfgar shout up
 (`0002F2D9` to `DB`), Arngeir's Clear Skies (`0007A4CC`) and Wulfgar's

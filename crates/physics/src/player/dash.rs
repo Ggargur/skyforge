@@ -12,9 +12,10 @@
 //!   Sprint over flame spout tiles triggers them).
 //! - Dynamic bodies in the way are pushed, no faster than a sprint.
 //! - Water deep enough to swim in ends it. One shouted while swimming
-//!   waits, and goes once the shouter is out (UESP "Skyrim:Whirlwind
-//!   Sprint": "upon exiting the water, [...] Whirlwind Sprint will
-//!   immediately activate").
+//!   waits, and goes once the shouter is out, the way it then faces (UESP
+//!   "Skyrim:Whirlwind Sprint": "upon exiting the water, [...] Whirlwind
+//!   Sprint will immediately activate", "in whatever direction you are
+//!   facing when you exit the water").
 //! - A push, a teleport or a load ends it.
 //!
 //! TODO(unverified): that the game slides a dash along a wall and round
@@ -108,7 +109,7 @@ impl Player {
 
     /// One fixed step of a dash. False without one (or one that water
     /// ended): the step is walked.
-    pub(super) fn dash_step(&mut self, world: &mut CollisionWorld, dt: f32) -> bool {
+    pub(super) fn dash_step(&mut self, world: &mut CollisionWorld, facing: Vec2, dt: f32) -> bool {
         if self.can_swim && self.dash.is_some() && self.deep(world) {
             // One not begun waits.
             if self.dash.as_ref().is_some_and(|d| d.elapsed > 0.0) {
@@ -121,6 +122,11 @@ impl Player {
         };
         if dash.elapsed == 0.0 {
             dash.level = self.grounded();
+            // It waited in the water, and is out.
+            if std::mem::take(&mut self.swimming) {
+                let facing = facing.try_normalize().filter(|f| f.is_finite());
+                dash.dir = facing.unwrap_or(dash.dir);
+            }
         }
         self.prev_feet = self.feet;
         dash.elapsed += dt;
@@ -380,8 +386,19 @@ mod tests {
         let x = p.feet().x;
         assert!(!p.dashing() && x.abs() < 1.0, "{}", p.feet());
         w.set_water(1, Vec2::splat(-4000.0), Vec2::splat(4000.0), -500.0);
-        steps(&mut p, &mut w, 1.5);
-        assert!((p.feet().x - x - 1000.0).abs() < 30.0, "{}", p.feet());
+        // It has turned since: it goes the way it faces now.
+        let input = MoveInput {
+            facing: Vec2::Y,
+            ..MoveInput::default()
+        };
+        let y = p.feet().y;
+        p.step(&mut w, &input, STEP);
+        assert!(p.dashing() && !p.swimming(), "no swimmer's pose");
+        for _ in 0..(1.5 / STEP) as usize {
+            p.step(&mut w, &input, STEP);
+        }
+        assert!((p.feet().y - y - 1000.0).abs() < 30.0, "{}", p.feet());
+        assert!((p.feet().x - x).abs() < 1.0, "{}", p.feet());
     }
 
     #[test]

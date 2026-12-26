@@ -7,7 +7,7 @@
 //! Nothing here is saved: an act broken off by a save is begun again, since
 //! its package's end was not told yet. One broken off by a fight, death,
 //! paralysis, a talk or another package is dropped, and begun again when
-//! the actor is back at it.
+//! the actor is back at it; once the shout went, it is done instead.
 //!
 //! TODO(unverified): that the breath is `fAIShoutMinAimSeconds` long, how
 //! long after the shout the procedure counts as over, and that an order
@@ -36,7 +36,7 @@ pub(super) struct Acting {
 struct Underway {
     package: GlobalFormId,
     act: Act,
-    /// Where the target is.
+    /// Where the target was when the breath began.
     at: Vec3,
     /// Seconds until the shout goes, then until it is over.
     left: f32,
@@ -60,12 +60,13 @@ impl Combat {
             let Some(mut u) = self.spells.acting.under.remove(&id) else {
                 continue;
             };
-            let still = ai.act_pending(id) == Some((u.package, u.act))
-                && !ai.is_talking(id)
-                && self.can_act(ai, rt, id);
-            if !still {
+            let asked = ai.act_pending(id) == Some((u.package, u.act));
+            if !asked || ai.is_talking(id) || !self.can_act(ai, rt, id) {
                 if !u.gone {
                     self.spells.owe(id, "shoutStop");
+                } else if asked {
+                    // It is not shouted a second time.
+                    ai.acted(id);
                 }
                 continue;
             }
@@ -82,7 +83,14 @@ impl Combat {
             let Some(me) = Self::spot(ai, scales, id) else {
                 continue;
             };
-            let dir = u.at - me.chest();
+            // Chest high for one that is somebody, where it is by now.
+            let at = match u.act.target {
+                Target::Reference(r) => {
+                    Self::spot_of(ai, scales, player, r).map_or(u.at, |s| s.chest())
+                }
+                _ => u.at,
+            };
+            let dir = at - me.chest();
             match rt.shout_by_order(id, shout, usize::MAX) {
                 Ok(shouted) => {
                     let aim = None;
@@ -124,13 +132,6 @@ impl Combat {
             {
                 continue;
             }
-            // Chest high for one that is somebody.
-            let at = match act.target {
-                Target::Reference(r) => {
-                    Self::spot_of(ai, scales, player, r).map_or(at, |s| s.chest())
-                }
-                _ => at,
-            };
             let u = Underway {
                 package,
                 act,

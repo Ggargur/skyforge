@@ -389,7 +389,8 @@ slides along or round them), triggers on the way are entered and left (UESP
 The walk keys and the jump do nothing meanwhile. A push,
 paralysis, death, a door, a script's move and a load end it; nothing of it is
 saved. Water deep enough to swim in ends it too; one shouted while swimming
-waits, and goes once the shouter is out (UESP "Skyrim:Whirlwind Sprint").
+waits, and goes once the shouter is out, the way it faces by then (UESP
+"Skyrim:Whirlwind Sprint").
 There is none out of a seat or a saddle. TODO(unverified): the sliding along walls and round actors,
 what water does, and that the variation and not the spell gives the distance
 (`MQ105WhirlwindSprintShout` casts the first word's spell for all three).
