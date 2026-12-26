@@ -212,7 +212,9 @@ enter and exit clips use the root motion:
   graph's `IdleFurnitureExit` and then puts the actor where the clip ended,
   so it walks off from there. Where an exit raises none (the smelter, the
   grain mill), `IdleChairGetUp` ends it, which the graph raises as it stands
-  up.
+  up. It counts only once the graph is in `MT_Standing_State`: the same
+  event leaves sub-states of furniture still in use (the woodchopper's
+  pickup).
 
 The player gets up the same way (#289): its capsule follows the exit clip
 and it is held until the graph ends it. Where the clip ends it must have

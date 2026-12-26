@@ -351,7 +351,7 @@ grindstone's `Sparks`, the forge's `Bellows`, `Hammer`, `Temper` and
 blended beside a clip with no weight plays all the same (TODO(unverified);
 `Sparks` is blended so). Once the user is gone, however it went, the bench is
 sent `IdleForceDefaultState` and `end` and stops being stepped ten seconds
-later (TODO(unverified): what the original sends). A bench's states are not
+later, back as it was (TODO(unverified): what the original sends). A bench's states are not
 saved: a load finds nobody at it.
 
 Not done there: the forge's leather bellows is a skinned shape and keeps its
