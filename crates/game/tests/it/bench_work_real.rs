@@ -181,7 +181,7 @@ fn the_sawmill_lets_the_player_go_when_its_clip_is_over() {
 
 /// The log its loader left on the chute is cut to the end when the lever
 /// is pulled at once, though the loader has been gone for ten seconds by
-/// then.
+/// then, and though he sat down at the pile again and left meanwhile.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_sawmill_cuts_the_log_its_loader_left() {
@@ -214,6 +214,13 @@ fn the_sawmill_cuts_the_log_its_loader_left() {
     r.wait(720);
     assert_eq!(state(&mut r), 1, "given up on");
     assert!(playing(&r, SAWMILL_MODEL).contains(&"DustCut".to_owned()));
+    // Back at the pile for its clip of 13 seconds, and gone for eleven.
+    r.session.sit(SAWMILL);
+    r.wait(300);
+    assert!(seated(&r));
+    r.wait(1200);
+    assert!(!seated(&r));
+    assert_eq!(state(&mut r), 1, "given up on at the second leaving");
     until_playing(&mut r, SAWMILL_MODEL, "", 2400);
     r.wait(60);
     assert_eq!(state(&mut r), 0);

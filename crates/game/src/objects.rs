@@ -270,6 +270,9 @@ struct Object {
     /// A bench whose user is gone: the seconds it is still stepped, to
     /// finish its way back.
     leaving: Option<f32>,
+    /// A bench a script has sent on: whoever leaves it, the script's work
+    /// may still be going on, so it is stepped as other objects are.
+    scripted: bool,
 }
 
 impl Object {
@@ -355,6 +358,7 @@ impl ObjectGraphs {
         let mut o = Object {
             playing: None,
             leaving: None,
+            scripted: false,
             graph: Instance::new(&model.project),
             kept: kept.unwrap_or(&model.start).to_vec(),
             model,
@@ -449,11 +453,12 @@ impl ObjectGraphs {
             // Told to the scene at the next step.
             self.active.insert(id);
         }
-        self.send(id, event);
+        self.hand(id, event);
     }
 
     /// The user of the bench `id` is gone: it goes back to its start and
-    /// then stands.
+    /// then stands, unless a script works it: the sawmill's cut goes on
+    /// for 49 seconds, time enough to sit down there and leave again.
     pub fn leave(&mut self, id: GlobalFormId) {
         // One that was never sent anything has nothing to leave. One that
         // came to rest while used (the bellows' sequence outlasts the
@@ -463,28 +468,38 @@ impl ObjectGraphs {
             return;
         }
         for event in LEFT {
-            self.send(id, event);
+            self.hand(id, event);
         }
         if let Some(o) = self.objects.get_mut(&id).filter(|o| o.model.bench) {
-            o.leaving = Some(REST_SECONDS);
+            o.leaving = (!o.scripted).then_some(REST_SECONDS);
             o.still = 0.0;
             // Stepped till then, whether or not it took either event.
             self.active.insert(id);
         }
     }
 
-    /// Sends `event` to the graph of `id`. False when the graph has the
-    /// event but nothing in the state it is in takes it.
+    /// Sends `event`, a script's, to the graph of `id`. False when the
+    /// graph has the event but nothing in the state it is in takes it.
     pub fn send(&mut self, id: GlobalFormId, event: &str) -> bool {
+        let taken = self.hand(id, event);
+        // A bench left is sent on its way by someone else: the lever cuts
+        // the log its loader has just left on the sawmill.
+        if let Some(o) = self.objects.get_mut(&id)
+            && taken
+            && o.model.project.event(event).is_some()
+        {
+            o.leaving = None;
+            o.scripted = true;
+        }
+        taken
+    }
+
+    /// [`ObjectGraphs::send`], whoever sends it.
+    fn hand(&mut self, id: GlobalFormId, event: &str) -> bool {
         let Some(o) = self.objects.get_mut(&id) else {
             return true;
         };
         let p = &o.model.project;
-        // A bench left is sent on its way by someone else: the lever cuts
-        // the log its loader has just left on the sawmill.
-        if p.event(event).is_some() {
-            o.leaving = None;
-        }
         // Behind those already held, whatever the graph owes now.
         if (o.owes || !o.held.is_empty()) && p.event(event).is_some() {
             if o.held.len() < MOST_HELD {
@@ -718,16 +733,22 @@ mod tests {
             graphs.step(0.1);
         }
         assert_eq!(graphs.active(), 0);
-        // A script works it on: it is not stopped halfway.
-        graphs.leave(id);
-        assert!(graphs.objects[&id].leaving.is_some());
-        graphs.send(id, "Go");
-        assert!(graphs.objects[&id].leaving.is_none());
         graphs.leave(id);
         assert_eq!(graphs.active(), 1);
         let last: Vec<Stepped> = (0..200).flat_map(|_| graphs.step(0.1)).collect();
         assert_eq!(graphs.active(), 0);
         assert!(graphs.playing(id).is_none(), "back to rest");
         assert!(last.iter().any(|s| s.played), "and said so");
+        // A script works it on: it is not stopped halfway, nor by the
+        // next user's leaving.
+        graphs.user_event(id, "Back");
+        graphs.step(0.1);
+        graphs.leave(id);
+        assert!(graphs.objects[&id].leaving.is_some());
+        assert!(graphs.send(id, "Go"));
+        assert!(graphs.objects[&id].leaving.is_none());
+        graphs.user_event(id, "Go");
+        graphs.leave(id);
+        assert!(graphs.objects[&id].leaving.is_none());
     }
 }
