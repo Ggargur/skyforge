@@ -39,6 +39,7 @@
 //! There is no global state: every actor carries its own random
 //! generator, seeded from its reference.
 
+pub mod act;
 pub mod actor;
 pub mod dragon;
 pub mod flight;
@@ -58,6 +59,7 @@ pub use actor::{
 pub use flight::{
     Cue, Flier, FlierState, FlightMemory, FlightSpeeds, GraphPose, Phase, Source, Wish,
 };
+pub use act::{Act, Deed};
 pub use greet::{Greet, GreetTopic, GreetWay};
 pub use locomotion::{ClipBlend, GaitBlend, Mover, Steer};
 pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimits, TriRef};

@@ -287,6 +287,30 @@ stays done while it is the one chosen. Not done: actors on horseback (the
 player does not ride), "Once Per Day", the CK wiki's notes on topics of more
 than four lines and on actors with an alpha below 1.
 
+## Shouts by order
+
+A package whose main procedure is `Shout` (CK wiki
+[Shout (Procedure)](https://ck.uesp.net/wiki/Shout_(Procedure)): go to the
+location, use the shout at the target, done when it is over) has its actor
+walk there and turn to the target (`sky_ai::act`); the game then draws
+breath, shouts and ends the package (`sky_game::combat`). The scene that gave
+the package waits for that. The actor uses the shout the package names
+whether it has it or not: in the masters no NPC but test ones is given the
+shouts these packages name. All its words are used, its voice must have
+recovered, and with `HoldWhenBlocked` it waits while someone else stands in
+front of it, nearer than the target. A fight, death, paralysis, a talk or
+another package breaks it off; a save made meanwhile starts it over.
+
+This is what `MQ105` needs: the phantoms Einarth, Borri and Wulfgar shout up
+(`0002F2D9` to `DB`), Arngeir's Clear Skies (`0007A4CC`) and Wulfgar's
+Whirlwind Sprint (`000C3A12`).
+
+TODO(unverified): that the breath takes `fAIShoutMinAimSeconds`, that the
+package is over one second after the shout, and that the order waits for the
+voice. Not done: the dragons' trees that shout from a hover, an orbit, a perch
+or between two walks (`ShoutFromHover` and others, whose main procedure is
+not the shout), `JustHeadtrack`, `UseMagic` and `UseWeapon` out of a fight.
+
 ## Riders and horses
 
 A placed actor's `XHOR` link is its horse (xEdit names it "Horse"; three of

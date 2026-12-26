@@ -334,6 +334,8 @@ pub struct Package {
     pub default_list: bool,
     /// What its `ForceGreet` asks ([`crate::greet`]).
     pub greet: Option<Arc<crate::greet::Greet>>,
+    /// What its `Shout` asks ([`crate::act`]).
+    pub act: Option<crate::act::Act>,
 }
 
 /// The procedure a package runs with what it reads.
@@ -676,6 +678,7 @@ impl Package {
                 place.into_iter().chain(target)
             })
             .chain(self.greet.iter().flat_map(|g| g.aliases()))
+            .chain(self.act.and_then(|a| a.alias()))
             .collect();
         out.sort_unstable();
         out.dedup();
@@ -701,6 +704,9 @@ impl Package {
         bind(&mut self.location, &mut self.target);
         if let Some(greet) = &mut self.greet {
             Arc::make_mut(greet).bind_aliases(filled);
+        }
+        if let Some(act) = &mut self.act {
+            act.bind_alias(filled);
         }
         if let Some(tree) = &mut self.tree {
             for c in &mut Arc::make_mut(tree).choices {
@@ -836,6 +842,7 @@ mod tests {
             combat_style: None,
             default_list: false,
             greet: None,
+            act: None,
         }
     }
 

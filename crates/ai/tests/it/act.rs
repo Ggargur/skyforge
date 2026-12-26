@@ -1,0 +1,63 @@
+//! A package with an act (a shout) is over when the game has done it: the
+//! actor walks to its place and turns to the target first.
+
+use glam::Vec3;
+use sky_ai::package::Target;
+use sky_ai::{Act, Activity, Ai, AiConfig, AiEvent, Deed, ProcedureKind};
+
+use crate::actors::{BAR, floor_nav, gid, spec, tick_noon, travel_to};
+
+fn shouting(feet: Vec3) -> (Ai, sky_ai::ActorSpec) {
+    let ai = Ai::new(AiConfig::default());
+    let mut s = spec(feet);
+    let mut package = travel_to(BAR).remove(0);
+    package.procedure = ProcedureKind::Other("Shout".into());
+    package.act = Some(Act {
+        deed: Deed::Shout(gid(0x999)),
+        target: Target::Reference(gid(BAR)),
+        hold_when_blocked: false,
+    });
+    s.packages = vec![package];
+    (ai, s)
+}
+
+fn ends(events: &[AiEvent]) -> usize {
+    let end = |e: &&AiEvent| matches!(e, AiEvent::End { .. });
+    events.iter().filter(end).count()
+}
+
+#[test]
+fn an_act_is_ready_at_its_place_and_ends_its_package_when_done() {
+    let nav = floor_nav();
+    let (mut ai, mut s) = shouting(Vec3::new(200.0, 200.0, 0.0));
+    let package = s.packages.remove(0);
+    ai.add(s);
+    let actor = gid(0x50);
+    assert!(ai.set_scene_package(actor, Some(package)));
+    let player = Vec3::new(1200.0, 1200.0, 0.0);
+    tick_noon(&mut ai, &nav, player, 1);
+    assert_eq!(ai.ready_acts().count(), 0, "not there yet");
+    let events = tick_noon(&mut ai, &nav, player, 60 * 30);
+    assert_eq!(ends(&events), 0, "{events:?}");
+    assert_eq!(ai.scene_package_activity(actor), Some(Activity::Going));
+    let ready: Vec<_> = ai.ready_acts().collect();
+    assert_eq!(ready.len(), 1, "at its place, facing: {ready:?}");
+    assert_eq!(ready[0].0, actor);
+
+    let stood = ai.actors()[0].feet();
+    ai.acted(actor);
+    assert_eq!(ai.ready_acts().count(), 0);
+    let events = tick_noon(&mut ai, &nav, player, 60 * 3);
+    assert_eq!(ends(&events), 1, "{events:?}");
+    assert_eq!(ai.scene_package_activity(actor), Some(Activity::Standing));
+    assert!(ai.actors()[0].feet().distance(stood) < 1.0, "it stays");
+
+    // A save keeps that it was done.
+    let (mut loaded, mut s) = shouting(stood);
+    s.packages[0].id = ai.actors()[0].package().expect("running").id;
+    loaded.restore(ai.memories());
+    loaded.add(s);
+    let events = tick_noon(&mut loaded, &nav, player, 60 * 3);
+    assert_eq!(ends(&events), 0, "{events:?}");
+    assert!(loaded.act_pending(actor).is_none());
+}

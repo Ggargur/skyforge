@@ -1340,6 +1340,11 @@ impl<A: AudioOut> Session<A> {
         self.ai.as_ref()
     }
 
+    /// [`Session::ai`] to change: a test gives a package of its own.
+    pub fn ai_mut(&mut self) -> Option<&mut LiveAi> {
+        self.ai.as_mut()
+    }
+
     /// The space the player is in.
     pub fn space(&self) -> SpaceKey {
         self.travel.current()

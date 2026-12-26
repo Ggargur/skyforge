@@ -2022,6 +2022,17 @@ impl Runtime {
         lock(&self.shared).shout(actor, shout, words)
     }
 
+    /// [`Runtime::shout`] of one `actor` need not have: a package's
+    /// `Shout` names it.
+    pub fn shout_by_order(
+        &mut self,
+        actor: GlobalFormId,
+        shout: GlobalFormId,
+        words: usize,
+    ) -> Result<crate::shouts::Shouted, crate::shouts::NoShout> {
+        lock(&self.shared).shout_by_order(actor, shout, words)
+    }
+
     /// Time passes for the voices.
     pub fn tick_shouts(&mut self, dt: f32) {
         lock(&self.shared).tick_shouts(dt)

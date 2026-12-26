@@ -805,6 +805,15 @@ impl Animator {
         self.play(event);
     }
 
+    /// `event`, just sent, moves its actor by the root motion of the
+    /// clips it starts, as an attack's lunge does (an NPC's Whirlwind
+    /// Sprint; the player's is moved by
+    /// [`sky_physics::Player::dash`]).
+    pub(crate) fn follow_root_motion(&mut self, event: &str) {
+        self.attack_sent = self.project.event(event);
+        self.attack_taken = None;
+    }
+
     /// Ends the lunge of an attack under way: a load left it behind, and
     /// it moves nobody in the game loaded.
     pub fn stop_lunge(&mut self) {

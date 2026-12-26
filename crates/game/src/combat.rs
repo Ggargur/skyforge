@@ -165,6 +165,7 @@ pub use blast::WentOff;
 pub mod detection;
 pub mod killmove;
 mod magic;
+mod package_act;
 mod object_magic;
 mod objects;
 pub mod player_turn;
@@ -5515,6 +5516,9 @@ impl Combat {
             if let Some(a) = animators.get_mut(&id) {
                 let drawn = self.fighters.get(&id).is_some_and(|f| f.drawn);
                 shout::send_owed(a, event, drawn);
+                if shout::is_sprint(event) {
+                    a.follow_root_motion(event);
+                }
             }
         }
     }

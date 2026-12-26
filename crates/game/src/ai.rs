@@ -76,6 +76,8 @@ struct RawValue {
     flag: Option<bool>,
     number: Option<f32>,
     topic: Option<sky_ai::GreetTopic>,
+    /// The form a target selector names (`PTDA` "Object ID").
+    object: Option<GlobalFormId>,
 }
 
 /// One branch of a procedure tree, owned.
@@ -141,6 +143,12 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                                 if &s.signature.0 == b"PDTO" =>
                             {
                                 greet_topic(s.data, &resolve)
+                            }
+                            _ => None,
+                        },
+                        object: match v.value {
+                            sky_records::package::InputValue::Target(t) if t.kind == 1 => {
+                                resolve(t.target)
                             }
                             _ => None,
                         },
@@ -465,6 +473,9 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         None => place_and_target(None, &[], &chain_refs),
     };
     let greet = greet(&branches, &chain_refs).map(Arc::new);
+    let act = main
+        .and_then(|i| procedures.get(i))
+        .and_then(|b| act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs));
     let conditional = branches.iter().any(|b| !b.conditions.is_empty());
     let with_conditions: Vec<(TreeBranch<'_>, Vec<Cond>)> = if conditional {
         tree.iter()
@@ -494,6 +505,7 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         combat_style: own.combat_style,
         default_list: false,
         greet,
+        act,
         allow: main_choice.map(|c| c.allow).unwrap_or_default(),
         tree,
     })
@@ -516,6 +528,28 @@ fn greet_topic(
 /// Where the placed reference `id` is in its record.
 pub(crate) fn placed_at(world: &World<'_>, id: GlobalFormId) -> Option<Vec3> {
     RefCache::default().get(world, id).map(|p| p.position)
+}
+
+/// The act of a package whose main procedure is `procedure`, reading the
+/// data inputs `reads`: a `Shout`'s location, shout, target and
+/// `HoldWhenBlocked` (CK wiki "Shout (Procedure)"; the vanilla template
+/// lists them in that order). None without a shout and a target.
+///
+/// TODO(unverified): `JustHeadtrack`, which only the flying dragons'
+/// trees have, is not read; those are not done.
+fn act_of(procedure: &str, reads: &[u8], chain: &[&[RawValue]]) -> Option<sky_ai::Act> {
+    if !procedure.eq_ignore_ascii_case("Shout") {
+        return None;
+    }
+    let value = |n: usize| {
+        let index = *reads.get(n)?;
+        (chain.iter()).find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))
+    };
+    Some(sky_ai::Act {
+        deed: sky_ai::Deed::Shout(value(1)?.object?),
+        target: value(2)?.target?,
+        hold_when_blocked: value(3).and_then(|v| v.flag).unwrap_or(false),
+    })
 }
 
 /// [`crate::force_greet::greet_of`] of a package's tree and values.
@@ -2389,6 +2423,14 @@ impl AiDriver {
                 collision.as_deref(),
                 f.dt,
             );
+            self.combat.package_acts(
+                &mut self.ai,
+                &self.scales,
+                rt,
+                f.player,
+                collision.as_deref(),
+                f.dt,
+            );
         }
         for r in std::mem::take(&mut self.unasked) {
             let horse = self.refs.get(f.world, r).and_then(|p| p.horse);
@@ -3365,6 +3407,7 @@ mod tests {
             combat_style: None,
             default_list: false,
             greet: None,
+            act: None,
         };
         let with_package = |r| ActorSpec {
             packages: vec![wait.clone()],

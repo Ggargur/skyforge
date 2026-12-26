@@ -3166,6 +3166,7 @@ fn a_package_s_combat_style_weighs_an_npc_s_magic() {
         combat_style: Some(GlobalFormId::new(3, 0x0a11)),
         default_list: false,
         greet: None,
+        act: None,
     };
     assert!(a.driver.ai.set_scene_package(a.npc, Some(styled)));
     a.run(5.0, |_, _| false);

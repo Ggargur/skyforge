@@ -3,6 +3,7 @@
 //! line here. One file's tests: `cargo test -p sky-ai --test it <file>::`.
 
 mod actors;
+mod act;
 mod branches;
 mod greet;
 mod navmesh;
