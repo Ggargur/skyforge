@@ -538,9 +538,10 @@ ends with triggers that carry its side's prefix, `NPCpairedStop` and
 `NPCPairEnd` (the dragon's `2_PairEnd`), and its graph is sent the same names
 without it: `PairedStop` and `PairEnd`. The human graph's rip of the heart
 ends with the weapon sheathed; a weapon that was out before the pair is drawn
-again, unless its owner put it away meanwhile. TODO(unverified): that the
-original passes the prefixed triggers on in this way, and draws the weapon
-again.
+again, unless its owner put it away meanwhile. So are spells and staves (by
+`MagicForceEquip`), which the other pairs leave in the weapon's stance.
+TODO(unverified): that the original passes the prefixed triggers on in this
+way, and draws the weapon or the spell again.
 
 A pair breaks, with no blow, when either side dies, is disabled or leaves,
 when the killer is staggered, bleeding out or paralyzed, or when its graph

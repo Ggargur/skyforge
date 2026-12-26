@@ -220,6 +220,38 @@ fn readying_and_putting_away_in_quick_succession() {
     }
 }
 
+/// After a killmove's pair the spell is up again, whether the pair ends with
+/// the hands down (the heart's rip) or in the weapon's stance; put away
+/// meanwhile, it stays away.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_spell_is_up_again_after_a_killmove() {
+    let Some(projects) = projects() else { return };
+    for (view, p) in &projects {
+        for event in ["pa_KillMoveDLC02RipHeartOut", "pa_KillMove1HMBackStab"] {
+            for (right, left) in [(HAND_MAGIC, 0), (HAND_MAGIC, SWORD), (STAFF, 0)] {
+                for away in [false, true] {
+                    let at = format!("{view} {event} {right}/{left} away {away}");
+                    let mut g = graph(view, p);
+                    hold(&mut g, None, 0.5);
+                    hold(&mut g, hands(right, left), 3.0);
+                    g.play_pair(event, None);
+                    let clips = hold(&mut g, hands(right, left), 0.5);
+                    assert!(has(&clips, "paired"), "{at}: {clips:?}");
+                    let after = if away { None } else { hands(right, left) };
+                    hold(&mut g, after, 15.0);
+                    let want = if away {
+                        "MT_Behavior_State"
+                    } else {
+                        "Magic_Behavior_State"
+                    };
+                    assert!(in_state(&g, want), "{at}: {:?}", g.states());
+                }
+            }
+        }
+    }
+}
+
 /// Let go, a cast leaves the casting walk; one let go at once too, and
 /// beside a sword. With both hands casting, the last one ends it.
 #[test]
