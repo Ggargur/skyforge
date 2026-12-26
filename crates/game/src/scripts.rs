@@ -717,7 +717,10 @@ impl Table {
                 && let Some(pose) = self.objects.pose(id)
             {
                 scene.set_posed(id.0, &d.model, at, pose);
-                scene.set_playing(&d.model, at, self.objects.playing(id));
+                // Benches alone: each call walks the placed instances.
+                if self.objects.is_bench(id) {
+                    scene.set_playing(&d.model, at, self.objects.playing(id));
+                }
             }
         }
     }

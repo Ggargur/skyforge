@@ -419,6 +419,11 @@ impl ObjectGraphs {
         self.objects.get(&id).map(|o| Arc::clone(&o.pose))
     }
 
+    /// Whether `id` is a bench's graph.
+    pub fn is_bench(&self, id: GlobalFormId) -> bool {
+        self.objects.get(&id).is_some_and(|o| o.model.bench)
+    }
+
     /// What the bench `id` plays; None until it is sent something.
     pub fn playing(&self, id: GlobalFormId) -> Option<Arc<Playing>> {
         self.objects.get(&id).and_then(|o| o.playing.clone())
