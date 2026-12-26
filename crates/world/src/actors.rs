@@ -1840,12 +1840,12 @@ impl World<'_> {
         })
     }
 
-    /// Whether the reference or its base's scripts have "ambush" in the
-    /// name.
+    /// Whether the reference, or any record whose scripts its base runs
+    /// ([`crate::base_facts::script_records`]), has one with "ambush" in
+    /// the name.
     fn has_ambush_script(&self, base: GlobalFormId, reference: GlobalFormId) -> bool {
-        let scripts = template_source(self, base, template_flags::SCRIPT, reference.0);
-        let base = scripts.map_or(base, |(id, _)| id);
-        [reference, base].into_iter().any(|id| {
+        let records = crate::base_facts::script_records(self, base, reference.0);
+        [reference].into_iter().chain(records).any(|id| {
             let found = self.with_record(id, |_, body| {
                 let vmad = sky_records::vmad::vmad_of(body).ok().flatten();
                 vmad.is_some_and(|v| {
