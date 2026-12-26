@@ -1,6 +1,6 @@
 //! Helgen's keep on the real data: from the yard through a front door after
-//! Hadvar or Ralof, the hands cut free and the gear in the first room, with
-//! no stage set. The test here plays both sides with the menus from a save
+//! Hadvar or Ralof, the hands cut free, the gear in the first room and, on
+//! Ralof's side, the first fight, with no stage set. The test here plays both sides with the menus from a save
 //! made at the choice, and loads at the stages on the way; the walk from a
 //! new game goes on into the keep in `opening_unbroken_real.rs`.
 
@@ -25,10 +25,12 @@ const FRONT_DOORS: [GlobalFormId; 2] = [GlobalFormId(0x0009_09D2), GlobalFormId(
 const CUFFS: GlobalFormId = GlobalFormId(0x0010_E039);
 /// `MQ101KeepDoorKey`.
 const KEY: GlobalFormId = GlobalFormId(0x000B_5178);
-/// The soldiers that stage 250 brings in on each side (aliases of `MQ101`):
-/// the trophy room's prisoners on Hadvar's, the captain and her soldier on
+/// The enemies stage 250 brings in on each side (aliases of `MQ101`): the
+/// trophy room's prisoners on Hadvar's, the captain and her soldier on
 /// Ralof's.
-const ENEMIES: [[u32; 2]; 2] = [[169, 170], [173, 174]];
+const ENEMIES: [[u32; 2]; 2] = [[152, 170], [173, 174]];
+/// `MQ101KeepDoor01Ref`, the way on from the first room on Ralof's side.
+const WAY_ON: GlobalFormId = GlobalFormId(0x0009_B0A5);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Side {
@@ -263,6 +265,8 @@ fn look(r: &Headless, side: Side) -> Before {
         scene: rt.scene_phase(scene(side)),
         enemies: ENEMIES[side as usize].map(|a| {
             let e = alias(r, a);
+            let actor = rt.actor_value(e, "Health").is_some();
+            assert!(actor, "alias {a} is no actor");
             !rt.is_disabled(e) && !rt.is_dead(e)
         }),
     }
@@ -270,7 +274,7 @@ fn look(r: &Headless, side: Side) -> Before {
 
 /// Saves at the stage just reached, plays on a little and loads: the
 /// controls, the guide, the scene and the enemies are as they were.
-fn load_here(r: &mut Headless, side: Side, name: &str) {
+fn load_here(r: &mut Headless, side: Side, name: &str, enemies: bool) {
     for _ in 0..30 {
         step(r, &Input::default());
     }
@@ -290,7 +294,40 @@ fn load_here(r: &mut Headless, side: Side, name: &str) {
     assert!(now.guide.distance(was.guide) < 200.0, "{name}: {}", now.guide);
     assert!(now.scene >= was.scene, "{name}: {:?}", now.scene);
     assert_eq!(now.enemies, was.enemies, "{name}");
-    assert_eq!(now.enemies, [true, true], "{name}");
+    assert_eq!(now.enemies, [enemies; 2], "{name}");
+}
+
+fn way_on_locked(r: &Headless) -> bool {
+    let rt = r.session.runtime().expect("scripts");
+    rt.reference_info(WAY_ON).expect("the door").locked
+}
+
+/// The captain and her soldier open the gate and come in (275), Ralof
+/// turns on them (270), and with both dead (280) he takes the key and
+/// opens the way on (285, 300). The player only stands there, made hard to
+/// kill: the fight is Ralof's.
+fn first_fight(r: &mut Headless) {
+    assert!(way_on_locked(r));
+    let me = player(r);
+    let rt = r.session.runtime_mut().expect("scripts");
+    rt.set_actor_value(me, "Health", 100_000.0);
+    let mut frames = 0;
+    while !done(&r.session, 300) {
+        assert!(
+            frames < 20_000,
+            "no 300: {:?}",
+            r.session
+                .runtime()
+                .and_then(|rt| rt.quest(OPENING_QUEST))
+                .map(|q| q.stages_done)
+        );
+        step(r, &Input::default());
+        frames += 1;
+    }
+    for stage in [270, 275, 280, 285] {
+        assert!(done(&r.session, stage), "no {stage}");
+    }
+    assert!(!way_on_locked(r), "the way on is locked");
 }
 
 #[test]
@@ -313,15 +350,20 @@ fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
         r.quickload();
         assert!(!done(&r.session, side.stage()), "not at the choice");
         into_the_keep(&mut r, side, turns);
-        load_here(&mut r, side, "inside");
+        load_here(&mut r, side, "inside", true);
         to_the_gear(&mut r, side, turns);
-        load_here(&mut r, side, "freed");
+        load_here(&mut r, side, "freed", true);
         open_the_gear(&mut r, side, turns);
         take_and_wield(&mut r, side);
-        load_here(&mut r, side, "armed");
+        load_here(&mut r, side, "armed", true);
         assert!(done(&r.session, 258) && done(&r.session, 200));
         let quest = r.session.runtime().and_then(|rt| rt.quest(OPENING_QUEST));
         let stages = quest.expect("the quest").stages_done;
         assert_eq!(stages.contains(&210), side == Side::Hadvar, "{stages:?}");
+        if side == Side::Ralof {
+            first_fight(&mut r);
+            load_here(&mut r, side, "won", false);
+            assert!(!way_on_locked(&r), "locked again");
+        }
     }
 }
