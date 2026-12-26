@@ -357,8 +357,8 @@ leveled list (24), it lies at the holder instead.
 
 A script that names a held reference reaches the inventory. `RemoveItem`
 takes that one item out and deletes it, or moves it to the other container
-(CK wiki "RemoveItem - ObjectReference"): this is how 133 of the game's
-scripts take their thing back, as `MQ103` does with the Dragonstone.
+(CK wiki "RemoveItem - ObjectReference"). 133 of the game's script sources
+call it on an alias's reference; `MQ103` takes the Dragonstone back so.
 `MoveTo` and `MoveToMyEditorLocation` take it out of the inventory and put it
 where it is sent (CK wiki "MoveTo - ObjectReference"). `Disable` does
 nothing to it (CK wiki "Using the Vanilla Courier"). `Delete` takes it out
@@ -387,7 +387,7 @@ disabling does not work in one (CK wiki "Using the Vanilla Courier").
 
 No script of the game enables these, so nobody is there: `MQ101`'s aliases
 68, 153 and 154 (torture room), `MQ104`'s soldiers 5 and 6 (their `Enable` is
-commented out) and `MS06Start`'s note (the same).
+commented out), `MS06Start`'s note (the same) and `DA13`'s third skeever.
 
 A save made before this keeps them enabled.
 
