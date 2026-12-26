@@ -930,7 +930,11 @@ impl State {
     /// The references of `form` that `holder` holds and a quest alias
     /// does too, in FormID order. A plain picked-up one is not followed:
     /// what was eaten or spent of its form leaves it behind.
-    pub(crate) fn held_alias_refs(&mut self, holder: GlobalFormId, form: GlobalFormId) -> Vec<GlobalFormId> {
+    pub(crate) fn held_alias_refs(
+        &mut self,
+        holder: GlobalFormId,
+        form: GlobalFormId,
+    ) -> Vec<GlobalFormId> {
         let held: Vec<_> = (self.inventories.held.iter())
             .filter(|&(&r, &h)| h == holder && !self.alias_table.holding(r).is_empty())
             .map(|(&r, _)| r)
