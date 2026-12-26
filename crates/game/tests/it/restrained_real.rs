@@ -18,7 +18,10 @@ fn feet(s: &Session<FakeAudio>, who: GlobalFormId) -> Option<Vec3> {
 /// Someone on a walk, with its speed.
 fn walker(s: &Session<FakeAudio>) -> Option<GlobalFormId> {
     let actors = s.ai()?.driver.ai.actors();
-    actors.iter().find(|a| a.speed() > 40.0).map(|a| a.reference)
+    actors
+        .iter()
+        .find(|a| a.speed() > 40.0)
+        .map(|a| a.reference)
 }
 
 fn restrain(r: &mut Headless, who: GlobalFormId, on: bool) {
@@ -57,7 +60,10 @@ fn a_restrained_walker_stands_through_a_load_and_walks_on_when_let_go() {
     let loaded = feet(&r.session, who).expect("there after the load");
     r.wait(300);
     let still = feet(&r.session, who).expect("there");
-    assert!(loaded.distance(still) < 1.0, "walked after the load: {still}");
+    assert!(
+        loaded.distance(still) < 1.0,
+        "walked after the load: {still}"
+    );
 
     restrain(&mut r, who, false);
     r.until("walking on", 60, |s, _| {

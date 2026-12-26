@@ -68,7 +68,10 @@ fn the_player_pulls_a_lever_without_sitting_on_it() {
         }
         r.wait(200);
         assert!(pulled(&mut r), "not pulled");
-        let seat = r.session.ai().and_then(|a| a.driver.ai.furniture.seat_of(PLAYER));
+        let seat = r
+            .session
+            .ai()
+            .and_then(|a| a.driver.ai.furniture.seat_of(PLAYER));
         assert!(seat.is_none(), "seated, third {third}");
         // Free: he walks away.
         let before = r.feet();
