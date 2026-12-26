@@ -19,8 +19,12 @@
 //! beside another procedure of a `Simultaneous` branch only times it:
 //! [`timers`], [`main_procedure`]), and the
 //! procedures travel to their location first themselves
-//! ([`crate::procedure`]). TODO(unverified): branch conditions and the
-//! other branches of a tree are not evaluated.
+//! ([`crate::procedure`]). That is what a tree with no branch conditions
+//! runs. One with them picks its branch as it starts ([`Package::resolve`])
+//! and is asked again while it runs ([`Package::resolve_again`]). A branch
+//! whose conditions name what is not modelled (event data, an unfilled
+//! package data input) does not run ([`UNEVALUABLE_PASS`]).
+//! TODO(unverified): a `Sequence` is not run step by step.
 //!
 //! # Data inputs
 //!
@@ -33,15 +37,15 @@
 //! `PathStart`, a `Sit`'s furniture) and that reads no location goes to
 //! the target ([`Package::location_at`]). A branch that lists no input it can
 //! find falls back to the first `Location` and target values of the
-//! instance (else of the template). TODO(unverified): branch conditions
-//! are not evaluated, and the other procedures of a `Simultaneous`
-//! branch (`Guard` beside a `Patrol`) are not run.
+//! instance (else of the template). TODO(unverified): the other procedures
+//! of a `Simultaneous` branch (`Guard` beside a `Patrol`) are not run.
 //!
 //! # Speed
 //!
 //! TODO(unverified): the `PKDT` preferred speed (0 walk, 1 jog, 2 run,
 //! 3 fast walk, per xEdit) applies only when the package flag
-//! [`FLAG_PREFERRED_SPEED`] is set, and only while travelling; sandboxing,
+//! [`FLAG_PREFERRED_SPEED`] is set, and only on the way somewhere (a
+//! travel, a patrol, an escort); sandboxing,
 //! sleeping and eating walk. Vanilla has 6427 of its 7611 packages at
 //! "run" (mostly sandboxing), and its townsfolk walk.
 
@@ -740,6 +744,35 @@ impl Package {
         tree.choose_again(pass, seed, running)
             .filter(|&c| c != running)
             .cloned()
+    }
+
+    /// Which of its tree's procedures `choice` is, for a save
+    /// ([`Package::saved_choice`]); None without a tree.
+    pub fn branch_of(&self, choice: &Choice) -> Option<u32> {
+        let choices = &self.tree.as_deref()?.choices;
+        let i = choices.iter().position(|c| c == choice)?;
+        u32::try_from(i).ok()
+    }
+
+    /// The choice that ran when a save was made: its `branch`'th, when
+    /// that still runs a `kind`; else the main procedure's when it is one;
+    /// else the first of the tree's. None without a tree, or with no such
+    /// procedure in it.
+    pub fn saved_choice(&self, branch: Option<u32>, kind: &ProcedureKind) -> Option<Choice> {
+        let tree = self.tree.as_deref().filter(|t| t.has_conditions())?;
+        let named = branch.and_then(|i| tree.choices.get(usize::try_from(i).ok()?));
+        if let Some(c) = named.filter(|c| c.procedure == *kind) {
+            return Some(c.clone());
+        }
+        if self.procedure == *kind {
+            return Some(Choice {
+                procedure: self.procedure.clone(),
+                location: self.location,
+                target: self.target,
+                allow: self.allow,
+            });
+        }
+        tree.choices.iter().find(|c| c.procedure == *kind).cloned()
     }
 
     /// Whether the schedule allows the package at `t`.
