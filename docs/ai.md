@@ -13,8 +13,13 @@ grid.
 All 15 966 `NAVM`s of the masters (2.7 M vertices, 3.3 M triangles) and every
 `NAVI` and `PACK` decode strictly, with every field consumed whole.
 
-- Only edge links of kind 0 join meshes. Kinds 1 and 2 (unnamed in xEdit,
-  maybe ledges) are treated as boundaries for now.
+- Edge links of kind 0 join meshes both ways. Kinds 1 and 2 are the two
+  sides of a drop-down (xEdit names them "Ledge Up" and "Ledge Down"): a
+  path crosses kind 2, from the upper triangle down, and never kind 1. The
+  Creation Kit wiki ("Category:Navmesh", "Dropdowns") says an actor may
+  jump down and that the AI does not weigh the height, so no limit is put
+  on it. A walker near the player walks over the edge and falls; one with
+  the navmesh only is put at the foot.
 - Meshes with non-finite vertices are rejected. Degenerate or huge triangles
   stay out of the lookup grid.
 

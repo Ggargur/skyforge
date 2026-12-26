@@ -2134,6 +2134,7 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
                                         points: vec![m.goal],
                                         triangles: 0,
                                         expanded: 0,
+                                        landings: Vec::new(),
                                     });
                                 } else {
                                     // The navmesh does not change in the
@@ -2296,10 +2297,15 @@ fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<
                 .mover
                 .as_ref()
                 .filter(|m| walks_straight(allow, a.combat, a.detour, m));
+            // A navmesh-only walker jumps down a ledge at once: between
+            // its top and its foot there is no mesh to walk on. Not while
+            // it stands turning.
+            let landing = a.mover.as_ref().and_then(Mover::landing);
             // Else: stay on the navmesh: snap to its plane, refuse to leave
             // it or to drop to a floor far from the feet (an actor placed
             // where no navmesh is stays put).
             match f.nav.locate(next + Vec3::Z * 32.0) {
+                _ if let Some(foot) = landing.filter(|_| speed > 0.0) => *at = foot,
                 _ if line.is_some() => {
                     let goal = line.map_or(*at, |m| m.goal);
                     let left = goal.truncate().distance(at.truncate());

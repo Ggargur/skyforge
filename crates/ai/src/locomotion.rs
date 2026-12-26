@@ -121,6 +121,13 @@ impl Mover {
         self.path.as_ref()?.points.get(self.next).copied()
     }
 
+    /// Where the walker is to jump down to, when the corner it heads for is
+    /// the foot of a ledge ([`Path::landings`]).
+    pub fn landing(&self) -> Option<Vec3> {
+        let path = self.path.as_ref()?;
+        path.landings.contains(&self.next).then(|| self.next_corner())?
+    }
+
     /// Whether feet at `at` are within the tolerance of the goal.
     pub fn reached(&self, at: Vec3) -> bool {
         // A static path's marker may hang above the ground, with no
@@ -151,12 +158,17 @@ impl Mover {
             points: vec![self.goal],
             triangles: 0,
             expanded: 0,
+            landings: Vec::new(),
         });
     }
 
     /// How far off, in plan view, the corner [`Mover::steer`] heads for
     /// is from `at`.
     pub fn ahead(&self, at: Vec3) -> f32 {
+        // Not slowed to stop over a ledge's foot.
+        if self.landing().is_some() {
+            return f32::INFINITY;
+        }
         let corner = self.path.as_ref().and_then(|p| p.points.get(self.next));
         corner.map_or(f32::INFINITY, |c| c.truncate().distance(at.truncate()))
     }
@@ -272,7 +284,18 @@ impl Mover {
                 };
             }
         }
-        let direction = if ended {
+        // Over the foot of a ledge and not down there yet, it has not
+        // arrived: it goes on over the edge, and then falls. A foot right
+        // under the top is jumped to the way the path goes on.
+        let over = self.landing().filter(|_| d <= CORNER_RADIUS);
+        let direction = if let Some(foot) = over {
+            let top = path.points.get(self.next.wrapping_sub(1)).unwrap_or(&foot);
+            let on = path.points.get(self.next + 1).unwrap_or(&foot);
+            let way = flat(foot - *top).try_normalize();
+            let way = way.or_else(|| flat(*on - *top).try_normalize());
+            let up = at.z > top.z - CORNER_RADIUS;
+            Some(way.filter(|_| up).unwrap_or(Vec2::ZERO))
+        } else if ended {
             Some(Vec2::ZERO)
         } else {
             to.try_normalize()
@@ -408,6 +431,7 @@ mod tests {
 
     fn path(points: &[[f32; 3]]) -> Path {
         Path {
+            landings: Vec::new(),
             points: points.iter().map(|&p| Vec3::from(p)).collect(),
             triangles: 1,
             expanded: 1,
