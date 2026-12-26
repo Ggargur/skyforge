@@ -147,6 +147,9 @@ struct Flight {
     perch: Option<GlobalFormId>,
     /// That perch opens ([`Patrols::opens`]). Not saved, as the perch.
     opens: bool,
+    /// It sits on a perch with a fight that would have it on foot: it
+    /// stays up there. Not saved: [`Flights::drive`] sets it each frame.
+    held: bool,
     /// The perch was told to open. Each new order forgets it. Not saved:
     /// told again after a load, which an open one ignores.
     told: bool,
@@ -217,6 +220,7 @@ impl Flights {
                 ends_patrol: false,
                 perch: None,
                 opens: false,
+                held: false,
                 told: false,
                 floor,
                 owed: Owed::default(),
@@ -394,6 +398,7 @@ impl Flights {
                 ends_patrol: false,
                 perch: None,
                 opens: false,
+                held: false,
                 told: false,
                 floor: None,
             },
@@ -424,6 +429,7 @@ impl Flights {
             if let Some(f) = self.flights.get_mut(&r) {
                 f.ends_patrol = false;
                 f.perch = None;
+                f.held = false;
             }
             let Some(a) = ai.actor(r) else {
                 continue;
@@ -457,8 +463,12 @@ impl Flights {
                         self.fly_as(ai, r, order, Source::Combat);
                     }
                     // On foot: the combat has it; a flight still waiting
-                    // on the ground is not one.
-                    None => self.release(ai, r),
+                    // on the ground is not one. One sitting on a perch
+                    // does not climb down to fight.
+                    None => match self.flights.get_mut(&r) {
+                        Some(f) if sits(f) => f.held = true,
+                        _ => self.release(ai, r),
+                    },
                 }
                 continue;
             }
@@ -747,8 +757,10 @@ impl Flights {
             {
                 opened.push(on);
             }
-            let down =
-                f.phase() == Phase::Grounded && !wants_air(&flight.order) && flight.perch.is_none();
+            let down = f.phase() == Phase::Grounded
+                && !wants_air(&flight.order)
+                && flight.perch.is_none()
+                && !flight.held;
             if let Some(a) = &mut animator {
                 // A grounded flier is on foot again, taking off or not.
                 a.set_flight((f.phase() != Phase::Grounded).then_some(FlightFeed {
@@ -776,6 +788,14 @@ fn perch_facing(ai: &Ai, on: GlobalFormId) -> Option<f32> {
     let f = ai.furniture.get(on).filter(|f| f.perch)?;
     let yaw = f.markers.first()?.yaw;
     yaw.is_finite().then_some(yaw)
+}
+
+/// Whether a flight is one sitting on a perch: a package's landing that
+/// is over and was not ended ([`Flights::step`] ends every other).
+fn sits(f: &Flight) -> bool {
+    f.source == Source::Package
+        && f.flier.phase() == Phase::Grounded
+        && matches!(f.order, Order::Land { .. })
 }
 
 fn memory(reference: GlobalFormId, f: &Flight) -> FlightMemory {
@@ -1512,6 +1532,28 @@ mod tests {
         assert!(off.is_empty(), "{} off the perch: {off:?}", off.len());
     }
 
+    /// Its foe under the wall, by a style that would have it on foot: it
+    /// stays on the perch, a load included.
+    #[test]
+    fn a_fight_does_not_take_a_dragon_down_from_its_perch() {
+        let (mut ai, mut fl) = wall_dragon();
+        wall_is_a_perch(&mut ai);
+        perch_on_a_wall(&mut fl, &mut ai, 60.0, false);
+        assert!(fl.on_perch(id(0x50)));
+        let foe = Some(Vec3::new(3000.0, 400.0, 0.0));
+        let on_foot = style(0.0, 0.0, 1.0);
+        fight(&mut fl, &mut ai, 1.0, foe, on_foot);
+        assert!(ai.is_flying(id(0x50)), "still up");
+        let kept = fl.memories();
+        let mut fl = Flights::default();
+        fl.restore(kept);
+        ai.set_flying(id(0x50), false);
+        fl.added(&mut ai, id(0x50));
+        fight(&mut fl, &mut ai, 1.0, foe, on_foot);
+        assert!(ai.is_flying(id(0x50)), "still up after a load");
+        assert_eq!(fl.flier(id(0x50)).unwrap().pos().z, 800.0);
+    }
+
     /// A load on the way down to it: he goes on to the perch.
     #[test]
     fn a_saved_landing_on_a_perch_goes_on_to_it() {
@@ -1522,7 +1564,7 @@ mod tests {
             perch_on_a_wall(&mut fl, &mut ai, seconds, false);
             let kept = fl.memories();
             let mut fl = Flights::default();
-            fl.restore(kept);
+        fl.restore(kept);
             ai.set_flying(id(0x50), false);
             fl.added(&mut ai, id(0x50));
             perch_on_a_wall(&mut fl, &mut ai, 60.0, false);
