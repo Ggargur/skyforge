@@ -115,7 +115,7 @@ range, hold-position by distance and the civil war's packages by global. The
 others depend on inputs that do not change or on functions not evaluated.
 
 A travel that stands short of its place (no way found) looks again when its
-actor is moved by a script.
+actor is put elsewhere (a script's `MoveTo`).
 
 ### Where an actor stands when its cell loads
 
