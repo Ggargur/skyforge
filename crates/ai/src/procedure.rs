@@ -385,6 +385,8 @@ impl Procedure {
 
     pub fn activity(&self) -> Activity {
         match self.phase {
+            // An escort that turns to wait is still on its way.
+            Phase::Facing(_) if self.kind == ProcedureKind::Escort => Activity::Going,
             Phase::Start => Activity::Starting,
             Phase::Going { .. } => Activity::Going,
             Phase::Idle { .. } => Activity::Idling,
@@ -1018,6 +1020,12 @@ impl Procedure {
         let Some(centre) = i.centre else {
             return self.follow(i);
         };
+        let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
+        if i.at.truncate().distance(centre.truncate()) <= tolerance
+            || matches!(self.phase, Phase::Standing)
+        {
+            return self.stand();
+        }
         if let Some(target) = i.target {
             let d = i.at.truncate().distance(target.truncate());
             let waiting = matches!(self.phase, Phase::Facing(_));
@@ -1025,12 +1033,6 @@ impl Procedure {
                 let yaw = heading_to(i.at, target).unwrap_or(0.0);
                 return self.face(yaw);
             }
-        }
-        let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
-        if i.at.truncate().distance(centre.truncate()) <= tolerance
-            || matches!(self.phase, Phase::Standing)
-        {
-            return self.stand();
         }
         if i.status == MoveStatus::Failed && matches!(self.phase, Phase::Going { .. }) {
             return self.idle(i.rng, (1.0, 3.0));
@@ -1923,6 +1925,8 @@ mod tests {
         let o = sim.tick(&mut p, Some(goal), 0.0, Some(far));
         let Order::Face(y) = o else { panic!("{o:?}") };
         assert!((y.abs() - std::f32::consts::PI).abs() < 0.1, "{y}");
+        // Waiting on the way is not being there: a scene goes on waiting.
+        assert_eq!(p.activity(), Activity::Going);
         // It comes within the wait distance but not the resume one: waits.
         let mid = sim.at - Vec3::new(400.0, 0.0, 0.0);
         assert!(matches!(
@@ -1935,6 +1939,9 @@ mod tests {
             sim.tick(&mut p, Some(goal), 0.0, Some(near));
         }
         assert!(sim.at.distance(goal) <= MIN_TOLERANCE + 1.0);
+        // There, it stands, whoever it brought being far again.
+        sim.tick(&mut p, Some(goal), 0.0, Some(far));
+        assert_eq!(p.activity(), Activity::Standing);
     }
 
     /// A walk that failed (a step, a body in the way) is taken up again:
