@@ -1703,6 +1703,8 @@ pub struct Instance {
     slots: NodeMap<Slot>,
     /// [`Instance::hold_user_controlled`].
     held: bool,
+    /// [`Instance::play_weightless_sequences`].
+    weightless: bool,
     /// Events for the next update.
     pending: Vec<u16>,
     /// Events of this update.
@@ -1781,6 +1783,17 @@ impl Instance {
     /// object's graph in the game's data binds one.
     pub fn hold_user_controlled(&mut self) {
         self.held = true;
+    }
+
+    /// A sequence given no weight in a blend beside a clip plays all
+    /// the same: a sequence has no pose to weigh. The grindstone's
+    /// `Sparks` and the sawmill's dust are blended so. Asked for by the
+    /// benches' graphs; [`Project::rest_sequences`] does without, or the
+    /// dwemer fire pillar would open with its flames.
+    ///
+    /// TODO(unverified): that the original plays such a sequence.
+    pub fn play_weightless_sequences(&mut self) {
+        self.weightless = true;
     }
 
     pub fn get(&self, var: u16) -> f32 {
@@ -3449,7 +3462,24 @@ impl Instance {
                 })
                 .map(|(i, _)| i)
         });
+        let clip_beside = self.weightless
+            && b.children.iter().any(|c| {
+                let child = c.generator.and_then(|g| p.node(graph, g));
+                matches!(child.map(|n| &n.kind), Some(NodeKind::Clip(_)))
+            });
         for (i, (c, w)) in b.children.iter().zip(weights).enumerate() {
+            if clip_beside
+                && w <= MIN_WEIGHT
+                && c.weight == 0.0
+                && c.bindings.is_empty()
+                && let Some(g) = c.generator
+                && matches!(
+                    p.node(graph, g).map(|n| &n.kind),
+                    Some(NodeKind::Sequence { .. })
+                )
+            {
+                self.sequences.push(key(graph, g));
+            }
             if w > MIN_WEIGHT
                 && let Some(g) = c.generator
             {

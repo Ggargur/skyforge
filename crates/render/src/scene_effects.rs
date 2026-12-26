@@ -8,6 +8,7 @@
 //! and go with it. The effect's clock is the scene's animation clock.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 
@@ -197,6 +198,9 @@ fn placed_phase(uid: u64) -> f64 {
 #[derive(Default)]
 pub(super) struct EffectState {
     pub(super) placed: PlacedFx,
+    /// What the benches play, by their effect's id, and since when
+    /// ([`Scene::set_playing`]).
+    pub(super) playing: HashMap<u64, (Arc<super::Playing>, f64)>,
     /// Particles effect shaders birth over actors' skin.
     pub(super) skin: SkinFx,
     pub(super) effects: HashMap<u64, EffectInst>,
@@ -401,6 +405,10 @@ impl Scene {
         self.fx.placed.starved = false;
         if std::mem::take(&mut self.fx.placed.dirty) {
             self.fx.placed.candidates = self.find_instance_candidates();
+            // Those of instances that are gone go with them.
+            self.fx.playing = (self.instances.iter())
+                .filter_map(|p| Some((placed_effect_id(p.uid), p.playing.clone()?)))
+                .collect();
         }
         if std::mem::take(&mut self.fx.placed.actors_dirty) {
             self.fx.placed.actor_candidates = self.find_actor_candidates();
@@ -857,6 +865,11 @@ impl Scene {
             // the reference's.
             let rests = e.placed && id & (ACTOR_BIT | ATTACH_BIT) == 0;
             let pose = graph.as_ref().map(|g| {
+                if let Some((playing, since)) = self.fx.playing.get(&id) {
+                    let named = playing.sequences.iter().filter_map(|n| g.sequence(n));
+                    let named: Vec<usize> = named.collect();
+                    return g.pose_all(&named, now - since, e.transform, eye);
+                }
                 if rests && let Some((seqs, at)) = g.at_rest(t) {
                     return g.pose_all(seqs, at, e.transform, eye);
                 }

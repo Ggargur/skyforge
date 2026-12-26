@@ -1,5 +1,5 @@
 //! Objects that move by a behavior graph: levers, pull chains, gates,
-//! puzzle pillars.
+//! puzzle pillars, and the benches with a graph ([`mark_furniture`]).
 //!
 //! Their models name a behavior project (`BSBehaviorGraphExtraData`)
 //! with a Havok skeleton and animations, the kind actors have
@@ -16,7 +16,17 @@
 //!
 //! Models whose graph plays the NIF's own sequences instead (word walls,
 //! dwemer astrolabes) get their graph, and their events reach scripts;
-//! the sequences are not played.
+//! the sequences are not played, except a bench's.
+//!
+//! A bench is sent the events its user's graph raises
+//! ([`crate::bench_use`]) and shows what its states play ([`Playing`]):
+//! the grindstone's clips turn the stone and its sequence `Sparks`
+//! sprays, the forge's `Bellows` and `Hammer` move it and flare. No
+//! public page says the game hands the events over; the vanilla human
+//! graph raises exactly the names the benches' graphs take
+//! (`BlacksmithSharpeningWheelSpin`, `Bellows`), and nothing in it waits
+//! for them. Once its user is gone it is taken back to its start and left
+//! there. Its states are not saved: a load finds nobody at work.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -27,7 +37,7 @@ use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, Instance, Project};
 use sky_loadorder::GlobalFormId;
 use sky_nif::{ExtraValue, Nif};
-use sky_render::NodePoses;
+use sky_render::{NodePoses, Playing};
 use sky_render::anim::{Layer, PoseScratch, Rig};
 use sky_render::skin::Skeleton;
 use sky_runtime::AnimationGraph;
@@ -45,6 +55,11 @@ const SETTLE_STEP: f32 = 0.5;
 /// A part that stood still this long no longer strikes: longer than a
 /// frame of a slow machine.
 const STRIKING_SECONDS: f32 = 0.2;
+
+/// What takes a bench back to its start once its user is gone: the
+/// grindstone's wildcard, and the event every state of the forge takes.
+/// TODO(unverified): what the original sends then.
+const LEFT: [&str; 2] = ["IdleForceDefaultState", "end"];
 
 /// Events kept for a graph to take later; more are lost.
 const MOST_HELD: usize = 8;
@@ -65,6 +80,8 @@ pub struct ObjectModel {
     blocks: Vec<(u32, usize)>,
     /// The machine states of a graph nothing was sent to.
     start: Vec<(u64, i32)>,
+    /// A bench's.
+    bench: bool,
 }
 
 impl std::fmt::Debug for ObjectModel {
@@ -82,7 +99,11 @@ impl PartialEq for ObjectModel {
 impl ObjectModel {
     /// Reads `model` and the project it names; `None` for a model without
     /// one, or one that does not load.
-    pub fn read(model: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<ObjectModel> {
+    pub fn read(
+        model: &str,
+        bench: bool,
+        read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    ) -> Option<ObjectModel> {
         let nif = Nif::parse(&read(model)?).ok()?;
         let file = nif.blocks().iter().find_map(|b| match b {
             sky_nif::Block::ExtraData(e) => match &e.value {
@@ -116,6 +137,7 @@ impl ObjectModel {
         let mut first = Instance::new(&project);
         first.update(&project, 0.0);
         Some(ObjectModel {
+            bench,
             start: first.machine_states(),
             events: Arc::new(AnimationGraph::new(
                 project.events.iter().map(String::as_str),
@@ -169,38 +191,53 @@ impl ObjectModel {
 /// `wbDefinitionsTES5.pas`).
 const IS_PERCH: u32 = 0x0400_0000;
 
-/// Marks the dragon perches among `refs` for [`attach`]: Helgen's tower
-/// wall is one, with a graph.
-pub(crate) fn mark_perches(world: &sky_world::World<'_>, refs: &mut [crate::adapt::CellRef]) {
+/// The keyword of the sawmill's furniture, which is no workbench
+/// (`FurnitureResourceObjectSawmill`).
+const SAWMILL: GlobalFormId = GlobalFormId(0x0008_8107);
+
+/// Marks for [`attach`] the furniture among `refs` whose models may have
+/// a graph: the dragon perches (Helgen's tower wall is one), and the
+/// benches, which are the workbenches and the sawmill.
+///
+/// TODO(unverified): the original runs the graph of every model that
+/// names one. The other furniture with one (levers, the dwemer pipes and
+/// ports creatures come out of, coffins, shackles) is left as it was:
+/// not tried (issue #525).
+pub(crate) fn mark_furniture(world: &sky_world::World<'_>, refs: &mut [crate::adapt::CellRef]) {
     for r in refs.iter_mut().filter(|r| !r.activator) {
-        let perch = r.base.and_then(|b| FurnitureRecord::read(world, b));
-        r.activator = perch.is_some_and(|f| f.flags & IS_PERCH != 0);
+        let Some(base) = r.base else { continue };
+        let Some(f) = FurnitureRecord::read(world, base) else {
+            continue;
+        };
+        r.bench = f.keywords.contains(&SAWMILL) || crate::crafting::bench_of(world, base).is_some();
+        r.activator = r.bench || f.flags & IS_PERCH != 0;
     }
 }
 
 /// Reads the graphs of the references a cell read marked as activators
 /// (off the frame thread); a model is read once.
 pub(crate) fn attach(read: &dyn Fn(&str) -> Option<Vec<u8>>, refs: &mut [crate::adapt::CellRef]) {
-    type Read = HashMap<String, Option<Arc<ObjectModel>>>;
+    type Read = HashMap<(String, bool), Option<Arc<ObjectModel>>>;
     static MODELS: OnceLock<Mutex<Read>> = OnceLock::new();
     let models = MODELS.get_or_init(Default::default);
     for r in refs.iter_mut().filter(|r| r.activator) {
         let Some(path) = r.draw.as_ref().map(|d| sky_vfs::normalize_path(&d.model)) else {
             continue;
         };
+        let key = (path, r.bench);
         let known = models
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&path)
+            .get(&key)
             .cloned();
         r.object = known.unwrap_or_else(|| {
             // Not remembered while there is nothing to read it with.
-            read(&path)?;
-            let m = ObjectModel::read(&path, read).map(Arc::new);
+            read(&key.0)?;
+            let m = ObjectModel::read(&key.0, key.1, read).map(Arc::new);
             models
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(path, m.clone());
+                .insert(key, m.clone());
             m
         });
     }
@@ -227,6 +264,11 @@ struct Object {
     held: Vec<String>,
     /// Updates the held events have waited.
     waited: u8,
+    /// What a bench that was sent something plays.
+    playing: Option<Arc<Playing>>,
+    /// A bench whose user is gone: the seconds it is still stepped, to
+    /// finish its way back.
+    leaving: Option<f32>,
 }
 
 impl Object {
@@ -241,6 +283,22 @@ impl Object {
         let moved = !same || states != self.states || self.graph.fading();
         self.states = states;
         moved || !self.graph.raised().is_empty()
+    }
+
+    /// A bench's: what it plays from now is what its state plays, from
+    /// the start when that is new or `again`. Whether it changed.
+    fn play(&mut self, again: bool) -> bool {
+        if !self.model.bench {
+            return false;
+        }
+        let sequences = self.graph.sequences(&self.model.project);
+        let old = self.playing.as_deref();
+        if !again && old.is_some_and(|p| p.sequences == sequences) {
+            return false;
+        }
+        let cue = old.map_or(0, |p| p.cue.wrapping_add(1));
+        self.playing = Some(Arc::new(Playing { sequences, cue }));
+        true
     }
 
     fn raised(&self) -> Vec<String> {
@@ -266,6 +324,8 @@ pub struct Stepped {
     pub states: Option<Vec<(u64, i32)>>,
     /// It came to rest: it raises nothing more until sent an event.
     pub rested: bool,
+    /// What it plays changed ([`ObjectGraphs::playing`]).
+    pub played: bool,
 }
 
 /// The graphs of the loaded objects.
@@ -275,6 +335,8 @@ pub struct ObjectGraphs {
     /// The ones to step, in a fixed order.
     active: BTreeSet<GlobalFormId>,
     scratch: PoseScratch,
+    /// Benches whose sequence started over since the last step.
+    replayed: Vec<GlobalFormId>,
 }
 
 impl ObjectGraphs {
@@ -287,7 +349,11 @@ impl ObjectGraphs {
         model: Arc<ObjectModel>,
         kept: Option<&[(u64, i32)]>,
     ) -> NodePoses {
+        // A bench starts over: a load finds nobody at it.
+        let kept = kept.filter(|_| !model.bench);
         let mut o = Object {
+            playing: None,
+            leaving: None,
             graph: Instance::new(&model.project),
             kept: kept.unwrap_or(&model.start).to_vec(),
             model,
@@ -301,6 +367,9 @@ impl ObjectGraphs {
             waited: 0,
         };
         o.graph.hold_user_controlled();
+        if o.model.bench {
+            o.graph.play_weightless_sequences();
+        }
         if let Some(kept) = kept {
             o.graph.restore(kept);
         }
@@ -350,6 +419,45 @@ impl ObjectGraphs {
         self.objects.get(&id).map(|o| Arc::clone(&o.pose))
     }
 
+    /// What the bench `id` plays; None until it is sent something.
+    pub fn playing(&self, id: GlobalFormId) -> Option<Arc<Playing>> {
+        self.objects.get(&id).and_then(|o| o.playing.clone())
+    }
+
+    /// Hands the bench `id` an event its user's graph raised. One that
+    /// names a sequence the bench plays starts it over: the smith raises
+    /// `Hammer` once a blow, and the forge's state does not take it twice.
+    pub fn user_event(&mut self, id: GlobalFormId, event: &str) {
+        let bench = self.objects.get_mut(&id).filter(|o| o.model.bench);
+        let Some(o) = bench.filter(|o| o.model.project.event(event).is_some()) else {
+            return;
+        };
+        o.leaving = None;
+        let again = o.playing.as_deref().is_some_and(|p| {
+            (p.sequences.iter()).any(|s| s.eq_ignore_ascii_case(event))
+        });
+        if again {
+            o.play(true);
+            self.replayed.push(id);
+        }
+        self.send(id, event);
+    }
+
+    /// The user of the bench `id` is gone: it goes back to its start and
+    /// then stands.
+    pub fn leave(&mut self, id: GlobalFormId) {
+        // One that was never sent anything has nothing to leave.
+        if !self.active.contains(&id) {
+            return;
+        }
+        for event in LEFT {
+            self.send(id, event);
+        }
+        if let Some(o) = self.objects.get_mut(&id).filter(|o| o.model.bench) {
+            o.leaving = Some(REST_SECONDS);
+        }
+    }
+
     /// Sends `event` to the graph of `id`. False when the graph has the
     /// event but nothing in the state it is in takes it.
     pub fn send(&mut self, id: GlobalFormId, event: &str) -> bool {
@@ -385,7 +493,9 @@ impl ObjectGraphs {
             let unmoved = self.objects.get(id).map_or(f32::INFINITY, |o| o.unmoved);
             unmoved < STRIKING_SECONDS
         };
-        self.active.iter().copied().filter(move |id| moves(id))
+        // A bench's turning stone strikes nobody.
+        let strikes = |id: &GlobalFormId| !self.objects.get(id).is_some_and(|o| o.model.bench);
+        (self.active.iter().copied()).filter(move |id| moves(id) && strikes(id))
     }
 
     /// How many graphs are on their way.
@@ -399,21 +509,29 @@ impl ObjectGraphs {
         if !(dt > 0.0 && dt.is_finite()) || self.active.is_empty() {
             return out;
         }
+        let replayed = std::mem::take(&mut self.replayed);
         for id in self.active.clone() {
             let Some(o) = self.objects.get_mut(&id) else {
                 self.active.remove(&id);
                 continue;
             };
             o.still = if o.update(dt) { 0.0 } else { o.still + dt };
-            let rested = o.still >= REST_SECONDS;
+            if let Some(left) = &mut o.leaving {
+                *left -= dt;
+            }
+            // A bench left alone stands, though its idle clip goes on.
+            let rested = o.still >= REST_SECONDS || o.leaving.is_some_and(|l| l <= 0.0);
+            let played = o.play(false) || replayed.contains(&id);
             if rested {
+                o.leaving = None;
                 self.active.remove(&id);
             }
             let pose = o.model.pose(&o.clips, &mut self.scratch);
             let moved = pose != o.pose;
             o.pose = pose;
             o.unmoved = if moved { 0.0 } else { o.unmoved + dt };
-            let states = (o.states != o.kept).then(|| {
+            // A bench's states are not kept: a load finds nobody at it.
+            let states = (!o.model.bench && o.states != o.kept).then(|| {
                 o.kept.clone_from(&o.states);
                 if o.states == o.model.start {
                     Vec::new()
@@ -443,6 +561,7 @@ impl ObjectGraphs {
                 pose: moved.then(|| Arc::clone(&o.pose)),
                 events,
                 rested,
+                played,
             });
         }
         out
@@ -519,6 +638,7 @@ mod tests {
         let mut first = Instance::new(&project);
         first.update(&project, 0.0);
         ObjectModel {
+            bench: false,
             start: first.machine_states(),
             events: Arc::new(AnimationGraph::new(EVENTS)),
             project,
@@ -549,5 +669,31 @@ mod tests {
         }
         let o = &graphs.objects[&id];
         assert_eq!(o.states, o.model.start, "the wall is back");
+    }
+
+    #[test]
+    fn a_bench_hears_its_user_and_stands_once_left_though_its_idle_loops() {
+        let id = GlobalFormId(1);
+        let bench = ObjectModel {
+            bench: true,
+            ..wall()
+        };
+        let mut graphs = ObjectGraphs::default();
+        // A load finds nobody at it: what was kept is not restored.
+        graphs.insert(id, Arc::new(bench), Some(&[(0, 2)]));
+        assert_eq!(graphs.objects[&id].states, graphs.objects[&id].model.start);
+        graphs.leave(id);
+        graphs.user_event(id, "no such event");
+        assert_eq!(graphs.active(), 0, "untouched");
+        graphs.user_event(id, "Go");
+        let out = graphs.step(0.1);
+        assert!(out[0].played && out[0].states.is_none(), "{out:?}");
+        assert!(graphs.playing(id).is_some());
+        assert_eq!(graphs.moving().count(), 0, "strikes nobody");
+        graphs.leave(id);
+        for _ in 0..200 {
+            graphs.step(0.1);
+        }
+        assert_eq!(graphs.active(), 0);
     }
 }

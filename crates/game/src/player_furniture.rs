@@ -202,6 +202,8 @@ pub struct PlayerFurniture {
     pub animated_camera: bool,
     /// That view this frame: its place, yaw and pitch.
     pub bone_view: Option<(Vec3, f32, f32)>,
+    /// The furniture last sat on, while still on or getting off it.
+    pub used: Option<GlobalFormId>,
 }
 
 /// Where getting up has got to, after a graph update.
@@ -221,6 +223,16 @@ impl PlayerFurniture {
     /// Whether the body is on (or getting off) a marker.
     pub fn busy(&self) -> bool {
         self.seated.is_some() || self.getting_up.is_some()
+    }
+
+    /// The furniture the player is on or getting off.
+    pub fn in_use(&mut self) -> Option<GlobalFormId> {
+        if let Some(seat) = self.seated {
+            self.used = Some(seat.seat.furniture);
+        } else if self.getting_up.is_none() {
+            self.used = None;
+        }
+        self.used
     }
 
     /// What the graph raised: `StartAnimatedCamera` gives the view to the

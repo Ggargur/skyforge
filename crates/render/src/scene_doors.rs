@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 use glam::Mat4;
 
-use super::Scene;
-use crate::effect_model::EffectGraph;
+use super::{Playing, Scene};
+use crate::effect_model::{EffectGraph, Target};
 
 /// Sequence names, as the models name them.
 const OPEN: &str = "Open";
@@ -105,6 +105,22 @@ impl DoorPose {
         }
     }
 
+    /// The pose `seconds` into the first of `playing`'s sequences that
+    /// moves a node; None when none does (the instance stands as posed).
+    pub(super) fn playing(
+        graph: &Arc<EffectGraph>,
+        playing: &Playing,
+        seconds: f64,
+    ) -> Option<DoorPose> {
+        let moves = |seq: &usize| {
+            let tracks = graph.sequences.get(*seq).into_iter().flat_map(|s| &s.tracks);
+            tracks.into_iter().any(|t| matches!(t.target, Target::Node(_)))
+        };
+        let mut named = playing.sequences.iter().filter_map(|n| graph.sequence(n));
+        let seq = named.find(moves)?;
+        Some(DoorPose::of(graph, seq, seconds.max(0.0)))
+    }
+
     /// The pose of a moving instance held `seconds` into the sequence
     /// `name`: past its ends it stays at them, whatever its cycle type.
     /// None for a model without the sequence (it is drawn at rest).
@@ -161,6 +177,29 @@ impl Scene {
             if p.key == key && p.transform == *transform {
                 p.posed = (!poses.is_empty()).then(|| Arc::clone(&poses));
             }
+        }
+    }
+
+    /// Has the bench placed as `model` at `transform` play `playing`: its
+    /// effect's particles and shaders, and the nodes the sequences move.
+    /// A new [`Playing::cue`] starts them from now. None puts it back as
+    /// its graph starts.
+    pub fn set_playing(&mut self, model: &str, transform: &Mat4, playing: Option<Arc<Playing>>) {
+        let key = sky_vfs::normalize_path(model);
+        let now = self.anim_time;
+        for p in &mut self.instances {
+            if p.key != key || p.transform != *transform {
+                continue;
+            }
+            let since = (p.playing.as_ref())
+                .filter(|(old, _)| playing.as_deref() == Some(old))
+                .map_or(now, |(_, since)| *since);
+            p.playing = playing.clone().map(|c| (c, since));
+            let id = super::effects::placed_effect_id(p.uid);
+            match &p.playing {
+                Some(told) => self.fx.playing.insert(id, told.clone()),
+                None => self.fx.playing.remove(&id),
+            };
         }
     }
 

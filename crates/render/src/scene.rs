@@ -86,6 +86,15 @@ pub use lod::LOD_UPLOADS_PER_UPDATE;
 /// Per NIF block of a shape, how far it has moved in model space.
 pub type NodePoses = Arc<Vec<(u32, Mat4)>>;
 
+/// The model sequences a placed bench plays ([`Scene::set_playing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playing {
+    /// Their names; none plays nothing.
+    pub sequences: Vec<String>,
+    /// Changed each time they start over.
+    pub cue: u32,
+}
+
 /// Animated actors farther than this from the camera (game units, about
 /// one exterior cell) are not re-posed; they keep their last pose. A
 /// viewer choice (the original throttles distant animation in its own
@@ -647,6 +656,9 @@ struct Placed {
     door: Option<doors::Door>,
     /// Nodes its behavior graph moved ([`Scene::set_posed`]).
     posed: Option<NodePoses>,
+    /// The sequences its graph's state plays and when they started
+    /// ([`Scene::set_playing`]).
+    playing: Option<(Arc<Playing>, f64)>,
 }
 
 /// Placed instances plus the streaming state of their assets.
@@ -1059,6 +1071,7 @@ impl Scene {
                 uid,
                 door: None,
                 posed: None,
+                playing: None,
             });
             self.fx.placed.dirty = true;
         }
@@ -2580,6 +2593,7 @@ impl Scene {
                     p.door.as_ref(),
                     p.posed.as_deref(),
                     None,
+                    p.playing.as_ref(),
                 )
             })
             .chain(
@@ -2588,10 +2602,10 @@ impl Scene {
                     .filter(|(id, _)| self.moving_close_up.contains_key(id) == close_up)
                     .map(|(id, (k, xf))| {
                         let held = self.moving_sequences.get(id);
-                        (k, xf, None, None, None, None, None, held)
+                        (k, xf, None, None, None, None, None, held, None)
                     }),
             );
-        for (key, xf, source, variant, water, door, posed, held) in placed {
+        for (key, xf, source, variant, water, door, posed, held, playing) in placed {
             // An instance with alternate textures waits for its variant:
             // its model's own textures are not what it shows.
             let shapes = match variant {
@@ -2611,6 +2625,10 @@ impl Scene {
                 .or_else(|| {
                     let (name, seconds) = *held?;
                     doors::DoorPose::held(graph()?, name, seconds)
+                })
+                .or_else(|| {
+                    let (playing, since) = playing?;
+                    doors::DoorPose::playing(graph()?, playing, self.anim_time - since)
                 });
             for s in shapes {
                 if s.effect && !effects {

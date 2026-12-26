@@ -1,0 +1,138 @@
+//! A bench works with whoever uses it: the grindstone turns and sprays,
+//! the forge's bellows blow (points 20 and 21 of the playtest, issue
+//! #525).
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
+//!     --test it bench_work_real:: -- --ignored --nocapture
+//! ```
+
+use glam::Vec3;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use winit::keyboard::KeyCode;
+
+use crate::common::Headless;
+use crate::common::real::{Place, start};
+
+/// Alvor's sharpening wheel and forge, in Riverwood.
+const WHEEL: GlobalFormId = GlobalFormId(0x0001_C785);
+const FORGE: GlobalFormId = GlobalFormId(0x000D_6987);
+const WHEEL_MODEL: &str = "meshes/furniture/clutter/blacksmithsharpeningwheelanimating.nif";
+const FORGE_MODEL: &str = "meshes/furniture/blacksmithforgemarker.nif";
+/// Riverwood's smith.
+const ALVOR: GlobalFormId = GlobalFormId(0x0001_3482);
+
+fn riverwood() -> Option<Headless> {
+    let mut r = start(
+        Place::Spot("Tamriel", Vec3::new(20500.0, -45066.0, 60.0)),
+        |_| {},
+    )?;
+    r.wait(120);
+    Some(r)
+}
+
+/// The sequences the scene was told `model` plays.
+fn playing(r: &Headless, model: &str) -> Vec<String> {
+    let told = r.scene.playing.get(model);
+    told.map(|p| p.sequences.clone()).unwrap_or_default()
+}
+
+/// Plays on until `model` is told `sequence`; returns the frames.
+fn until_playing(r: &mut Headless, model: &'static str, sequence: &str, frames: usize) -> usize {
+    for n in 0..frames {
+        let now = playing(r, model);
+        // "" for nothing.
+        if now == [sequence] || (sequence.is_empty() && now.is_empty()) {
+            return n;
+        }
+        r.wait(1);
+    }
+    panic!("no {sequence} in {frames} frames: {:?}", playing(r, model));
+}
+
+fn get_up(r: &mut Headless) {
+    r.tap(KeyCode::KeyW);
+    r.wait(400);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_wheel_turns_and_sprays_while_the_player_grinds() {
+    let Some(mut r) = riverwood() else { return };
+    let pose = |r: &Headless| r.scene.posed.get(&WHEEL.0).cloned();
+    assert!(playing(&r, WHEEL_MODEL).is_empty(), "idle");
+    r.session.sit(WHEEL);
+    until_playing(&mut r, WHEEL_MODEL, "Sparks", 300);
+    let before = pose(&r);
+    r.wait(10);
+    assert_ne!(pose(&r), before, "the stone stands");
+    get_up(&mut r);
+    // The way back to the idle and then nothing.
+    assert!(playing(&r, WHEEL_MODEL).is_empty(), "still sprays");
+    r.wait(700);
+    let stands = pose(&r);
+    r.wait(30);
+    assert_eq!(pose(&r), stands);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_forge_blows_then_waits_and_flares_at_each_blow() {
+    let Some(mut r) = riverwood() else { return };
+    r.session.sit(FORGE);
+    until_playing(&mut r, FORGE_MODEL, "Bellows", 300);
+    // The bellows' sequence is 13.8 s long; the smith raises `end`.
+    let n = until_playing(&mut r, FORGE_MODEL, "Hammer", 1200);
+    assert!(n > 700, "{n}");
+    let cue = r.scene.playing[FORGE_MODEL].cue;
+    r.wait(240);
+    assert!(r.scene.playing[FORGE_MODEL].cue > cue, "one blow only");
+    get_up(&mut r);
+    assert_eq!(playing(&r, FORGE_MODEL), ["Wait"]);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_and_a_death_leave_the_wheel_standing() {
+    let Some(mut r) = riverwood() else { return };
+    r.quicksave();
+    r.session.sit(WHEEL);
+    until_playing(&mut r, WHEEL_MODEL, "Sparks", 300);
+    // Saved while grinding: the load finds the player standing.
+    r.quicksave();
+    r.quickload();
+    r.wait(200);
+    assert!(playing(&r, WHEEL_MODEL).is_empty(), "sprays for nobody");
+    r.session.sit(WHEEL);
+    until_playing(&mut r, WHEEL_MODEL, "Sparks", 300);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = sky_papyrus::ObjRef::new(sky_runtime::form_handle(rt.player()), "Actor");
+    rt.vm_mut().call_method(me, "Kill", vec![]);
+    r.wait(60);
+    assert!(playing(&r, WHEEL_MODEL).is_empty(), "sprays for the dead");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_smith_who_is_not_the_player_works_the_forge_too() {
+    let Some(mut r) = riverwood() else { return };
+    let object =
+        |id| Value::Object(ObjRef::new(sky_runtime::form_handle(id), "ObjectReference"));
+    let rt = r.session.runtime_mut().expect("runtime");
+    let smith = ObjRef::new(sky_runtime::form_handle(ALVOR), "Actor");
+    let mut args = vec![object(FORGE)];
+    args.extend([0.0, 0.0, 0.0].map(Value::Float));
+    args.push(Value::Bool(false));
+    rt.vm_mut().call_method(smith.clone(), "MoveTo", args);
+    r.wait(120);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let forge = ObjRef::new(sky_runtime::form_handle(FORGE), "ObjectReference");
+    let args = vec![Value::Object(smith), Value::Bool(false)];
+    rt.vm_mut().call_method(forge, "Activate", args);
+    // His own day then: the grindstone, and after it the forge.
+    until_playing(&mut r, WHEEL_MODEL, "Sparks", 6000);
+    let n = until_playing(&mut r, WHEEL_MODEL, "", 4000);
+    assert!(n > 0);
+    until_playing(&mut r, FORGE_MODEL, "Bellows", 6000);
+}

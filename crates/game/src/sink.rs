@@ -11,6 +11,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use sky_render::terrain::TerrainMesh;
 use sky_render::{
+    Playing,
     Aabb, BonePose, ClipMix, CloseUp, FaceExpression, GrassMesh, HeadLook, Instance, Model,
     NodePoses, PickMesh, PrecipitationFrame, Renderer, Scene, SkyFrame, TextureUpload, WaterPlane,
     WaterStyle,
@@ -277,6 +278,10 @@ pub trait SceneSink {
     /// (`CollisionWorld::set_node_poses`). Nothing by default.
     fn set_posed(&mut self, _key: u64, _model: &str, _transform: &Mat4, _poses: NodePoses) {}
 
+    /// Has the placed bench `model` at `transform` play what its graph's
+    /// state does (`Scene::set_playing`). Nothing by default.
+    fn set_playing(&mut self, _model: &str, _transform: &Mat4, _playing: Option<Arc<Playing>>) {}
+
     /// Tells the placed door `model` at `transform` it is `open` (or
     /// shut): with `swing` its model plays the sequence there, else it
     /// stands at the end of it. Returns how many seconds the swing lasts;
@@ -505,6 +510,10 @@ impl SceneSink for Scene {
 
     fn set_posed(&mut self, _key: u64, model: &str, transform: &Mat4, poses: NodePoses) {
         Scene::set_posed(self, model, transform, poses);
+    }
+
+    fn set_playing(&mut self, model: &str, transform: &Mat4, playing: Option<Arc<Playing>>) {
+        Scene::set_playing(self, model, transform, playing);
     }
 
     fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
@@ -836,6 +845,9 @@ pub struct RecordingScene {
     /// Actors holding a weapon, and which
     /// ([`SceneSink::set_actor_weapon_drawn`]).
     pub weapons_drawn: HashMap<String, u8>,
+    /// What each placed model was last told to play, by model
+    /// ([`SceneSink::set_playing`]).
+    pub playing: HashMap<String, Arc<Playing>>,
     /// The pose each reference was last told ([`SceneSink::set_posed`]).
     pub posed: HashMap<u64, NodePoses>,
     /// Every [`SceneSink::set_door`]: model, transform, open and swing.
@@ -1150,6 +1162,14 @@ impl SceneSink for RecordingScene {
 
     fn set_posed(&mut self, key: u64, _model: &str, _transform: &Mat4, poses: NodePoses) {
         self.posed.insert(key, poses);
+    }
+
+    fn set_playing(&mut self, model: &str, _transform: &Mat4, playing: Option<Arc<Playing>>) {
+        let key = sky_vfs::normalize_path(model);
+        match playing {
+            Some(p) => self.playing.insert(key, p),
+            None => self.playing.remove(&key),
+        };
     }
 
     fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {

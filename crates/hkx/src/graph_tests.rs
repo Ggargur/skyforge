@@ -3164,3 +3164,43 @@ fn a_graph_at_rest_names_the_sequences_of_its_start_states() {
     let stages = rest(intro);
     assert_eq!(stages, [vec!["mIntro"], vec!["Waiting", "UVanim"]]);
 }
+
+/// The grindstone's shape: a clip and a sequence blended, the sequence
+/// with no weight.
+#[test]
+fn a_sequence_blended_with_a_clip_at_no_weight_plays() {
+    let blend = node(
+        "hkbBlenderGenerator",
+        "Blend00",
+        NodeKind::Blender(Blender {
+            blend_parameter: 1.0,
+            min_cyclic: 0.0,
+            max_cyclic: 1.0,
+            sync_master: -1,
+            flags: 8,
+            children: vec![child(1, 1.0), child(2, 0.0)],
+        }),
+    );
+    let spin = clip(
+        "Spin",
+        "Animations\\male\\Idle.hkx",
+        ClipMode::Looping,
+        Vec::new(),
+    );
+    let seq = NodeKind::Sequence {
+        sequence: "Sparks".into(),
+    };
+    let seq = node("BGSGamebryoSequenceGenerator", "Sparks", seq);
+    let p = bare(vec![blend, spin, seq], Vec::new(), Vec::new());
+    let played = |asked: bool| {
+        let mut i = Instance::new(&p);
+        if asked {
+            i.play_weightless_sequences();
+        }
+        i.update(&p, 0.1);
+        assert_eq!(i.clips().len(), 1);
+        i.sequences(&p)
+    };
+    assert_eq!(played(true), ["Sparks"]);
+    assert!(played(false).is_empty());
+}
