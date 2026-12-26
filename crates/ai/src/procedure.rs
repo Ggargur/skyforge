@@ -42,8 +42,8 @@
 //! (a seat up on a cart) is taken once the actor is within [`USE_REACH`]
 //! of its entry in plan view.
 //! - Escort: walk to the centre, waiting (facing the target) while the
-//!   target is farther than [`ESCORT_WAIT`] until it comes within
-//!   [`ESCORT_RESUME`].
+//!   target is farther than the package's waiting distance until it is
+//!   [`ESCORT_SLACK`] inside it.
 //! - Flee: run to the centre when the package has one, else away from the
 //!   target until [`FLEE_SAFE`] from it.
 //! - UseItemAt: go to the target (else the centre) and stand facing it.
@@ -106,10 +106,13 @@ pub const FOLLOW_SLACK: f32 = 32.0;
 pub const FOLLOW_TARGET_RUNS: f32 = 200.0;
 /// A target faster than this was moved there, not running.
 pub const FOLLOW_TARGET_JUMPS: f32 = 1000.0;
-/// Escort: wait for a target farther than this.
+/// Escort: wait for a target farther than this, when the package says no
+/// "Distance to Wait for Player" ([`Allow::escort_wait`]).
 pub const ESCORT_WAIT: f32 = 512.0;
-/// Escort: go on once the target is this near.
-pub const ESCORT_RESUME: f32 = 256.0;
+/// Escort: go on once the target is this much inside the waiting distance
+/// (half of it when that is less than twice this).
+/// TODO(unverified): the original's; no public source gives one.
+pub const ESCORT_SLACK: f32 = 64.0;
 /// Flee: safe this far from the target.
 pub const FLEE_SAFE: f32 = 2048.0;
 /// Dialogue: how near the target the actor stands.
@@ -211,6 +214,9 @@ pub struct Allow {
     /// (Procedure)": inside the first it stays, beyond the second it
     /// runs).
     pub follow: Option<(u16, u16)>,
+    /// An escort's waiting distance, its fourth input (CK wiki "Escort
+    /// (Procedure)", `EscortWaitDist`).
+    pub escort_wait: Option<u16>,
     /// A patrol's "Static Pathing?" input: it walks straight from marker
     /// to marker, without the navmesh, and is there in plan view.
     pub static_path: bool,
@@ -234,6 +240,7 @@ impl Default for Allow {
             sleeping: false,
             repeat: true,
             follow: None,
+            escort_wait: None,
             static_path: false,
             nearest_start: false,
             ride: false,
@@ -1029,7 +1036,9 @@ impl Procedure {
         if let Some(target) = i.target {
             let d = i.at.truncate().distance(target.truncate());
             let waiting = matches!(self.phase, Phase::Facing(_));
-            if d > ESCORT_WAIT || (waiting && d > ESCORT_RESUME) {
+            let wait = i.allow.escort_wait.map_or(ESCORT_WAIT, f32::from);
+            let resume = (wait - ESCORT_SLACK).max(wait / 2.0);
+            if d > wait || (waiting && d > resume) {
                 let yaw = heading_to(i.at, target).unwrap_or(0.0);
                 return self.face(yaw);
             }
@@ -1930,7 +1939,7 @@ mod tests {
         // Waiting on the way is not being there: a scene goes on waiting.
         assert_eq!(p.activity(), Activity::Going);
         // It comes within the wait distance but not the resume one: waits.
-        let mid = sim.at - Vec3::new(400.0, 0.0, 0.0);
+        let mid = sim.at - Vec3::new(480.0, 0.0, 0.0);
         assert!(matches!(
             sim.tick(&mut p, Some(goal), 0.0, Some(mid)),
             Order::Face(_)
