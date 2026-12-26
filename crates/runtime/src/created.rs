@@ -228,6 +228,7 @@ impl State {
         let h = form_handle(id);
         self.refs.remove(&id);
         self.ref_baseline.remove(&id);
+        self.in_flight.remove(&id);
         self.types.remove(&id);
         self.temporary.remove(&id);
         self.blasts.retain(|b| b.0 != id);

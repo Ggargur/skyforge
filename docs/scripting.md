@@ -533,6 +533,25 @@ units) to its own, and entering one is what the mode takes as being near heat.
 Raw meat against cooked works (a probe: raw beef
 took 18 of the hunger need, cooked 380).
 
+## Change of location
+
+`OnLocationChange(akOldLoc, akNewLoc)` goes to the player and to every actor
+whose place the runtime follows, when the location of the cell he stands in
+(`GetCurrentLocation`) is another: the host reports the player's cell and
+where actors walk, and a script's `MoveTo` or `SetPosition` counts too. It
+reaches the actor's scripts, the aliases holding it and the magic effects on
+it. Either location may be None.
+
+- Not sent for where someone was first: the player's first cell of a session,
+  the cell a new game's opening takes him from,
+  a load, an actor the host places for the first time
+  (TODO(unverified): what the original sends there), and not for a reset or a
+  respawn that takes an actor home.
+- Not sent for an actor in the air; on landing the location he took off from
+  is compared with the one he is in (CK wiki "OnLocationChange - Actor").
+  One killed in the air is down as he dies.
+- An event not yet sent is not saved, like a hit of the same frame.
+
 ## Activation
 
 E activates the reference the crosshair ray hits first, up to

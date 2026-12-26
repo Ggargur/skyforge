@@ -2233,8 +2233,11 @@ impl LiveAi {
                 let far = place.at.distance(a.spec.feet) > place.radius + self.cfg.load_snap;
                 let unmoved = a.spec.feet.distance(record_feet) < 1.0;
                 if far && unmoved {
+                    // Where its package has it at its first load.
                     if let Some(rt) = h.runtime_mut() {
-                        put(world, rt, id, place.space, place.at, a.spec.yaw, place.cell);
+                        let cell = cell_at(world, place.space, place.at).or(place.cell);
+                        let at = place.at.to_array();
+                        rt.place_reference(id, at, angle_of_yaw(a.spec.yaw), cell);
                     }
                     a.spec.feet = place.at;
                     stats.moved += 1;
@@ -2898,6 +2901,9 @@ impl LiveAi {
         };
         for a in self.driver.ai.actors() {
             let (feet, yaw) = (a.feet(), a.yaw());
+            // No change of location is told of one in the air until it
+            // is down.
+            rt.set_in_flight(a.reference, a.flying());
             let last = self.written.get(&a.reference).copied();
             let same = last
                 .is_some_and(|(p, y, _)| p.distance_squared(feet) < 0.01 && (y - yaw).abs() < 1e-4);
@@ -2912,11 +2918,12 @@ impl LiveAi {
                 _ => None,
             };
             let angle = angle_of_yaw(yaw);
-            match cell {
-                Some(c) if rt.parent_cell(a.reference) != Some(c) => {
-                    rt.set_reference_location(a.reference, feet.to_array(), angle, c)
-                }
-                _ => rt.set_reference_placement(a.reference, feet.to_array(), angle),
+            let cell = cell.filter(|&c| rt.parent_cell(a.reference) != Some(c));
+            // The first write places it: it was nowhere before.
+            match (cell, last) {
+                (_, None) => rt.place_reference(a.reference, feet.to_array(), angle, cell),
+                (Some(c), _) => rt.set_reference_location(a.reference, feet.to_array(), angle, c),
+                (None, _) => rt.set_reference_placement(a.reference, feet.to_array(), angle),
             };
             self.written.insert(a.reference, (feet, yaw, grid));
         }
