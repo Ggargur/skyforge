@@ -48,7 +48,14 @@ impl State {
         };
         // A script moves the player before the host has shown where to:
         // what it then moves to him is attached.
-        self.shown_cells.contains(&cell) || self.standing_cell(self.player) == Some(cell)
+        self.shown_cells.contains(&cell) || self.players_cell() == Some(cell)
+    }
+
+    /// The cell the player's state has him in. Only read: asking must not
+    /// make a state of its own, which a save would then carry.
+    fn players_cell(&self) -> Option<GlobalFormId> {
+        let me = self.refs.get(&self.player)?.as_ref()?;
+        Some(self.grid_cell(me.cell?, me.position))
     }
 }
 

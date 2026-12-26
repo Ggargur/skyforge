@@ -1467,9 +1467,11 @@ mod tests {
             names: None,
             witnesses: &nobody,
         };
-        let mut view = ItemsView::default();
         // As a shown menu holds it (there is no movie here).
-        view.container = Some(iid(ROOM_CHEST));
+        let mut view = ItemsView {
+            container: Some(iid(ROOM_CHEST)),
+            ..ItemsView::default()
+        };
         let mut step = ItemsStep::default();
         for _ in 0..2 {
             view.menu_event(
