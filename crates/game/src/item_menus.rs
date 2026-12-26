@@ -1341,7 +1341,7 @@ impl ItemsView {
                     });
                 }
                 if cx.rt.remove_item(me, form, 1) > 0 {
-                    cx.rt.spell_was_cast(me, form);
+                    cx.rt.player_consumed(form);
                     let stat = if item.info.kind == ItemType::Food {
                         "Food Eaten"
                     } else {
@@ -1364,7 +1364,7 @@ impl ItemsView {
             // (`Runtime::eat_ingredient`).
             ItemType::Ingredient => {
                 if cx.rt.eat_ingredient(form) {
-                    cx.rt.spell_was_cast(me, form);
+                    cx.rt.player_consumed(form);
                 }
             }
             ItemType::Book => self.books.push(BookRequest {
@@ -1436,6 +1436,59 @@ mod tests {
     use sky_papyrus::{MemoryLog, MemorySource};
     use sky_ui::EquipMark;
     use sky_world::item_fixture::*;
+
+    #[test]
+    fn closing_the_containers_menu_tells_the_chest() {
+        use sky_papyrus::testutil::{Func, Script};
+        let world: Arc<World<'static>> = items_world().expect("world");
+        let trace = Func::new("None")
+            .params(&[("a", "ObjectReference")])
+            .code("CallStatic Debug Trace ::NoneVar \"shut\" 0");
+        let debug = Script::new("Debug").func(
+            "",
+            "Trace",
+            Func::new("None")
+                .params(&[("s", "String"), ("n", "Int")])
+                .native()
+                .global(),
+        );
+        let shut = Script::new("Shut").func("", "OnClose", trace.locals(&[("::NoneVar", "None")]));
+        let mut source = MemorySource::default();
+        for s in [debug, shut] {
+            source.insert(s.name(), s.build());
+        }
+        let mut rt = Runtime::new(world.clone(), source, MemoryLog::default());
+        let handle = sky_runtime::form_handle(iid(ROOM_CHEST));
+        rt.vm_mut().attach(handle, "Shut").expect("attached");
+        let nobody = |_: &Runtime| Vec::new();
+        let mut cx = ItemsContext {
+            rt: &mut rt,
+            world: &world,
+            names: None,
+            witnesses: &nobody,
+        };
+        // As a shown menu holds it (there is no movie here).
+        let mut view = ItemsView {
+            container: Some(iid(ROOM_CHEST)),
+            ..ItemsView::default()
+        };
+        let mut step = ItemsStep::default();
+        for _ in 0..2 {
+            view.menu_event(
+                &mut cx,
+                None,
+                ItemMenuKind::Container,
+                ItemMenuEvent::Closed,
+                &mut step,
+            );
+        }
+        cx.rt.run_ops(10_000);
+        let told = cx.rt.take_messages();
+        let traces = told
+            .iter()
+            .filter(|m| matches!(m, sky_runtime::Message::Trace { .. }));
+        assert_eq!(traces.count(), 1, "{told:?}");
+    }
 
     #[test]
     fn activating_picks_up_steals_and_opens_containers() {

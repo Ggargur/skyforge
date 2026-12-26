@@ -36,6 +36,25 @@ pub const SCENE_SHOW_ALL_TEXT: u32 = 0x4;
 /// the scene ends its conditions are asked, and if true it starts again.
 pub const SCENE_REPEAT_CONDITIONS: u32 = 0x8;
 
+/// Actor flag (`LNAM`; names from xEdit's TES5 definitions, meaning from
+/// the CK wiki's "Scenes Tab", "Edit Actor Flags").
+pub const ACTOR_NO_PLAYER_ACTIVATION: u32 = 0x1;
+/// Actor flag "Optional": the scene starts without an actor who is in
+/// another.
+pub const ACTOR_OPTIONAL: u32 = 0x2;
+
+/// Behaviour flags (`DNAM`; xEdit's TES5 definitions): the scene ends at
+/// the actor's death. Bit 0, a death pause, is unused.
+pub const BEHAVIOUR_DEATH_END: u32 = 0x2;
+/// The scene waits while the actor is in combat.
+pub const BEHAVIOUR_COMBAT_PAUSE: u32 = 0x4;
+/// The scene ends when the actor is in combat.
+pub const BEHAVIOUR_COMBAT_END: u32 = 0x8;
+/// The scene waits while the player talks with the actor.
+pub const BEHAVIOUR_DIALOGUE_PAUSE: u32 = 0x10;
+/// The scene ends when the player talks with the actor.
+pub const BEHAVIOUR_DIALOGUE_END: u32 = 0x20;
+
 /// Action flag (`FNAM` of an action, xEdit's TES5 definitions): the
 /// speaker turns to face its target.
 pub const ACTION_FACE_TARGET: u32 = 0x8000;

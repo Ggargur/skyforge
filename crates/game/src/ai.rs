@@ -1556,6 +1556,8 @@ pub struct AiDriver {
     opens_doors: HashMap<GlobalFormId, bool>,
     /// The actors the runtime was told sleep ([`AiDriver::tell_furniture`]).
     sleepers: HashSet<GlobalFormId>,
+    /// What each actor sits on, as scripts were told.
+    seats_told: crate::seats::Seats,
     /// The player's own graph, when it has one ([`crate::player_graph`]).
     player: Option<PlayerGraph>,
     /// The player's first person graph (the view model's), told what the
@@ -1651,6 +1653,7 @@ impl AiDriver {
             door_use: DoorUse::default(),
             opens_doors: HashMap::new(),
             sleepers: HashSet::new(),
+            seats_told: Default::default(),
             player: None,
             view_graph: None,
             bench: Default::default(),
@@ -2252,6 +2255,7 @@ impl AiDriver {
         self.unasked.clear();
         self.footsteps.clear();
         self.sleepers.clear();
+        self.seats_told.loaded(&memories);
         self.flights.clear(&mut self.ai);
         self.opened.clear();
         self.crashes.clear();
@@ -2278,6 +2282,7 @@ impl AiDriver {
         self.keys.remove(&reference);
         self.animators.remove(&reference);
         self.sitting.remove(&reference);
+        self.seats_told.gone(reference);
         self.combat.forget(reference);
         // One that leaves in the air falls from it: its corpse gets the
         // speed it flew at ([`AiDriver::take_crashes`]).
@@ -2754,6 +2759,23 @@ impl AiDriver {
         }
         self.sleepers = now;
         rt.set_furniture_users(users);
+        self.tell_seats(rt);
+    }
+
+    /// `OnSit` and `OnGetUp` of the actors the AI runs ([`crate::seats`]).
+    /// The player's are the session's.
+    fn tell_seats(&mut self, rt: &mut Runtime) {
+        for a in self.ai.actors() {
+            let idle = a.pose().is_none_or(|p| p.0 == MarkerUse::Stand);
+            let on = a.using().filter(|_| !idle).map(|s| s.furniture);
+            let (off, sat) = self.seats_told.report(a.reference, on);
+            if let Some(f) = off {
+                rt.actor_got_up(a.reference, f);
+            }
+            if let Some(f) = sat {
+                rt.actor_sat(a.reference, f);
+            }
+        }
     }
 
     /// Opens the inner doors walking actors are about to go through and

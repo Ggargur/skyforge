@@ -612,7 +612,30 @@ it. Either location may be None.
   or power taken into or out of the voice slot and a spell into or out of a
   hand, the old one first (CK wiki "OnObjectEquipped - Actor"); `MQ104` 92
   waits for Unrelenting Force. A spell of both hands is told once, a load
-  tells nothing.
+  tells nothing. A potion, food or ingredient the player uses is equipped
+  too (the same page counts consumables). They reach the actor's magic
+  effects as well as its scripts and aliases.
+
+## Sitting, loading and moved references
+
+- `OnSit(akFurniture)` and `OnGetUp(akFurniture)` (CK wiki "OnSit - Actor",
+  "OnGetUp - Actor"): an NPC sits when it takes the pose of a chair, bench or
+  bed and gets up when it leaves it; the player sits once the enter clip is
+  over and gets up when the exit clip is, or when it is moved off. Idle
+  markers are no furniture. A load tells nothing of who was already on
+  something, nor does a cell coming back. A load here leaves the player
+  standing, with no `OnGetUp` if he was saved on a seat. TODO(unverified):
+  what the original sends a sitter whose cell reloads.
+- `OnPlayerLoadGame()` goes to the player's scripts, aliases and magic
+  effects after a save is loaded, not for a new game (CK wiki
+  "OnPlayerLoadGame - Actor").
+- `OnAttachedToCell()` and `OnDetachedFromCell()` go to a reference that
+  moves between a shown cell (or the player's) and one that is not (CK wiki
+  "OnAttachedToCell - ObjectReference"): an actor walking or taken away, a
+  script's `MoveTo` or `SetPosition`. Not when its cell loads or unloads with
+  it, and never to the player ("OnCellAttach - ObjectReference").
+- `OnGrab` and `OnRelease` are not sent: the player cannot hold an object
+  here.
 
 ## Activation
 
