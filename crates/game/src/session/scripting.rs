@@ -233,6 +233,7 @@ impl<A: AudioOut> Session<A> {
                             let text = (self.names.as_ref())
                                 .and_then(|n| n.setting_texts(&self.world, &[BUSY]).pop()?)
                                 .unwrap_or_else(|| "This actor is busy".to_owned());
+                            eprintln!("activate: {text}");
                             if let Some(ui) = self.ui.as_mut() {
                                 ui.notify(&text);
                             }
