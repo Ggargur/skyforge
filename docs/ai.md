@@ -388,7 +388,7 @@ weapon stays out if a fight breaks the practice off. NPCs use up no arrows.
 
 Practice is no attack and no crime. With `DoNoDamage` (91 of 116 packages) the
 blow or arrow takes nothing off and starts no fight, an arrow passes everyone
-but the target, and the target hears `OnHit`. Without it the blow is as any
+but the target (and sets off no explosion), and the target hears `OnHit`. Without it the blow is as any
 other; the target fights back only with `AllowCombatStart`. With `AlwaysHit`
 the target is hit even if the arrow stops elsewhere. None of it is the
 player's, so no crime comes of it. With `HoldWhenBlocked` (82) nobody walks

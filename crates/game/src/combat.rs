@@ -3962,9 +3962,10 @@ impl Combat {
     }
 
     /// Sets off what `a` bursts into at `at`; a shot of an object is
-    /// nobody's doing.
+    /// nobody's doing. A practice shot (`DoNoDamage`) sets nothing off,
+    /// TODO(unverified): whether the game shows its explosion.
     fn burst(&mut self, a: &Arrow, at: Vec3) {
-        let Some(expl) = a.burst else {
+        let Some(expl) = a.burst.filter(|_| !a.order.is_some_and(|o| o.harmless)) else {
             return;
         };
         self.spells.blasts.add(blast::SetOff {
@@ -4131,6 +4132,8 @@ impl Combat {
                 }
                 (_, Some(w)) if a.burst.is_some() => {
                     // It goes off just off the surface: nothing is left.
+                    a.position = from + seg * w;
+                    self.order_ends(ai, scales, rt, player, &a);
                     self.burst(&a, from + seg * w - a.direction() * BACK_OFF);
                     self.arrows.drop_id(a.id);
                 }
