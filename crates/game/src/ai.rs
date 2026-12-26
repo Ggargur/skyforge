@@ -476,12 +476,10 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         None => place_and_target(None, &[], &chain_refs),
     };
     let greet = greet(&branches, &chain_refs).map(Arc::new);
-    let act = main
-        .and_then(|i| procedures.get(i))
-        .and_then(|b| {
-            let repeat = branches.iter().any(|b| b.repeats);
-            act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs, repeat)
-        });
+    let act = main.and_then(|i| procedures.get(i)).and_then(|b| {
+        let repeat = branches.iter().any(|b| b.repeats);
+        act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs, repeat)
+    });
     let conditional = branches.iter().any(|b| !b.conditions.is_empty());
     let with_conditions: Vec<(TreeBranch<'_>, Vec<Cond>)> = if conditional {
         tree.iter()

@@ -53,7 +53,6 @@ fn casting(r: &Headless, who: GlobalFormId) -> Option<GlobalFormId> {
     r.session.ai()?.driver.combat.casting(who)
 }
 
-
 fn in_state(r: &Headless, who: GlobalFormId, state: &str) -> bool {
     let ai = r.session.ai().expect("ai");
     let states = ai.driver.animator(who).expect("a graph").states();
@@ -78,7 +77,8 @@ fn onmund_at_practice() -> Option<(Headless, GlobalFormId)> {
     let onmund = skyrim(ONMUND);
     move_to(&mut r, onmund, skyrim(MARK));
     r.until("Onmund in the hall", 30, |s, _| {
-        s.ai().is_some_and(|ai| ai.driver.ai.actor(onmund).is_some())
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.actor(onmund).is_some())
     });
     r.wait(120);
     order(&mut r, onmund, FLAMES_PACKAGE);
@@ -103,12 +103,14 @@ fn onmund_practises_at_his_mark_and_holds_for_one_in_the_way() {
     r.wait(30);
     assert!(in_state(&r, onmund, "MagicCast_Standing"));
     r.until("the cool down", 10, |s, _| {
-        s.ai().is_some_and(|ai| ai.driver.combat.casting(onmund).is_none())
+        s.ai()
+            .is_some_and(|ai| ai.driver.combat.casting(onmund).is_none())
     });
     r.wait(30);
     assert!(!in_state(&r, onmund, "MagicCast_Standing"), "let go");
     r.until("the next cast", 15, |s, _| {
-        s.ai().is_some_and(|ai| ai.driver.combat.casting(onmund).is_some())
+        s.ai()
+            .is_some_and(|ai| ai.driver.combat.casting(onmund).is_some())
     });
     let rt = r.session.runtime().expect("runtime");
     assert_eq!(rt.actor_value(onmund, "magicka"), magicka, "not used up");
@@ -117,7 +119,8 @@ fn onmund_practises_at_his_mark_and_holds_for_one_in_the_way() {
     // The player stands at the marker he casts at, in the line of it.
     move_to(&mut r, skyrim(0x14), skyrim(TARGET));
     r.until("he holds", 3, |s, _| {
-        s.ai().is_some_and(|ai| ai.driver.combat.casting(onmund).is_none())
+        s.ai()
+            .is_some_and(|ai| ai.driver.combat.casting(onmund).is_none())
     });
     for _ in 0..600 {
         r.wait(1);
@@ -146,7 +149,8 @@ fn the_temple_heals_its_soldier_once() {
     order(&mut r, healer, HEAL_PACKAGE);
     let casts = |r: &Headless| casting(r, healer) == Some(skyrim(HEAL_OTHER));
     r.until("the spell", 60, |s, _| {
-        s.ai().is_some_and(|ai| ai.driver.combat.casting(healer).is_some())
+        s.ai()
+            .is_some_and(|ai| ai.driver.combat.casting(healer).is_some())
     });
     assert!(casts(&r));
     r.quicksave();
@@ -156,9 +160,13 @@ fn the_temple_heals_its_soldier_once() {
     assert!(!casts(&r), "no cast in the save");
     order(&mut r, healer, HEAL_PACKAGE);
     r.until("the spell again", 60, |s, _| {
-        s.ai().is_some_and(|ai| ai.driver.combat.casting(healer).is_some())
+        s.ai()
+            .is_some_and(|ai| ai.driver.combat.casting(healer).is_some())
     });
-    let magicka = r.session.runtime().and_then(|rt| rt.actor_value(healer, "magicka"));
+    let magicka = r
+        .session
+        .runtime()
+        .and_then(|rt| rt.actor_value(healer, "magicka"));
     r.until("done", 30, |s, _| {
         let ai = s.ai().expect("ai");
         ai.driver.ai.act_pending(healer).is_none()

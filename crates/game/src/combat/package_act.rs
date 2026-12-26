@@ -399,7 +399,13 @@ impl Combat {
     /// A number between the least and the most; a most below the least
     /// is the least, and what is no number of anything is 0.
     fn between(&mut self, (least, most): (f32, f32)) -> f32 {
-        let sane = |v: f32| if v.is_finite() { v.clamp(0.0, MOST_CASTS) } else { 0.0 };
+        let sane = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, MOST_CASTS)
+            } else {
+                0.0
+            }
+        };
         let (least, most) = (sane(least), sane(most));
         if most > least {
             self.rng.range(least, most)
