@@ -30,7 +30,11 @@ fn booted() -> Runtime {
         let s = Script::new(who)
             .extends("ReferenceAlias")
             .func("", "OnAttachedToCell", event(&trace(&format!("{who} in"))))
-            .func("", "OnDetachedFromCell", event(&trace(&format!("{who} out"))));
+            .func(
+                "",
+                "OnDetachedFromCell",
+                event(&trace(&format!("{who} out"))),
+            );
         scripts.push(s);
     }
     for s in &scripts {

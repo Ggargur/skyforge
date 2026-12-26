@@ -54,20 +54,32 @@ fn the_player_hears_of_sitting_getting_up_and_a_load() {
     let me = listen(&mut r, "MS12NurelionScript");
     let rt = r.session.runtime_mut().expect("runtime");
     let chair = Value::Object(ObjRef::new(form_handle(CHAIR), "ObjectReference"));
-    assert!(rt.vm_mut().set_property(form_handle(me), "MS12NurelionScript", "NurelionBed", chair));
+    assert!(
+        rt.vm_mut()
+            .set_property(form_handle(me), "MS12NurelionScript", "NurelionBed", chair)
+    );
     listen(&mut r, "DLC2InitCrossDLCScript");
 
     r.session.sit(CHAIR);
     r.until("the sit heard", 60, |s, _| on_chair(s));
     r.wait(400);
-    assert!(flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"), "OnSit");
+    assert!(
+        flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"),
+        "OnSit"
+    );
 
     let done = "::DLC1Initialized_var";
-    assert!(!flag(&mut r, me, "DLC2InitCrossDLCScript", done), "a new game");
+    assert!(
+        !flag(&mut r, me, "DLC2InitCrossDLCScript", done),
+        "a new game"
+    );
     r.quicksave();
     r.quickload();
     r.wait(120);
-    assert!(flag(&mut r, me, "DLC2InitCrossDLCScript", done), "OnPlayerLoadGame");
+    assert!(
+        flag(&mut r, me, "DLC2InitCrossDLCScript", done),
+        "OnPlayerLoadGame"
+    );
     // A load stands him up and tells nothing of it.
     assert!(flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"));
 
@@ -76,7 +88,10 @@ fn the_player_hears_of_sitting_getting_up_and_a_load() {
     r.wait(400);
     r.tap(winit::keyboard::KeyCode::Space);
     r.wait(400);
-    assert!(!flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"), "OnGetUp");
+    assert!(
+        !flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"),
+        "OnGetUp"
+    );
 
     // Moved off it by a script, he gets up too.
     r.session.sit(CHAIR);
@@ -94,7 +109,10 @@ fn the_player_hears_of_sitting_getting_up_and_a_load() {
     ];
     rt.vm_mut().call_method(object(me), "MoveTo", args);
     r.wait(200);
-    assert!(!flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"), "moved off");
+    assert!(
+        !flag(&mut r, me, "MS12NurelionScript", "_inDeathBed"),
+        "moved off"
+    );
 }
 
 #[test]

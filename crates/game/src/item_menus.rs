@@ -1441,9 +1441,9 @@ mod tests {
     fn closing_the_containers_menu_tells_the_chest() {
         use sky_papyrus::testutil::{Func, Script};
         let world: Arc<World<'static>> = items_world().expect("world");
-        let trace = Func::new("None").params(&[("a", "ObjectReference")]).code(
-            "CallStatic Debug Trace ::NoneVar \"shut\" 0",
-        );
+        let trace = Func::new("None")
+            .params(&[("a", "ObjectReference")])
+            .code("CallStatic Debug Trace ::NoneVar \"shut\" 0");
         let debug = Script::new("Debug").func(
             "",
             "Trace",

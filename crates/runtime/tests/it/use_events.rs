@@ -225,7 +225,10 @@ fn sitting_getting_up_and_a_load_are_heard() {
     assert_eq!(heard(&mut rt), ["OnGetUp chest"]);
     let save = rt.snapshot();
     rt.restore(&save);
-    assert!(heard(&mut rt).is_empty(), "the host says when a load is done");
+    assert!(
+        heard(&mut rt).is_empty(),
+        "the host says when a load is done"
+    );
     rt.player_loaded_game();
     assert_eq!(heard(&mut rt).len(), 1);
 }

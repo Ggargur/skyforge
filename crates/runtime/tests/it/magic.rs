@@ -719,7 +719,10 @@ fn an_effect_hears_what_its_target_takes_in_hand_and_puts_away() {
     assert!(rt.equip_spell(npc, hand, None));
     rt.update(Duration::from_millis(5));
     rt.run_ops(1_000_000);
-    assert_eq!(hear(&mut rt, &mut said), "effect equipped\neffect unequipped\n");
+    assert_eq!(
+        hear(&mut rt, &mut said),
+        "effect equipped\neffect unequipped\n"
+    );
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 
