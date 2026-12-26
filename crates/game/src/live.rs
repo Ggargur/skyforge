@@ -2056,7 +2056,7 @@ impl LiveAi {
             return;
         };
         self.sync_alias(world, rt, id);
-                self.sync_scene(world, rt, id);
+        self.sync_scene(world, rt, id);
         let Some(space) = space_now(world, rt, id) else {
             return;
         };
@@ -3198,13 +3198,7 @@ impl LiveAi {
     /// a load door from the player's space lets out, and its package
     /// leads the player to a place that is not back there (see the module
     /// docs).
-    fn waits_behind_door(
-        &self,
-        rt: &Runtime,
-        id: GlobalFormId,
-        w: &Away,
-        time: &GameTime,
-    ) -> bool {
+    fn waits_behind_door(&self, rt: &Runtime, id: GlobalFormId, w: &Away, time: &GameTime) -> bool {
         let Some(here) = self.here.filter(|h| *h != w.space) else {
             return false;
         };
@@ -3219,8 +3213,8 @@ impl LiveAi {
             return false;
         }
         Self::chosen_package(k, id, Some(rt), time).is_some_and(|(p, place, _)| {
-                p.leads(player) && place.is_some_and(|pl| pl.space != here)
-            })
+            p.leads(player) && place.is_some_and(|pl| pl.space != here)
+        })
     }
 
     /// The guide `id` stops where it is until the player comes: no trip,
