@@ -103,6 +103,8 @@ pub struct MainMenuScreen<A: AudioOut> {
     saves: Vec<SaveEntry>,
     /// The save directory being read on a worker, at the start.
     listing: Option<Receiver<Vec<SaveEntry>>>,
+    /// The picture of the row last asked for being read on a worker.
+    picture: Option<Receiver<Option<Vec<u8>>>>,
     wanted: Option<Wanted>,
     /// A save being decoded on a worker.
     checking: Option<Receiver<Result<PathBuf, String>>>,
@@ -137,6 +139,7 @@ impl<A: AudioOut> MainMenuScreen<A> {
             controls,
             saves: Vec::new(),
             listing: Some(rx),
+            picture: None,
             wanted: None,
             checking: None,
             cursor: (0.0, 0.0),
@@ -183,6 +186,19 @@ impl<A: AudioOut> MainMenuScreen<A> {
                 m.show(any);
             }
         }
+        if let Some(rx) = &self.picture {
+            let png = match rx.try_recv() {
+                Ok(png) => Some(png),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(None),
+            };
+            if let Some(png) = png {
+                self.picture = None;
+                if let Some(m) = self.ui.main_menu() {
+                    m.show_screenshot(png);
+                }
+            }
+        }
         // While a choice is under way the menu only draws.
         if !self.waiting() {
             self.input(input);
@@ -212,6 +228,11 @@ impl<A: AudioOut> MainMenuScreen<A> {
                     }
                 }
                 MainMenuEvent::Delete(i) => self.delete(i),
+                // A row chosen since takes the place of one being read.
+                MainMenuEvent::Screenshot(i) => {
+                    let path = self.saves.get(i).map(|e| e.path.clone());
+                    self.picture = Some(journal::read_picture(path.unwrap_or_default()));
+                }
             }
         }
         let world = world?;

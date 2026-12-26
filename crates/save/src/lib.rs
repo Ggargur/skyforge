@@ -9,8 +9,9 @@
 //!
 //! [`write()`] encodes a save against the load order it was made with;
 //! [`read`] decodes it against the load order of the game loading it.
-//! [`read_info`] reads only the header (description, game time, plugins),
-//! for a save list.
+//! [`read_info`] reads only the header (description, game time, plugins,
+//! picture), for a save list; [`read_info_from`] reads no more of the file
+//! than that.
 //!
 //! # Layout
 //!
@@ -36,8 +37,11 @@
 //! are indices into the blob's table.
 //!
 //! - Header sections: `INFO` (description, game days passed, save time,
-//!   then appended the place's name and the player's level, for a list)
-//!   and `PLUG` (plugin names in load order at save time).
+//!   then appended the place's name, the player's level and name, the
+//!   race's name and the seconds played, for a list), `SHOT` (optional:
+//!   the picture's width, height and RGB pixels; one that cannot be read
+//!   is taken as none) and `PLUG` (plugin names in load order at save
+//!   time).
 //! - Body sections: `PLYR` ([`PlayerState`]), `PVM_` (the VM), `RUNT`
 //!   (the runtime), and the optional ones ([`OPTIONAL_SECTIONS`]), each
 //!   of which a save may lack (an older build's) and then loads with that
@@ -119,6 +123,7 @@ pub const MAX_BODY: u64 = 128 << 20;
 const MAX_HEADER: u32 = 16 << 20;
 
 const INFO_VERSION: u32 = 1;
+const SHOT_VERSION: u32 = 1;
 const PLUG_VERSION: u32 = 1;
 const PLYR_VERSION: u32 = 1;
 const PVM_VERSION: u32 = 1;
@@ -179,6 +184,35 @@ pub struct SaveInfo {
     /// The character's name (appended; empty in an older save and before
     /// character creation).
     pub name: String,
+    /// The name of the character's race, in the language of the game that
+    /// saved (appended; empty in an older save).
+    pub race: String,
+    /// Seconds played (appended; 0 in an older save).
+    pub play_seconds: u64,
+    /// The world as it was seen when saved (header section `SHOT`; None in
+    /// an older save and when that section is broken).
+    pub screenshot: Option<Screenshot>,
+}
+
+/// Longest side of a save's picture.
+pub const MAX_SCREENSHOT_SIDE: u32 = 1024;
+
+/// A save's picture: RGB8 rows, top first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screenshot {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+impl Screenshot {
+    /// Whether the sides are within bounds and the pixels are theirs.
+    fn fits(&self) -> bool {
+        let side = 1..=MAX_SCREENSHOT_SIDE;
+        side.contains(&self.width)
+            && side.contains(&self.height)
+            && self.rgb.len() as u64 == u64::from(self.width) * u64::from(self.height) * 3
+    }
 }
 
 /// What the game keeps outside the runtime: the AI and the simulation.
@@ -294,7 +328,16 @@ fn write_inner(
         w.str(&save.info.place);
         w.u32(u32::from(save.info.level));
         w.str(&save.info.name);
+        w.str(&save.info.race);
+        w.u64(save.info.play_seconds);
         section(out, b"INFO", INFO_VERSION, &w.buf);
+        if let Some(shot) = save.info.screenshot.as_ref().filter(|s| s.fits()) {
+            let mut w = Writer::new(strings);
+            w.u32(shot.width);
+            w.u32(shot.height);
+            w.buf.extend(&shot.rgb);
+            section(out, b"SHOT", SHOT_VERSION, &w.buf);
+        }
         let mut w = Writer::new(strings);
         w.list(plugins, |w, p| w.str(p));
         section(out, b"PLUG", PLUG_VERSION, &w.buf);
@@ -343,6 +386,24 @@ fn write_inner(
 /// Reads only the header: description, game time, plugins.
 pub fn read_info(bytes: &[u8]) -> Result<SaveInfo> {
     Ok(split(bytes)?.0)
+}
+
+/// [`read_info`] from a file: reads the header and no further.
+pub fn read_info_from(mut file: impl std::io::Read) -> Result<SaveInfo> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let cut = |_| Error::Truncated;
+    (&mut file).take(24).read_to_end(&mut bytes).map_err(cut)?;
+    if bytes.len() == 24 {
+        // A length past the limit is refused by `split`, unread.
+        let len = le_u32(&bytes, 16)?;
+        if len <= MAX_HEADER {
+            file.take(u64::from(len))
+                .read_to_end(&mut bytes)
+                .map_err(cut)?;
+        }
+    }
+    read_info(&bytes)
 }
 
 /// Decodes a save for a game running `order`. See the crate docs.
@@ -445,6 +506,15 @@ pub fn read(bytes: &[u8], order: &LoadOrder) -> Result<(SaveGame, ReadReport)> {
         }
     }
     Ok((save, report))
+}
+
+fn read_screenshot(r: &mut Reader<'_>) -> Result<Screenshot> {
+    let width = r.u32()?;
+    let height = r.u32()?;
+    let len =
+        u64::from(width.min(MAX_SCREENSHOT_SIDE)) * u64::from(height.min(MAX_SCREENSHOT_SIDE)) * 3;
+    let rgb = r.bytes(len as usize)?.to_vec();
+    Ok(Screenshot { width, height, rgb })
 }
 
 fn twice(tag: &[u8; 4]) -> Error {
@@ -606,6 +676,7 @@ fn split(bytes: &[u8]) -> Result<(SaveInfo, usize, u32)> {
     let (strings, secs) = parse_blob(header)?;
     let mut info = SaveInfo::default();
     let mut have_plugins = false;
+    let mut have_shot = false;
     for (tag, v, data) in secs {
         let mut r = Reader::new(data, &strings, &[]);
         match &tag {
@@ -621,6 +692,19 @@ fn split(bytes: &[u8]) -> Result<(SaveInfo, usize, u32)> {
                 }
                 if !r.at_end() {
                     info.name = r.string()?;
+                }
+                if !r.at_end() {
+                    info.race = r.string()?;
+                    info.play_seconds = r.u64()?;
+                }
+            }
+            // A picture that cannot be read is none: the save loads.
+            b"SHOT" => {
+                if std::mem::replace(&mut have_shot, true) {
+                    return Err(twice(&tag));
+                }
+                if v <= SHOT_VERSION {
+                    info.screenshot = read_screenshot(&mut r).ok().filter(Screenshot::fits);
                 }
             }
             b"PLUG" => {

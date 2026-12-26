@@ -59,7 +59,9 @@
 //! - `RequestIsOnPC`: `SystemPage.populateQuitList(true)`.
 //! - `PrepSaveGameScreenshot(i)`, a moment after a save is selected: the
 //!   `ScreenshotReady` callback, and the movie fills the save's card from
-//!   the entry's `name`, `dateString` and `corrupt`.
+//!   the entry's `name`, `dateString` and `corrupt`, and loads
+//!   `img://BGSSaveLoadHeader_Screenshot`, stretched into the card's
+//!   picture: a PNG of the save's ([`JournalMenu::show_screenshot`]).
 //! - `SetVersionText(field)`: the game writes its version there.
 //! - `SetSaveDisabled(entries…)`: the game greys the entries it has
 //!   nothing behind (installed content). The controls and help lists are
@@ -289,6 +291,9 @@ pub enum JournalEvent {
     Load(usize),
     /// Delete the row's save.
     Delete(usize),
+    /// The row's picture is asked for: answer with
+    /// [`JournalMenu::show_screenshot`].
+    Screenshot(usize),
     Quit,
     MainMenu,
     /// The journal closed, on this quest.
@@ -788,10 +793,10 @@ impl JournalMenu {
                 self.events.push(JournalEvent::SaveSettings);
                 self.menu.delegate("SettingsSaved", &[]);
             }
-            // Saves hold no picture: the card shows without one.
-            "PrepSaveGameScreenshot" => {
-                self.menu.delegate("ScreenshotReady", &[]);
-            }
+            "PrepSaveGameScreenshot" => match row(1) {
+                Some(i) => self.events.push(JournalEvent::Screenshot(i)),
+                None => self.show_screenshot(None),
+            },
             // The line under the entries, where the game puts its version.
             "SetVersionText" => self.menu.set(
                 &format!("{SYSTEM}.VersionText.text"),
@@ -877,6 +882,13 @@ impl JournalMenu {
         }
         self.menu.key(key, down);
         self.handle_calls();
+    }
+
+    /// The answer to [`JournalEvent::Screenshot`]: the picture as PNG,
+    /// None for a save without one. The movie fills the card then.
+    pub fn show_screenshot(&mut self, png: Option<Vec<u8>>) {
+        self.menu.set_screenshot(png);
+        self.menu.delegate("ScreenshotReady", &[]);
     }
 
     pub fn mouse(&mut self, m: UiMouse) {

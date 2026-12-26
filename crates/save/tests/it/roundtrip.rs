@@ -215,6 +215,7 @@ fn save_of(rt: &mut Runtime) -> SaveGame {
             place: "Whiterun".into(),
             level: 12,
             name: "Ashe".into(),
+            ..Default::default()
         },
         player: Some(PlayerState {
             space: Space::Interior(gid(0x900)),

@@ -5,25 +5,32 @@
 use sky_runtime::SaveRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
 
-use super::Session;
+use sky_save::Screenshot;
+
+use super::{FrameView, Session};
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::journal;
 use crate::physics::{Mode, PhysicsSink};
-use crate::saves::{self, Loaded};
+use crate::saves::{self, Loaded, Shutter};
 use crate::sink::SceneSink;
 use crate::travel::{SpaceKey, Trip};
+
+/// Frames with nothing left to load before a save's picture is taken after
+/// a door: the first ones there can hold the ground without its houses.
+pub(super) const SETTLED_FRAMES: u32 = 10;
 
 /// A save captured while another was being written.
 pub(super) struct PendingSave {
     pub(super) save: sky_save::SaveGame,
     pub(super) path: PathBuf,
     pub(super) snapshot: Duration,
+    pub(super) picture: Receiver<Screenshot>,
 }
 
 impl<A: AudioOut> Session<A> {
@@ -90,7 +97,16 @@ impl<A: AudioOut> Session<A> {
             return self.refuse_save(what, "the scripts are still starting");
         };
         save.info.place = place;
+        save.info.play_seconds = self.saves.played as u64;
+        save.info.race = self.race_name().unwrap_or_default();
+        let (shutter, picture) = Shutter::pair();
+        // As many as can be waiting to be written.
+        if self.saves.shutters.len() > saves::MAX_QUEUED_SAVES {
+            self.saves.shutters.remove(0);
+        }
+        self.saves.shutters.push((shutter, self.travel.current()));
         let pending = PendingSave {
+            picture,
             save,
             path,
             snapshot: snapshot + game_state,
@@ -101,6 +117,41 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         self.write_save(pending, world);
+    }
+
+    /// The name of the player's race, for the save's card.
+    fn race_name(&self) -> Option<String> {
+        let rt = self.runtime()?;
+        let race = rt.actor_race(rt.player())?;
+        self.names.as_ref()?.full(&self.world, race)
+    }
+
+    /// The saves waiting for a picture that `view` shows: it is of the
+    /// world, where they were made. What was made elsewhere gets none.
+    pub(super) fn take_shutters(&mut self, view: &FrameView) -> Vec<Shutter> {
+        let (here, travelling) = (self.travel.current(), self.travel.is_waiting());
+        let shutters = &mut self.saves.shutters;
+        shutters.retain(|(_, space)| !travelling && *space == here);
+        let seen = view.fade <= 0.0 && !view.map_view && view.constellation.is_none();
+        if !seen || self.saves.settled < SETTLED_FRAMES {
+            return Vec::new();
+        }
+        shutters.drain(..).map(|(s, _)| s).collect()
+    }
+
+    /// Writes what is still to be written, before the program ends.
+    pub fn finish_saves(&mut self) {
+        self.saves.shutters.clear();
+        while let Some(rx) = self.saves.writing.take() {
+            match rx.recv() {
+                Ok(Ok(w)) => eprintln!("save: {} written", w.path.display()),
+                Ok(Err(e)) => eprintln!("save: not written: {e}"),
+                Err(_) => eprintln!("save: the writer died"),
+            }
+            if let Some(next) = self.saves.flow.writing_done() {
+                self.write_save(next, self.world.clone());
+            }
+        }
     }
 
     /// Whether a package's furniture still holds the player after the
@@ -121,7 +172,9 @@ impl<A: AudioOut> Session<A> {
     }
 
     fn write_save(&mut self, p: PendingSave, world: Arc<sky_world::World<'static>>) {
-        self.saves.writing = Some(saves::spawn_write(p.save, world, p.path, p.snapshot));
+        self.saves.writing = Some(saves::spawn_write(
+            p.save, world, p.path, p.snapshot, p.picture,
+        ));
         self.saves.flow.writing_started();
     }
 
@@ -160,7 +213,8 @@ impl<A: AudioOut> Session<A> {
     /// Starts loading the quicksave on a worker.
     pub(super) fn quickload(&mut self) {
         let path = saves::quicksave_path(&self.saves.dir);
-        if !path.exists() {
+        // The first one may still be waiting for its picture.
+        if !path.exists() && !self.saves.flow.is_writing() {
             eprintln!("load: no quicksave at {}", path.display());
             self.say_load_refused("there is no quicksave");
             return;
@@ -276,20 +330,36 @@ impl<A: AudioOut> Session<A> {
         } else {
             ""
         };
-        let Some(sc) = self.scripts.as_ref().filter(|_| why.is_empty()) else {
+        if !why.is_empty() {
             eprintln!("load: not started: {why}");
             return Err(why);
-        };
-        let (world, vfs) = (self.world.clone(), self.vfs.clone());
+        }
         if !self.saves.flow.start_load() {
             return Err("a load is in progress");
         }
-        let warm = sc.host.reference_ids();
         // A load asked for takes the place of the one after a death.
         self.saves.after_death = None;
         self.saves.death_older = None;
-        self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
+        // A save still waiting for its picture is written now, for the
+        // load asked for may be of it.
+        self.saves.shutters.clear();
+        self.saves.load_next = Some(path);
+        self.start_next_load();
         Ok(())
+    }
+
+    /// Reads the save asked for, once no other is still being written.
+    fn start_next_load(&mut self) {
+        if self.saves.flow.is_writing() {
+            return;
+        }
+        if let Some(sc) = self.scripts.as_ref()
+            && let Some(path) = self.saves.load_next.take()
+        {
+            let (world, vfs) = (self.world.clone(), self.vfs.clone());
+            let warm = sc.host.reference_ids();
+            self.saves.loading = Some(saves::spawn_load(path, world, vfs, sc.log.clone(), warm));
+        }
     }
 
     /// Takes finished saves and loads from their workers.
@@ -326,6 +396,7 @@ impl<A: AudioOut> Session<A> {
                 self.write_save(next, world);
             }
         }
+        self.start_next_load();
         let travelling = self.travel.is_waiting();
         if let Some(l) = self.saves.flow.ready(travelling) {
             self.apply_load(l, scene);
@@ -361,6 +432,11 @@ impl<A: AudioOut> Session<A> {
     fn apply_load(&mut self, mut l: Loaded, scene: &mut dyn SceneSink) {
         let t = Instant::now();
         let covered = std::mem::take(&mut self.covered);
+        // A save still waiting for its picture is of the game left behind,
+        // and the time played is the loaded one's.
+        self.saves.shutters.clear();
+        self.saves.played = l.info.play_seconds as f64;
+        self.saves.settled = 0;
         // A save that went in takes the place of the main menu's choice.
         self.menu_load = None;
         // A save of another space: the cells shown now are left behind,

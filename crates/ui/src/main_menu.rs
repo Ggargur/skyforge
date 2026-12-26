@@ -20,7 +20,8 @@
 //!   into the list at once, followed by `onSaveLoadBatchComplete`.
 //! - `IsOKtoLoad(i)`: `ConfirmOKToLoad`; the movie asks "Load this game?",
 //!   fades out and calls `LoadGame(i)`. `FadeInMenu` brings it back.
-//! - `DeleteSave(i)`, `PrepSaveGameScreenshot` (`ScreenshotReady`), and
+//! - `DeleteSave(i)`, `PrepSaveGameScreenshot(i)` (`ScreenshotReady`, the
+//!   picture as in the journal, [`crate::journal_menu`]), and
 //!   `QuitToDesktop` once its own question is answered.
 //!
 //! Credits is taken off the list (there is no credits screen); the movie's
@@ -45,6 +46,9 @@ pub enum MainMenuEvent {
     ListSaves,
     Load(usize),
     Delete(usize),
+    /// The row's picture is asked for: answer with
+    /// [`MainMenu::show_screenshot`].
+    Screenshot(usize),
     Quit,
 }
 
@@ -215,12 +219,20 @@ impl MainMenu {
                     self.events.push(MainMenuEvent::Delete(i));
                 }
             }
-            "PrepSaveGameScreenshot" => {
-                self.menu.delegate("ScreenshotReady", &[]);
-            }
+            "PrepSaveGameScreenshot" => match row() {
+                Some(i) => self.events.push(MainMenuEvent::Screenshot(i)),
+                None => self.show_screenshot(None),
+            },
             "QuitToDesktop" => self.events.push(MainMenuEvent::Quit),
             _ => {}
         }
+    }
+
+    /// The answer to [`MainMenuEvent::Screenshot`]: the picture as PNG,
+    /// None for a save without one. The movie fills the card then.
+    pub fn show_screenshot(&mut self, png: Option<Vec<u8>>) {
+        self.menu.set_screenshot(png);
+        self.menu.delegate("ScreenshotReady", &[]);
     }
 
     /// Draws the menu at most at the movie's frame rate.

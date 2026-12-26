@@ -190,6 +190,51 @@ fn a_save_is_loaded_again_after_going_back_to_the_menu() {
 
 #[test]
 #[ignore = "needs the game (SKYRIM_DATA)"]
+fn the_card_in_the_load_list_shows_the_saves_picture() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut game = session(dir.path());
+    until(&mut game, "the scripts", |s| s.runtime().is_some());
+    let path = sky_game::saves::quicksave_path(dir.path());
+    let mut shutters = Vec::new();
+    let mut input = Input::press(KeyCode::F5);
+    until(&mut game, "the save", |s| {
+        let view = s.step(DT, &input, &mut RecordingScene::default(), &mut NoRender);
+        input = Input::default();
+        shutters.extend(view.shutters);
+        !shutters.is_empty()
+    });
+    let (w, h) = sky_game::saves::PICTURE_SIZE;
+    for s in &shutters {
+        s.take(vec![90; (w * h * 3) as usize]);
+    }
+    until(&mut game, "the file", |_| path.exists());
+
+    let mut s = screen(dir.path());
+    // Load, then the list with its first save selected.
+    for k in [UiKey::Down, UiKey::Down, UiKey::Enter] {
+        tap(&mut s, k);
+    }
+    let picture =
+        "_root.MenuHolder.Menu_mc.SaveLoadListHolder.ScreenshotHolder.ScreenshotRect._width";
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        steps(&mut s, None, 1);
+        let width = s
+            .ui_mut()
+            .main_menu()
+            .expect("menu")
+            .menu_mut()
+            .get(picture);
+        if matches!(width, Value::Number(w) if w > 1.0) {
+            break;
+        }
+        assert!(Instant::now() < end, "no picture: {width:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
 fn a_save_that_cannot_be_read_says_so_and_the_menu_stays() {
     let dir = tempfile::tempdir().expect("dir");
     std::fs::write(dir.path().join("save-1.skysave"), b"broken").expect("write");

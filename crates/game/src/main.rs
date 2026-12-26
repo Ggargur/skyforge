@@ -572,6 +572,8 @@ struct Gfx {
     view_format: wgpu::TextureFormat,
     gpu: Gpu,
     renderer: Renderer,
+    /// Takes the pictures saves keep.
+    copier: sky_render::FrameCopier,
 }
 
 /// A cell or worldspace being assembled on a worker thread, and what its
@@ -954,6 +956,7 @@ impl App {
             eprintln!("warning: adapter lacks BC textures; decoding them on the CPU");
         }
         self.gfx = Some(Gfx {
+            copier: sky_render::FrameCopier::new(&gpu.device),
             window,
             surface,
             config,
@@ -1454,6 +1457,17 @@ impl App {
             // Terrain and water are drawn whatever the plan: cover them.
             black_out(&gfx.gpu, &texture);
         }
+        // A save's picture is the world, before the interface is over it.
+        let shutters = std::mem::take(&mut view.shutters);
+        if !shutters.is_empty() {
+            gfx.copier.copy(
+                &gfx.gpu.device,
+                &gfx.gpu.queue,
+                &frame.texture,
+                sky_game::saves::PICTURE_SIZE,
+                move |rgb| shutters.iter().for_each(|s| s.take(rgb.clone())),
+            );
+        }
         if !self.vsync {
             // Timing run: wait for the GPU, so the time covers recording
             // the frame and drawing it.
@@ -1665,6 +1679,13 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Game::Playing(s) = &mut self.game {
+            // A picture on its way arrives, then the save is written.
+            if let Some(g) = &self.gfx {
+                let _ = g.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            }
+            s.finish_saves();
+        }
         self.focused = false;
         self.hold_pointer();
     }

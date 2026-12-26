@@ -19,6 +19,7 @@ use sky_records::world::{MAP_MARKER_CAN_TRAVEL, MAP_MARKER_VISIBLE};
 use sky_runtime::form_handle;
 use sky_vfs::Vfs;
 use sky_world::marker_fixture::*;
+use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 
@@ -89,6 +90,23 @@ fn a_trip_takes_the_way_s_hours_and_ends_at_the_marker_s_heading() {
     assert!(camera.position.distance(eye) < 1.0, "{}", camera.position);
     let yaw = std::f32::consts::FRAC_PI_2 - HEADING_TURN;
     assert!((camera.yaw - yaw).abs() < 1e-4, "{}", camera.yaw);
+}
+
+/// Within one worldspace too: what the first frames there draw may not be
+/// asked for yet.
+#[test]
+fn a_save_on_arriving_waits_some_frames_for_its_picture() {
+    let mut r = boot(SKYRIM, false);
+    r.wait(20);
+    travel(&mut r, CITY).expect("travels");
+    let mut frames = 1;
+    let mut view = r.step(&Input::press(KeyCode::F5));
+    while view.shutters.is_empty() {
+        assert!(frames < 5000, "no picture is asked for");
+        view = r.step(&Input::default());
+        frames += 1;
+    }
+    assert!(frames > 10, "asked for in frame {frames}");
 }
 
 #[test]

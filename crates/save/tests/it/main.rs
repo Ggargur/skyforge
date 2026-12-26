@@ -5,6 +5,7 @@
 #[path = "../../../runtime/tests/it/common/mod.rs"]
 mod common;
 
+mod header;
 mod hostile;
 mod old_saves;
 mod real_data;

@@ -703,7 +703,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
 ];
 
 /// (header length, header fingerprint): `INFO` and `PLUG`.
-const HEADER: (usize, u64) = (80, 0xf534_943e_b55e_ea87);
+const HEADER: (usize, u64) = (82, 0xf9ae_0e93_f5b4_5cd4);
 
 #[test]
 fn every_section_is_written_byte_for_byte_as_before() {
