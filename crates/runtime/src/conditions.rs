@@ -608,9 +608,7 @@ impl Queries for StateQueries<'_> {
         self.st.is_bleeding_out(actor)
     }
     fn is_unique(&mut self, actor: GlobalFormId) -> bool {
-        self.st
-            .actor_base(actor)
-            .is_some_and(|b| self.st.is_unique_base(b))
+        self.st.actor_base(actor).is_some() && self.st.actor_facts(actor).is_some_and(|f| f.unique)
     }
     fn lock_level(&mut self, reference: GlobalFormId) -> Option<u8> {
         self.st.lock_level_value(reference)

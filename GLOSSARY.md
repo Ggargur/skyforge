@@ -43,5 +43,6 @@ it, and that record governs it. _Avoid_: inheritance, parent NPC.
 
 **Base facts**: what an actor's base gives it, each fact read from the record
 of its template chain that governs it (`sky_world::base_facts`). What scripts
-and aliases set lies on top and is not among them. _Avoid_: NPC info, traits,
+and aliases set lies on top and is not among them. Ghost, invulnerable, unique
+and "doesn't bleed" are always the own record's. _Avoid_: NPC info, traits,
 actor state.

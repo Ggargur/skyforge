@@ -1888,3 +1888,41 @@ fn a_default_list_is_cut_off() {
     let stack = package_stack(&db, id(0x7001), 1, Some(list)).unwrap();
     assert_eq!(stack.len(), 512);
 }
+
+/// An ambusher's script may be on its own record although it uses its
+/// template's scripts too: the runtime runs both.
+#[test]
+fn an_ambush_script_of_its_own_beside_use_script_keeps_an_actor_waiting() {
+    use sky_esp::testutil::{group, record, sub, tes4};
+
+    let npc = |id: u32, template: Option<u32>, script: Option<&str>| {
+        let mut body = Vec::new();
+        if let Some(name) = script {
+            // Version 5, object format 2, one script without properties.
+            let mut vmad = [5i16, 2, 1].map(i16::to_le_bytes).concat();
+            vmad.extend((name.len() as u16).to_le_bytes());
+            vmad.extend(name.as_bytes());
+            vmad.extend([0, 0, 0]);
+            body.extend(sub(b"VMAD", &vmad));
+        }
+        let mut acbs = [0u8; 24];
+        if let Some(t) = template {
+            acbs[18..20].copy_from_slice(&template_flags::SCRIPT.to_le_bytes());
+            body.extend(sub(b"TPLT", &t.to_le_bytes()));
+        }
+        body.extend(sub(b"ACBS", &acbs));
+        record(b"NPC_", 0, id, &body)
+    };
+    let npcs = [
+        npc(1, None, None),
+        npc(2, Some(1), Some("myAmbushScript")),
+        npc(3, Some(1), Some("myTalkScript")),
+        npc(4, Some(2), None),
+    ];
+    let mut plugin = tes4(1, 0, &[], None);
+    plugin.extend(group(*b"NPC_", 0, &npcs.concat()));
+    let world = crate::testutil::world_of(vec![("Test.esm", plugin)]).unwrap();
+    let id = crate::testutil::gid;
+    let waits = |base| world.waits_where_put(id(base), id(0x99));
+    assert_eq!([1, 2, 3, 4].map(waits), [false, true, false, true]);
+}

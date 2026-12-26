@@ -50,6 +50,17 @@ dual-wielding choice:
 | Level | Use Stats |
 | Race, sex, voice type | Use Traits |
 | Combat style, AI data | Use AI Data |
+| Essential, protected, respawn, "Doesn't affect stealth meter", the record that names the actor | Use Base Data |
+| Which scripts it runs ([Scripting](scripting.md)) | Use Script |
+
+Ghost, invulnerable, unique and "doesn't bleed" are always the own record's:
+the Creation Kit writes inherited values into the child, and many children of
+the masters differ from their base-data template in these four (`MQ206Alduin`
+is invulnerable, `AlduinBase` is not) and hardly any in the Use Base Data
+flags. TODO(unverified): whether Unique follows Use Base Data (UESP does not
+list it), and whether `SetEssential` on a template reaches the actors that use
+it (only respawning looks there). What scripts and aliases set lies on top;
+`ActorBase.*` answers from the record alone.
 
 A voice type the governing record lacks is the race's for the sex. `GetLevel`
 of an actor is the level its stats are computed at; what the original reports

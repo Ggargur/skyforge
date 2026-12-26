@@ -368,9 +368,9 @@ left alone):
   leveled list is the `NPC_` the list gives. One that starts dead, is
   disabled or is flagged "No Respawn" stays as it is (the flag keeps a
   container's contents too). The flags are the base data's: an NPC that
-  uses a template's base data has the template's (`TODO(unverified)`
-  that "Use Base Data" covers them; the vanilla bandits, draugr and
-  skeevers respawn read so).
+  uses a template's base data has the template's (UESP "Mod File
+  Format/NPC" lists Respawn under "Use Base Data"; of the masters'
+  2,988 records with that flag and a template, 3 differ in it).
 - A living actor that levels anew rolls its inventory again at the new
   level (`TODO(unverified)`: that the original does it for the living),
   unless it is out of the cell its record places it in (a follower away
