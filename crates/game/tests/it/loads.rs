@@ -4,8 +4,10 @@
 use std::time::{Duration, Instant};
 
 use sky_game::audio::fake::FakeAudio;
+use sky_game::keys::KeyAction;
 use sky_game::saves::Flow;
 use sky_game::session::{Input, Session};
+use sky_game::sink::NoRender;
 use sky_world::testutil as fx;
 use winit::keyboard::KeyCode;
 
@@ -110,4 +112,42 @@ fn a_load_puts_the_player_back_to_flying_or_walking() {
     let path = r.save_path();
     r.until("the save to be written", 30, |_, _| path.exists());
     assert_eq!(flying(&r), was);
+}
+
+/// Auto-move and the first Escape are of the game being played: the loaded
+/// one does not walk on, and its first Escape asks before it quits.
+#[test]
+fn nothing_asked_of_the_old_game_reaches_the_loaded_one() {
+    let mut r = saved_in_the_inn();
+    let me = r.session.runtime().expect("runtime").player();
+    r.session
+        .runtime_mut()
+        .expect("runtime")
+        .set_actor_value(me, "Health", 7.0);
+    // The animation clock stands still, so the second Escape stays in time.
+    r.session.pause_world(true);
+    let was = r.session.camera().position;
+    r.step(&Input::action(KeyAction::AutoMove));
+    r.step(&Input::press(KeyCode::Escape));
+    r.step(&Input::release(KeyCode::Escape));
+    r.step(&Input::press(KeyCode::F9));
+    // Steps of no time: a loading screen would end the auto-move itself.
+    let end = Instant::now() + Duration::from_secs(60);
+    while health(&r.session) != Some(321.0) {
+        assert!(Instant::now() < end, "timed out waiting for the load");
+        r.session
+            .step(0.0, &Input::default(), &mut r.scene, &mut NoRender);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!r.session.loading_screen_up(), "it would prove nothing");
+    r.session.pause_world(false);
+    assert!(
+        !r.step(&Input::press(KeyCode::Escape)).quit,
+        "it asks again"
+    );
+    r.step(&Input::release(KeyCode::Escape));
+    r.let_the_player_go();
+    r.wait(30);
+    let now = r.session.camera().position;
+    assert_eq!(now.truncate(), was.truncate(), "the player walks on");
 }

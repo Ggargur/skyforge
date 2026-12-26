@@ -94,6 +94,12 @@ step (`crates/game/tests/it/session.rs`). A session exists once a world, a VFS
 and a script host are ready; until then the viewer only waits for the setup
 worker.
 
+A new `Session` field has to say how long it lives. What belongs to the one
+game being played goes into `GameInPlay` (`session/in_play.rs`), which a load
+replaces whole. Any other field is named, under the group that says who
+clears it or why it stays, in the destructure of
+`Session::forget_game_in_play`, without which the crate does not compile.
+
 ## Rules every system follows
 
 **The frame never waits on IO.** Meshes, textures, cells, collision shapes,

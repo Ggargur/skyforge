@@ -13,6 +13,14 @@ optional inside it. The viewer binary keeps the window, the GPU, the
 `SceneSink`. Tests drive the same Session step the viewer does.
 _Avoid_: App, game loop, engine.
 
+**Game in play**: what the Session holds of the one game being played and no
+other: what was asked for and is not yet done, what is open or under way (a
+conversation, a menu, the seat), and what this game has gathered for its
+menus. A load replaces it whole (`GameInPlay`, the Session's `play`). The
+runtime's own state of the game is not part of it. _Avoid_: game state (the
+runtime owns that), playthrough (it goes on across the loads of its saves),
+session state (the Session outlives it).
+
 **Player turn**: what combat does with the player's acts in one frame. It
 takes the acts (attack, bow, dual wield, cast), resolves the blows,
 knockback, the death steps and the law events, and returns an outcome

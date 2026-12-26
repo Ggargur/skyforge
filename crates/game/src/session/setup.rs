@@ -203,33 +203,33 @@ impl<A: AudioOut> Session<A> {
     /// The player trains with this actor (`--train-with`): the training
     /// menu opens when the menus are up and nothing else is.
     pub fn train_with(&mut self, trainer: GlobalFormId) {
-        self.train_request = Some(trainer);
+        self.play.train_request = Some(trainer);
     }
 
     /// The player activates this locked door or container: its key
     /// opens it, or the lockpicking menu does (when the menus are up).
     pub fn lockpick(&mut self, target: GlobalFormId) {
-        self.lock_activation = Some(target);
+        self.play.lock_activation = Some(target);
     }
 
     /// The player uses this workbench: its crafting menu opens (when the
     /// menus are up). With `stand_at`, the player is first put in front
     /// of it, facing it.
     pub fn use_bench(&mut self, bench: GlobalFormId, stand_at: bool) {
-        self.bench_activation = Some(bench);
+        self.play.bench_activation = Some(bench);
         self.craft_flag = stand_at;
     }
 
     /// The player reads this book, taking one into its inventory first
     /// when it has none (when the menus are up).
     pub fn read_book(&mut self, book: GlobalFormId) {
-        self.read_request = Some(book);
+        self.play.read_request = Some(book);
     }
 
     /// The player picks this actor's pockets (when the menus are up and
     /// the AI has dressed it).
     pub fn pickpocket(&mut self, victim: GlobalFormId) {
-        self.pickpocket_request = Some(victim);
+        self.play.pickpocket_request = Some(victim);
     }
 
     /// Opens the container menu on this reference (a chest or a body).
@@ -290,7 +290,7 @@ impl<A: AudioOut> Session<A> {
 
     /// Takes the player on trip `t` this frame, as a door would.
     pub fn take_trip(&mut self, t: sky_runtime::Teleport) {
-        self.teleport = Some((t, std::time::Instant::now()));
+        self.play.teleport = Some((t, std::time::Instant::now()));
     }
 
     /// Turns the view (radians), for a run without a mouse.
