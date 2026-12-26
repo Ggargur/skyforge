@@ -724,7 +724,7 @@ The load doors between spaces form a graph, read from door references
 Of several doors to the same space it takes the nearest, but for the last
 one it adds the walk from where the door lets out to the goal (straight
 lines, TODO(unverified)): Helgen's keep has a front door for each side, into
-two halves of one cell.
+two halves of one cell. An actor on screen picks its door by the same rule.
 
 | Situation | What the actor does |
 |---|---|
