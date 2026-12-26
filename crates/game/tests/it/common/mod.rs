@@ -123,6 +123,25 @@ impl Headless {
         std::thread::sleep(Duration::from_millis(2));
     }
 
+    /// Steps until the walking player falls. It is held in place until the
+    /// collision around it is there, which workers build; the inn of the
+    /// fixture has no floor. One lower frame is not a fall: the camera
+    /// settles at the player's eye first.
+    pub fn let_the_player_go(&mut self) {
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut last = self.step(&Input::default()).camera.position.z;
+        let mut lower = 0;
+        while lower < 3 {
+            assert!(Instant::now() < end, "the player is held in place");
+            let z = self.step(&Input::default()).camera.position.z;
+            lower = if z < last { lower + 1 } else { 0 };
+            last = z;
+            if lower == 0 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
     /// `frames` with no new input.
     pub fn wait(&mut self, frames: usize) {
         for _ in 0..frames {
