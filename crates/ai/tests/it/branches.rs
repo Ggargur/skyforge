@@ -106,6 +106,7 @@ fn guide() -> Package {
         combat_style: None,
         default_list: false,
         greet: None,
+        act: None,
     }
 }
 

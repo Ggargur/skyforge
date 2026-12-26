@@ -638,7 +638,7 @@ impl Player {
     /// One fixed step of `dt` seconds through `world`: the player pushes
     /// the dynamic bodies it walks into.
     pub fn step(&mut self, world: &mut CollisionWorld, input: &MoveInput, dt: f32) {
-        if self.dash_step(world, dt) {
+        if self.dash_step(world, input.facing, dt) {
             return;
         }
         self.prev_feet = self.feet;

@@ -168,6 +168,7 @@ pub mod killmove;
 mod magic;
 mod object_magic;
 mod objects;
+mod package_act;
 pub mod player_turn;
 pub mod shout;
 pub mod style;
@@ -5536,6 +5537,9 @@ impl Combat {
             if let Some(a) = animators.get_mut(&id) {
                 let drawn = self.fighters.get(&id).is_some_and(|f| f.drawn);
                 shout::send_owed(a, event, drawn);
+                if shout::is_sprint(event) {
+                    a.follow_root_motion(event);
+                }
             }
         }
     }
