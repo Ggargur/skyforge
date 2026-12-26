@@ -3427,8 +3427,6 @@ fn a_restrained_actor_still_falls_and_is_pushed() {
 #[test]
 fn a_restrained_actor_still_goes_onto_the_marker_its_sit_claimed() {
     use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
-
-    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
     let nav = floor_nav();
     let ready = |_: Vec3| true;
     let mut ai = Ai::new(AiConfig::default());
