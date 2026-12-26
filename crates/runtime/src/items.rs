@@ -125,11 +125,21 @@ impl State {
         level: u16,
         seed: u64,
     ) -> Vec<(GlobalFormId, u32)> {
-        let rolled = resolve_items(&|id| self.leveled_with_additions(id), entries, level, seed);
+        let mut rolled = self.roll_all_items(entries, level, seed);
+        rolled.retain(|&(f, _)| self.item_info(f).is_some_and(|i| i.playable));
         rolled
-            .into_iter()
-            .filter(|&(f, _)| self.item_info(f).is_some_and(|i| i.playable))
-            .collect()
+    }
+
+    /// [`State::roll_items`] with the items that are not playable too.
+    pub(crate) fn roll_all_items(
+        &mut self,
+        entries: &[(GlobalFormId, i32)],
+        level: u16,
+        seed: u64,
+    ) -> Vec<(GlobalFormId, u32)> {
+        let mut rolled = resolve_items(&|id| self.leveled_with_additions(id), entries, level, seed);
+        rolled.retain(|&(f, _)| self.item_info(f).is_some());
+        rolled
     }
 
     /// Moves what `holder`'s record gives it into its inventory, once
@@ -338,26 +348,32 @@ impl State {
         self.inventories.held.contains_key(&r)
     }
 
+    /// Whether `r` has an inventory: the player, an actor or a container.
+    pub(crate) fn holds_items(&mut self, r: GlobalFormId) -> bool {
+        let Some((signature, base)) = self.reference(r).map(|s| (s.signature, s.base)) else {
+            return false;
+        };
+        r == self.player
+            || signature == *b"ACHR"
+            || base.is_some_and(|b| self.world.container_info(b).is_some())
+    }
+
     /// Puts the reference `r`, just made, into `holder`'s inventory, as
     /// one picked up is kept. It stays loose where `holder` is no actor
-    /// or container, or `r` no item (a leveled list). No script is told.
+    /// or container, or `r` no item. No script is told.
     /// TODO(unverified): that the original sends no event for it.
     pub(crate) fn put_inside(&mut self, r: GlobalFormId, holder: GlobalFormId) {
         let Some(form) = self.reference(r).and_then(|s| s.base) else {
             return;
         };
-        let Some((signature, base)) = self.reference(holder).map(|s| (s.signature, s.base)) else {
-            return;
-        };
-        let holds = holder == self.player
-            || signature == *b"ACHR"
-            || base.is_some_and(|b| self.world.container_info(b).is_some());
-        if holds
+        let count = self.stack_size(r);
+        if self.holds_items(holder)
             && self.item_info(form).is_some()
             && self.inventories.held.len() < MAX_HELD
-            && self.give_quietly(holder, form, 1, 0) > 0
+            && self.give_quietly(holder, form, count, 0) > 0
         {
             self.inventories.held.insert(r, holder);
+            self.inventories.stacks.remove(&r);
             // Disabling what is in an inventory does not work (CK wiki
             // "Using the Vanilla Courier"): an Initially Disabled one is
             // made enabled there.
@@ -523,7 +539,8 @@ impl State {
         let at = self.reference(holder).map(|s| (s.position, s.angle));
         let cell = self.parent_cell(holder);
         self.set_down(r, at, cell);
-        if to_world {
+        // A spent one is gone for good: a move brings nothing back.
+        if to_world && taken > 0 {
             self.lie(r, 1, stolen);
             self.queue_inventory_event(InventoryEvent::ContainerChanged {
                 item_ref: r,

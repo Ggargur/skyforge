@@ -343,6 +343,30 @@ item's reference, `OnEquipped`/`OnUnequipped` to the item and
 
 `AddItem` and `RemoveItem` on the player say so on the HUD unless silent.
 
+## What a quest alias gives
+
+An alias with items (`CNTO`: 157 aliases of 66 quests; keys, gear, notes,
+and 160 entries that are leveled lists) adds them to the actor or container
+placed in it, and they stay when it leaves (CK wiki "Quest Alias Tab"). That
+happens as the quest starts (forced-into aliases too) and on `ForceRefTo`; a
+quest that refuses to start gives nothing. A reference is given once while it
+stays in the alias, so neither a load nor forcing the same one again adds
+anything. Leaving and coming back is a new placement: a follower hired again
+gets another hunting bow, as players report of the original (UESP
+"Skyrim talk:Aela the Huntress/Archive 1", a talk page). A reset keeps what of it is still there (CK wiki
+"Cell Reset"). Leveled lists are rolled at the holder's level, the same for
+the same game, alias and reference. Items that are not playable
+are given too, and no menu shows them: the follower's bow and arrows are such
+(UESP "Skyrim:Followers"). TODO(unverified): that no `OnItemAdded` is sent.
+
+Which aliases have given, and what, is saved (`ALGV`). A save from before it says none:
+at its load each filled alias of a running quest gives what its reference
+does not have. The player is left out: only `MQ101` gives him anything, the
+prisoner's clothes.
+
+An alias that creates from a leveled list (37 aliases) creates the first
+item the list rolls, in that number; one that rolls nothing creates nothing.
+
 ## What a quest alias makes in a holder
 
 An alias that creates its object "in" another alias (278 aliases of 148
@@ -352,16 +376,19 @@ Dragonstone on the overlord. It is held there as a picked-up reference is
 (`State::put_inside`): the alias still answers with it, its scripts get
 `OnContainerChanged` when it changes hands, and dropping it puts that
 reference down. A script's `AddItem` of a held reference takes it out of
-whoever has it (CK wiki "AddItem - ObjectReference"). Where the holder is neither (one static) or the object is a
-leveled list (24), it lies at the holder instead.
+whoever has it (CK wiki "AddItem - ObjectReference"). Where the holder is
+neither (one static), it lies at the holder instead.
 
 A script that names a held reference reaches the inventory. `RemoveItem`
 takes that one item out and deletes it, or moves it to the other container
-(CK wiki "RemoveItem - ObjectReference"). 133 of the game's script sources
-call it on an alias's reference; `MQ103` takes the Dragonstone back so.
+(CK wiki "RemoveItem - ObjectReference"). 120 of the game's script sources
+have a line outside a comment matching
+`RemoveItem\([^;]*\.Get(Actor)?(Ref|Reference)\(\)`, mostly an alias's
+reference; `MQ103` takes the Dragonstone back so.
 `MoveTo` takes it out of the inventory and puts it where it is sent (CK wiki
-"DropObject - ObjectReference", notes), and so does `MoveToMyEditorLocation`
-(TODO(unverified): no page says it for that one). `Disable` does
+"DropObject - ObjectReference", notes), and so does
+`MoveToMyEditorLocation` for one its record places (TODO(unverified): no page
+says it for that one). A spent one is brought back by neither. `Disable` does
 nothing to it (CK wiki "Using the Vanilla Courier"). `Delete` takes it out
 for good (TODO(unverified): the CK wiki only says a delete waits while an
 alias holds the reference).

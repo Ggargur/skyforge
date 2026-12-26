@@ -591,6 +591,8 @@ impl<A: AudioOut> Session<A> {
         let speed = match self.player_body.last_feet.replace(feet) {
             // A dive moves the swimmer too.
             Some(l) if dt > 0.0 && swimming => (feet - l).length() / dt,
+            // A dash is the shout's clip, not a run.
+            _ if rig.player().dashing() => 0.0,
             Some(l) if dt > 0.0 && walking && !held => (feet - l).truncate().length() / dt,
             _ => 0.0,
         };
@@ -608,7 +610,12 @@ impl<A: AudioOut> Session<A> {
             speed,
             // Held on furniture the capsule does not rest on anything:
             // it is no fall.
-            grounded: rig.player().grounded() || !walking || held || creating || swimming,
+            grounded: rig.player().grounded()
+                || rig.player().dashing()
+                || !walking
+                || held
+                || creating
+                || swimming,
             sprinting: self.input.fast && !swimming,
             swimming,
             sneaking: self.sneaking,
@@ -806,6 +813,18 @@ impl<A: AudioOut> Session<A> {
         let rt = &*rt;
         if let Some(v) = o.knock {
             self.rig.knock(v);
+        }
+        if o.halts_input() {
+            self.rig.end_dash();
+        } else if let Some(d) = o.dash
+            // Not out of a seat or a saddle, which hold the player.
+            && !self.furniture.busy()
+            && self.furniture.seated.is_none()
+            && ai.driver.ride_pose(rt.player()).is_none()
+            && let Some(graph) = ai.driver.player_graph()
+        {
+            let curve = crate::combat::shout::sprint_curve(graph.project(), d.words);
+            self.rig.dash(d.dir, &curve);
         }
         // The lights of spells.
         self.spell_lights.clear();

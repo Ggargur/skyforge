@@ -190,6 +190,8 @@ pub struct Released {
 pub struct PlayerTurnOutcome {
     /// A shout's push on the player (game units a second).
     pub knock: Option<Vec3>,
+    /// The player's Whirlwind Sprint.
+    pub dash: Option<crate::combat::shout::Dash>,
     /// The lights of spells in flight and in the player's hand.
     pub spell_lights: Vec<LightSource>,
     /// The player carries a light spell.
@@ -258,6 +260,7 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     let mut acts = acts;
     // A shout's push on the player.
     out.knock = f.driver.combat.take_player_knock();
+    out.dash = f.driver.combat.take_player_dash();
     out.spell_lights = spell_lights(f);
     let spellbound = f.rt.magic_flags(me);
     out.magelight = spellbound.light;

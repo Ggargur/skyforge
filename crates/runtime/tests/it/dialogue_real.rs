@@ -683,9 +683,15 @@ fn scene_named(g: &Game, edid: &str) -> GlobalFormId {
         .unwrap_or_else(|| panic!("no scene {edid}"))
 }
 
-/// A Riverwood scene runs its phases: the actors say their lines one
-/// after the other, each phase waits for its lines, and the scene ends
-/// after the last. Run with `--ignored`.
+/// `FrodnarPlaySceneMarker`: where the children's scene packages send them.
+const PLAY_MARKER: GlobalFormId = GlobalFormId(0x0003_40A7);
+/// `DortheREF` and `FrodnarREF`, each placed in their family's house.
+const CHILDREN: [GlobalFormId; 2] = [GlobalFormId(0x0001_3484), GlobalFormId(0x0001_348B)];
+
+/// A Riverwood scene runs its phases: it waits for the two children to be
+/// near each other, then they say their lines one after the other, each
+/// phase waits for its lines, and the scene ends after the last. Run with
+/// `--ignored`.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_riverwood_scene_runs_its_phases() {
@@ -707,6 +713,20 @@ fn a_riverwood_scene_runs_its_phases() {
     assert!(g.rt.start_quest(quest), "{} starts", g.edid(quest));
     assert!(g.rt.scene_playing(scene), "it begins with its quest");
     assert_eq!(g.rt.scene_phase(scene), Some(0));
+    // In their houses, two interiors, they are not near, whatever the
+    // coordinates say.
+    for _ in 0..8 {
+        g.rt.advance_time(Duration::from_millis(250), false, 0.0);
+        g.rt.run_ops(200_000);
+    }
+    assert_eq!(g.rt.scene_phase(scene), Some(0), "it waits");
+    assert!(g.rt.take_say_requests().is_empty());
+    // Nothing walks them here: take both out to play.
+    let at = g.rt.position(PLAY_MARKER).expect("the marker");
+    let cell = g.rt.parent_cell(PLAY_MARKER).expect("its cell");
+    for child in CHILDREN {
+        assert!(g.rt.set_reference_location(child, at, [0.0; 3], cell));
+    }
     let mut said: Vec<(GlobalFormId, String)> = Vec::new();
     let mut phases = vec![0u32];
     // Plays at a pace: each line takes two seconds.

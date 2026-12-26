@@ -405,6 +405,7 @@ pub mod actor_values;
 mod actors;
 pub mod alchemy;
 mod alias_area;
+pub mod alias_items;
 mod alias_packages;
 pub mod ambient;
 pub mod anim_events;
