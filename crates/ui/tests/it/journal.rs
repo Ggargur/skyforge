@@ -299,7 +299,7 @@ fn a_saves_card_says_who_what_race_how_long_played_and_when() {
         },
     ]);
     settle(&mut m);
-    let mut card = |m: &mut JournalMenu, row: usize| {
+    let card = |m: &mut JournalMenu, row: usize| {
         assert_eq!(m.take_events().last(), Some(&JournalEvent::Screenshot(row)));
         m.show_screenshot(None);
         settle(m);
