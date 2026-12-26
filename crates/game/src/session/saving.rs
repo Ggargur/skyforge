@@ -26,6 +26,10 @@ use crate::travel::{SpaceKey, Trip};
 /// a door: the first ones there can hold the ground without its houses.
 pub(super) const SETTLED_FRAMES: u32 = 10;
 
+/// Seconds of hidden frames in a row after which saves no longer wait for a
+/// picture (the port's own number).
+pub(super) const HIDDEN_FOR_GOOD: f32 = 1.0;
+
 /// A save captured while another was being written.
 pub(super) struct PendingSave {
     pub(super) save: sky_save::SaveGame,

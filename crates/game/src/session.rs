@@ -401,6 +401,8 @@ struct Saves {
     writing: Option<Receiver<Result<crate::saves::Written, String>>>,
     /// The file of the save written last, or being written.
     writing_to: Option<PathBuf>,
+    /// Seconds of hidden frames in a row; a presented one starts it again.
+    hidden: f32,
     /// The save to load once those still being written are: it may be one
     /// of them. The flow counts it as loading.
     load_next: Option<PathBuf>,
@@ -1021,6 +1023,7 @@ impl<A: AudioOut> Session<A> {
                 autosave: config.saves.autosave,
                 writing: None,
                 writing_to: None,
+                hidden: 0.0,
                 load_next: None,
                 loading: None,
                 flow: Flow::default(),
@@ -1119,6 +1122,7 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
         render: &mut dyn RenderSink,
     ) -> FrameView {
+        self.saves.hidden = 0.0;
         let (fade, world_dt) = self.tick(dt, input, scene, render);
         self.update_ui(dt);
         self.update_sky(world_dt, fade, render);
@@ -1160,8 +1164,12 @@ impl<A: AudioOut> Session<A> {
         }
         self.frame += 1;
         // No frame will be seen for a while: the saves waiting for a
-        // picture are written without one.
-        self.saves.shutters.clear();
+        // picture are written without one. Not at once: a slow frame of a
+        // window in sight is followed by a hidden one too.
+        self.saves.hidden += dt;
+        if self.saves.hidden >= saving::HIDDEN_FOR_GOOD {
+            self.saves.shutters.clear();
+        }
         FrameView {
             dt,
             fade,

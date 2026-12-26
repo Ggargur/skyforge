@@ -344,7 +344,6 @@ fn a_quickload_from_another_place_returns_there() {
     assert!(r.feet().distance(at) < 16.0, "{} for {at}", r.feet());
 }
 
-/// A script sends the player off and asks for a save in one go.
 /// Before character creation the character is the `Player` record, and a
 /// save names it.
 #[test]
@@ -426,6 +425,25 @@ fn a_save_made_while_the_window_is_hidden_does_not_wait_for_a_picture() {
     assert_eq!(saved_info(&mut r, &path).screenshot, None);
 }
 
+/// The window's loop makes a hidden frame after any slow one, such as those
+/// on arriving through a door.
+#[test]
+fn a_hidden_frame_between_two_seen_ones_keeps_a_saves_picture() {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    let mut render = sky_game::sink::NoRender;
+    let f5 = key(KeyCode::F5);
+    r.session.step_hidden(DT, &f5, &mut r.scene, &mut render);
+    let asked = Instant::now();
+    while r.step(&Input::default()).shutters.is_empty() {
+        assert!(asked.elapsed() < Duration::from_secs(8), "no picture");
+        r.session
+            .step_hidden(DT, &Input::default(), &mut r.scene, &mut render);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A script sends the player off and asks for a save in one go.
 #[test]
 fn a_save_asked_for_on_the_way_holds_the_place_arrived_at() {
     let mut r = boot();
