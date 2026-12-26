@@ -155,8 +155,9 @@
 //!   unregisters. Real-time updates count unpaused time; a repeating update fires at most once
 //!   per [`Runtime::update`] however much time passed. Events are sent at
 //!   the start of an update, before queued work runs.
-//! - `Form.HasKeyword` on a reference checks its base object's `KWDA`
-//!   (race and location-ref-type keywords are not considered).
+//! - `Form.HasKeyword` on a reference checks its base object's `KWDA` and,
+//!   for an actor, its race's; location-ref-type keywords are not
+//!   considered.
 //! - `Debug.OpenUserLog` returns false for a log that is already open or
 //!   when [`MAX_USER_LOGS`] are open; `TraceUser` returns false for a log
 //!   that is not open.

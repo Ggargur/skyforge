@@ -556,7 +556,7 @@ fn has_keyword(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let Some(k) = form_arg(c, 0) else {
         return Ok(Value::Bool(false));
     };
-    Ok(Value::Bool(st.keywords(id).contains(&k)))
+    Ok(Value::Bool(st.has_keyword(id, k)))
 }
 
 /// The calling object and script: update registrations belong to the
