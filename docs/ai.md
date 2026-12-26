@@ -348,8 +348,8 @@ stream when 0); that a most below the least means the least, and 0 casts one;
 that a broken-off stream does not count; how long raising and lowering the
 hands takes (one second here); and what becomes of one a spell already flying
 meets (it is a hit like any other). Not done: a spell given as a type ("Spells:
-Range Target", 3 of the masters' 74 `UseMagic` packages: J'zargo's practice,
-Ancano at the Eye, Ildari), and `UseWeapon` out of a fight.
+Range Target", 4 of the masters' 74 `UseMagic` packages: J'zargo's practice,
+Ancano at the Eye, Ildari, a College change-of-location one), and `UseWeapon` out of a fight.
 
 ## Riders and horses
 

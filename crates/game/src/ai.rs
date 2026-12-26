@@ -544,7 +544,7 @@ pub(crate) fn placed_at(world: &World<'_>, id: GlobalFormId) -> Option<Vec3> {
 ///
 /// TODO(unverified): `JustHeadtrack`, which only the flying dragons'
 /// trees have, is not read; those are not done. A spell given as a type
-/// ("Spells: Range Target", 3 of the masters' 74 `UseMagic` packages) is
+/// ("Spells: Range Target", 4 of the masters' 74 `UseMagic` packages) is
 /// not either.
 fn act_of(
     procedure: &str,
