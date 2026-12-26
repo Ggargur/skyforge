@@ -362,6 +362,19 @@ fn starts_at_nearest(reads: &[u8], chain: &[&[RawValue]]) -> bool {
         .unwrap_or(false)
 }
 
+/// An `Escort`'s waiting distance, the fourth input it reads (CK wiki
+/// "Escort (Procedure)", `EscortWaitDist`; "Distance to Wait for Player"
+/// in `EscortPlayerWhenNear`), in whole units. None for a number that is
+/// no distance.
+fn escort_wait(reads: &[u8], chain: &[&[RawValue]]) -> Option<u16> {
+    let index = *reads.get(3)?;
+    let number = chain
+        .iter()
+        .find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))?
+        .number?;
+    (1.0..=16384.0).contains(&number).then_some(number as u16)
+}
+
 /// The package `id` ready to run: its schedule, conditions and inputs,
 /// the procedure from its template chain (see [`sky_ai::package`]), and
 /// the tree when a branch has conditions. None when `id` is not a
@@ -421,6 +434,10 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
                     interrupts: b.interrupts,
                     nearest_start: name.eq_ignore_ascii_case("Patrol")
                         && starts_at_nearest(&b.inputs, &chain_refs),
+                    escort_wait: name
+                        .eq_ignore_ascii_case("Escort")
+                        .then(|| escort_wait(&b.inputs, &chain_refs))
+                        .flatten(),
                     ..allow_of(&b.inputs, &names, &chain_refs)
                 },
             }
