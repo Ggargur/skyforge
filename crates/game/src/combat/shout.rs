@@ -57,6 +57,8 @@
 
 use std::sync::Arc;
 
+use glam::Vec2;
+use sky_hkx::graph::Project;
 use sky_runtime::magic::MagicItem;
 use sky_runtime::shouts::{NoShout, ShoutSettings, Shouted};
 
@@ -107,9 +109,50 @@ pub fn exhale_event(words: usize) -> &'static str {
 }
 
 /// Whether `event` is one that ends a shout: its exhale
-/// ([`exhale_event`]), or `shoutStop`.
+/// ([`exhale_event`], [`SPRINTS`]), or `shoutStop`.
 pub(crate) fn ends_shout(event: &str) -> bool {
-    event == "shoutStop" || EXHALES.iter().any(|e| e[0] == event)
+    event == "shoutStop" || SPRINTS.contains(&event) || EXHALES.iter().any(|e| e[0] == event)
+}
+
+/// The events Whirlwind Sprint's idles send, for one, two and three words
+/// (`IDLE` `VoiceWhirlwindSprintShort`, `Medium`, `Long`).
+const SPRINTS: [&str; 3] = [
+    "ShoutSprintMediumStart",
+    "ShoutSprintLongStart",
+    "ShoutSprintLongestStart",
+];
+
+/// The clips those events play, whose root motion is the way gone.
+const SPRINT_CLIPS: [&str; 3] = ["medium", "long", "longest"];
+
+/// `VoiceWhirlwindSprint1` to `3` (`Skyrim.esm`): the spells of the
+/// Whirlwind Sprint shouts. Their effects are of the script archetype and
+/// have no script: the movement is the engine's.
+const SPRINT_SPELLS: std::ops::RangeInclusive<u32> = 0x0002_F7BE..=0x0002_F7C0;
+
+fn sprints(spell: GlobalFormId) -> bool {
+    spell.plugin_index() == 0 && SPRINT_SPELLS.contains(&spell.local_id())
+}
+
+/// A Whirlwind Sprint to move its shouter by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dash {
+    /// The way it faces, on the ground plane.
+    pub dir: Vec2,
+    pub words: usize,
+}
+
+/// The root motion of the sprint clip for `words` in `project` (a human
+/// graph): the distance covered at each time, for
+/// [`sky_physics::Player::dash`]. Empty when the data has none.
+pub fn sprint_curve(project: &Project, words: usize) -> Vec<(f32, f32)> {
+    let clip = SPRINT_CLIPS[words.clamp(1, SPRINT_CLIPS.len()) - 1];
+    let motion = project
+        .animation(&format!("Animations\\WhirlwindSprint_{clip}.hkx"))
+        .and_then(|i| project.motion(i));
+    motion.map_or_else(Vec::new, |m| {
+        m.translations.iter().map(|(t, at)| (*t, at[1])).collect()
+    })
 }
 
 /// A graph told `shoutStart` and not updated since, and what ends that
@@ -149,6 +192,11 @@ pub(crate) fn after_update(a: &mut Animator) {
 /// neither would inhale for good, and take no attack: its shout is
 /// stopped.
 fn say(a: &mut Animator, event: &str, drawn: bool) {
+    // A graph without the sprint's state (a creature's) exhales instead.
+    let event = match SPRINTS.iter().position(|&s| s == event) {
+        Some(i) if !a.would_take(event) => EXHALES[i][0],
+        _ => event,
+    };
     let event = match EXHALES.iter().find(|e| e[0] == event) {
         None => event,
         Some(_) if a.would_take("shoutRelease") => "shoutRelease",
@@ -201,6 +249,11 @@ impl Combat {
     /// The shout the player holds its key for, if any.
     pub fn player_shouting(&self) -> Option<GlobalFormId> {
         self.spells.player_shout.map(|s| s.shout)
+    }
+
+    /// The player's Whirlwind Sprint since the last take.
+    pub fn take_player_dash(&mut self) -> Option<Dash> {
+        self.spells.player_dash.take()
     }
 
     /// The player presses the shout key: the shout in its voice slot
@@ -440,7 +493,21 @@ impl Combat {
         dir: Vec3,
         aim: Option<GlobalFormId>,
     ) {
-        self.spells.owe(shouter, exhale_event(shouted.words));
+        if sprints(shouted.spell) {
+            let words = shouted.words.clamp(1, SPRINTS.len());
+            self.spells.owe(shouter, SPRINTS[words - 1]);
+            // TODO(unverified): an NPC's is not moved; none shouts it
+            // yet but by the `Shout` package procedure, which only stands.
+            if shouter == rt.player() {
+                let (sin, cos) = self.player.yaw.sin_cos();
+                self.spells.player_dash = Some(Dash {
+                    dir: Vec2::new(cos, sin),
+                    words,
+                });
+            }
+        } else {
+            self.spells.owe(shouter, exhale_event(shouted.words));
+        }
         let Some(item) = rt.magic_item(shouted.spell) else {
             return;
         };
@@ -563,6 +630,22 @@ mod tests {
         // One with neither is stopped, not left inhaling.
         let state = exhaled(&mut graph(&[]), 3, true);
         assert!(state.contains("Idle"), "{state}");
+        // Whirlwind Sprint's own event, where the graph has its state;
+        // else the exhale.
+        for (words, event) in (1..).zip(SPRINTS) {
+            let mut a = graph(&[event, "shoutRelease"]);
+            a.send_event("shoutStart");
+            a.update(Vec3::ZERO, 0.0, 0.0, None, 0.1);
+            send_owed(&mut a, event, false);
+            a.update(Vec3::ZERO, 0.0, 0.0, None, 0.1);
+            assert!(a.states().iter().any(|s| s == event), "{words}");
+            let mut a = graph(&["shoutRelease"]);
+            a.send_event("shoutStart");
+            a.update(Vec3::ZERO, 0.0, 0.0, None, 0.1);
+            send_owed(&mut a, event, false);
+            a.update(Vec3::ZERO, 0.0, 0.0, None, 0.1);
+            assert!(a.states().iter().any(|s| s == "shoutRelease"), "{words}");
+        }
         // Words out of range: the shortest and the longest.
         assert_eq!(exhale_event(0), EXHALES[0][0]);
         assert_eq!(exhale_event(usize::MAX), EXHALES[2][0]);
