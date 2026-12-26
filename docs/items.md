@@ -339,7 +339,8 @@ nothing, and the player is left as it is
 Events: `OnItemAdded` and `OnItemRemoved` to the container's scripts and its
 aliases' (through `AddInventoryEventFilter`), `OnContainerChanged` to the
 item's reference, `OnEquipped`/`OnUnequipped` to the item and
-`OnObjectEquipped`/`OnObjectUnequipped` to the actor.
+`OnObjectEquipped`/`OnObjectUnequipped` to the actor (also for
+[shouts and spells](scripting.md#containers-casts-and-readied-spells)).
 
 `AddItem` and `RemoveItem` on the player say so on the HUD unless silent.
 

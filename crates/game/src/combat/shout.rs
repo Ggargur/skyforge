@@ -424,6 +424,7 @@ impl Combat {
             self.spells.power = None;
         }
         rt.use_power(power);
+        rt.spell_was_cast(player, power);
         let Some(item) = rt.magic_item(power) else {
             return;
         };
@@ -508,6 +509,9 @@ impl Combat {
         } else {
             self.spells.owe(shouter, exhale_event(shouted.words));
         }
+        // The word's spell is what the game's scripts compare with
+        // ([`Runtime::spell_was_cast`]).
+        rt.spell_was_cast(shouter, shouted.spell);
         let Some(item) = rt.magic_item(shouted.spell) else {
             return;
         };

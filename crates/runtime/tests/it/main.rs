@@ -96,6 +96,7 @@ mod time_skip;
 mod training;
 mod traps;
 mod triggers;
+mod use_events;
 mod vehicle;
 mod weather;
 mod whereabouts;
