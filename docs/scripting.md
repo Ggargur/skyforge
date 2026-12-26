@@ -339,7 +339,7 @@ kind), has none. So the lever of Bleak Falls Barrow's pillar puzzle, a
 piece of furniture, does not move when pulled.
 
 **Benches** (the workbenches with a graph, and the sawmill) work with
-whoever uses them, the player or another. No public page says how, but the
+whoever uses them, the player or another. No public page we know says how, but the
 data does: the vanilla human graph raises `BlacksmithSharpeningWheelSpin`,
 `Bellows`, `Hammer`, `SlavePush`, `MillLogPileLoadStart`, names nothing in it
 waits for and the benches' own graphs take. So the bench is sent every event
