@@ -548,3 +548,23 @@ fn a_load_with_no_branch_to_run_goes_on_with_what_ran() {
         assert_eq!(place_of(&after), place_of(&s), "{branch:?}");
     }
 }
+
+/// A save made while a travel waits to ask again sets out from it once the
+/// way is there, and tells its end once.
+#[test]
+fn a_travel_saved_while_it_waits_goes_on_after_the_load() {
+    let mut s = Sim::new();
+    s.host.refs.insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
+    s.run(1.0);
+    let memory = s.ai.memories().remove(0);
+    assert!(matches!(memory.procedure.phase, Phase::Idle { .. }), "{memory:?}");
+    let mut after = Sim::new();
+    after.host.refs.insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
+    after.ai.restore(vec![memory]);
+    let mut nav = NavWorld::new();
+    nav.add(Arc::new(floor_mesh(1, Vec3::ZERO, 60, |_, _| false)));
+    after.nav = nav;
+    after.run(90.0);
+    assert!((after.x() - 5000.0).abs() < 110.0, "{}", after.x());
+    assert_eq!(after.ends(), 1, "{:?}", after.events);
+}

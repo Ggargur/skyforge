@@ -68,6 +68,7 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::Gait;
 
 use crate::furniture::{Furniture, FurnitureSet, Marker, MarkerUse, Seat};
+use crate::locomotion::within;
 use crate::navmesh::NavWorld;
 use crate::package::ProcedureKind;
 use crate::rng::Rng;
@@ -1059,8 +1060,7 @@ impl Procedure {
             return self.follow(i);
         };
         let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
-        if i.at.truncate().distance(centre.truncate()) <= tolerance
-            || matches!(self.phase, Phase::Standing)
+        if within(i.at, centre, tolerance) || matches!(self.phase, Phase::Standing)
         {
             return self.stand();
         }
@@ -1982,6 +1982,17 @@ mod tests {
         // There, it stands, whoever it brought being far again.
         sim.tick(&mut p, Some(goal), 0.0, Some(far));
         assert_eq!(p.activity(), Activity::Standing);
+    }
+
+    /// Over its place or under it is not at it: it would stand there for
+    /// good, its end never told.
+    #[test]
+    fn an_escort_beside_its_place_on_another_level_goes_on() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Escort);
+        let above = Some(Vec3::new(200.0, 0.0, 200.0));
+        let o = sim.tick(&mut p, above, 256.0, None);
+        assert!(matches!(o, Order::Go { .. }), "{o:?}");
     }
 
     /// CK wiki "Package Flags": the preferred speed is kept throughout the
