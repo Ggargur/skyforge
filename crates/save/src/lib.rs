@@ -181,8 +181,8 @@ pub struct SaveInfo {
     pub place: String,
     /// The player's level (appended; 0 in an older save).
     pub level: u16,
-    /// The character's name (appended; empty in an older save and before
-    /// character creation).
+    /// The character's name (appended; empty in an older save. Before
+    /// character creation the game saves the `Player` record's name).
     pub name: String,
     /// The name of the character's race, in the language of the game that
     /// saved (appended; empty in an older save).

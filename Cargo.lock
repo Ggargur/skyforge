@@ -4145,6 +4145,7 @@ name = "sky-game"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "cpu-time",
  "glam 0.34.3",
