@@ -978,6 +978,28 @@ impl State {
         true
     }
 
+    /// `GetDeadCount`: the actors placed or made of `base` itself (not of
+    /// its template) that are dead and did not start dead. One brought
+    /// back to life is no longer counted (CK wiki "GetDeadCount -
+    /// ActorBase": the actors of the base "that are dead").
+    /// TODO(unverified): the condition's page says "have been killed",
+    /// which could count one that came back, or one that starts dead. An
+    /// actor that starts dead is read only when something touches it, so
+    /// counting those would depend on where the player has been; one a
+    /// script raises and kills again is left out with them.
+    pub fn dead_count(&mut self, base: GlobalFormId) -> u32 {
+        let counts = self.lookups.dead.get_or_insert_with(|| {
+            let mut counts = HashMap::new();
+            for r in self.refs.values().flatten() {
+                if let Some(base) = r.base.filter(|_| r.counts_as_dead()) {
+                    *counts.entry(base).or_insert(0) += 1;
+                }
+            }
+            counts
+        });
+        counts.get(&base).copied().unwrap_or(0)
+    }
+
     /// Sets whether `actor` is dead; returns whether that changed it (the
     /// change is noted for the game, which draws it dead or alive).
     pub fn set_dead(&mut self, actor: GlobalFormId, dead: bool) -> bool {
@@ -992,6 +1014,7 @@ impl State {
             _ => false,
         };
         if changed {
+            self.lookups.dead = None;
             self.note_changed(actor);
             if dead {
                 self.landed(actor);

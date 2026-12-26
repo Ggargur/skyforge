@@ -109,6 +109,9 @@ pub(crate) struct Lookups {
     /// The location of each cell asked about: a cell record may be
     /// compressed, and scenes and packages ask often.
     pub(crate) cell_locations: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    /// The dead of each base ([`State::dead_count`]), counted over all
+    /// references at the first ask after a death or a return to life.
+    pub(crate) dead: Option<HashMap<GlobalFormId, u32>>,
     /// The regions of the last cell asked about.
     pub(crate) regions: Option<(GlobalFormId, Arc<Vec<GlobalFormId>>)>,
     /// References created so far.
@@ -369,6 +372,9 @@ impl Queries for StateQueries<'_> {
     }
     fn is_dead(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_dead(actor).unwrap_or(false)
+    }
+    fn dead_count(&mut self, base: GlobalFormId) -> Option<i32> {
+        Some(i32::try_from(self.st.dead_count(base)).unwrap_or(i32::MAX))
     }
     fn faction_rank(&mut self, actor: GlobalFormId, faction: GlobalFormId) -> Option<i32> {
         self.st.faction_rank(actor, faction)
