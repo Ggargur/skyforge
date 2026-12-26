@@ -1285,6 +1285,32 @@ impl Queries for Fight {
     }
 }
 
+/// A host that knows two places at the same coordinates are not near.
+struct Rooms;
+
+impl Queries for Rooms {
+    fn position(&mut self, _: GlobalFormId) -> Option<[f32; 3]> {
+        Some([0.0; 3])
+    }
+    fn distance(&mut self, _: GlobalFormId, _: GlobalFormId) -> Option<f32> {
+        Some(f32::MAX)
+    }
+}
+
+/// `GetDistance` and `GetWithinDistance` believe the host's distance over
+/// its positions.
+#[test]
+fn a_hosts_distance_is_believed_over_its_positions() {
+    let conds = [
+        c(1, EQ, f32::MAX).p1(PLAYER),
+        c(639, EQ, 0.0).p1(PLAYER).p2(100.0_f32.to_bits()),
+    ];
+    let conds: Vec<Cond> = conds.iter().map(C::build).collect();
+    let mut e = Evaluator::new();
+    let who = Subjects::subject(Some(g(ACTOR)));
+    assert!(e.evaluate(&conds, who, &mut Rooms));
+}
+
 /// What the killmove idles ask (#103): the weapons in each hand, whether
 /// the blow would kill the target and whether it is the last one
 /// hostile, where the two face, how high the target stands, and the

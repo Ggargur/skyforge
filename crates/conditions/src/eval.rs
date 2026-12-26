@@ -141,7 +141,6 @@ pub trait Queries {
     fn actor_value(&mut self, actor: GlobalFormId, value: i32) -> Option<f32> {
         None
     }
-    /// How many actors with this base have died.
     /// `GetDeadCount`: the dead actors of the base `base`. None: the
     /// host cannot tell.
     fn dead_count(&mut self, base: GlobalFormId) -> Option<i32> {
@@ -188,6 +187,13 @@ pub trait Queries {
     fn position(&mut self, reference: GlobalFormId) -> Option<[f32; 3]> {
         let _ = reference;
         None
+    }
+    /// `GetDistance` and `GetWithinDistance`: how far apart two references
+    /// are. The default is the straight line between their positions; a
+    /// host that knows of places apart answers for them.
+    fn distance(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<f32> {
+        let (a, b) = (self.position(a)?, self.position(b)?);
+        Some((0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt())
     }
     /// `GetTalkedToPC`: the actor and the player have talked.
     fn talked_to_player(&mut self, actor: GlobalFormId) -> bool {
@@ -771,10 +777,7 @@ fn function(
         // GetActorValue: stubbed until actor values exist (the default
         // query gives None, so it passes and is counted as unknown).
         1 => match (on, reference(p1, q)) {
-            (Some(s), Some(r)) => {
-                let (a, b) = (q.position(s)?, q.position(r)?);
-                (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
-            }
+            (Some(s), Some(r)) => q.distance(s, r)?,
             _ => 0.0,
         },
         // GetWithinDistance: "less than the desired cap" (CK wiki). A
@@ -786,10 +789,7 @@ fn function(
                 _ => 0.0,
             };
             b(match (on, reference(p1, q)) {
-                (Some(s), Some(r)) => {
-                    let (a, b) = (q.position(s)?, q.position(r)?);
-                    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt() < cap
-                }
+                (Some(s), Some(r)) => q.distance(s, r)? < cap,
                 _ => false,
             })
         }
