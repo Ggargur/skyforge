@@ -419,7 +419,11 @@ fn a_respawn_lowers_the_dead_count() {
     come_back(&mut rt, &w, 300.0);
     assert!(!rt.is_dead(lid(LAIR_BANDIT)));
     let after = dead(&mut rt);
-    assert_eq!(before.to_float() - after.to_float(), 1.0, "{before:?} {after:?}");
+    assert_eq!(
+        before.to_float() - after.to_float(),
+        1.0,
+        "{before:?} {after:?}"
+    );
 }
 
 /// A follower away from home is still one when its home cell resets, and
