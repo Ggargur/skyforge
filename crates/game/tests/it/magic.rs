@@ -13,6 +13,7 @@ use sky_game::boot::GameLog;
 use sky_game::combat::player_turn::{CombatFrame, PlayerTurn, player_turn};
 use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase};
 use sky_game::inventory::equip;
+use sky_game::item_menus::{ItemsContext, ItemsView};
 use sky_game::player::Act;
 use sky_game::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use sky_hkx::behavior::{
@@ -21,10 +22,11 @@ use sky_hkx::behavior::{
 use sky_hkx::graph::Project;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::MemorySource;
+use sky_papyrus::testutil::{Func, Script};
 use sky_physics::{CollisionWorld, PlayerConfig};
-use sky_runtime::Runtime;
 use sky_runtime::actor_values::HitOutcome;
 use sky_runtime::magic::{Cast, FEET, HAND_LEFT, HAND_RIGHT};
+use sky_runtime::{Message, Runtime};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, EquippedWeapon, Form};
 use sky_world::magic_fixture as mx;
@@ -281,6 +283,16 @@ fn arena_with(
     gear: impl FnOnce(&World<'_>) -> Gear,
     at: Vec3,
 ) -> Arena {
+    arena_over(extra, MemorySource::default(), gear, at)
+}
+
+/// [`arena_with`] over the scripts of `src`.
+fn arena_over(
+    extra: Vec<(&str, Vec<u8>)>,
+    src: MemorySource,
+    gear: impl FnOnce(&World<'_>) -> Gear,
+    at: Vec3,
+) -> Arena {
     let mut files = vec![
         ("Doors.esm", doors_plugin()),
         ("Magic.esp", plugin()),
@@ -288,11 +300,7 @@ fn arena_with(
     ];
     files.extend(extra);
     let world = world_of(files).expect("world");
-    let mut rt = Runtime::new(
-        Arc::clone(&world),
-        MemorySource::default(),
-        GameLog::new(None).expect("log"),
-    );
+    let mut rt = Runtime::new(Arc::clone(&world), src, GameLog::new(None).expect("log"));
     rt.start_new_game().expect("startup");
     let npc = fx::gid(fx::INNKEEPER);
     let mut driver = AiDriver::new(AiConfig::default());
@@ -3107,4 +3115,169 @@ fn an_explosions_enchantment_starts_no_fight_among_friends_and_allies() {
         let target = a.rt.combat_target(npc);
         assert_eq!(target == Some(other), fights, "{side:?}");
     }
+}
+
+/// An arena whose player and innkeeper are aliases of a quest, with a
+/// script that traces each `OnSpellCast` it hears.
+fn listening(at: Vec3) -> Arena {
+    let text = |s: &str| [&(s.len() as u16).to_le_bytes()[..], s.as_bytes()].concat();
+    let object = |alias: i16| {
+        let mut d = vec![0u8, 0];
+        d.extend(alias.to_le_bytes());
+        d.extend(0x0100_0800_u32.to_le_bytes());
+        d
+    };
+    // VMAD 5.2: no scripts, no fragments, a script on each of two aliases.
+    let mut vmad = [5i16.to_le_bytes(), 2i16.to_le_bytes(), 0i16.to_le_bytes()].concat();
+    vmad.push(2);
+    vmad.extend(0u16.to_le_bytes());
+    vmad.extend(text("QF"));
+    vmad.extend(2u16.to_le_bytes());
+    for (alias, script) in [(0, "PlayerCasts"), (1, "ManCasts")] {
+        vmad.extend(object(alias));
+        for n in [5i16, 2, 1] {
+            vmad.extend(n.to_le_bytes());
+        }
+        vmad.extend(text(script));
+        vmad.push(0);
+        vmad.extend(0u16.to_le_bytes());
+    }
+    let alias = |id: u32, to: u32| {
+        [
+            sub(b"ALST", &id.to_le_bytes()),
+            sub(b"ALID", &zstr("A")),
+            sub(b"FNAM", &0u32.to_le_bytes()),
+            sub(b"ALFR", &to.to_le_bytes()),
+            sub(b"ALED", &[]),
+        ]
+        .concat()
+    };
+    let mut dnam = vec![0u8; 12];
+    dnam[0] = 1; // Start game enabled.
+    let quest = [
+        sub(b"EDID", &zstr("Listen")),
+        sub(b"VMAD", &vmad),
+        sub(b"DNAM", &dnam),
+        alias(0, 0x14),
+        alias(1, fx::INNKEEPER),
+    ]
+    .concat();
+    let mut file = tes4(0, 0, &["Doors.esm"], None);
+    file.extend(group(*b"QUST", 0, &record(b"QUST", 0, 0x0100_0800, &quest)));
+
+    let mut src = MemorySource::default();
+    let debug = Script::new("Debug").func(
+        "",
+        "Trace",
+        Func::new("None")
+            .params(&[("s", "String"), ("i", "Int")])
+            .native()
+            .global(),
+    );
+    let hears = |name: &str, who: &str| {
+        let code = format!(
+            "Cast ::s a\nStrCat ::s \"{who} \" ::s\nCallStatic Debug Trace ::NoneVar ::s 0"
+        );
+        let heard = Func::new("None")
+            .params(&[("a", "Form")])
+            .locals(&[("::NoneVar", "None"), ("::s", "String")])
+            .code(&code);
+        Script::new(name)
+            .extends("ReferenceAlias")
+            .func("", "OnSpellCast", heard)
+    };
+    for script in [
+        Script::new("Form"),
+        Script::new("ReferenceAlias"),
+        debug,
+        hears("PlayerCasts", "player"),
+        hears("ManCasts", "man"),
+    ] {
+        src.insert(script.name(), script.build());
+    }
+    arena_over(vec![("Listen.esp", file)], src, bare, at)
+}
+
+/// Who was heard to cast what (the form's low id) since the last call.
+fn casts(a: &mut Arena) -> Vec<(String, u32)> {
+    a.rt.run_ops(100_000);
+    a.rt.take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Trace { text, .. } => {
+                let who = text.split_whitespace().next()?.to_owned();
+                let id = text.rsplit_once('(')?.1.split(')').next()?;
+                Some((
+                    who,
+                    (u64::from_str_radix(id, 16).ok()? & 0x00FF_FFFF) as u32,
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn scripts_hear_each_cast_once_as_it_goes() {
+    let mut a = listening(Vec3::new(1200.0, 0.0, 0.0));
+    a.tick();
+    let player = |id| ("player".to_owned(), id);
+    // Charged, not yet gone.
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.driver
+        .combat
+        .player_cast(&a.rt, HAND_RIGHT)
+        .expect("cast");
+    a.run(1.0, |_, _| false);
+    assert_eq!(casts(&mut a), []);
+    a.release(HAND_RIGHT).expect("goes");
+    assert_eq!(casts(&mut a), [player(mx::FIREBOLT)]);
+    // A stream: once, however long it is held.
+    a.spell(HAND_LEFT, mx::FLAMES);
+    a.driver.combat.player_cast(&a.rt, HAND_LEFT).expect("cast");
+    a.run(1.0, |_, _| false);
+    a.release(HAND_LEFT).expect("ends");
+    assert_eq!(casts(&mut a), [player(mx::FLAMES)]);
+    // A potion drunk.
+    a.rt.add_item(a.rt.player(), id(mx::HEALTH_POTION), 1);
+    assert!(a.rt.toggle_favorite(id(mx::HEALTH_POTION)));
+    assert!(a.rt.assign_hotkey(id(mx::HEALTH_POTION), 0));
+    let witnesses = |_: &Runtime| Vec::new();
+    let mut cx = ItemsContext {
+        rt: &mut a.rt,
+        world: &a.world,
+        names: None,
+        witnesses: &witnesses,
+    };
+    ItemsView::default().hotkey(&mut cx, None, 0);
+    assert_eq!(casts(&mut a), [player(mx::HEALTH_POTION)]);
+    // A greater power: the shout key casts it.
+    a.rt.add_spell(a.rt.player(), id(mx::DAILY_POWER));
+    assert!(a.rt.equip_voice_power(a.rt.player(), id(mx::DAILY_POWER)));
+    a.driver.combat.player_shout(&a.rt).expect("starts");
+    a.run(0.5, |_, _| false);
+    assert_eq!(casts(&mut a), [player(mx::DAILY_POWER)]);
+}
+
+#[test]
+fn scripts_hear_an_npcs_casts_and_a_shout() {
+    let mut a = listening(Vec3::new(400.0, 0.0, 0.0));
+    let target = a.rt.player();
+    assert!(a.rt.add_spell(a.npc, id(mx::FIREBOLT)));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.rt.set_actor_value(a.npc, "MagickaRate", 0.0);
+    let item = a.rt.magic_item(id(mx::FIREBOLT)).expect("firebolt");
+    let cost = a.rt.spell_cost(a.npc, &item);
+    a.driver.combat.start(a.npc, target);
+    a.run(20.0, |_, _| false);
+    let man = ("man".to_owned(), mx::FIREBOLT);
+    assert_eq!(casts(&mut a), vec![man; (100.0 / cost) as usize]);
+    // A shout is told by the spell of the words shouted.
+    give_unrelenting_force(&mut a);
+    a.driver.combat.player_shout(&a.rt).expect("starts");
+    let shouted = shout_release(&mut a).expect("goes").shout;
+    assert_eq!(
+        casts(&mut a),
+        [("player".to_owned(), shouted.spell.local_id())]
+    );
 }

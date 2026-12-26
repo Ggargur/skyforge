@@ -178,3 +178,26 @@ fn a_spell_in_hand_is_told_and_a_save_load_is_not() {
     assert_eq!(rt.equipped_spell(me, HAND_LEFT), Some(gid(FLAMES)));
     assert!(heard(&mut rt).is_empty(), "a load puts nothing in hand");
 }
+
+#[test]
+fn a_load_drops_what_was_not_yet_told_and_each_change_is_told_in_order() {
+    let mut rt = booted();
+    let me = rt.player();
+    let save = rt.snapshot();
+    rt.equip_spell(me, HAND_LEFT, Some(gid(FLAMES)));
+    rt.equip_shout(me, gid(FUS));
+    rt.restore(&save);
+    assert!(heard(&mut rt).is_empty());
+    // Taken, put away and taken before the scripts run.
+    rt.equip_shout(me, gid(FUS));
+    rt.unequip_shout(me, gid(FUS));
+    rt.equip_shout(me, gid(FUS));
+    assert_eq!(
+        heard(&mut rt),
+        [
+            "OnObjectEquipped fus",
+            "OnObjectUnequipped fus",
+            "OnObjectEquipped fus"
+        ]
+    );
+}

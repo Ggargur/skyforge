@@ -354,6 +354,8 @@ impl Inventories {
             .filter(|(_, inv)| !inv.items.is_empty())
             .collect();
         self.revision = next_revision();
+        // What the game left behind had not yet told its scripts.
+        self.events.clear();
         let max = MAX_HELD;
         self.filled = items.filled.iter().copied().take(MAX_HOLDERS).collect();
         self.seed = items.seed;
