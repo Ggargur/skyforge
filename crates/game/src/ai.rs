@@ -1226,8 +1226,11 @@ impl GameHost<'_, '_> {
 impl GameHost<'_, '_> {
     /// The quest whose aliases the conditions of `actor`'s `package` name.
     fn owner(&self, actor: GlobalFormId, package: GlobalFormId) -> Option<GlobalFormId> {
-        let given = self.owners?.get(&actor)?;
-        given.iter().find(|(_, p)| p.id == package).map(|(q, _)| *q)
+        let given = self.owners.and_then(|o| o.get(&actor));
+        given
+            .and_then(|g| g.iter().find(|(_, p)| p.id == package))
+            .map(|(q, _)| *q)
+            .or_else(|| self.runtime?.scene_package_quest(actor, package))
     }
 }
 

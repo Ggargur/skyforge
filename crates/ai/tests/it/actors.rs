@@ -1655,6 +1655,42 @@ fn a_scene_package_comes_first_and_goes_when_taken_away() {
     assert!(!ai.set_scene_package(gid(0x99), None));
 }
 
+/// A scene's package given again (its alias holds something else) goes to
+/// the new place, with no package events.
+#[test]
+fn a_scene_package_given_again_goes_anew_without_events() {
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    let own = s.packages.len();
+    ai.add(s);
+    let scene = travel_to(BAR).remove(0);
+    assert!(ai.set_scene_package(gid(0x50), Some(scene.clone())));
+    tick_noon(&mut ai, &nav, chair, 2);
+    assert!(ai.scene_package_activity(gid(0x50)).is_some());
+
+    let mut again = scene;
+    again.location = Some(PackageLocation {
+        place: Location::NearReference(gid(BED)),
+        radius: 0.0,
+    });
+    assert!(ai.set_scene_package(gid(0x50), Some(again)));
+    assert_eq!(ai.scene_package_activity(gid(0x50)), None, "not looked at");
+    let events = tick_noon(&mut ai, &nav, chair, 2);
+    assert_eq!(ai.actors()[0].packages.len(), own + 1);
+    assert_eq!(
+        ai.actors()[0].package().and_then(|p| Some(p.location?.place)),
+        Some(Location::NearReference(gid(BED)))
+    );
+    assert!(ai.scene_package_activity(gid(0x50)).is_some());
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            AiEvent::Start { .. } | AiEvent::End { .. } | AiEvent::Change { .. }
+        )),
+        "{events:?}"
+    );
+}
+
 /// Alias packages stand above the actor's own and below a scene's, and
 /// taking them away ends the one that ran.
 #[test]

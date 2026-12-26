@@ -110,6 +110,7 @@ mod quest_targets_real;
 mod race_menu_real;
 mod regard_real;
 mod saves;
+mod scene_packages_real;
 mod saves_real;
 mod scripted;
 mod scripts;
