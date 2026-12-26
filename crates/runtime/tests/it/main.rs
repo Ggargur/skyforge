@@ -54,6 +54,7 @@ mod magic_real;
 mod many_plugins;
 mod markers;
 mod message;
+mod move_events;
 mod message_real;
 mod natives_basics;
 mod natives_census;

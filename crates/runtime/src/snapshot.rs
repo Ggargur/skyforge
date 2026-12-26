@@ -802,6 +802,7 @@ impl Runtime {
                 | Command::CombatState { .. }
                 | Command::MagicApplied { .. }
                 | Command::LocationChanged { .. }
+                | Command::CellMoved { .. }
                 | Command::PlayerMoved(_)
                 | Command::RaceSwitched { .. }
                 | Command::LockChanged { .. } => None,

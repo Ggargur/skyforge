@@ -68,6 +68,7 @@ pub mod saves;
 pub mod screen_blood;
 pub mod scripted;
 pub mod scripts;
+pub mod seats;
 pub mod session;
 pub mod settings;
 pub mod setup;

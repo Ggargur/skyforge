@@ -72,6 +72,16 @@ fn probe() -> Script {
         )
         .func(
             "",
+            "OnObjectEquipped",
+            event(&trace("effect equipped")).params(&[("a", "Form"), ("b", "ObjectReference")]),
+        )
+        .func(
+            "",
+            "OnObjectUnequipped",
+            event(&trace("effect unequipped")).params(&[("a", "Form"), ("b", "ObjectReference")]),
+        )
+        .func(
+            "",
             "OnEffectFinish",
             event(&trace("effect finish")).params(&actors),
         )
@@ -690,6 +700,26 @@ fn an_effect_hears_that_its_target_is_in_another_location() {
     rt.run_ops(1_000_000);
     let mut said = String::new();
     assert!(hear(&mut rt, &mut said).contains("effect moved"), "{said}");
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+#[test]
+fn an_effect_hears_what_its_target_takes_in_hand_and_puts_away() {
+    let (mut rt, log) = booted();
+    let (player, npc) = (rt.player(), gid(GUARD));
+    apply(&mut rt, fx::SCRIPTED, npc, player);
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    let hand = sky_runtime::magic::HAND_LEFT;
+    let mut said = String::new();
+    assert!(rt.equip_spell(npc, hand, Some(mg(fx::SCRIPTED))));
+    rt.update(Duration::from_millis(5));
+    rt.run_ops(1_000_000);
+    assert_eq!(hear(&mut rt, &mut said), "effect equipped\n");
+    assert!(rt.equip_spell(npc, hand, None));
+    rt.update(Duration::from_millis(5));
+    rt.run_ops(1_000_000);
+    assert_eq!(hear(&mut rt, &mut said), "effect equipped\neffect unequipped\n");
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
 

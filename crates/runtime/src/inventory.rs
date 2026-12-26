@@ -950,6 +950,16 @@ impl State {
         push_bounded(&mut self.inventories.events, e);
     }
 
+    /// `actor` has used up one `form`: `OnObjectEquipped`, once for each.
+    pub(crate) fn note_consumed(&mut self, actor: GlobalFormId, form: GlobalFormId) {
+        self.queue_inventory_event(InventoryEvent::Equipped {
+            actor,
+            form,
+            item_ref: None,
+            on: true,
+        });
+    }
+
     /// `actor` has a spell, power or shout in hand (`on`) or has put it
     /// away: `OnObjectEquipped` or `OnObjectUnequipped`, with no
     /// reference. Nothing when the event still waiting for that actor and

@@ -407,6 +407,7 @@ pub mod alchemy;
 mod alias_area;
 pub mod alias_items;
 mod alias_packages;
+mod attach_events;
 pub mod ambient;
 pub mod anim_events;
 pub mod barks;

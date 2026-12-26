@@ -69,6 +69,9 @@ pub(super) struct GameInPlay {
     pub(super) opening_wanted: bool,
     /// The wait after the death is over: load the last save this frame.
     pub(super) reload_after_death: bool,
+    /// The furniture the player's scripts were told it sits on
+    /// ([`Session::tell_player_seat`]).
+    pub(super) player_seat: Option<GlobalFormId>,
     /// I was pressed: the inventory menu opens.
     pub(super) inventory_request: bool,
     /// P was pressed: the magic menu opens.

@@ -76,10 +76,22 @@ fn booted() -> Runtime {
             ("OnSpellCast", &[("a", "Form")]),
             ("OnObjectEquipped", equip),
             ("OnObjectUnequipped", equip),
+            ("OnSit", &[("a", "ObjectReference")]),
+            ("OnGetUp", &[("a", "ObjectReference")]),
+            ("OnPlayerLoadGame", &[]),
         ],
     ));
     let by: &[(&str, &str)] = &[("a", "ObjectReference")];
-    scripts.push(says("Chest", &[("OnOpen", by), ("OnClose", by)]));
+    let removed: &[(&str, &str)] = &[
+        ("a", "Form"),
+        ("b", "Int"),
+        ("c", "ObjectReference"),
+        ("d", "ObjectReference"),
+    ];
+    scripts.push(says(
+        "Chest",
+        &[("OnOpen", by), ("OnClose", by), ("OnItemRemoved", removed)],
+    ));
     for s in &scripts {
         src.insert(s.name(), s.build());
     }
@@ -103,6 +115,7 @@ fn heard(rt: &mut Runtime) -> Vec<String> {
                     (FROST, "frost"),
                     (FUS, "fus"),
                     (YOL, "yol"),
+                    (CHEST, "chest"),
                 ] {
                     let shown = format!("({id:08X})>]");
                     if text.ends_with(&shown) {
@@ -199,5 +212,47 @@ fn a_load_drops_what_was_not_yet_told_and_each_change_is_told_in_order() {
             "OnObjectUnequipped fus",
             "OnObjectEquipped fus"
         ]
+    );
+}
+
+#[test]
+fn sitting_getting_up_and_a_load_are_heard() {
+    let mut rt = booted();
+    let me = rt.player();
+    rt.actor_sat(me, gid(CHEST));
+    assert_eq!(heard(&mut rt), ["OnSit chest"]);
+    rt.actor_got_up(me, gid(CHEST));
+    assert_eq!(heard(&mut rt), ["OnGetUp chest"]);
+    let save = rt.snapshot();
+    rt.restore(&save);
+    assert!(heard(&mut rt).is_empty(), "the host says when a load is done");
+    rt.player_loaded_game();
+    assert_eq!(heard(&mut rt).len(), 1);
+}
+
+#[test]
+fn what_the_player_consumes_is_cast_and_equipped_each_time() {
+    let mut rt = booted();
+    rt.player_consumed(gid(FLAMES));
+    assert_eq!(
+        heard(&mut rt),
+        ["OnSpellCast flames", "OnObjectEquipped flames"]
+    );
+    rt.player_consumed(gid(FLAMES));
+    assert_eq!(heard(&mut rt).len(), 2, "each one is told");
+}
+
+#[test]
+fn what_was_taken_is_told_before_the_menu_closes() {
+    let mut rt = booted();
+    let me = rt.player();
+    rt.add_item(gid(CHEST), gid(FLAMES), 1);
+    heard(&mut rt);
+    rt.container_opened(gid(CHEST), me);
+    rt.transfer(gid(CHEST), me, gid(FLAMES), 1);
+    rt.container_closed(gid(CHEST), me);
+    assert_eq!(
+        heard(&mut rt),
+        ["OnOpen player", "OnItemRemoved flames", "OnClose player"]
     );
 }

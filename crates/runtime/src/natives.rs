@@ -251,6 +251,7 @@ fn set_position(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     let p = [float(c, 0, 0.0), float(c, 1, 0.0), float(c, 2, 0.0)];
     let before = st.location_before(id);
+    let attached = st.attached_before(id);
     let changed = st.reference(id).is_some_and(|r| {
         let changed = r.position != p;
         r.position = p;
@@ -260,6 +261,7 @@ fn set_position(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
         st.note_changed(id);
     }
     st.location_after(id, before);
+    st.attached_after(id, attached);
     Ok(Value::None)
 }
 
@@ -316,6 +318,7 @@ impl State {
     ) {
         let player = id == self.player;
         let before = self.location_before(id);
+        let attached = self.attached_before(id);
         let mut trip = None;
         let changed = self.reference(id).is_some_and(|r| {
             let old = (r.position, r.angle, r.cell);
@@ -339,6 +342,7 @@ impl State {
             self.note_changed(id);
         }
         self.location_after(id, before);
+        self.attached_after(id, attached);
     }
 }
 

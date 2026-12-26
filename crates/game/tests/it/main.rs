@@ -117,6 +117,7 @@ mod saves;
 mod saves_real;
 mod scene_packages_real;
 mod scripted;
+mod script_events_real;
 mod scripts;
 mod scripts_real;
 mod sequences_real;
