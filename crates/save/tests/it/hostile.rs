@@ -1257,6 +1257,7 @@ fn world_state() -> sky_save::WorldState {
                 evaluate_in: 0.25,
                 side: None,
                 unseated: false,
+                told: false,
             },
             ActorMemory {
                 reference: gid(CHILD),
@@ -1268,6 +1269,7 @@ fn world_state() -> sky_save::WorldState {
                 evaluate_in: 0.5,
                 side: Some(sky_ai::furniture::Side::Right),
                 unseated: false,
+                told: false,
             },
         ],
         bodies: vec![BodyState {

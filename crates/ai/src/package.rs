@@ -313,7 +313,8 @@ pub struct Package {
     pub allow: Allow,
     /// The procedure tree when a branch has conditions: the procedure,
     /// location and target are then chosen when the package starts
-    /// ([`Package::resolve`]).
+    /// ([`Package::resolve`]) and asked again while it runs
+    /// ([`Package::resolve_again`]).
     pub tree: Option<Arc<ProcTree>>,
     /// The "Ignore Combat" flag (CK wiki "Package Flags"): whoever runs it
     /// neither fights nor flees, though it still counts as in combat.
@@ -479,7 +480,19 @@ impl ProcTree {
     /// The procedure the tree runs (see the module docs). None when
     /// nothing runs.
     pub fn choose(&self, pass: &mut dyn FnMut(&[Cond]) -> bool, seed: u32) -> Option<&Choice> {
-        let i = self.run(0, pass, seed, 0)?;
+        let i = self.run(0, pass, seed, None, 0)?;
+        self.choices.get(i)
+    }
+
+    /// [`ProcTree::choose`] while `running` runs: a `Random` branch stays
+    /// with it while it is one that can run.
+    fn choose_again(
+        &self,
+        pass: &mut dyn FnMut(&[Cond]) -> bool,
+        seed: u32,
+        running: &Choice,
+    ) -> Option<&Choice> {
+        let i = self.run(0, pass, seed, Some(running), 0)?;
         self.choices.get(i)
     }
 
@@ -488,6 +501,7 @@ impl ProcTree {
         node: usize,
         pass: &mut dyn FnMut(&[Cond]) -> bool,
         seed: u32,
+        keep: Option<&Choice>,
         depth: usize,
     ) -> Option<usize> {
         if depth > 32 {
@@ -539,17 +553,20 @@ impl ProcTree {
                 match kind {
                     Composite::Stacked => children
                         .iter()
-                        .find_map(|&c| self.run(c, pass, seed, depth + 1)),
+                        .find_map(|&c| self.run(c, pass, seed, keep, depth + 1)),
                     Composite::Random => {
                         let ran: Vec<usize> = children
                             .iter()
-                            .filter_map(|&c| self.run(c, pass, seed, depth + 1))
+                            .filter_map(|&c| self.run(c, pass, seed, keep, depth + 1))
                             .collect();
-                        ran.get(seed as usize % ran.len().max(1)).copied()
+                        ran.iter()
+                            .copied()
+                            .find(|&i| keep.is_some() && self.choices.get(i) == keep)
+                            .or_else(|| ran.get(seed as usize % ran.len().max(1)).copied())
                     }
                     Composite::Sequence | Composite::Simultaneous => children
                         .iter()
-                        .filter_map(|&c| self.run(c, pass, seed, depth + 1))
+                        .filter_map(|&c| self.run(c, pass, seed, keep, depth + 1))
                         .enumerate()
                         .max_by_key(|&(k, i)| (self.rank.get(i).copied().unwrap_or(0), k))
                         .map(|(_, i)| i),
@@ -708,6 +725,21 @@ impl Package {
             target: self.target,
             allow: self.allow,
         }
+    }
+
+    /// The choice the package changes to while it runs `running`, asked
+    /// again: None when it stays, which it also does when no branch can
+    /// run.
+    pub fn resolve_again(
+        &self,
+        pass: &mut dyn FnMut(&[Cond]) -> bool,
+        seed: u32,
+        running: &Choice,
+    ) -> Option<Choice> {
+        let tree = self.tree.as_deref().filter(|t| t.has_conditions())?;
+        tree.choose_again(pass, seed, running)
+            .filter(|&c| c != running)
+            .cloned()
     }
 
     /// Whether the schedule allows the package at `t`.
