@@ -117,7 +117,9 @@ fn a_quest_object_is_not_the_players_to_part_with() {
     assert_eq!(copy.inventory(player).quest.get(&item), Some(&1));
     // The quest over, it is anyone's.
     let quest = ObjRef::new(form_handle(gid(QUEST)), "Quest");
+    let before = rt.inventory_revision();
     call(&mut rt, quest, "Stop", vec![]);
+    assert_ne!(rt.inventory_revision(), before, "it weighs again");
     assert!(rt.inventory(player).quest.is_empty());
     assert_eq!(rt.player_may_part(item, 1, None), 1);
 }

@@ -244,7 +244,7 @@ fn equip_item(st: &mut State, c: &NativeCall<'_>) -> Res {
                     splash: false,
                 });
             }
-            st.take(actor, form, 1, Move::default());
+            st.remove_item(actor, form, 1);
             return Ok(Value::None);
         }
         _ => return Ok(Value::None),

@@ -436,8 +436,13 @@ a stolen mark on the stack is taken to be theirs.
   `containermenu.swf`, `bartermenu.swf`, `favoritesmenu.swf`) name no quest
   field of an item.
 
-TODO(unverified): whether crafting and disenchanting use one up (they do
-here), and whether a poison that is one can be put on a weapon (it can).
+Benches use one up, and the reference goes with it. UESP has one
+disenchanted ("Skyrim:Quest Items", Neloth's Ring of Tracking) and a soul gem
+spent on a recharge ("Skyrim:Hunt and Gather"), both as bugs. TODO(unverified):
+whether one can be enchanted (it can here: "Skyrim:Bow to the Master" has a bow
+that may lose its quest mark so, "Skyrim:Dungeon Delving (Jarl - Caves)" says it
+is not possible), whether one is smithed or mixed with, and whether a poison
+that is one can be put on a weapon (it can).
 A follower's hidden hunting bow counts in what he carries (no source says).
 
 ## Initially Disabled
