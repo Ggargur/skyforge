@@ -936,7 +936,7 @@ impl<A: AudioOut> Session<A> {
                     self.input.right = false;
                     self.input.fast = false;
                 }
-                Act::Jump => self.jump = true,
+                Act::Jump => self.play.jump = true,
                 // Not under the bench's camera, so that the view from
                 // before it is there again. TODO(unverified): that the
                 // original takes no view key or wheel then.
@@ -974,7 +974,7 @@ impl<A: AudioOut> Session<A> {
         let loading = self.pending_names.is_some();
         let mut ready = Vec::new();
         for n in fresh.into_iter().map(Some).chain([None]) {
-            ready.extend(self.held_notices.offer(n, loading));
+            ready.extend(self.play.held_notices.offer(n, loading));
         }
         for n in ready {
             let faction = self.names.as_ref().and_then(|x| x.full(world, n.faction()));

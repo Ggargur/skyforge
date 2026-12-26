@@ -59,7 +59,7 @@ impl<A: AudioOut> Session<A> {
             match (bench, self.ui.as_mut().and_then(|u| u.crafting())) {
                 (Some((bench, keywords)), Some(menu)) => {
                     // A scripted run stands at the bench, facing it.
-                    if std::mem::take(&mut self.craft_flag)
+                    if std::mem::take(&mut self.play.craft_flag)
                         && let Some(at) = cx.rt.position(target).map(Vec3::from)
                     {
                         let player = self.camera.position - Vec3::Z * EYE_HEIGHT;

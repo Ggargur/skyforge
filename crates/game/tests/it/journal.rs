@@ -5,31 +5,78 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sky_game::session::{FrameView, Input};
-use sky_ui::{UiAssets, UiLayer, UiOptions, Value};
+use sky_ui::{ItemMenuKind, UiAssets, UiLayer, UiOptions, Value};
 use sky_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
-use crate::common::{Headless, boot};
+use crate::common::{Headless, boot, boot_from};
 
 const PAGE: &str = "_root.QuestJournalFader.Menu_mc.SystemFader.Page_mc";
 
 fn with_menus() -> Headless {
+    let mut r = boot();
+    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
+    add_menus(&mut r);
+    r
+}
+
+fn add_menus(r: &mut Headless) {
     let dir = PathBuf::from(std::env::var("SKYRIM_DATA").expect("SKYRIM_DATA"));
     let vfs = Vfs::builder()
         .archive(dir.join("Skyrim - Interface.bsa"))
         .build()
         .expect("vfs");
-    let mut r = boot();
-    r.until("the scripts to start", 60, |s, _| s.runtime().is_some());
     r.session.set_ui(UiLayer::new(
         UiAssets::from_vfs(Arc::new(vfs)),
         None,
         (1280, 720),
         UiOptions::default(),
     ));
-    r
+}
+
+/// A session on the saves in `dir` whose scripts are still starting: `menu`
+/// is pressed, then F9, and the frames go on until the scripts are up and a
+/// while longer. The item menu that is open then.
+fn pressed_while_starting(dir: PathBuf, menu: KeyCode) -> Option<ItemMenuKind> {
+    sky_game::boot::TEST_DELAY_MS.with(|d| d.set(3000));
+    let mut r = boot_from(0, |c| c.saves.dir = dir);
+    add_menus(&mut r);
+    assert!(r.session.runtime().is_none(), "still starting");
+    r.step(&Input::press(menu));
+    r.step(&Input::press(KeyCode::F9));
+    r.until("the scripts or the save", 60, |s, _| s.runtime().is_some());
+    for _ in 0..200 {
+        r.step(&Input::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    r.session.ui_mut().and_then(|u| u.open_item_menu())
+}
+
+/// The quickload brings in another game, which did not ask for the menu.
+/// With no quicksave there is no load, and the menu opens as asked.
+fn pressed_before_a_load_opens_nothing(menu: KeyCode, kind: ItemMenuKind) {
+    let mut first = with_menus();
+    let dir = first.dir.path().to_path_buf();
+    assert_eq!(pressed_while_starting(dir.clone(), menu), Some(kind));
+    let quick = first.save_path();
+    first.step(&Input::press(KeyCode::F5));
+    first.until("the quicksave", 60, |_, _| quick.exists());
+    assert_eq!(pressed_while_starting(dir, menu), None);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn i_pressed_before_a_load_opens_nothing_over_the_loaded_game() {
+    pressed_before_a_load_opens_nothing(KeyCode::KeyI, ItemMenuKind::Inventory);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn p_pressed_before_a_load_opens_nothing_over_the_loaded_game() {
+    pressed_before_a_load_opens_nothing(KeyCode::KeyP, ItemMenuKind::Magic);
 }
 
 /// Frames for the movie's transitions.
