@@ -102,12 +102,14 @@ fn reset_help_message(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 /// Back to where the record places it. A reference made at run time has no
 /// such place and stays.
+/// TODO(unverified): one in an inventory leaves it, as with `MoveTo`.
 fn move_to_my_editor_location(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_ref(st, c)?;
     let Some(home) = st.load_ref(id) else {
         return Ok(Value::None);
     };
     let cell = st.world.reference_cell(id);
+    st.take_out(id, true);
     st.put(id, home.position, home.angle, cell, cell.unwrap_or(id));
     Ok(Value::None)
 }
