@@ -2,7 +2,8 @@
 //! and no stage set: the ride, the line, the first execution, the block,
 //! Alduin's flight and landing and the player up again. Then the same run
 //! is taken up from saves made on the way. A second test goes on from 160
-//! as a player does, after Ralof into the tower.
+//! as a player does, after Ralof into the tower, through the inn and after
+//! Hadvar past the ruined house.
 
 use std::path::Path;
 
@@ -23,6 +24,7 @@ const UPSTAIRS: glam::Vec3 = glam::Vec3::new(17250.0, -84050.0, 8850.0);
 const ALDUIN: u32 = 30;
 const HEADSMAN: u32 = 47;
 const RALOF: u32 = 12;
+const HADVAR: u32 = 1;
 /// `MQ101DragonAttack`.
 const ATTACK: GlobalFormId = GlobalFormId(0x000D_0593);
 /// Inside the tower's door, where the trigger of stage 25 is.
@@ -48,6 +50,13 @@ const INTO_THE_INN: [glam::Vec3; 6] = [
 const UNDER_THE_ROOF: glam::Vec3 = glam::Vec3::new(17230.0, -83320.0, 8520.0);
 /// Over an hour of play at fifteen frames a second: the run takes 60,000.
 const MAX_FRAMES: u32 = 120_000;
+/// From the inn's upper floor out through its hole and north to Hadvar.
+const OUT_OF_THE_INN: [glam::Vec3; 4] = [
+    glam::Vec3::new(17250.0, -83700.0, 8500.0),
+    glam::Vec3::new(17250.0, -83350.0, 8400.0),
+    glam::Vec3::new(17320.0, -83000.0, 8380.0),
+    glam::Vec3::new(17350.0, -82700.0, 8370.0),
+];
 
 fn done(s: &Session<FakeAudio>, stage: u16) -> bool {
     s.runtime()
@@ -265,6 +274,8 @@ struct Follower {
     waited: u32,
     /// Whether it last walked to the carpet inside the tower's door.
     at_carpet: bool,
+    /// The alias of `MQ101` it follows, when that is not Ralof.
+    other: Option<u32>,
 }
 
 impl Follower {
@@ -297,8 +308,12 @@ impl Follower {
         near.map_or(0, |(i, _)| i)
     }
 
+    fn leader(&self, r: &Headless) -> glam::Vec3 {
+        position(r, alias(r, self.other.unwrap_or(RALOF)))
+    }
+
     fn watch(&mut self, r: &Headless) {
-        let leader = position(r, alias(r, RALOF));
+        let leader = self.leader(r);
         if self.trail.last().is_none_or(|p| p.distance(leader) > 50.0) {
             self.trail.push(leader);
         }
@@ -338,11 +353,15 @@ impl Follower {
         self.at_carpet = inside;
         let to = if inside { CARPET } else { self.trail[self.at] } - here;
         let near = if inside { 30.0 } else { 90.0 };
+        // Hadvar is followed from a few steps back: at his heels it would
+        // be in his way when he steps back.
+        let at_heels = self.other.is_some() && self.leader(r).distance(here) < 250.0;
         let go = r.session.player_controls().movement
+            && !at_heels
             && (to.truncate().length() > near || (!inside && self.at + 1 < self.trail.len()));
         // No actor walks through the player: one who stands in Ralof's way
         // on the stairs or at the door steps back.
-        let leader = position(r, alias(r, RALOF));
+        let leader = self.leader(r);
         let close = leader.distance(here) < 150.0;
         let stands = !go && close && leader.distance(self.leader_was) < 5.0;
         self.waited = if stands { self.waited + 1 } else { 0 };
@@ -496,6 +515,46 @@ fn dawdle(r: &mut Headless, follower: &mut Follower) {
     }
 }
 
+/// From where stage 130 came: down through the hole in the inn's floor,
+/// out to Hadvar, and once the scene with Haming and Torolf has run its
+/// course, after him past the ruined house, until stage 160.
+fn past_the_ruined_house(r: &mut Headless, follower: &mut Follower) {
+    let me = r.session.runtime().expect("scripts").player();
+    for way in OUT_OF_THE_INN {
+        let mut frames = 0;
+        while position(r, me).truncate().distance(way.truncate()) > 60.0 {
+            assert!(frames < 900, "not out of the inn: {}", position(r, me));
+            follower.head(r, way, false);
+            frames += 1;
+        }
+    }
+    follower.stop(r);
+    // Out of the inn and on the street.
+    assert!(position(r, me).z < 8450.0, "{}", position(r, me));
+    let mut frames = 0;
+    while !attack_done(r, 151) {
+        assert!(frames < 6000, "Hadvar's scene did not get to 151");
+        step(r, &Input::default());
+        frames += 1;
+    }
+    let mut after_him = Follower {
+        other: Some(HADVAR),
+        turns: follower.turns,
+        ..Follower::default()
+    };
+    after_him.to(r, 160);
+    after_him.stop(r);
+    assert!(attack_done(r, 155), "not past the ledge's trigger");
+    // Stage 158 is Hadvar's own walk past the house.
+    let mut frames = 0;
+    while !attack_done(r, 158) {
+        assert!(frames < 3000, "Hadvar: {}", after_him.leader(r));
+        step(r, &Input::default());
+        frames += 1;
+    }
+    assert!(!r.session.runtime().expect("scripts").is_dead(me));
+}
+
 /// Loads `name` over the running game: stage `before` of the attack is
 /// undone by it.
 fn load_in_the_tower(r: &mut Headless, name: &str, before: u16) {
@@ -511,10 +570,11 @@ fn load_in_the_tower(r: &mut Headless, name: &str, before: u16) {
 
 /// Stage 25 of the attack shuts the tower's door behind the player, and 30
 /// comes from the scene inside once Ralof and Ulfric have spoken. From
-/// there the way goes up the stairs and through the wall Alduin breaks.
+/// there the way goes up the stairs and through the wall Alduin breaks, and
+/// from the inn after Hadvar to stage 160.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn ralof_is_followed_from_stage_160_through_the_tower_to_the_inn() {
+fn ralof_and_then_hadvar_are_followed_from_the_tower_to_the_ruined_house() {
     let Some(mut r) = new_game() else {
         return;
     };
@@ -563,4 +623,10 @@ fn ralof_is_followed_from_stage_160_through_the_tower_to_the_inn() {
     load_in_the_tower(&mut r, "at-the-wall", 120);
     jump_to_the_inn(&mut r, &mut slow);
     alive(&r);
+
+    // On to the ruined house, and again from a save made in the inn.
+    save_as(&mut r, "at-the-inn");
+    past_the_ruined_house(&mut r, &mut slow);
+    load_in_the_tower(&mut r, "at-the-inn", 151);
+    past_the_ruined_house(&mut r, &mut slow);
 }

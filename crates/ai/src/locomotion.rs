@@ -38,6 +38,11 @@ pub const STUCK_TIME: f32 = 2.0;
 pub const STUCK_PROGRESS: f32 = 24.0;
 /// New paths asked for before a move fails.
 pub const MAX_REPATHS: u32 = 3;
+/// Seconds a walker stalled twice steps back and aside before it goes on:
+/// wedged on what the navmesh does not know of, every new path starts into
+/// it again. TODO(unverified): no public source says how the original
+/// frees one.
+pub const SIDESTEP_TIME: f32 = 0.7;
 /// Seconds the clip blend takes to follow a speed change.
 pub const BLEND_TIME: f32 = 0.25;
 
@@ -76,6 +81,8 @@ pub struct Mover {
     /// The stuck rule fired in the last window and no window of progress
     /// has passed since.
     stuck: bool,
+    /// Seconds left of a step back and aside.
+    aside: f32,
     arrived: bool,
 }
 
@@ -92,6 +99,7 @@ impl Mover {
             window: 0.0,
             repaths: 0,
             stuck: false,
+            aside: 0.0,
             arrived: false,
         }
     }
@@ -121,6 +129,15 @@ impl Mover {
         self.path.as_ref()?.points.get(self.next).copied()
     }
 
+    /// Where the walker is to jump down to, when the corner it heads for is
+    /// the foot of a ledge ([`Path::landings`]).
+    pub fn landing(&self) -> Option<Vec3> {
+        let path = self.path.as_ref()?;
+        path.landings
+            .contains(&self.next)
+            .then(|| self.next_corner())?
+    }
+
     /// Whether feet at `at` are within the tolerance of the goal.
     pub fn reached(&self, at: Vec3) -> bool {
         // A static path's marker may hang above the ground, with no
@@ -130,6 +147,11 @@ impl Mover {
             return self.goal.truncate().distance(at.truncate()) <= self.tolerance;
         }
         within(at, self.goal, self.tolerance)
+    }
+
+    /// Whether the walker is stepping back and aside: it keeps its heading.
+    pub(crate) fn stepping_aside(&self) -> bool {
+        self.aside > 0.0
     }
 
     /// Hands the mover a path (from a search for [`Steer::Repath`]).
@@ -151,12 +173,17 @@ impl Mover {
             points: vec![self.goal],
             triangles: 0,
             expanded: 0,
+            landings: Vec::new(),
         });
     }
 
     /// How far off, in plan view, the corner [`Mover::steer`] heads for
     /// is from `at`.
     pub fn ahead(&self, at: Vec3) -> f32 {
+        // Not slowed to stop over a ledge's foot.
+        if self.landing().is_some() {
+            return f32::INFINITY;
+        }
         let corner = self.path.as_ref().and_then(|p| p.points.get(self.next));
         corner.map_or(f32::INFINITY, |c| c.truncate().distance(at.truncate()))
     }
@@ -222,6 +249,25 @@ impl Mover {
         let Some(path) = &self.path else {
             return Steer::Repath;
         };
+        // Back and to one side of the way on, the other side the next time.
+        if self.aside > 0.0 {
+            self.aside -= dt;
+            self.window_start = f32::MAX;
+            // Not from the end of its path, where it only stands.
+            let on = self.next_corner().map(|c| flat(c - at));
+            let on = on.filter(|on| on.length() > CORNER_RADIUS);
+            if let Some(on) = on.and_then(Vec2::try_normalize) {
+                let side = if self.repaths.is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                return Steer::Go {
+                    direction: (on.perp() * side - on).normalize(),
+                    gait: self.gait,
+                };
+            }
+        }
         // Pass the corners already reached.
         while let Some(c) = path.points.get(self.next) {
             let last = self.next + 1 == path.points.len();
@@ -265,6 +311,9 @@ impl Mover {
             if progress < STUCK_PROGRESS {
                 self.path = None;
                 self.repaths += 1;
+                if self.repaths >= 2 {
+                    self.aside = SIDESTEP_TIME;
+                }
                 return if self.repaths > MAX_REPATHS {
                     Steer::Failed
                 } else {
@@ -272,7 +321,18 @@ impl Mover {
                 };
             }
         }
-        let direction = if ended {
+        // Over the foot of a ledge and not down there yet, it has not
+        // arrived: it goes on over the edge, and then falls. A foot right
+        // under the top is jumped to the way the path goes on.
+        let over = self.landing().filter(|_| d <= CORNER_RADIUS);
+        let direction = if let Some(foot) = over {
+            let top = path.points.get(self.next.wrapping_sub(1)).unwrap_or(&foot);
+            let on = path.points.get(self.next + 1).unwrap_or(&foot);
+            let way = flat(foot - *top).try_normalize();
+            let way = way.or_else(|| flat(*on - *top).try_normalize());
+            let up = at.z > top.z - CORNER_RADIUS;
+            Some(way.filter(|_| up).unwrap_or(Vec2::ZERO))
+        } else if ended {
             Some(Vec2::ZERO)
         } else {
             to.try_normalize()
@@ -408,6 +468,7 @@ mod tests {
 
     fn path(points: &[[f32; 3]]) -> Path {
         Path {
+            landings: Vec::new(),
             points: points.iter().map(|&p| Vec3::from(p)).collect(),
             triangles: 1,
             expanded: 1,
@@ -439,6 +500,32 @@ mod tests {
             m.turning(0.1);
         }
         assert!(!m.was_stuck());
+    }
+
+    /// A walker that makes no way: after its second new path it steps back
+    /// and aside, after the third to the other side.
+    #[test]
+    fn a_walker_stalled_twice_steps_back_and_to_each_side() {
+        let goal = Vec3::new(900.0, 0.0, 0.0);
+        let mut m = Mover::new(goal, Gait::Walk, 24.0);
+        let line = || path(&[[900.0, 0.0, 0.0]]);
+        m.set_path(line());
+        let (mut ways, mut steps) = (Vec::new(), 0);
+        for _ in 0..200 {
+            match m.steer(Vec3::ZERO, 0.1) {
+                Steer::Repath => m.set_path(line()),
+                Steer::Go { direction, .. } if m.stepping_aside() => {
+                    assert!(direction.x < -0.5, "back: {direction}");
+                    steps += 1;
+                    ways.push(direction.y > 0.0);
+                }
+                Steer::Failed => break,
+                _ => {}
+            }
+        }
+        ways.dedup();
+        assert_eq!(ways, [true, false]);
+        assert!((12..=16).contains(&steps), "{steps}");
     }
 
     #[test]
