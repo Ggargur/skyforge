@@ -101,6 +101,7 @@ how often the original asks is not said (TODO(unverified)).
 - The same branch goes on as it was: its phase, seat and patrol trail.
 - A `Random` branch keeps the child it runs while that one can run.
 - When no branch can run, what runs goes on (TODO(unverified)).
+- A load asks the tree the same way: the save names the branch that ran.
 - A package that told its end does not tell it again.
 - TODO(unverified): a `Sequence` is still read as its main procedure, not
   run step by step.
@@ -108,11 +109,12 @@ how often the original asks is not said (TODO(unverified)).
 So a guide (`EscortPlayerWhenNear`: escort while the player is within "Travel
 if player is outside this radius", else travel) who sets out without the
 player waits for her once she has caught up. In the masters 138 trees have
-branch conditions; with the functions evaluated here, 25 of them can turn to
+branch conditions; with the functions evaluated here, 44 of them can turn to
 another branch: guides, followers told to wait, the default master package
 (a link, a dead leader), group movement, `FollowAndKeepDistance`, use-weapon
-range, hold-position by distance and the civil war's packages by global. The
-others depend on inputs that do not change or on functions not evaluated.
+range, hold-position by distance, patrols and hide-and-seek, and the civil
+war's packages (by global, and its hold positions). The others depend on
+inputs that do not change or on functions not evaluated.
 
 A walk that fails on the way (the navmesh there not loaded) is asked again by
 a travel and an escort: a travel after 2 to 4 seconds, twice as long after each
