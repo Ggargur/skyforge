@@ -388,6 +388,13 @@ fn a_script_moves_disables_and_deletes_a_held_reference() {
     on(&mut rt, other, "Delete", vec![]);
     assert_eq!(rt.item_count(gid(GUARD), item), 0);
     assert!(!rt.is_held(other) && is_disabled(&mut rt, other));
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert!(!copy.is_held(made) && !copy.is_held(other));
+    assert!(is_disabled(&mut copy, other));
+    assert_eq!(copy.loose_item(made).expect("still there").base, item);
+    assert_eq!(copy.item_count(player, item), 0);
 }
 
 #[test]
