@@ -329,6 +329,8 @@ pub struct Flier {
     inbound: bool,
     /// What it turns to while it hangs over its place ([`Flier::look_at`]).
     look: Option<Vec3>,
+    /// Its clearance held it up this step.
+    raised: bool,
     speeds: FlightSpeeds,
 }
 
@@ -374,6 +376,7 @@ impl Flier {
             perch: false,
             inbound: false,
             look: None,
+            raised: false,
             speeds: speeds.sanitized(),
         }
     }
@@ -495,7 +498,8 @@ impl Flier {
         self.phase == Phase::Hovering
             && off.truncate().length() <= HOVER_REACH * 2.0
             // Its clearance may hold it above a place on the ground.
-            && (-HOVER_REACH..=MIN_CLEARANCE + HOVER_REACH).contains(&off.z)
+            && (off.z.abs() <= HOVER_REACH
+                || self.raised && (0.0..=MIN_CLEARANCE + HOVER_REACH).contains(&off.z))
     }
 
     /// Puts it down at `pos` facing `yaw`, on the ground.
@@ -922,9 +926,11 @@ impl Flier {
 
     /// Flies no lower than [`MIN_CLEARANCE`] over the ground.
     fn keep_clear(&mut self, ground: &dyn Fn(Vec2) -> Option<f32>) {
+        self.raised = false;
         if let Some(f) = ground(self.pos.truncate()) {
             let low = f + MIN_CLEARANCE;
             if self.pos.z < low {
+                self.raised = true;
                 self.pos.z = low;
                 self.pitch = self.pitch.max(0.0);
             }
@@ -1239,6 +1245,16 @@ mod tests {
         assert!(f.hangs_over(at), "{:?}", f.pos());
         assert!(!f.hangs_over(at + Vec3::X * 1000.0));
         assert!(!f.hangs_over(at + Vec3::Z * 2000.0), "still below");
+        // Still coming down on a place in the air, it is not there yet.
+        let up = Vec3::new(500.0, 3000.0, 1200.0);
+        let mut f = Flier::new(
+            Vec3::new(500.0, 3000.0, 1590.0),
+            0.0,
+            FlightSpeeds::default(),
+        );
+        f.phase = Phase::Hovering;
+        f.step(DT, &Order::Hover { at: up }, flat, None);
+        assert!(!f.hangs_over(up), "{:?}", f.pos());
     }
 
     #[test]

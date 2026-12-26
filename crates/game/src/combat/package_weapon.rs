@@ -51,6 +51,8 @@ const MOST: f32 = 1000.0;
 fn draw_by_order(f: &mut Fighter, ranged: bool) {
     f.drawn = true;
     f.ranged = ranged;
+    // A ready fighter long at peace puts its weapon away.
+    f.calm = 0.0;
     if matches!(f.phase, Phase::Calm | Phase::Sheathing) {
         f.enter(Phase::Ready);
     }
@@ -402,8 +404,10 @@ mod tests {
         for phase in [Phase::Calm, Phase::Sheathing] {
             let mut f = Fighter::new(0.0);
             f.enter(phase);
+            f.calm = CALM_TIME * 2.0;
             draw_by_order(&mut f, true);
             assert!(f.drawn && f.ranged, "{phase:?}");
+            assert_eq!(f.calm, 0.0, "{phase:?}");
             assert_eq!(f.phase, Phase::Ready, "{phase:?}");
         }
         // What has it busy goes on.
