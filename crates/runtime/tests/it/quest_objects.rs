@@ -142,3 +142,18 @@ fn it_weighs_nothing_and_remove_all_items_leaves_it() {
     assert_eq!(rt.item_count(player, item), 0);
     assert!(rt.inventory(gid(OTHER_CHEST)).quest.contains_key(&item));
 }
+
+#[test]
+fn one_destroyed_by_its_base_does_not_make_the_next_the_quests() {
+    let mut rt = booted();
+    let (item, player) = (gid(ITEM), rt.player());
+    let claw = rt.alias_ref(gid(QUEST), 1).expect("made");
+    rt.transfer(gid(GUARD), player, item, 1);
+    let base = Value::Object(ObjRef::new(form_handle(item), "MiscObject"));
+    call(&mut rt, actor(0x14), "RemoveItem", vec![base]);
+    assert!(!rt.is_held(claw), "gone with it");
+    assert!(rt.is_disabled(claw));
+    rt.add_item(player, item, 1);
+    assert!(rt.inventory(player).quest.is_empty());
+    assert_eq!(rt.player_may_part(item, 1, None), 1);
+}

@@ -116,7 +116,7 @@ fn remove_item(st: &mut State, c: &NativeCall<'_>) -> Res {
     for item in items_of(st, form) {
         let moved = match other {
             Some(o) => st.transfer(holder, o, item, count),
-            None => st.take(holder, item, count, Move::default()).0,
+            None => st.remove_item(holder, item, count),
         };
         if !silent {
             if holder == player {
@@ -178,7 +178,7 @@ fn remove_all_items(st: &mut State, c: &NativeCall<'_>) -> Res {
         let n = if quest_items { n } else { inv.unbound(f, n) };
         match to {
             Some(o) => st.transfer_marked(holder, o, f, n, keep_ownership),
-            None => st.take(holder, f, n, Move::default()).0,
+            None => st.remove_item(holder, f, n),
         };
     }
     Ok(Value::None)

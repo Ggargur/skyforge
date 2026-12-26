@@ -502,10 +502,15 @@ impl State {
         }
     }
 
-    /// Takes up to `count` of `form` from `holder`; returns how many were
-    /// taken. The last one gone, the form is no longer equipped.
+    /// Destroys up to `count` of `form` that `holder` has; returns how
+    /// many were taken. The last one gone, the form is no longer
+    /// equipped.
     pub fn remove_item(&mut self, holder: GlobalFormId, form: GlobalFormId, count: u32) -> u32 {
-        self.take(holder, form, count, Move::default()).0
+        let taken = self.take(holder, form, count, Move::default()).0;
+        if taken > 0 && self.item_count(holder, form) == 0 {
+            self.spend_quest_refs(holder, form);
+        }
+        taken
     }
 
     /// Takes up to `count` of `form` from `holder`, the ones not stolen

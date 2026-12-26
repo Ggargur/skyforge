@@ -396,13 +396,47 @@ alias holds the reference).
 While an alias holds it, the reference goes with the last item of its form
 that leaves an inventory, and with a stack dropped whole (the first such
 reference stands for the stack, any other lies beside it). A drop of one out
-of several puts the alias's reference down first. A reset holder keeps
+of several puts the alias's reference down first, unless it is a quest object
+(below). A reset holder keeps
 it, and a deleted one leaves it lying where it stood (a spent one goes with
 it). The marker of a quest
 target somebody or something carries is on the carrier, and there is none
 while the player carries it.
 
 A save made before this keeps such an item lying where it was.
+
+## Quest objects
+
+An alias with the flag Quest Object (0x4; 625 aliases of 252 quests in the
+five masters) makes what it holds a quest object while it holds it (CK wiki
+"Quest Alias Tab"). One question answers it (`quest_objects`): which of a
+holder's items are, by the references the holder has that such an alias
+holds. Nothing is stored: an emptied alias or a stopped quest ends it. Where
+the reference is one of several of a form, as many as it stands for are, and
+a stolen mark on the stack is taken to be theirs.
+
+- The player cannot drop or sell it, store it in a container or give it to
+  a follower, and is told `sDropQuestItemWarning`; he cannot eat it
+  (`sNoEatQuestItem`). A container held by a Quest Object alias of the same
+  quest takes it (CK wiki "Quest Alias Tab"). The barter menu does not list
+  it (TODO(unverified): whether the original lists it and refuses).
+- It weighs nothing, though its card says the weight (UESP "Skyrim:Quest
+  Items").
+- A jail leaves it with him, stolen or not (UESP "Skyrim:The Lost Helm").
+  `RemoveAllItems` leaves it unless `abRemoveQuestItems` (CK wiki
+  "RemoveAllItems - ObjectReference"). A script that names it, or its form,
+  takes it all the same; destroyed by its form, the last one takes the
+  reference with it.
+- It can be picked from a pocket, the claw from the living Arvel too, and
+  reverse pickpocketed (UESP "Skyrim:Jagged Crown": "even though the Crown
+  is marked as a quest item").
+- The menus show no mark: the four item movies (`inventorymenu.swf`,
+  `containermenu.swf`, `bartermenu.swf`, `favoritesmenu.swf`) name no quest
+  field of an item.
+
+TODO(unverified): whether crafting and disenchanting use one up (they do
+here), and whether a poison that is one can be put on a weapon (it can).
+A follower's hidden hunting bow counts in what he carries (no source says).
 
 ## Initially Disabled
 
@@ -651,8 +685,7 @@ skipped).
   faction, not the location's.
 - `PlaceAtMe` places one reference standing for a stack of items.
 - `RemoveAllItems` moves stolen items as anyone's own unless
-  `abKeepOwnership` (CK wiki "RemoveAllItems - ObjectReference"). It moves
-  quest items too, whatever `abRemoveQuestItems` says.
+  `abKeepOwnership` (CK wiki "RemoveAllItems - ObjectReference").
 - The left hand's `GetEquippedWeapon` is always None.
 - The container menu's categories: the container's side as one category
   named after it.

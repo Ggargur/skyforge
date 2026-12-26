@@ -77,6 +77,10 @@ impl State {
         into: Option<GlobalFormId>,
     ) -> BTreeMap<GlobalFormId, u32> {
         let mut out: BTreeMap<GlobalFormId, u32> = BTreeMap::new();
+        // Most who are asked about carry nothing of their own yet.
+        if !self.inventories.by_holder.contains_key(&holder) {
+            return out;
+        }
         for r in self.quest_refs(holder) {
             let takes = into.is_some_and(|c| {
                 (self.object_quests(c)).any(|q| self.object_quests(r).any(|of| of == q))
@@ -96,6 +100,24 @@ impl State {
             *n > 0
         });
         out
+    }
+
+    /// The last of `form` that `holder` had was destroyed: the quest
+    /// objects among its references go with it, so that the next one of
+    /// the form it gets is not taken for one. They stay in no inventory,
+    /// disabled, as a spent one a script names does.
+    pub(crate) fn spend_quest_refs(&mut self, holder: GlobalFormId, form: GlobalFormId) {
+        for r in self.quest_refs(holder) {
+            if self.reference(r).and_then(|s| s.base) != Some(form) {
+                continue;
+            }
+            self.inventories.held.remove(&r);
+            if let Some(s) = self.reference(r) {
+                s.disabled = true;
+                s.enable_parent = None;
+            }
+            self.note_enable_flip(r);
+        }
     }
 
     /// How many of `count` of `form` the player may part with: into
