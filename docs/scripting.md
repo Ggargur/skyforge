@@ -279,6 +279,21 @@ gate opened meanwhile. An event sent right after the graph raised one of
 its own waits an update, since a graph takes one change at a time: a trap
 told to swing back when it says it is done would otherwise stay out.
 
+**Sequences.** A state of such a graph may play one of the model's own
+sequences (`BGSGamebryoSequenceGenerator`: word walls, the words on High
+Hrothgar's floor) instead of an animation. The sequence runs while the state
+is played, on the model's effect and nodes, and each line of its text keys is
+raised as an event: scripts hear it, and the graph takes it where its state
+has a transition for it (a word leaves `Play` on `end`, and its script then
+enables the trigger that teaches). No public source says how the original
+raises them; the graphs' transitions and the scripts' waits are on these
+names and nothing else in the graph raises them (TODO(unverified)). A graph
+with a sequence that has not run once is not at rest, however long. How far a
+sequence is is not saved: after a load or a return, one whose state takes
+one of its keys plays from the start again, so that the event still comes,
+and any other stands at its end. A collision does not follow a node that a
+sequence moves.
+
 `WaitForAnimationEvent` suspends the same way without sending anything
 (CK wiki "WaitForAnimationEvent - ObjectReference"). The traps' scripts
 tell by it when their part starts and stops striking; a graph that lacks
@@ -329,9 +344,8 @@ hand places their explosion); `InterruptCast` on an actor;
 `Weapon.Fire` from an actor;
 the crossbow traps have not been played; falling
 rocks and other traps that are loose bodies; the push of others than the
-player; blocking a trap or a dart; models whose graph plays the NIF's own
-sequences do not move (a bench's do); models that move by themselves stand
-still until sent an event; the clips' sounds; an object that is disabled
+player; blocking a trap or a dart; models that move by themselves stand
+still until sent an event; the clips' and sequences' sounds; an object that is disabled
 keeps its graph; an object created at run time, and one whose base is not
 an `ACTI`, a dragon perch or a bench (other furniture, traps of another
 kind), has none. So the lever of Bleak Falls Barrow's pillar puzzle, a
