@@ -212,7 +212,7 @@ the space they are in has been read).
 | Activate | Walk up to the target and activate it, once (below) |
 | Patrol | Walk linked-ref chains: wait at idle markers, go round loops, walk back from the end when repeatable. With "Static Pathing?", straight from marker to marker (below) |
 | Wait and others | Go to the location and stand |
-| Escort | Walk to the place, turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays. Arriving completes it (the same page): `OnPackageEnd` goes out then, and none when it is taken away on the way |
+| Escort | Go to the place at the package's preferred speed (CK wiki "Package Flags": it holds for the whole package; a walk without the flag), turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays. Arriving completes it (the same page): `OnPackageEnd` goes out then, and none when it is taken away on the way |
 | Flee, UseItemAt, Dialogue | Minimal |
 
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree

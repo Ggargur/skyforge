@@ -41,9 +41,9 @@
 //! to [`SEAT_TRIES`] in a row. A marker whose entry is off the navmesh
 //! (a seat up on a cart) is taken once the actor is within [`USE_REACH`]
 //! of its entry in plan view.
-//! - Escort: walk to the centre, waiting (facing the target) while the
-//!   target is farther than the package's waiting distance until it is
-//!   [`ESCORT_SLACK`] inside it.
+//! - Escort: go to the centre at the package's speed, waiting (facing the
+//!   target) while the target is farther than the package's waiting
+//!   distance until it is [`ESCORT_SLACK`] inside it.
 //! - Flee: run to the centre when the package has one, else away from the
 //!   target until [`FLEE_SAFE`] from it.
 //! - UseItemAt: go to the target (else the centre) and stand facing it.
@@ -1053,7 +1053,7 @@ impl Procedure {
         if let Some(order) = self.retry(i) {
             return order;
         }
-        self.go(centre, Gait::Walk, tolerance, Then::Stand)
+        self.go(centre, i.gait, tolerance, Then::Stand)
     }
 
     fn flee(&mut self, i: &mut ProcInput<'_>) -> Order {
@@ -1955,6 +1955,17 @@ mod tests {
         // There, it stands, whoever it brought being far again.
         sim.tick(&mut p, Some(goal), 0.0, Some(far));
         assert_eq!(p.activity(), Activity::Standing);
+    }
+
+    /// CK wiki "Package Flags": the preferred speed is kept throughout the
+    /// package.
+    #[test]
+    fn an_escort_goes_at_its_package_s_speed() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let mut p = Procedure::new(ProcedureKind::Escort);
+        // The stand-in world's package gait is a run.
+        let o = sim.tick(&mut p, Some(Vec3::new(900.0, 0.0, 0.0)), 0.0, None);
+        assert!(matches!(o, Order::Go { gait: Gait::Run, .. }), "{o:?}");
     }
 
     /// A walk that failed (a step, a body in the way) is taken up again:
