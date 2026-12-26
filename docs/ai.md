@@ -664,10 +664,12 @@ The load doors between spaces form a graph, read from door references
 **A guide waits on the other side of a load door.** While the player is in
 another space, the `GetWithinDistance` branch of a guide's template is false
 and its tree turns to `Travel`. A guide (a package that escorts the player)
-who stands where a load door from the player's space lets out, and is headed
-elsewhere, does not walk on: the player follows and finds the guide there,
-whose tree then escorts again. Its cell loading does not put it at the place
-it leads to either. Nothing of this is saved; positions tell it.
+who stands where a load door from the player's space lets out does not walk
+on: the player follows and finds the guide there, whose tree then escorts
+again. One whose way goes back through the player's space (the player opened
+the door first) does not wait but comes after. A guide's cell loading does not
+put it at the place it leads to either, in that space or another. Nothing of
+this is saved; positions tell it.
 TODO(unverified): no public source says what the original does here (the CK
 wiki's [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)) page only warns
 that the procedure breaks across load doors).

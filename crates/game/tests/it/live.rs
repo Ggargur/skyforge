@@ -3079,3 +3079,70 @@ fn a_guide_followed_at_once_runs_on_the_other_side() {
     g.player = out;
     g.until(|g| g.running());
 }
+
+/// The player opens the first of two doors before his guide: she is
+/// behind him, not ahead, and comes after him instead of waiting there.
+#[test]
+fn a_guide_left_behind_a_door_on_her_way_comes_through_it() {
+    // A cellar with its door in town: the inn, the town, the cellar.
+    let cellar = SpaceKey::Interior(gid(0x9001));
+    let guide = guide_reader();
+    let reader: CellReader = Arc::new(move |cell: GlobalFormId| {
+        let mut read = guide(cell)?;
+        if let Some(a) = read.actors.first_mut() {
+            a.spec.packages[0].schedule = schedule(12, 4 * 60);
+            a.places = vec![own(Some(Place {
+                space: cellar,
+                at: Vec3::ZERO,
+                cell: None,
+                radius: 0.0,
+            }))];
+            let door = sky_game::routes::Door {
+                at: Vec3::ZERO,
+                to: SpaceKey::Exterior(gid(fx::TOWN)),
+                arrival: BED,
+                reference: None,
+                partner: None,
+            };
+            read.doors.push((cellar, vec![door]));
+        }
+        Some(read)
+    });
+    let mut g = Game::with(10.0, reader);
+    g.player = BAR;
+    g.until(|g| g.running());
+    g.go_to_town();
+    g.until(|g| !g.running() && g.ai.offstage(gid(ACTOR)).is_some());
+    g.hour = 13.0;
+    let inn = SpaceKey::Interior(gid(fx::INN));
+    g.until(|g| {
+        let at = g.ai.offstage(gid(ACTOR)).map(|w| w.space);
+        at.is_some_and(|s| s != inn)
+    });
+}
+
+/// A guide whose place is in her own space walks there too: her cell's
+/// first load does not put her at it.
+#[test]
+fn a_guide_is_not_put_where_she_leads_as_her_cell_loads() {
+    let goal = Vec3::new(500.0, 900.0, 0.0);
+    let guide = guide_reader();
+    let reader: CellReader = Arc::new(move |cell: GlobalFormId| {
+        let mut read = guide(cell)?;
+        if let Some(a) = read.actors.first_mut() {
+            a.places = vec![own(Some(Place {
+                space: SpaceKey::Interior(gid(fx::INN)),
+                at: goal,
+                cell: Some(gid(fx::INN)),
+                radius: 0.0,
+            }))];
+        }
+        Some(read)
+    });
+    let mut g = Game::with(10.0, reader);
+    g.player = BAR;
+    g.until(|g| g.running());
+    let ai = &g.ai.driver.ai;
+    let feet = ai.actor(gid(ACTOR)).expect("running").feet();
+    assert!(feet.distance(BAR) < 100.0, "put at {feet}");
+}

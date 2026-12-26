@@ -95,9 +95,10 @@
 //! - **Guides**: a package that escorts the player (its own procedure or
 //!   a branch's) does not walk on without the player. Where it stands as
 //!   a load door from the player's space lets out (within
-//!   [`LiveConfig::door_reach`]) and it is headed elsewhere, it waits; its
-//!   cell loading does not put it where it leads. Nothing of the wait is
-//!   saved: it is told by where the guide and the player are.
+//!   [`LiveConfig::door_reach`]) and its way does not go back through
+//!   that space, it waits; its cell loading does not put it where it
+//!   leads. Nothing of the wait is saved: it is told by where the guide
+//!   and the player are.
 //!   TODO(unverified): what the original does with a guide at a load door.
 //! - **Arriving near the player**: an actor never appears or vanishes
 //!   within [`LiveConfig::pop_radius`] of the player, save one read as
@@ -2392,7 +2393,11 @@ impl LiveAi {
                         .zip(player)
                         .is_some_and(|((p, ..), player)| p.leads(player))
                 });
-                if Some(place.space) != a.home && !guides {
+                if guides {
+                    run.push(a);
+                    continue;
+                }
+                if Some(place.space) != a.home {
                     // Not loaded until now: it has been there all along.
                     self.move_hidden(world, h, id, place, Some(package), a.spec.yaw);
                     stats.moved += 1;
@@ -2400,8 +2405,7 @@ impl LiveAi {
                 }
                 let far = place.at.distance(a.spec.feet) > place.radius + self.cfg.load_snap;
                 let unmoved = a.spec.feet.distance(record_feet) < 1.0;
-                // (A place in another space is no point to stand at.)
-                if far && unmoved && Some(place.space) == a.home {
+                if far && unmoved {
                     // Where its package has it at its first load.
                     if let Some(rt) = h.runtime_mut() {
                         let cell = cell_at(world, place.space, place.at).or(place.cell);
@@ -3315,8 +3319,8 @@ impl LiveAi {
 
     /// Whether `id`, a guide, waits for the player at `w`: it stands where
     /// a load door from the player's space lets out, and its package
-    /// leads the player to a place that is not back there (see the module
-    /// docs).
+    /// leads the player to a place that is not back there, nor reached
+    /// through there (see the module docs).
     fn waits_behind_door(&self, rt: &Runtime, id: GlobalFormId, w: &Away, time: &GameTime) -> bool {
         let Some(here) = self.here.filter(|h| *h != w.space) else {
             return false;
@@ -3331,8 +3335,13 @@ impl LiveAi {
         if !doors.iter().any(|d| d.arrival.distance(w.at) <= reach) {
             return false;
         }
+        // The player opened the door first: its way goes back through there.
+        let back = |pl: &Place| {
+            let way = self.graph.route(w.space, w.at, pl.space, pl.at);
+            way.is_some_and(|legs| legs.iter().any(|l| l.space == here))
+        };
         Self::chosen_package(k, id, Some(rt), time).is_some_and(|(p, place, _)| {
-            p.leads(player) && place.is_some_and(|pl| pl.space != here)
+            p.leads(player) && place.is_some_and(|pl| pl.space != here && !back(&pl))
         })
     }
 
