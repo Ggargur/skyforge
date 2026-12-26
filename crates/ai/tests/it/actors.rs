@@ -103,7 +103,7 @@ pub(crate) fn floor_mesh(
     }
 }
 
-const BAR: u32 = 0x100;
+pub(crate) const BAR: u32 = 0x100;
 const BED: u32 = 0x101;
 
 struct Host {
@@ -158,6 +158,7 @@ fn innkeeper() -> Vec<Package> {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         },
         Package {
             id: gid(0x201),
@@ -176,6 +177,7 @@ fn innkeeper() -> Vec<Package> {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         },
     ]
 }
@@ -411,6 +413,7 @@ fn a_navmesh_only_actor_walks_around_a_wall_without_stalling_on_its_corners() {
         ignore_combat: false,
         combat_style: None,
         default_list: false,
+        greet: None,
     }];
     ai.add(s);
     // The bar is behind the wall; a game hour is plenty at time scale 20.
@@ -484,6 +487,7 @@ fn a_search_for_an_unreachable_goal_over_45k_triangles_is_spread_over_frames() {
         ignore_combat: false,
         combat_style: None,
         default_list: false,
+        greet: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -579,6 +583,7 @@ fn a_place_in_another_space_is_reached_through_the_way_the_host_gives() {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         },
     );
     // The bed package first: at 23:00 the actor heads for the door.
@@ -653,6 +658,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
         ignore_combat: false,
         combat_style: None,
         default_list: false,
+        greet: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -844,6 +850,7 @@ fn a_held_actor_stands_still_until_let_go() {
         ignore_combat: false,
         combat_style: None,
         default_list: false,
+        greet: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -925,6 +932,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
         ignore_combat: false,
         combat_style: None,
         default_list: false,
+        greet: None,
     }];
     ai.add(s);
     let mut host = Host {
@@ -981,7 +989,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
     );
 }
 
-fn travel_to(place: u32) -> Vec<Package> {
+pub(crate) fn travel_to(place: u32) -> Vec<Package> {
     vec![Package {
         id: gid(0x204),
         edid: "TravelThere".into(),
@@ -999,6 +1007,7 @@ fn travel_to(place: u32) -> Vec<Package> {
         ignore_combat: false,
         combat_style: None,
         default_list: false,
+        greet: None,
     }]
 }
 
@@ -1276,7 +1285,7 @@ fn a_walking_capsule_climbs_steep_stairs() {
 }
 
 /// The bar chair and a package that sits on it, for the memory tests.
-fn chair_ai() -> (Ai, ActorSpec, Vec3) {
+pub(crate) fn chair_ai() -> (Ai, ActorSpec, Vec3) {
     use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
     let mut ai = Ai::new(AiConfig::default());
     let chair = Vec3::new(2400.0, 2400.0, 0.0);
@@ -1310,6 +1319,7 @@ fn chair_ai() -> (Ai, ActorSpec, Vec3) {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         },
         innkeeper().remove(1),
     ];
@@ -1317,7 +1327,7 @@ fn chair_ai() -> (Ai, ActorSpec, Vec3) {
 }
 
 /// Ticks `ai` at noon `n` times; the events.
-fn tick_noon(ai: &mut Ai, nav: &NavWorld, chair: Vec3, n: usize) -> Vec<AiEvent> {
+pub(crate) fn tick_noon(ai: &mut Ai, nav: &NavWorld, chair: Vec3, n: usize) -> Vec<AiEvent> {
     let ready = |_: Vec3| true;
     let mut host = Host {
         refs: HashMap::from([(gid(BAR), chair)]),
@@ -2261,6 +2271,7 @@ fn dragon_packages() -> Vec<Package> {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         };
     vec![
         pack(

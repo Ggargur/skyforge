@@ -1245,6 +1245,7 @@ mod tests {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         }
     }
 
