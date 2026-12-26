@@ -30,7 +30,8 @@ use crate::state::State;
 pub(crate) const MAX_BLASTS: usize = 64;
 
 /// The explosions a script placed (`PlaceAtMe` of an `EXPL`), oldest
-/// first, and whether each went off. Temporary references: not saved.
+/// first, and whether each went off; the hazards placed (`PlaceAtMe` of
+/// a `HAZD`) are among them. Temporary references: not saved.
 pub(crate) type Blasts = VecDeque<(GlobalFormId, bool)>;
 
 /// An explosion going off where a script placed it.
@@ -43,9 +44,19 @@ pub struct Blast {
     pub cell: GlobalFormId,
     /// Who is to blame (`SetActorCause` of what set it off).
     pub cause: Option<GlobalFormId>,
+    /// The reference a script placed; `base` may be a `HAZD` then
+    /// ([`Runtime::hazard`]).
+    pub placed: Option<GlobalFormId>,
 }
 
 impl Runtime {
+    /// Whether the reference `id` that was placed is still there: not
+    /// disabled, deleted or forgotten.
+    pub fn still_placed(&self, id: GlobalFormId) -> bool {
+        let mut st = lock(&self.shared);
+        st.refs.contains_key(&id) && !st.is_disabled(id)
+    }
+
     /// The explosions placed since the last call that are enabled: each
     /// goes off once. One placed disabled waits for its `Enable`.
     pub fn take_blasts(&mut self) -> Vec<Blast> {
@@ -70,6 +81,7 @@ impl Runtime {
                     position,
                     cell,
                     cause: None,
+                    placed: Some(id),
                 });
             }
         }

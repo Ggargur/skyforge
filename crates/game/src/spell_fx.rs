@@ -32,6 +32,7 @@ const TAG_STREAM: u64 = 0xA6;
 const TAG_HIT: u64 = 0xA7;
 const TAG_EXPLOSION: u64 = 0xA8;
 const TAG_SCRIPT: u64 = 0xAB;
+const TAG_HAZARD: u64 = 0xAC;
 
 /// The effect key of `tag` for `a` and `b`.
 pub(crate) fn fx_key(tag: u64, a: u64, b: u64) -> u64 {
@@ -121,6 +122,8 @@ pub struct SpellFx {
     /// The addon pieces of the shaders scripts play, by target and `EFSH`.
     script_pieces: HashMap<(GlobalFormId, GlobalFormId), Arc<[String]>>,
     explosions: Vec<Explosion>,
+    /// The effects of the hazards drawn now.
+    hazards: HashSet<u64>,
     /// Spell missiles drawn as effects.
     missiles: HashSet<u64>,
     count: u64,
@@ -269,6 +272,7 @@ impl SpellFx {
         }
         self.draw_hands(&mut f, rt, scene);
         self.draw_missiles(&f, scene);
+        self.draw_hazards(f.combat, scene);
         let impacts = f.combat.take_impacts();
         let hits = f.combat.take_spell_hits();
         for imp in impacts {
@@ -333,6 +337,9 @@ impl SpellFx {
         }
         for e in self.explosions.drain(..) {
             scene.remove_effect(e.key, false);
+        }
+        for k in self.hazards.drain() {
+            scene.remove_effect(k, false);
         }
         for (key, slot) in self.membranes.drain() {
             scene.set_membrane(&key, slot, None);
@@ -547,6 +554,26 @@ impl SpellFx {
             light,
             until: clock + EXPLOSION_SECONDS,
         });
+    }
+
+    /// The models of the hazards standing, gone with them.
+    fn draw_hazards(&mut self, combat: &Combat, scene: &mut dyn SceneSink) {
+        let mut standing = HashSet::new();
+        for h in combat.hazards() {
+            let Some(model) = &h.model else {
+                continue;
+            };
+            let key = fx_key(TAG_HAZARD, h.key, 0);
+            standing.insert(key);
+            if !self.hazards.contains(&key) {
+                let model = sky_world::normalize_model_path(model);
+                scene.set_effect(key, &model, Mat4::from_translation(h.at), None);
+            }
+        }
+        for k in self.hazards.difference(&standing) {
+            scene.remove_effect(*k, true);
+        }
+        self.hazards = standing;
     }
 
     /// The hit art and membranes on those spells reached.

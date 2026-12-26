@@ -89,6 +89,8 @@ struct RawBranch {
     procedure: Option<String>,
     /// The data inputs (`PKC2`) the procedure reads.
     inputs: Vec<u8>,
+    /// "Repeat when Complete" (`PRCB` flag 1, per xEdit).
+    repeats: bool,
     conditions: Vec<Cond>,
     interrupts: InterruptOverride,
 }
@@ -171,6 +173,7 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         children: b.root.map_or(0, |r| r.0),
                         procedure: b.procedure.as_deref().map(str::to_owned),
                         inputs: b.inputs.clone(),
+                        repeats: b.root.is_some_and(|r| r.1 & 1 != 0),
                         interrupts: b.interrupts,
                         conditions: b
                             .conditions
@@ -474,9 +477,10 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         None => place_and_target(None, &[], &chain_refs),
     };
     let greet = greet(&branches, &chain_refs).map(Arc::new);
-    let act = main
-        .and_then(|i| procedures.get(i))
-        .and_then(|b| act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs));
+    let act = main.and_then(|i| procedures.get(i)).and_then(|b| {
+        let repeat = branches.iter().any(|b| b.repeats);
+        act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs, repeat)
+    });
     let conditional = branches.iter().any(|b| !b.conditions.is_empty());
     let with_conditions: Vec<(TreeBranch<'_>, Vec<Cond>)> = if conditional {
         tree.iter()
@@ -532,22 +536,44 @@ pub(crate) fn placed_at(world: &World<'_>, id: GlobalFormId) -> Option<Vec3> {
 }
 
 /// The act of a package whose main procedure is `procedure`, reading the
-/// data inputs `reads`: a `Shout`'s location, shout, target and
-/// `HoldWhenBlocked` (CK wiki "Shout (Procedure)"; the vanilla template
-/// lists them in that order). None without a shout and a target.
+/// data inputs `reads`, which the vanilla templates list in the order of
+/// the CK wiki's procedure pages: of a `Shout`, location, shout, target and
+/// `HoldWhenBlocked`; of a `UseMagic`, location, spell, target,
+/// `HoldWhenBlocked`, the least and most of the cast time, the cool down
+/// and the number of casts, and `DualCast`. None without a target and a
+/// shout or spell named as a form.
 ///
 /// TODO(unverified): `JustHeadtrack`, which only the flying dragons'
-/// trees have, is not read; those are not done.
-fn act_of(procedure: &str, reads: &[u8], chain: &[&[RawValue]]) -> Option<sky_ai::Act> {
-    if !procedure.eq_ignore_ascii_case("Shout") {
-        return None;
-    }
+/// trees have, is not read; those are not done. A spell given as a type
+/// ("Spells: Range Target", 4 of the masters' 74 `UseMagic` packages) is
+/// not either.
+fn act_of(
+    procedure: &str,
+    reads: &[u8],
+    chain: &[&[RawValue]],
+    repeat: bool,
+) -> Option<sky_ai::Act> {
     let value = |n: usize| {
         let index = *reads.get(n)?;
         (chain.iter()).find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))
     };
+    let number = |n: usize| value(n).and_then(|v| v.number).unwrap_or(0.0);
+    let deed = if procedure.eq_ignore_ascii_case("Shout") {
+        sky_ai::Deed::Shout(value(1)?.object?)
+    } else if procedure.eq_ignore_ascii_case("UseMagic") {
+        sky_ai::Deed::Cast(sky_ai::Casts {
+            spell: value(1)?.object?,
+            time: (number(4), number(5)),
+            cooldown: (number(6), number(7)),
+            number: (number(8), number(9)),
+            dual: value(10).and_then(|v| v.flag).unwrap_or(false),
+            repeat,
+        })
+    } else {
+        return None;
+    };
     Some(sky_ai::Act {
-        deed: sky_ai::Deed::Shout(value(1)?.object?),
+        deed,
         target: value(2)?.target?,
         hold_when_blocked: value(3).and_then(|v| v.flag).unwrap_or(false),
     })
@@ -3314,6 +3340,54 @@ fn stance_for(current: sky_ai::Stance, sneaking: bool) -> sky_ai::Stance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Input `i` of a `UseMagic`, holding what `fill` puts in it.
+    fn input(i: u8, fill: impl FnOnce(&mut RawValue)) -> RawValue {
+        let mut v = RawValue {
+            index: Some(i),
+            location: None,
+            target: None,
+            flag: None,
+            number: None,
+            topic: None,
+            object: None,
+        };
+        fill(&mut v);
+        v
+    }
+
+    /// The inputs are read in the order of the CK wiki's procedure page;
+    /// a spell that is no form (a type) gives no act.
+    #[test]
+    fn a_use_magic_reads_its_inputs_in_order() {
+        let spell = GlobalFormId(0x12FCD);
+        let marker = sky_ai::Target::Reference(GlobalFormId(7));
+        let mut values = vec![
+            input(3, |v| v.object = Some(spell)),
+            input(4, |v| v.target = Some(marker)),
+            input(5, |v| v.flag = Some(true)),
+            input(12, |v| v.flag = Some(true)),
+        ];
+        for (i, n) in (6..=11).zip([2.0, 3.0, 1.0, 5.0, 4.0, 6.0]) {
+            values.push(input(i, |v| v.number = Some(n)));
+        }
+        let reads: Vec<u8> = (2..=12).collect();
+        let act = act_of("UseMagic", &reads, &[&values], true).expect("an act");
+        assert_eq!(act.target, marker);
+        assert!(act.hold_when_blocked);
+        let casts = sky_ai::Casts {
+            spell,
+            time: (2.0, 3.0),
+            cooldown: (1.0, 5.0),
+            number: (4.0, 6.0),
+            dual: true,
+            repeat: true,
+        };
+        assert_eq!(act.deed, sky_ai::Deed::Cast(casts));
+        values[0].object = None;
+        assert_eq!(act_of("UseMagic", &reads, &[&values], false), None);
+        assert_eq!(act_of("UseWeapon", &reads, &[&values], false), None);
+    }
 
     #[test]
     fn a_swimming_actor_keeps_its_stance_when_the_game_syncs_sneaking() {

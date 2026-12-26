@@ -967,15 +967,39 @@ player's blow or arrow takes off the weapon's damage. A stage reached may
 change the object's model and its collision, set off an explosion, disable or
 destroy it; its scripts get `OnDestructionStageChanged` once, after `OnHit`.
 A weapon or an arrow meets only a thing's solid collision, so a gas cloud
-or an oil pool without any is met by neither. A new character with an iron
+or an oil pool without any is met by neither. A spell's missile or stream
+meets the solid collision too, and the object bounds of a thing without
+any; the thing's scripts get `OnHit` and `OnMagicEffectApply`, once until
+the spell has been off it for half a second. An explosion reaches every
+thing that breaks within its radius, unless something else stands between:
+it takes the explosion's damage and gets `OnHit`. A new character with an iron
 sword cuts each passage web of Bleak Falls Barrow and Ustengrav, and the web
 that holds Arvel, in three blows (two arrows of a long bow, tried on one).
 
 Which stages ignore outside damage and what a cell reset does:
 `sky_runtime::destruction`. How a swing or an arrow meets a thing:
-`sky_game::combat`, `objects.rs`. Not done: spells, streams and explosions on
-things, `OnMagicEffectApply` on them, blows of anyone but the player, debris,
-the stages' alternate textures.
+`sky_game::combat`, `objects.rs`. Not done: cone spells and shouts on things,
+a spell's own damage to them, explosions on objects without destruction
+data, blows of anyone but the player, debris, the stages' alternate
+textures.
+
+So Flames on an oil pool of Bleak Falls Barrow lights it, its explosions
+light the next, and an arrow or Flames on a lamp close over them does the
+same once the lamp has burnt through. The lamp does not fall yet: its
+explosion goes off where it hangs and reaches 280 units, which is short of
+the oil for 38 of the 75 lamps placed over some.
+
+## Hazards
+
+A hazard (`HAZD`) is what an explosion leaves (burning oil) or a script
+places (`PlaceAtMe` of the fire plates). It casts its spell on the actors
+within its radius every target interval, never on the caster of the spell
+whose explosion left it, and lasts its lifetime; one that is flagged drops
+to the ground. A load or a door ends the hazards: they are not saved. Rules
+and what is TODO(unverified): `sky_game::combat`, `hazards.rs`, and
+`sky_runtime::Hazard`. Not done: hazards placed in cells (`PHZD`), those
+spells leave through impacts, their sounds, lights and image space
+modifiers, and the flags other than "Drop to Ground".
 
 ## Explosions
 
@@ -1003,5 +1027,5 @@ speed; "Knock Down - By Formula" knocks nobody down; the points looked at
 for line of sight (from 16 units over the explosion; for what an actor cast
 or shot, half way to what hangs nearer over it).
 
-Not done (issue #478): the push of loose things and corpses, the object an
-explosion leaves (catapults' fire, oil), chains, the vertical offset.
+Not done (issue #478): the push of loose things and corpses, objects an
+explosion leaves other than a hazard, chains, the vertical offset.

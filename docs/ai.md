@@ -328,7 +328,38 @@ TODO(unverified): that the breath takes `fAIShoutMinAimSeconds`, that the
 package is over one second after the shout, and that the order waits for the
 voice. Not done: the dragons' trees that shout from a hover, an orbit, a perch
 or between two walks (`ShoutFromHover` and others, whose main procedure is
-not the shout), `JustHeadtrack`, `UseMagic` and `UseWeapon` out of a fight.
+not the shout), `JustHeadtrack`.
+
+## Casts by order
+
+A package whose main procedure is `UseMagic` (CK wiki
+[UseMagic (Procedure)](https://ck.uesp.net/wiki/UseMagic_(Procedure))) goes the
+same way: to the location, turned to the target, then the spell for the cast
+time, the cool down, and so on until it has cast as often as asked. The package
+is then done; the `UseMagicRepeat` template never is. A spell named as a form is
+cast whether the actor has it or not, and no magicka is spent. The actor raises
+its hands for magic first and lowers them after.
+
+With `HoldWhenBlocked`, no cast begins, and a stream stops, while someone else
+than the target is in the line of the cast or within 10 degrees of it, as far
+as the spell reaches (`fAIAimBlockedToleranceDegrees`, CK wiki
+[FAIAimBlockedToleranceDegrees](https://ck.uesp.net/wiki/FAIAimBlockedToleranceDegrees)).
+This is how practice stays practice. The College's students cast real Flames,
+Sparks and Frostbite at a marker, and their packages set `HoldWhenBlocked`;
+`MG01`'s teaching spell is a copy of Firebolt whose effect lacks the Hostile
+flag. No crime comes of a cast, since none is the player's.
+
+The casts made are not saved: after a load or a break (the same as a shout's)
+the count starts over. A package already done stays done.
+
+TODO(unverified): that the cast time is the charge of a spell that is let go
+(never less than the spell's own) and the whole of a stream (an NPC's usual
+stream when 0); that a most below the least means the least, and 0 casts one;
+that a broken-off stream does not count; how long raising and lowering the
+hands takes (one second here); and what becomes of one a spell already flying
+meets (it is a hit like any other). Not done: a spell given as a type ("Spells:
+Range Target", 4 of the masters' 74 `UseMagic` packages: J'zargo's practice,
+Ancano at the Eye, Ildari, a College change-of-location one), and `UseWeapon` out of a fight.
 
 ## Riders and horses
 

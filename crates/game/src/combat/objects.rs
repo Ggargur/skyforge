@@ -13,22 +13,38 @@
 //! meets a thing only where its collision stands between the two.
 //! An arrow that meets a thing whose next stage ignores outside damage
 //! hits it (`OnHit`) and stops there.
-//! Not done: spells and explosions on things, blows of anyone else.
+//! A spell meets a thing where its missile or stream crosses its solid
+//! collision, or its object bounds when it has none (an oil pool has only
+//! a trigger volume); an explosion's reach is [`super::blast`]'s.
+//! TODO(unverified): that the bounds stand for what a spell meets there.
+//! Not done: blows of anyone else.
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
+use sky_records::field::Bounds;
 use sky_runtime::Runtime;
 use sky_runtime::destruction::{Breakable, ObjectHit};
+use sky_runtime::magic::MagicItem;
+use sky_world::Transform;
 
 use super::{Combat, Swing, in_reach};
+use crate::adapt::model_matrix;
 
 /// Where a swing comes from over the feet.
 const CHEST: f32 = 90.0;
+/// How far past the end of a spell's way a thing's collision is still
+/// met: the way often ends on that very surface, give or take a rounding.
+const SURFACE: f32 = 1.0;
 
+#[derive(Clone, Copy)]
 struct Thing {
     id: GlobalFormId,
     guarded: bool,
+    /// Its object bounds where it stands, for what has no solid
+    /// collision: from the world to the model.
+    to_model: Mat4,
+    bounds: Bounds,
 }
 
 impl Thing {
@@ -38,6 +54,17 @@ impl Thing {
         let len = from.distance(to);
         let at = world.ray_hit(self.id.0, from, to - from, len)??;
         Some(at / len.max(1e-6))
+    }
+
+    /// Whether a spell going from `from` to `to` meets it: its solid
+    /// collision, or for one without (an oil pool, a gas cloud) its
+    /// object bounds.
+    fn spelled(&self, world: &CollisionWorld, from: Vec3, to: Vec3) -> bool {
+        let len = from.distance(to) + SURFACE;
+        match world.ray_hit(self.id.0, from, to - from, len) {
+            Some(hit) => hit.is_some(),
+            None => crosses(self.to_model, self.bounds, from, to),
+        }
     }
 
     /// The point of its collision nearest `to`, if within `reach`.
@@ -58,9 +85,32 @@ pub(super) struct Things<'a> {
 impl<'a> Things<'a> {
     pub(super) fn of(rt: &Runtime, world: Option<&'a CollisionWorld>) -> Things<'a> {
         let list = world.map_or_else(Vec::new, |_| rt.breakables());
-        let thing = |Breakable { id, guarded, .. }| Thing { id, guarded };
+        let thing = |b: Breakable| {
+            let at = Transform {
+                position: b.position,
+                rotation: b.angle,
+                scale: b.scale,
+            };
+            Thing {
+                id: b.id,
+                guarded: b.guarded,
+                to_model: model_matrix(&at).inverse(),
+                bounds: b.bounds,
+            }
+        };
         let list = list.into_iter().map(thing).collect();
         Things { list, world }
+    }
+
+    /// The things a spell going from `from` to `to` meets.
+    pub(super) fn touched(&self, from: Vec3, to: Vec3) -> Vec<GlobalFormId> {
+        let Some(world) = self.world else {
+            return Vec::new();
+        };
+        (self.list.iter())
+            .filter(|t| t.spelled(world, from, to))
+            .map(|t| t.id)
+            .collect()
     }
 
     /// The first thing on the way from `from` to `to`, how far along, and
@@ -106,7 +156,87 @@ impl<'a> Things<'a> {
     }
 }
 
+/// Whether the segment from `from` to `to` crosses the box `b` of a
+/// model that `to_model` takes the world to. A box with no size is met by
+/// nothing.
+fn crosses(to_model: Mat4, b: Bounds, from: Vec3, to: Vec3) -> bool {
+    let low = Vec3::from(b.min.map(f32::from));
+    let high = Vec3::from(b.max.map(f32::from));
+    let a = to_model.transform_point3(from);
+    let d = to_model.transform_point3(to) - a;
+    if !a.is_finite() || !d.is_finite() || low == high {
+        return false;
+    }
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for i in 0..3 {
+        if d[i].abs() < 1e-6 {
+            if a[i] < low[i] || a[i] > high[i] {
+                return false;
+            }
+            continue;
+        }
+        let (s, t) = ((low[i] - a[i]) / d[i], (high[i] - a[i]) / d[i]);
+        enter = enter.max(s.min(t));
+        leave = leave.min(s.max(t));
+    }
+    enter <= leave
+}
+
+/// Seconds a spell must be off a thing to be applied to it anew: a
+/// stream's effects are told once, not every frame.
+const APPLIED_ANEW: f32 = 0.5;
+/// Things and spells on them remembered at once.
+const MAX_APPLIED: usize = 64;
+
+/// The spells on things now: the thing, the spell's first effect, and the
+/// seconds left.
+#[derive(Debug, Default)]
+pub(super) struct OnThings(Vec<(GlobalFormId, GlobalFormId, f32)>);
+
+impl OnThings {
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(super) fn pass(&mut self, dt: f32) {
+        self.0.retain_mut(|s| {
+            s.2 -= dt.max(0.0);
+            s.2 > 0.0
+        });
+    }
+
+    /// Notes `effect` on `thing`; whether it was not on it.
+    fn put(&mut self, thing: GlobalFormId, effect: GlobalFormId) -> bool {
+        let known = (self.0.iter_mut()).find(|s| s.0 == thing && s.1 == effect);
+        if let Some(s) = known {
+            s.2 = APPLIED_ANEW;
+            return false;
+        }
+        if self.0.len() >= MAX_APPLIED {
+            self.0.remove(0);
+        }
+        self.0.push((thing, effect, APPLIED_ANEW));
+        true
+    }
+}
+
 impl Combat {
+    /// The spell `item` of `caster` met the thing `id`.
+    pub(super) fn spell_on_thing(
+        &mut self,
+        rt: &mut Runtime,
+        id: GlobalFormId,
+        caster: GlobalFormId,
+        item: &MagicItem,
+    ) {
+        let effects: Vec<_> = item.effects.iter().map(|e| e.def.id).collect();
+        if let Some(&first) = effects.first()
+            && self.on_things.put(id, first)
+        {
+            rt.magic_on_object(id, caster, item.id, &effects);
+        }
+    }
+
     /// The player's swing or bash lands on the thing `id`: each weapon of
     /// it takes its damage off.
     pub(super) fn strike_thing(
@@ -170,7 +300,17 @@ mod tests {
         assert!(world.settle(Duration::from_secs(5)));
         world.step();
         let id = GlobalFormId(1);
-        (world, Thing { id, guarded })
+        let bounds = Bounds::default();
+        let to_model = Mat4::IDENTITY;
+        (
+            world,
+            Thing {
+                id,
+                guarded,
+                to_model,
+                bounds,
+            },
+        )
     }
 
     fn only((world, thing): &(CollisionWorld, Thing)) -> Things<'_> {
@@ -213,6 +353,68 @@ mod tests {
         assert_eq!(gas.in_reach(ME, 0.0, 140.0), None);
         assert_eq!(gas.between(ME, FOE), None);
         assert!(gas.crossed(Vec3::new(-200.0, 0.0, 50.0), FOE).is_none());
+    }
+
+    #[test]
+    fn a_spell_that_ends_on_a_thing_meets_it() {
+        let lamp = thing(
+            Some((Vec3::new(7289.4, -8192.3, -2383.8), [20.0; 3])),
+            false,
+        );
+        let (world, t) = &lamp;
+        for i in 0..200 {
+            let a = i as f32 * 2.4;
+            let off = Vec3::new(a.cos(), a.sin(), i as f32 / 100.0 - 1.0) * 200.0;
+            let from = Vec3::new(7289.4, -8192.3, -2383.8) + off;
+            let wall = world.world_ray(from, -off, 400.0).expect("the lamp");
+            let on = from - off.normalize() * wall;
+            assert_eq!(only(&lamp).touched(from, on), [t.id], "{i}");
+            // Not one it stops short of.
+            let short = from - off.normalize() * (wall - 5.0);
+            assert!(only(&lamp).touched(from, short).is_empty(), "{i}");
+        }
+    }
+
+    #[test]
+    fn a_flat_things_bounds_are_crossed_only_through_them() {
+        // An oil pool turned a quarter turn: long along X, then along Y.
+        let b = Bounds {
+            min: [-90, -10, 0],
+            max: [90, 10, 14],
+        };
+        let at = Transform {
+            position: [0.0; 3],
+            rotation: [0.0, 0.0, PI / 2.0],
+            scale: 1.0,
+        };
+        let pool = model_matrix(&at).inverse();
+        let down = |x, y| {
+            let from = Vec3::new(x, y, 100.0);
+            crosses(pool, b, from, from.with_z(-10.0))
+        };
+        assert!(down(0.0, 80.0));
+        assert!(!down(80.0, 0.0));
+        // Short of it, and nothing for numbers that are none.
+        assert!(!crosses(pool, b, Vec3::Z * 100.0, Vec3::Z * 20.0));
+        assert!(!crosses(pool, b, Vec3::splat(f32::NAN), Vec3::ZERO));
+        assert!(!crosses(pool, Bounds::default(), Vec3::Z, -Vec3::Z));
+    }
+
+    #[test]
+    fn a_stream_is_applied_to_a_thing_once_until_it_leaves() {
+        let (thing, fire) = (GlobalFormId(1), GlobalFormId(2));
+        let mut on = OnThings::default();
+        assert!(on.put(thing, fire));
+        for _ in 0..600 {
+            on.pass(1.0 / 60.0);
+            assert!(!on.put(thing, fire));
+        }
+        on.pass(1.0);
+        assert!(on.put(thing, fire));
+        for n in 0..1000 {
+            on.put(GlobalFormId(n), fire);
+        }
+        assert_eq!(on.0.len(), MAX_APPLIED);
     }
 
     #[test]
