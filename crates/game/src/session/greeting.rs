@@ -69,6 +69,15 @@ fn opening(topic: GreetTopic) -> OpeningTopic {
     }
 }
 
+impl Greeting {
+    /// How far the player may be for the talk `actor` comes to open: a
+    /// package may have it speak from farther than a talk is held at.
+    pub(super) fn reach(&self, actor: GlobalFormId) -> Option<f32> {
+        let coming = self.coming.as_ref().filter(|a| a.actor == actor)?;
+        Some(coming.way.distance + SPEAK_HEIGHT)
+    }
+}
+
 /// Stops the walk and the runtime's waiting for it.
 fn let_go(coming: &mut Option<Approach>, ai: &mut Ai, rt: &mut Runtime) {
     if let Some(a) = coming.take() {
@@ -107,7 +116,9 @@ impl<A: AudioOut> Session<A> {
         let space = self.travel.current();
         let player = self.camera.position - Vec3::Z * EYE_HEIGHT;
         let with = self.talk.as_ref().map(|t| t.conversation.speaker());
-        let dangers = self.dangers();
+        // Asked at a look only: it walks the actors.
+        g.look_in -= dt;
+        let dangers = (g.look_in <= 0.0 && with.is_none()).then(|| self.dangers());
         let dead = self.turn.is_dead();
         let waiting = self.travel.is_waiting() || self.loading.up || self.play.teleport.is_some();
         let cell = match space {
@@ -157,22 +168,19 @@ impl<A: AudioOut> Session<A> {
         }
 
         let cart = rt.vehicle_of(me).is_some() || rt.player_controls().ai_driven;
-        if dead
-            || waiting
-            || cart
-            || dangers.in_air
-            || dangers.alarm
-            || dangers.enemies_near
-            || rt.combat_target(me).is_some()
+        if dead || waiting || cart {
+            let_go(&mut g.coming, &mut ai.ai, rt);
+            return;
+        }
+        let Some(dangers) = dangers else {
+            return;
+        };
+        g.look_in = LOOK_EVERY;
+        if dangers.in_air || dangers.alarm || dangers.enemies_near || rt.combat_target(me).is_some()
         {
             let_go(&mut g.coming, &mut ai.ai, rt);
             return;
         }
-        g.look_in -= dt;
-        if g.look_in > 0.0 {
-            return;
-        }
-        g.look_in = LOOK_EVERY;
 
         // Where a way's trigger is, and whether the player is in it.
         let within = |rt: &Runtime, actor: GlobalFormId, way: &GreetWay, own: Vec3| {
@@ -225,7 +233,13 @@ impl<A: AudioOut> Session<A> {
             };
             let near = feet.truncate().distance(player.truncate()) <= a.way.distance
                 && (feet.z - player.z).abs() <= SPEAK_HEIGHT;
-            if near && rt.can_open_with(a.actor, a.topic) {
+            // What it had to say is no longer valid: it gives up.
+            if near && !rt.can_open_with(a.actor, a.topic) {
+                g.again.push((a.actor, AGAIN_AFTER));
+                ai.ai.detour(a.actor, None);
+                return;
+            }
+            if near {
                 eprintln!("greeting: {:08x} speaks to the player", a.actor.0);
                 ai.ai.detour(a.actor, None);
                 rt.set_opening(Some((a.actor, a.topic)));

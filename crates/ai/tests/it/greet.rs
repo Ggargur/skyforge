@@ -105,3 +105,25 @@ fn a_greeting_package_taken_away_tells_no_end() {
     tick_noon(&mut ai, &nav, wait, 60);
     assert!(ai.greet_pending(actor).is_some());
 }
+
+/// A line's fragment may take the package away while the talk goes on: it
+/// stays until the talk is over, and ends greeted.
+#[test]
+fn a_greeting_package_is_not_taken_from_an_actor_mid_talk() {
+    let nav = floor_nav();
+    let wait = Vec3::new(1200.0, 200.0, 0.0);
+    let (mut ai, mut s) = greeting();
+    let package = s.packages.remove(0);
+    ai.add(s);
+    let actor = gid(0x50);
+    assert!(ai.set_scene_package(actor, Some(package.clone())));
+    tick_noon(&mut ai, &nav, wait, 60);
+    ai.talk(actor, Some(0.0));
+    assert!(ai.set_scene_package(actor, None));
+    let events = tick_noon(&mut ai, &nav, wait, 60 * 3);
+    assert!(events.is_empty(), "{events:?}");
+    ai.talk(actor, None);
+    ai.greeted(actor);
+    let events = tick_noon(&mut ai, &nav, wait, 60);
+    assert_eq!(ends(&events), 1, "{events:?}");
+}
