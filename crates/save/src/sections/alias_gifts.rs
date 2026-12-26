@@ -102,7 +102,8 @@ mod tests {
                 .collect(),
         };
         let good = gift(&[(0x20, 1), (0x21, MAX_COUNT)]);
-        assert_eq!(decode(std::slice::from_ref(&good)).unwrap(), [good.clone()]);
+        let one = std::slice::from_ref(&good);
+        assert_eq!(decode(one).unwrap(), one);
         assert!(decode(&[gift(&[(0x20, 0)])]).is_err());
         assert!(decode(&[gift(&[(0x20, MAX_COUNT + 1)])]).is_err());
         assert!(decode(&[gift(&[(0x20, 1), (0x20, 1)])]).is_err());
