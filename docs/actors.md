@@ -633,8 +633,8 @@ At a crafting bench the view is the actor's own camera. The bench states of
 alchemy lab, cooking spit and pot, smelter, oven, mills) raise
 `StartAnimatedCamera`, and from then until the player is up the view is the
 skeleton's bone `Camera3rd [Cam3]`, in the space of the body, as the
-graph's clips pose it, looking along its +Y. The enter clip carries it
-there. The clips' translation counts although the skeleton locks it: from
+graph's clips pose it, looking along its +Y. It gets there as the state's
+clips fade in. The clips' translation counts although the skeleton locks it: from
 its reference place every bench would look the same, and the clips' place
 puts the enchanter within 3 units and half a degree of the view measured
 in UESP's picture `File:SR-activity-Enchanting.jpg`. The mouse does not

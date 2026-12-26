@@ -348,7 +348,7 @@ impl<A: AudioOut> Session<A> {
     /// it is. On furniture the view is third person whatever the key, and
     /// where the graph moves the camera (the crafting benches) it is the
     /// actor's camera bone, which walls do not stop (UESP,
-    /// Skyrim:Frostmere Crypt: a bench's view from behind a wall).
+    /// Skyrim:Frostmere Crypt: a grindstone's camera leaves the cell).
     pub(super) fn view_camera(&self) -> FlyCamera {
         if let Some(camera) = self.race_menu_camera() {
             camera
