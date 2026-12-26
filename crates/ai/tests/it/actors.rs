@@ -1733,7 +1733,10 @@ fn a_scene_package_given_again_goes_anew_without_events() {
     assert_eq!(ai.scene_package_activity(gid(0x50)), None, "not looked at");
     // A save made now keeps no way to the old place.
     let kept = &ai.memories()[0].procedure;
-    assert_eq!(*kept, sky_ai::procedure::Procedure::new(ProcedureKind::Travel));
+    assert_eq!(
+        *kept,
+        sky_ai::procedure::Procedure::new(ProcedureKind::Travel)
+    );
     let events = tick_noon(&mut ai, &nav, chair, 2);
     assert_eq!(ai.actors()[0].packages.len(), own + 1);
     assert_eq!(
