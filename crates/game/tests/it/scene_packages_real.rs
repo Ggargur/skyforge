@@ -213,11 +213,12 @@ fn a_guide_waits_for_the_player_he_escorts() {
 
 /// Ralof's escort to Riverwood with the player far behind: he goes on,
 /// waits once she has caught up and stays behind, goes on when she comes
-/// up again, and arrives.
+/// up again, and brings her into Riverwood.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_guide_who_set_out_alone_waits_once_the_player_has_caught_up() {
-    const GOAL: GlobalFormId = GlobalFormId(0x0003_8B08);
+    // `MQ102RalofTravelToGerdur`: what he does once she is in Riverwood.
+    const TO_GERDUR: GlobalFormId = GlobalFormId(0x0003_E08F);
     let spot = Vec3::new(13548.0, -50786.0, 275.0);
     let Some(mut r) = start(Place::Spot("Tamriel", spot), |_| {}) else {
         return;
@@ -228,31 +229,25 @@ fn a_guide_who_set_out_alone_waits_once_the_player_has_caught_up() {
     assert!(rt(&mut r).set_stage(MQ102, 15));
     r.wait(60);
     // The stages left them up by Helgen. The player onto the road first,
-    // farther from where he will stand than the branch's 1500.
+    // farther from where he will stand than the branch's 1500. She stands
+    // about for long: the wolves are not to have her.
     move_by(rt(&mut r), player, ROAD, [-2200.0, -1200.0, 600.0]);
+    let health = vec![Value::String("Health".into()), Value::Float(100_000.0)];
+    call(rt(&mut r), player, "Actor", "ForceActorValue", health);
     r.wait(120);
     move_to(rt(&mut r), RALOF, ROAD);
     r.until("Ralof's escort package", 60, |s, _| {
         ralof(s).is_some_and(|a| a.0 == ESCORT)
     });
-    let goal = Vec3::from(rt(&mut r).position(GOAL).expect("the marker"));
-    let apart = |r: &Headless| {
-        let at = ralof(&r.session).expect("Ralof").2;
-        at.truncate().distance(r.feet().truncate())
-    };
     let from = ralof(&r.session).expect("Ralof").2;
-    r.wait(300);
+    r.wait(90);
     let (_, kind, at, _) = ralof(&r.session).expect("Ralof");
-    assert_eq!(
-        kind,
-        ProcedureKind::Travel,
-        "the player is {} off",
-        apart(&r)
-    );
-    assert!(at.distance(from) > 600.0, "he set out: {from} to {at}");
+    assert_eq!(kind, ProcedureKind::Travel, "alone");
+    assert!(at.distance(from) > 300.0, "he set out: {from} to {at}");
 
-    for stop in 0..2 {
-        move_to(rt(&mut r), player, RALOF);
+    // Twice she comes up the road and stops, short of Riverwood.
+    for (stop, up) in [[0.0, 0.0, 50.0], [450.0, 1300.0, 50.0]].iter().enumerate() {
+        move_by(rt(&mut r), player, ROAD, *up);
         r.until("the escort", 10, |s, _| {
             ralof(s).is_some_and(|a| a.1 == ProcedureKind::Escort)
         });
@@ -260,34 +255,44 @@ fn a_guide_who_set_out_alone_waits_once_the_player_has_caught_up() {
         let choice = ai.actor(RALOF).and_then(|a| a.choice()).expect("runs");
         assert_eq!(choice.allow.escort_wait, Some(600), "the package's own");
         // She stands: he goes on to 600 ahead and waits there.
-        r.wait(420);
+        r.wait(600);
         let held = ralof(&r.session).expect("Ralof").2;
         r.wait(180);
-        let (_, kind, still, doing) = ralof(&r.session).expect("Ralof");
-        let gap = apart(&r);
+        let (id, kind, still, doing) = ralof(&r.session).expect("Ralof");
+        let gap = still.truncate().distance(r.feet().truncate());
         // The road bends, so he may take a few steps to stay at 600.
         assert!(
             still.distance(held) < 200.0,
             "stop {stop}: {held} to {still}"
         );
         assert!((500.0..900.0).contains(&gap), "stop {stop}: {gap} ahead");
-        assert_eq!((kind, doing), (ProcedureKind::Escort, Activity::Going));
+        assert_eq!(
+            (id, kind, doing),
+            (ESCORT, ProcedureKind::Escort, Activity::Going)
+        );
     }
-    // She keeps up with him, to the end.
-    let mut left = f32::MAX;
-    for _ in 0..120 {
+    // She keeps up with him: he brings her into Riverwood, where the
+    // quest takes over (`MQ102PlayerScript`, stage 35).
+    let mut led = None;
+    for _ in 0..60 {
         move_to(rt(&mut r), player, RALOF);
-        r.wait(60);
-        left = ralof(&r.session)
-            .expect("Ralof")
-            .2
-            .truncate()
-            .distance(goal.truncate());
-        if left <= 200.0 {
+        r.wait(20);
+        let stages = rt(&mut r).quest(MQ102B).expect("MQ102B").stages_done;
+        if stages.contains(&35) {
             break;
         }
+        led = ralof(&r.session).map(|a| (a.0, a.1));
     }
-    assert!(left <= 200.0, "{left} short of Riverwood");
+    assert_eq!(led, Some((ESCORT, ProcedureKind::Escort)), "to the last");
+    let stages = rt(&mut r).quest(MQ102B).expect("MQ102B").stages_done;
+    assert!(stages.contains(&35), "not in Riverwood: {stages:?}");
+}
+
+/// A native of `class` called on `who`.
+fn call(rt: &mut Runtime, who: GlobalFormId, class: &str, name: &str, args: Vec<Value>) {
+    let on = ObjRef::new(form_handle(who), class);
+    rt.vm_mut().call_method(on, name, args);
+    rt.run_ops(1_000_000);
 }
 
 /// What Ralof runs, how and where.
@@ -303,11 +308,10 @@ fn ralof(s: &Session<FakeAudio>) -> Option<(GlobalFormId, ProcedureKind, Vec3, A
 
 /// `ObjectReference.MoveTo` with offsets.
 fn move_by(rt: &mut Runtime, who: GlobalFormId, to: GlobalFormId, by: [f32; 3]) {
-    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
-    let mut args = vec![Value::Object(object(to))];
+    let to = Value::Object(ObjRef::new(form_handle(to), "ObjectReference"));
+    let mut args = vec![to];
     args.extend(by.map(Value::Float));
-    rt.vm_mut().call_method(object(who), "MoveTo", args);
-    rt.run_ops(1_000_000);
+    call(rt, who, "ObjectReference", "MoveTo", args);
 }
 
 /// `ObjectReference.MoveTo`.
