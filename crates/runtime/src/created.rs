@@ -243,9 +243,10 @@ impl State {
     pub(crate) fn unmake_unseen(&mut self, ids: &[GlobalFormId]) {
         for &id in ids {
             let unseen = id.plugin_index() == CREATED_PLUGIN
-                && self.refs.get(&id).is_some_and(|r| {
-                    r.as_ref().is_some_and(|r| r.disabled)
-                })
+                && self
+                    .refs
+                    .get(&id)
+                    .is_some_and(|r| r.as_ref().is_some_and(|r| r.disabled))
                 && !self.inventories.held.contains_key(&id)
                 && self.aliases_holding(id).is_empty();
             if unseen {

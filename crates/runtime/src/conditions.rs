@@ -948,10 +948,7 @@ impl State {
             let factions = factions.unwrap_or_default();
             self.lookups.base_factions.insert(actor, (level, factions));
         }
-        self.lookups
-            .base_factions
-            .get(&actor)
-            .map_or(&[], |k| &k.1)
+        self.lookups.base_factions.get(&actor).map_or(&[], |k| &k.1)
     }
 
     /// Reads what [`State::actors_of`] asks of every placed actor, off the

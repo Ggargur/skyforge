@@ -351,7 +351,11 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
     made.extend(sub(b"ALCA", &u(0)));
     made.extend(sub(b"ALCL", &u(0)));
     made.extend(sub(b"ALED", &[]));
-    quests.extend(quest(Q_HALF, "Half", &[made, loc_alias(1, b"L2", 0, &[is_id(LOC)])]));
+    quests.extend(quest(
+        Q_HALF,
+        "Half",
+        &[made, loc_alias(1, b"L2", 0, &[is_id(LOC)])],
+    ));
     // A matching alias with `GetInFaction GUILD`.
     let mut guild = sub(b"ALST", &u(0));
     guild.extend(sub(b"ALID", &zstr("Member")));

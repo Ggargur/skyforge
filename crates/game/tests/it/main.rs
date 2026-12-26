@@ -2,7 +2,6 @@
 //! whole engine again. A new test file goes in this directory with a `mod`
 //! line here. One file's tests: `cargo test -p sky-game --test it <file>::`.
 
-mod change_location_real;
 mod activators_real;
 mod actors_real;
 mod additive_real;
@@ -25,6 +24,7 @@ mod calendar_real;
 mod carts_real;
 mod cells;
 mod chair_entry_real;
+mod change_location_real;
 mod claw_doors_real;
 mod collision_vs_render;
 mod combat;
