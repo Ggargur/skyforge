@@ -1,6 +1,6 @@
 //! Saving and loading: snapshots taken on the frame and written on a
-//! worker, saves read on a worker and swapped in on a frame, and the one
-//! method that lists everything a load resets.
+//! worker, and saves read on a worker and swapped in on a frame. What a
+//! load drops of the game left behind is `in_play`'s.
 
 use sky_runtime::SaveRequest;
 use std::path::PathBuf;
@@ -451,14 +451,12 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    /// Swaps in a loaded save: the runtime, the clock and the player, and
-    /// every system's state of the game left behind goes.
+    /// Swaps in a loaded save: the runtime, the clock and the player, once
+    /// the game left behind is put down ([`Session::leave_game`]).
     fn apply_load(&mut self, mut l: Loaded, scene: &mut dyn SceneSink) {
         let t = Instant::now();
         let covered = std::mem::take(&mut self.covered);
-        // A save still waiting for its picture is of the game left behind,
-        // and the time played is the loaded one's.
-        self.saves.shutters.clear();
+        // The time played is the loaded save's.
         self.saves.played = l.info.play_seconds as f64;
         self.saves.settled = 0;
         // A save that went in takes the place of the main menu's choice.
@@ -474,100 +472,7 @@ impl<A: AudioOut> Session<A> {
         {
             self.toggle_fly();
         }
-        // Spaces prefetched or just left hold bodies picked for the game
-        // left behind.
-        self.travel.discard_staged();
-        // The conversation, the arrows in the air and the player's block
-        // and draw belong to the game left behind.
-        self.end_talk(scene);
-        self.heads.clear(scene);
-        self.play.talk_request = None;
-        self.play.prepared_talk = None;
-        self.play.acts.clear();
-        self.turn.save_loading();
-        self.saves.after_death = None;
-        self.saves.death_older = None;
-        // A release decided on the frame of the load is of the game left
-        // behind: it must not pass days over, nor move, the loaded one.
-        self.play.released = None;
-        // So is the door it was about to go through (the jail's, the
-        // release's): it would take the loaded game through it.
-        self.play.teleport = None;
-        // The blood and sprays of the game left behind go.
-        self.hit_effects.clear();
-        self.water.forget();
-        self.rig.forget_fall();
-        self.trap_contacts.clear();
-        self.screen_blood.blood.clear();
-        // So do its message boxes: one left up would hold the loaded
-        // world still.
-        if let Some(ui) = self.ui.as_mut() {
-            ui.clear_messages();
-        }
-        // So do the item menus (the favourites are the runtime's).
-        if self.items.trading_with().is_some()
-            && let Some(m) = self
-                .ui
-                .as_mut()
-                .and_then(|ui| ui.item_menu(sky_ui::ItemMenuKind::Container))
-        {
-            m.close();
-        }
-        self.items = Default::default();
-        self.play.item_activation = None;
-        self.play.pickpocket_request = None;
-        self.play.read_request = None;
-        self.play.favorites_request = false;
-        self.play.hotkey_requests.clear();
-        self.close_book(scene);
-        self.close_race_menu();
-        self.help = Default::default();
-        self.update_help(0.0);
-        self.play.lock_activation = None;
-        self.play.bench_activation = None;
-        // The skills, training and tween menus show the old game's
-        // numbers; a confirmation waiting is for its skills.
-        self.progression.reset(self.ui.as_mut());
-        self.map = Default::default();
-        if let Some(ui) = self.ui.as_mut() {
-            ui.drop_map();
-        }
-        self.play.answers.clear();
-        self.play.train_request = None;
-        self.play.tween_request = false;
-        self.play.skills_request = false;
-        // The journal shows the old game's quests.
-        self.reset_journal();
-        // A save keeps no crouch: up at once, the HUD's eye with it, or
-        // the screen would tell of what the load made it forget.
-        self.sneaking = false;
-        self.quest_markers = Default::default();
-        self.forget_rest();
-        // The furniture too: the player is not on the old game's chair.
-        self.forget_furniture();
-        // Nor does the view turn from the old game's seat to the new one's.
-        (self.ride_heading, self.ride_eye) = (None, None);
-        if self.crafting.take().is_some()
-            && let Some(menu) = self.ui.as_mut().and_then(|u| u.crafting())
-        {
-            menu.close();
-        }
-        if let Some(l) = self.lockpicking.take() {
-            if let (Some(voice), Some(audio)) = (l.tension, self.audio.as_mut()) {
-                audio.out.stop(voice, 0.0);
-            }
-            if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
-                menu.close();
-            }
-            scene.remove_moving(crate::lockpicking::LOCK_DRAW_KEY);
-            scene.remove_moving(crate::lockpicking::PICK_DRAW_KEY);
-        }
-        if let Some(ui) = self.ui.as_mut()
-            && let Some(kind) = ui.open_item_menu()
-            && let Some(m) = ui.item_menu(kind)
-        {
-            m.take_down();
-        }
+        self.leave_game(scene);
         if let Some(ai) = self.ai.as_mut() {
             // Out of the old runtime, before the new one comes.
             ai.drop_summons(self.scripts.as_mut().map(|s| &mut s.host));
@@ -593,12 +498,10 @@ impl<A: AudioOut> Session<A> {
         if let Some(audio) = self.audio.as_mut() {
             audio.forget_game();
         }
-        // A new game still starting, or its opening waiting for it, never
-        // comes over the loaded one.
-        self.play.opening_wanted = false;
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
+        // A new game still starting never comes over the loaded one.
         sc.drop_boot();
         let old = sc
             .host
@@ -613,11 +516,6 @@ impl<A: AudioOut> Session<A> {
         if let Some(rt) = sc.host.runtime_mut() {
             self.turn.save_loaded(rt);
         }
-        // Nothing asked of the game left behind carries over.
-        self.play.acts.clear();
-        self.play.journey = None;
-        self.play.auto_move = false;
-        self.play.pause_asked = None;
         // The new runtime is told the sky's place again.
         self.weather_view.place = None;
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;

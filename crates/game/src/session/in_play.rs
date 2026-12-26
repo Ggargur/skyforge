@@ -6,7 +6,10 @@ use std::time::Instant;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Teleport;
 
+use super::Session;
+use crate::audio::AudioOut;
 use crate::player::Act;
+use crate::sink::SceneSink;
 
 /// What was asked for and is not yet done, and what is under way, in the
 /// game being played. A load replaces it whole, so a field's default must
@@ -66,4 +69,249 @@ pub(super) struct GameInPlay {
     pub(super) opening_wanted: bool,
     /// The wait after the death is over: load the last save this frame.
     pub(super) reload_after_death: bool,
+}
+
+impl<A: AudioOut> Session<A> {
+    /// Puts down the game being played, for a load: what it holds outside
+    /// the Session is given back first, then what is its own goes.
+    pub(super) fn leave_game(&mut self, scene: &mut dyn SceneSink) {
+        // The conversation, then the heads it turned.
+        self.end_talk(scene);
+        self.heads.clear(scene);
+        self.trap_contacts = Default::default();
+        // Its message boxes: one left up would hold the loaded world still.
+        if let Some(ui) = self.ui.as_mut() {
+            ui.clear_messages();
+        }
+        // The item menus (the favourites are the runtime's).
+        if self.items.trading_with().is_some()
+            && let Some(m) = self
+                .ui
+                .as_mut()
+                .and_then(|ui| ui.item_menu(sky_ui::ItemMenuKind::Container))
+        {
+            m.close();
+        }
+        self.items = Default::default();
+        self.close_book(scene);
+        self.close_race_menu();
+        self.help = Default::default();
+        self.update_help(0.0);
+        // The skills, training and tween menus show the old game's
+        // numbers; a confirmation waiting is for its skills.
+        self.progression.reset(self.ui.as_mut());
+        self.map = Default::default();
+        if let Some(ui) = self.ui.as_mut() {
+            ui.drop_map();
+        }
+        // The journal shows the old game's quests.
+        self.reset_journal();
+        self.quest_markers = Default::default();
+        self.forget_rest();
+        // The furniture too: the player is not on the old game's chair.
+        self.forget_furniture();
+        // Nor does the view turn from the old game's seat to the new one's.
+        (self.ride_heading, self.ride_eye) = (None, None);
+        if self.crafting.take().is_some()
+            && let Some(menu) = self.ui.as_mut().and_then(|u| u.crafting())
+        {
+            menu.close();
+        }
+        if let Some(l) = self.lockpicking.take() {
+            if let (Some(voice), Some(audio)) = (l.tension, self.audio.as_mut()) {
+                audio.out.stop(voice, 0.0);
+            }
+            if let Some(menu) = self.ui.as_mut().and_then(|u| u.lockpicking()) {
+                menu.close();
+            }
+            scene.remove_moving(crate::lockpicking::LOCK_DRAW_KEY);
+            scene.remove_moving(crate::lockpicking::PICK_DRAW_KEY);
+        }
+        if let Some(ui) = self.ui.as_mut()
+            && let Some(kind) = ui.open_item_menu()
+            && let Some(m) = ui.item_menu(kind)
+        {
+            m.take_down();
+        }
+        self.forget_game_in_play();
+    }
+
+    /// Drops what the game left behind has of its own in the Session. Every
+    /// field is named: a new one does not compile until it has its place
+    /// here, or in [`GameInPlay`].
+    fn forget_game_in_play(&mut self) {
+        let Session {
+            // Done here.
+            play,
+            travel,
+            turn,
+            saves,
+            hit_effects,
+            water,
+            rig,
+            screen_blood,
+            sneaking,
+
+            // Cleared or given back by the calls in `leave_game`, which
+            // comes here last. `heads` and `ui` themselves stay: they hold
+            // what is the load order's and the launch's too.
+            trap_contacts: _,
+            heads: _,
+            ui: _,
+            talk: _,
+            scripted: _,
+            face_keys: _,
+            items: _,
+            help: _,
+            map: _,
+            quest_markers: _,
+            ride_heading: _,
+            ride_eye: _,
+            reading: _,
+            race_menu: _,
+            progression: _,
+            journal: _,
+            rest: _,
+            furniture: _,
+            crafting: _,
+            lockpicking: _,
+
+            // Seen to by `apply_load`, in its order round `load_runtime`;
+            // `covered` and `menu_load` are the load's own.
+            scripts: _,
+            ai: _,
+            audio: _,
+            clock: _,
+            sky: _,
+            weather_view: _,
+            camera: _,
+            covered: _,
+            menu_load: _,
+
+            // Seen to by the arrival the load ends in (`arrive`), all but
+            // the first two only when the space changes. A save without a
+            // player, or of a space that cannot be shown, ends in no
+            // arrival: these then stay with the space still shown.
+            auto_doors: _,
+            loading: _,
+            lighting: _,
+            clear: _,
+            sky_assets: _,
+            sky_loaded: _,
+            sky_ws: _,
+            grid_logged: _,
+            failures_logged_cells: _,
+
+            // Of the launch or the run: the world and its files, settings,
+            // workers, caches of the load order, counters and timing logs.
+            world: _,
+            vfs: _,
+            started: _,
+            threads: _,
+            stream_config: _,
+            cell: _,
+            nif_water: _,
+            first: _,
+            frame: _,
+            anim_clock: _,
+            menu_clock: _,
+            paused_by_host: _,
+            line_pause: _,
+            tick_times: _,
+            quit: _,
+            main_menu_asked: _,
+            settings: _,
+            difficulty: _,
+            camera_settings: _,
+            ui_config: _,
+            audio_start: _,
+            ai_on: _,
+            ai_perf: _,
+            held_timeouts: _,
+            trip: _,
+            travel_failures_logged: _,
+            all_resident: _,
+            journeys: _,
+            travel_flag: _,
+            act_target: _,
+            stealth_words: _,
+            sound_sliders: _,
+            crime_texts: _,
+            impacts: _,
+            emitters: _,
+            names: _,
+            marker_rules: _,
+            discovered_text: _,
+            pending_names: _,
+            skies: _,
+            favor_limits: _,
+            rest_date: _,
+            craft_texts: _,
+            lock_texts: _,
+            lock_models: _,
+            lock_random: _,
+            sky_models: _,
+            book_texts: _,
+            book_art: _,
+
+            // The player's hands and view.
+            input: _,
+            binds: _,
+            keys: _,
+            controls: _,
+            cursor: _,
+            name_opener: _,
+            torch: _,
+            view: _,
+            walk_toggle: _,
+
+            // What the scene, the HUD or the AI hold now, or what is made
+            // again as the frames go: not to be cleared without telling the
+            // other side.
+            help_shown: _,
+            notice: _,
+            prompt: _,
+            prompt_view: _,
+            scene_held: _,
+            ambient_clock: _,
+            had_controls: _,
+            player_body: _,
+            carts: _,
+            strides: _,
+            spell_lights: _,
+            selector: _,
+            lod: _,
+            constellation: _,
+            sky_menu: _,
+            sky_menu_was_open: _,
+
+            // The game's, but a load does not clear them yet.
+            inventory_request: _,
+            magic_request: _,
+            activate: _,
+            jump: _,
+            craft_flag: _,
+            favor_run: _,
+            held_notices: _,
+        } = self;
+        *play = GameInPlay::default();
+        // Spaces prefetched or just left hold bodies picked for it.
+        travel.discard_staged();
+        turn.save_loading();
+        // A death's wait and the older saves to try after it.
+        saves.after_death = None;
+        saves.death_older = None;
+        // A save still waiting for its picture is of this game. Of the rest
+        // of `saves`, a load ends nothing: a save waiting to be written is
+        // still written.
+        saves.shutters.clear();
+        // Its blood and sprays go.
+        hit_effects.clear();
+        water.forget();
+        rig.forget_fall();
+        screen_blood.blood.clear();
+        // A save keeps no crouch: up at once, the HUD's eye with it, or
+        // the screen would tell of what the load made it forget.
+        *sneaking = false;
+    }
 }
