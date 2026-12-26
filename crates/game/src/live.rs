@@ -3079,13 +3079,20 @@ impl LiveAi {
                 self.unseen.remove(&id);
             }
             // Moved to another space, or moved while not running.
-            let away = space.map(|s| self.away_from_runtime(rt, id, s, time));
+            let mut away = space.map(|s| self.away_from_runtime(rt, id, s, time));
             let moved = match (self.away.get(&id), &away) {
                 (Some(old), Some(new)) => old.space != new.space || old.at.distance(new.at) > 1.0,
                 _ => true,
             };
             if !moved {
                 continue;
+            }
+            // A trip under way would put him back: it is chosen anew
+            // from where he was moved.
+            if self.trips.remove(&id).is_some()
+                && let Some(w) = &mut away
+            {
+                w.package = None;
             }
             if running {
                 self.driver.remove_actor(id);
