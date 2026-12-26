@@ -20,6 +20,7 @@ const MQ103: GlobalFormId = GlobalFormId(0xD0800);
 const STONE: GlobalFormId = GlobalFormId(0xDF202);
 const BOSS_ALIAS: u32 = 52;
 const STONE_ALIAS: u32 = 18;
+const MQ104: GlobalFormId = GlobalFormId(0x2610C);
 
 fn runtime(s: &mut Session<FakeAudio>) -> &mut Runtime {
     s.runtime_mut().expect("runtime")
@@ -105,4 +106,19 @@ fn arvel_carries_the_claw_and_the_overlord_the_stone() {
     });
     let rt = runtime(&mut r.session);
     assert_eq!(rt.drop_item(player, STONE, 1), Some(stone));
+    assert!(rt.pick_up(stone, player).is_some());
+
+    // Stage 190's fragment: Farengar has the stone, and on to the dragon.
+    assert!(rt.set_stage(MQ103, 190));
+    r.until("the stone is handed over", 60, |s, _| {
+        let rt = s.runtime_mut().expect("runtime");
+        rt.item_count(player, STONE) == 0
+    });
+    r.wait(30);
+    let rt = runtime(&mut r.session);
+    assert!(!rt.is_held(stone), "nobody has it any more");
+    assert!(rt.is_disabled(stone), "deleted, not lying about");
+    let q = rt.quest(MQ103).expect("running");
+    assert!(q.objectives.get(&80).is_some_and(|o| o.completed));
+    assert!(rt.quest(MQ104).is_some_and(|q| q.stages_done.contains(&10)));
 }

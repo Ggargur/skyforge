@@ -16,6 +16,8 @@ const GUARD: u32 = 0xA11;
 const QUEST: u32 = 0xD20;
 /// A quest that refuses to start after making its item.
 const REFUSED: u32 = 0xD21;
+/// A quest whose made items are Initially Disabled.
+const LATER: u32 = 0xD22;
 
 /// Aliases: 0 the chest, 1 an item made in it, 2 the guard, 3 one in it.
 fn quest_aliases(required_nothing: bool) -> Vec<u8> {
@@ -41,6 +43,28 @@ fn quest_aliases(required_nothing: bool) -> Vec<u8> {
         v.extend(alias(4, "Nothing", b"ALFR", 0));
     }
     v
+}
+
+/// Aliases: 0 the chest, 1 an item made at it, 2 one made in it, both
+/// Initially Disabled.
+fn later_aliases() -> Vec<u8> {
+    let made = |id: u32, at: u32| {
+        [
+            sub(b"ALST", &u32s(id)),
+            sub(b"ALID", &zstr("Later")),
+            sub(b"FNAM", &u32s(0x8000)),
+            sub(b"ALCO", &u32s(ITEM)),
+            sub(b"ALCA", &u32s(at)),
+            sub(b"ALED", &[]),
+        ]
+        .concat()
+    };
+    [
+        alias(0, "Chest", b"ALFR", CHEST),
+        made(1, 0),
+        made(2, 0x8000_0000),
+    ]
+    .concat()
 }
 
 fn booted() -> (Runtime, MemoryLog) {
@@ -105,6 +129,17 @@ fn booted() -> (Runtime, MemoryLog) {
         &[
             record(b"QUST", 0, QUEST, &quest),
             record(b"QUST", 0, REFUSED, &refused),
+            record(
+                b"QUST",
+                0,
+                LATER,
+                &[
+                    sub(b"EDID", &zstr("Later")),
+                    sub(b"DNAM", &dnam(0)),
+                    later_aliases(),
+                ]
+                .concat(),
+            ),
         ]
         .concat(),
     ));
@@ -264,4 +299,166 @@ fn a_reset_container_and_a_deleted_holder_keep_the_item() {
     assert!(!rt.is_held(made));
     let lying = rt.loose_item(made).expect("lies where its holder was");
     assert_eq!(lying.base, item);
+}
+
+fn object(id: sky_loadorder::GlobalFormId) -> Value {
+    Value::Object(ObjRef::new(form_handle(id), "ObjectReference"))
+}
+
+/// Calls `function` on the reference `on`.
+fn on(rt: &mut Runtime, on: sky_loadorder::GlobalFormId, function: &str, args: Vec<Value>) {
+    let who = ObjRef::new(form_handle(on), "ObjectReference");
+    call(rt, who, function, args);
+}
+
+fn remove(
+    rt: &mut Runtime,
+    from: sky_loadorder::GlobalFormId,
+    what: sky_loadorder::GlobalFormId,
+    to: Value,
+) {
+    let args = vec![object(what), Value::Int(1), true.into(), to];
+    on(rt, from, "RemoveItem", args);
+}
+
+/// `RemoveItem` of the reference takes that one out and deletes it, or
+/// moves it to the other container (CK wiki "RemoveItem -
+/// ObjectReference").
+#[test]
+fn a_script_removes_the_held_reference_by_name() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let player = rt.player();
+    rt.add_item(player, item, 2);
+    // Not in this inventory: nothing happens.
+    remove(&mut rt, player, made, Value::None);
+    assert_eq!(rt.item_count(player, item), 2);
+    assert_eq!(rt.item_count(gid(CHEST), item), 1);
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    moves(&mut rt);
+    // To another container: itself.
+    remove(&mut rt, player, made, object(gid(GUARD)));
+    assert_eq!(rt.item_count(player, item), 2);
+    assert_eq!(rt.item_count(gid(GUARD), item), 2);
+    assert_eq!(moves(&mut rt), 1);
+    // Without one: gone for good, one of them, and it was told nothing.
+    remove(&mut rt, gid(GUARD), made, Value::None);
+    assert_eq!(rt.item_count(gid(GUARD), item), 1);
+    assert_eq!(moves(&mut rt), 0, "destroyed: no OnContainerChanged");
+    assert!(!rt.is_held(made));
+    assert!(is_disabled(&mut rt, made));
+    assert_eq!(rt.alias_ref(gid(QUEST), 1), Some(made));
+    assert_ne!(rt.drop_item(gid(GUARD), item, 1), Some(made));
+}
+
+fn is_disabled(rt: &mut Runtime, r: sky_loadorder::GlobalFormId) -> bool {
+    let who = ObjRef::new(form_handle(r), "ObjectReference");
+    matches!(call(rt, who, "IsDisabled", vec![]), Value::Bool(true))
+}
+
+/// CK wiki "DropObject - ObjectReference", notes: `MoveTo` pulls a reference
+/// out of an inventory. "Using the Vanilla Courier": disabling one does not work.
+#[test]
+fn a_script_moves_disables_and_deletes_a_held_reference() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let other = rt.alias_ref(gid(QUEST), 3).expect("filled");
+    on(&mut rt, made, "Disable", vec![false.into()]);
+    assert_eq!(rt.item_count(gid(CHEST), item), 1);
+    let player = rt.player();
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    assert_eq!(rt.drop_item(player, item, 1), Some(made));
+    assert!(rt.pick_up(made, player).is_some());
+    moves(&mut rt);
+    let args = vec![
+        object(gid(GUARD)),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Float(0.0),
+        true.into(),
+    ];
+    on(&mut rt, made, "MoveTo", args);
+    assert_eq!(rt.item_count(player, item), 0);
+    assert!(!rt.is_held(made) && !is_disabled(&mut rt, made));
+    assert_eq!(rt.loose_item(made).expect("lies there").base, item);
+    assert_eq!(moves(&mut rt), 1);
+    // `Delete` of the guard's: its count goes too.
+    on(&mut rt, other, "Delete", vec![]);
+    assert_eq!(rt.item_count(gid(GUARD), item), 0);
+    assert!(!rt.is_held(other) && is_disabled(&mut rt, other));
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert!(!copy.is_held(made) && !copy.is_held(other));
+    assert!(is_disabled(&mut copy, other));
+    assert_eq!(copy.loose_item(made).expect("still there").base, item);
+    assert_eq!(copy.item_count(player, item), 0);
+}
+
+#[test]
+fn two_quest_references_dropped_in_one_stack_both_lie_down() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let other = rt.alias_ref(gid(QUEST), 3).expect("filled");
+    let player = rt.player();
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    assert_eq!(rt.transfer(gid(GUARD), player, item, 1), 1);
+    rt.add_item(player, item, 1);
+    // Two of three: one item is left, for one of the references.
+    assert_eq!(rt.drop_item(player, item, 2), Some(made));
+    assert!(!rt.is_held(made) && rt.is_held(other));
+    assert_eq!(rt.stack_size(made), 2);
+    assert!(rt.pick_up(made, player).is_some());
+    // All of them: each reference lies there, three items between them.
+    assert_eq!(rt.drop_item(player, item, 3), Some(made));
+    assert!(!rt.is_held(other));
+    assert_eq!(rt.stack_size(made), 2);
+    assert_eq!(rt.stack_size(other), 1);
+    assert_eq!(rt.loose_item(other).expect("lies there").base, item);
+    assert!(rt.pick_up(made, player).is_some() && rt.pick_up(other, player).is_some());
+    assert_eq!(rt.item_count(player, item), 3);
+}
+
+#[test]
+fn a_spent_item_does_not_come_back_when_its_holder_is_deleted() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let holder = rt.place_at(gid(GUARD_BASE), gid(GUARD), 1).expect("placed");
+    assert_eq!(rt.transfer(gid(CHEST), holder, item, 1), 1);
+    assert_eq!(rt.remove_item(holder, item, 1), 1);
+    assert!(rt.delete_reference(holder));
+    assert!(is_disabled(&mut rt, made), "gone with what spent it");
+}
+
+/// CK wiki "Quest Alias Tab": the reference is disabled when it is
+/// created; "Using the Vanilla Courier": not one in an inventory.
+#[test]
+fn an_initially_disabled_alias_makes_its_reference_disabled() {
+    let (mut rt, _) = booted();
+    assert!(rt.start_quest(gid(LATER)));
+    let at = rt.alias_ref(gid(LATER), 1).expect("filled");
+    let inside = rt.alias_ref(gid(LATER), 2).expect("filled");
+    assert!(is_disabled(&mut rt, at));
+    assert!(rt.is_held(inside));
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert!(is_disabled(&mut copy, at), "still waiting after a load");
+    on(&mut copy, at, "Enable", vec![false.into()]);
+    assert!(!is_disabled(&mut copy, at));
+    // The one inside was never disabled: it lies there if its holder goes.
+    let player = copy.player();
+    let item = gid(ITEM);
+    assert_eq!(copy.transfer(gid(CHEST), player, item, 2), 2);
+    assert!(copy.drop_item(player, item, 2).is_some());
+    assert!(!copy.is_held(inside));
+    assert!(!is_disabled(&mut copy, inside));
+    let holder = rt.place_at(gid(GUARD_BASE), gid(GUARD), 1).expect("placed");
+    assert_eq!(rt.transfer(gid(CHEST), holder, item, 2), 2);
+    assert!(rt.delete_reference(holder));
+    assert!(!is_disabled(&mut rt, inside));
 }
