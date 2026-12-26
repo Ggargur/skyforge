@@ -101,6 +101,9 @@ pub const EVENT_ACTOR_DIALOGUE: [u8; 4] = *b"ADIA";
 /// Event code: a script's `Keyword.SendStoryEvent`.
 pub const EVENT_SCRIPT: [u8; 4] = *b"SCPT";
 
+/// Event code: the player is in another location.
+pub const EVENT_CHANGE_LOCATION: [u8; 4] = *b"CLOC";
+
 /// One event sent to the story manager.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StoryEvent {
@@ -585,6 +588,25 @@ impl State {
         }
         self.story.current = outer;
         ok
+    }
+
+    // -------------------------------------------------- change of location
+
+    /// Sends the `CLOC` event of the player's change of location: `R1` the
+    /// player, `L1` where he was, `L2` where he is (see the module docs).
+    pub(crate) fn story_location_change(
+        &mut self,
+        actor: GlobalFormId,
+        from: Option<GlobalFormId>,
+        to: Option<GlobalFormId>,
+    ) {
+        if actor != self.player {
+            return;
+        }
+        let mut e = StoryEvent::new(EVENT_CHANGE_LOCATION);
+        e.refs[0] = Some(actor);
+        e.locations = [from, to];
+        self.send_story_event(e);
     }
 
     // ------------------------------------------------------------ social

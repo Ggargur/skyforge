@@ -1095,8 +1095,24 @@ impl State {
         for &s in slots.iter().flatten() {
             self.fill_slot(s, None);
         }
-        self.refused_quests.push(quest);
+        self.unmake_since(made_before);
+        // Once: an event tries the same quest again and again.
+        if !self.refused_quests.contains(&quest) {
+            self.refused_quests.push(quest);
+        }
         false
+    }
+
+    /// Takes back the references made since `before`: a quest that did not
+    /// start leaves none, and nothing has heard of them yet.
+    fn unmake_since(&mut self, before: u32) {
+        for local in before..self.lookups.created {
+            let id = GlobalFormId::new(CREATED_PLUGIN, local + 1);
+            self.refs.remove(&id);
+            self.types.remove(&id);
+            self.inventories.stacks.remove(&id);
+        }
+        self.lookups.created = before;
     }
 
     /// What this fill made "in" another alias's reference goes into its
