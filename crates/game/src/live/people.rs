@@ -196,6 +196,7 @@ impl LiveAi {
                 continue;
             };
             self.sync_alias(world, rt, id);
+            self.sync_scene(world, rt, id);
             let Some(space) = space_now(world, rt, id) else {
                 continue;
             };

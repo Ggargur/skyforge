@@ -55,7 +55,24 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
         .world()
         .worldspace_id("WhiterunWorld")
         .expect("city");
-    r.walk_to(POST, 250.0);
+    // His package has him come up to whoever is on the road and talk
+    // (`WhiterunGateGuardForcegreet`); the player leaves the talk, and he
+    // goes back to his post.
+    r.until_talked_to(GUARD);
+    // His line is skipped, the talk left, and the goodbye skipped.
+    r.wait(30);
+    r.tap(KeyCode::Enter);
+    r.wait(59);
+    r.tap(KeyCode::Tab);
+    r.wait(30);
+    r.tap(KeyCode::Enter);
+    r.wait(59);
+    assert!(!r.session.menu_open(), "still talking");
+    r.until("him back at his post", 90, |s, _| {
+        s.runtime()
+            .and_then(|rt| rt.position(GUARD))
+            .is_some_and(|at| Vec3::from(at).distance(POST) < 128.0)
+    });
     at_the_gate(&mut r, true);
     // Out of doors and free to fight, Survival Mode is offered a few
     // seconds in. Answered now: else the box comes up where a load starts

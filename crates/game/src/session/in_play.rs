@@ -66,6 +66,9 @@ pub(super) struct GameInPlay {
     /// Message box answers the menus have not seen yet (the progression
     /// menus take theirs first, then the crafting menu).
     pub(super) answers: Vec<sky_ui::MessageAnswer>,
+    /// Who comes to talk to the player: a walk in the AI and the
+    /// runtime's waiting for it ([`Session::drop_greeting`]).
+    pub(super) greeting: super::greeting::Greeting,
     pub(super) opening_wanted: bool,
     /// The wait after the death is over: load the last save this frame.
     pub(super) reload_after_death: bool,
@@ -93,7 +96,9 @@ impl<A: AudioOut> Session<A> {
     /// Puts down the game being played, for a load: what it holds outside
     /// the Session is given back first, then what is its own goes.
     pub(super) fn leave_game(&mut self, scene: &mut dyn SceneSink) {
-        // The conversation, then the heads it turned.
+        // The one coming to talk, then the conversation and the heads it
+        // turned.
+        self.drop_greeting();
         self.end_talk(scene);
         self.heads.clear(scene);
         self.trap_contacts.clear();

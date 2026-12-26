@@ -332,6 +332,8 @@ pub struct Package {
     /// from the player, where there is no collision to stop it, the actor
     /// does not walk for it.
     pub default_list: bool,
+    /// What its `ForceGreet` asks ([`crate::greet`]).
+    pub greet: Option<Arc<crate::greet::Greet>>,
 }
 
 /// The procedure a package runs with what it reads.
@@ -673,6 +675,7 @@ impl Package {
                 };
                 place.into_iter().chain(target)
             })
+            .chain(self.greet.iter().flat_map(|g| g.aliases()))
             .collect();
         out.sort_unstable();
         out.dedup();
@@ -696,6 +699,9 @@ impl Package {
             }
         };
         bind(&mut self.location, &mut self.target);
+        if let Some(greet) = &mut self.greet {
+            Arc::make_mut(greet).bind_aliases(filled);
+        }
         if let Some(tree) = &mut self.tree {
             for c in &mut Arc::make_mut(tree).choices {
                 bind(&mut c.location, &mut c.target);
@@ -779,6 +785,16 @@ impl Package {
         tree.choices.iter().find(|c| c.procedure == *kind).cloned()
     }
 
+    /// Whether the package guides `who`: a procedure of it escorts them.
+    pub fn leads(&self, who: GlobalFormId) -> bool {
+        let guides = |p: &ProcedureKind, t: Option<Target>| {
+            *p == ProcedureKind::Escort && t == Some(Target::Reference(who))
+        };
+        let tree = self.tree.iter().flat_map(|t| &t.choices);
+        guides(&self.procedure, self.target)
+            || tree.into_iter().any(|c| guides(&c.procedure, c.target))
+    }
+
     /// Whether the schedule allows the package at `t`.
     pub fn scheduled(&self, t: &GameTime) -> bool {
         schedule_allows(&self.schedule, t)
@@ -829,6 +845,7 @@ mod tests {
             ignore_combat: false,
             combat_style: None,
             default_list: false,
+            greet: None,
         }
     }
 

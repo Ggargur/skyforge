@@ -203,10 +203,17 @@ package is read again and its procedure starts anew, with no package events;
 an empty alias stands for the editor location, as in an alias's package (both
 TODO(unverified)). Nothing of it is saved: a load gives the package anew.
 
+A scene's package leads through load doors as an actor's own does, on screen
+and off: where an actor's place is chosen, it is tried before the alias and
+own packages, at any hour, when its conditions pass. An actor offstage that
+reaches the place of its scene's `Travel` package is reported to the scene as
+arrived. So Borri comes out of High Hrothgar to teach Whirlwind Sprint.
+
 Not yet: the override package lists of an alias (`SPOR`, `OCOR`, `GWOR`,
 `ECOR`), location-alias places, alias targets of an actor's own packages, and
-the load doors toward a place only an alias package names (they are known once
-the space they are in has been read).
+the load doors toward a place only an alias or scene package names (they are
+known once the space they are in has been read). An actor of a cell never
+read is not moved by a scene's package either.
 
 ## Procedures
 
@@ -245,6 +252,47 @@ stand in holes of the navmesh, and one hangs 150 units above the ground.
 TODO(unverified): that this is what the input does (the CK wiki's "Patrol
 (Procedure)" lists it without a description), and what a blocked one does in
 the original.
+
+## Actors that come up and talk
+
+A `ForceGreet` package (CK wiki
+[ForceGreet (Procedure)](https://ck.uesp.net/wiki/ForceGreet_(Procedure)),
+[ForceGreet (Package Template)](https://ck.uesp.net/wiki/ForceGreet_(Package_Template));
+454 packages) has its actor wait as the rest of its tree says until the player
+is in the trigger location, walk up and open the conversation with the
+package's topic. It is done when that line was said and the player has left
+the talk. The rule is read off the template's branch conditions
+(`sky_game::force_greet`): where the player must be, how close the actor
+comes, whether it must have detected the player, and the branch's other
+conditions. A tree without a trigger condition (the Orc strongholds' guards)
+takes the procedure's own topic and trigger inputs. The walk to the player is
+the template's, not the procedure's: where the tree asks no distance
+(`ForceGreetFromSitting`: a jarl on his throne, a carriage's driver,
+Paarthurnax; the strongholds' guards) the actor speaks from where it waits,
+and one on furniture stays on it. One that did get up to walk goes on from
+where the walk ends, however it ends: it is not put back on its marker.
+
+The talk opens the way an arrest's does (`Runtime::set_opening`,
+`Session::update_greetings`). One actor comes at a time, the nearest, so no
+crowd stops the player. It does not come while the player talks, is in a fight
+or in the air, is moved by a cart or a script, or is under arrest; nor does a
+dead, bleeding, sleeping or fighting actor, nor one a playing scene holds
+(unless the scene gave it the package). It gives up when the player leaves the
+trigger, and, to try again later, when its walk ended with it no nearer a
+player who has not moved. An actor with nothing to say for the topic does not come, and its
+package stays. A talk the player starts finishes the package too when the
+topic was in it. An end already told is in the AI's saved memory, so a load
+does not greet again; who is on the way is not saved. A scene that gave such a
+package waits for the greeting. After a talk the actor waits 3 seconds before
+it may come again (`fAIForceGreetingTimer`).
+
+TODO(unverified): the states above in which nobody comes, which of several
+comes first, the distance where the one a tree asks for is 0 (200 units), how
+far above
+or below the player one speaks (128 units), and that a package once greeted
+stays done while it is the one chosen. Not done: actors on horseback (the
+player does not ride), "Once Per Day", the CK wiki's notes on topics of more
+than four lines and on actors with an alpha below 1.
 
 ## Riders and horses
 
@@ -653,6 +701,19 @@ The load doors between spaces form a graph, read from door references
 | Its package place is in another space and it is on screen | Walks to the door's navmesh door triangle, goes through, continues from the far side |
 | It is offstage | Walks its route at walking speed, crossing each door at once |
 | No route is known | Moves at once |
+
+**A guide waits on the other side of a load door.** While the player is in
+another space, the `GetWithinDistance` branch of a guide's template is false
+and its tree turns to `Travel`. A guide (a package that escorts the player)
+who stands where a load door from the player's space lets out does not walk
+on: the player follows and finds the guide there, whose tree then escorts
+again. One whose way goes back through the player's space (the player opened
+the door first) does not wait but comes after. A guide's cell loading does not
+put it at the place it leads to either, in that space or another. Nothing of
+this is saved; positions tell it.
+TODO(unverified): no public source says what the original does here (the CK
+wiki's [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)) page only warns
+that the procedure breaks across load doors).
 
 **No actor appears or vanishes within 8192 units of the player.** One
 arriving nearby comes out of a load door and walks. Otherwise it waits, and

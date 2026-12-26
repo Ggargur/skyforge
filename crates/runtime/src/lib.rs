@@ -421,6 +421,7 @@ mod conditions;
 pub mod copies;
 pub mod crafting;
 mod created;
+mod greet;
 pub mod object_state;
 pub mod reset_natives;
 pub use created::{Blast, LooseItem};
@@ -511,6 +512,7 @@ pub use dialogue::{
 };
 pub use error::{Error, Result};
 pub use forms::{EventKind, LeveledAddition};
+pub use greet::OpeningTopic;
 pub use handle::{
     Target, alias_handle, effect_handle, form_handle, handle_target, papyrus_type, player_base,
     player_ref,
