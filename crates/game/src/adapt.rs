@@ -179,6 +179,11 @@ pub fn model_files(model: &str, actor: Option<&ActorRecipe>) -> Vec<String> {
 
 /// The renderer's recipe for an appearance.
 pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
+    // A shield makes way for a weapon that takes both hands: the melee
+    // one (slot 0) if it is one, and a bow or crossbow (slot 1).
+    let shield = a.armor.iter().any(sky_world::actors::WornArmor::is_shield);
+    let both = a.weapon.as_ref().is_some_and(|w| w.info.two_handed());
+    let stowed = u8::from(both) | u8::from(a.ranged.is_some()) << 1;
     let mut recipe = ActorRecipe {
         skeleton: a.skeleton.clone(),
         parts: a
@@ -202,6 +207,16 @@ pub fn actor_recipe(a: &Appearance) -> ActorRecipe {
                 variant: None,
                 attach: None,
                 ammo: None,
+                // The shield's parts are the worn ones no other item's
+                // shield slot hides.
+                stowed_for: if shield
+                    && p.kind == sky_world::actors::PartKind::Worn
+                    && p.hidden_slots & sky_world::actors::SHIELD_SLOT == 0
+                {
+                    stowed
+                } else {
+                    0
+                },
             })
             .chain(weapon_parts(a))
             .collect(),
@@ -815,6 +830,31 @@ mod tests {
             r.animation.map(|a| a.project).as_deref(),
             Some("meshes/actors/character/defaultfemale.hkx")
         );
+    
+        // A shield, its parts the only worn ones nothing hides from the
+        // shield's slot, makes way for the bow (slot 1), and for a melee
+        // weapon of both hands (slot 0).
+        let worn = |hidden_slots| sky_world::actors::AppearancePart {
+            kind: sky_world::actors::PartKind::Worn,
+            hidden_slots,
+            ..ap.parts[0].clone()
+        };
+        let mut ap = ap.clone();
+        ap.parts = vec![worn(0), worn(sky_world::actors::SHIELD_SLOT)];
+        let stowed = |ap: &Appearance| {
+            let parts = actor_recipe(ap).parts;
+            [parts[0].stowed_for, parts[1].stowed_for]
+        };
+        assert_eq!(stowed(&ap), [0, 0], "no shield worn");
+        ap.armor = vec![sky_world::actors::WornArmor {
+            slots: sky_world::actors::SHIELD_SLOT,
+            ..Default::default()
+        }];
+        assert_eq!(stowed(&ap), [0b10, 0]);
+        ap.weapon.as_mut().unwrap().info.animation_type = 5;
+        assert_eq!(stowed(&ap), [0b11, 0]);
+        ap.ranged = None;
+        assert_eq!(stowed(&ap), [0b01, 0]);
     }
 
     fn xf(position: [f32; 3], rotation: [f32; 3], scale: f32) -> Transform {

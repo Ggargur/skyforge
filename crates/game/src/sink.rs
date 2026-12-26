@@ -1044,9 +1044,12 @@ impl SceneSink for RecordingScene {
             key,
             (model.to_owned(), transform, sequence.map(str::to_owned)),
         );
+        // As the scene does: what is asked again is no longer hung.
+        self.hung_effects.remove(&key);
     }
 
     fn remove_effect(&mut self, key: u64, linger: bool) {
+        self.hung_effects.remove(&key);
         if self.effects.remove(&key).is_some() {
             self.effects_removed.push((key, linger));
         }
@@ -1098,6 +1101,7 @@ impl SceneSink for RecordingScene {
     ) {
         self.model_membranes
             .insert(id, (model.to_owned(), transform, view_model));
+        self.hung_membranes.remove(&id);
     }
 
     fn hang_effect(&mut self, key: u64, actor: &str, node: &str) {
@@ -1112,6 +1116,7 @@ impl SceneSink for RecordingScene {
 
     fn remove_model_membrane(&mut self, id: u64) {
         self.model_membranes.remove(&id);
+        self.hung_membranes.remove(&id);
     }
 
     fn set_skin_addons(&mut self, key: &str, slot: u32, addons: Option<sky_render::SkinAddons>) {
@@ -1161,5 +1166,33 @@ impl SceneSink for RecordingScene {
             Some(h) => self.weapons_drawn.insert(key.to_owned(), h),
             None => self.weapons_drawn.remove(key),
         };
+    }
+}
+
+#[cfg(test)]
+mod hung_tests {
+    use super::*;
+
+    /// What is asked again or ends is no longer hung, as in the scene, so
+    /// a test sees a forgotten second `hang_*`.
+    #[test]
+    fn asking_again_or_removing_lets_go_of_what_was_hung() {
+        let mut s = RecordingScene::default();
+        let at = Mat4::IDENTITY;
+        for ask_again in [true, false] {
+            s.set_effect(1, "a.nif", at, None);
+            s.set_model_membrane(2, "b.nif", at, false, Default::default());
+            s.hang_effect(1, "actors/a", "weapon");
+            s.hang_model_membrane(2, "actors/a", "weapon");
+            assert_eq!((s.hung_effects.len(), s.hung_membranes.len()), (1, 1));
+            if ask_again {
+                s.set_effect(1, "a.nif", at, None);
+                s.set_model_membrane(2, "b.nif", at, false, Default::default());
+            } else {
+                s.remove_effect(1, false);
+                s.remove_model_membrane(2);
+            }
+            assert_eq!((s.hung_effects.len(), s.hung_membranes.len()), (0, 0));
+        }
     }
 }
