@@ -328,6 +328,10 @@ fn first_fight(r: &mut Headless) {
         step(r, &Input::default());
         frames += 1;
     }
+    // The stage's fragment unlocks the door; it may run a few frames on.
+    for _ in 0..30 {
+        step(r, &Input::default());
+    }
     for stage in [270, 275, 280, 285] {
         assert!(done(&r.session, stage), "no {stage}");
     }
