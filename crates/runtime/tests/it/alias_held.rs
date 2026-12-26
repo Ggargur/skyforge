@@ -68,13 +68,33 @@ fn booted() -> (Runtime, MemoryLog) {
     file.extend(group(*b"CONT", 0, &named(b"CONT", CHEST_BASE)));
     file.extend(group(*b"NPC_", 0, &named(b"NPC_", GUARD_BASE)));
     let refs = [
-        placed(b"REFR", CHEST, 0x400, CHEST_BASE, [10.0, 0.0, 0.0], None, None),
-        placed(b"ACHR", GUARD, 0x400, GUARD_BASE, [20.0, 0.0, 0.0], None, None),
+        placed(
+            b"REFR",
+            CHEST,
+            0x400,
+            CHEST_BASE,
+            [10.0, 0.0, 0.0],
+            None,
+            None,
+        ),
+        placed(
+            b"ACHR",
+            GUARD,
+            0x400,
+            GUARD_BASE,
+            [20.0, 0.0, 0.0],
+            None,
+            None,
+        ),
     ]
     .concat();
     let cell = [
         record(b"CELL", 0, TEST_CELL, &sub(b"DATA", &[1, 0])),
-        group(TEST_CELL.to_le_bytes(), 6, &group(TEST_CELL.to_le_bytes(), 8, &refs)),
+        group(
+            TEST_CELL.to_le_bytes(),
+            6,
+            &group(TEST_CELL.to_le_bytes(), 8, &refs),
+        ),
     ]
     .concat();
     let block = group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &cell));
@@ -88,9 +108,11 @@ fn booted() -> (Runtime, MemoryLog) {
         ]
         .concat(),
     ));
-    let script = Script::new("ItemScript")
-        .extends("ReferenceAlias")
-        .func("", "OnContainerChanged", event(&trace("moved")));
+    let script = Script::new("ItemScript").extends("ReferenceAlias").func(
+        "",
+        "OnContainerChanged",
+        event(&trace("moved")),
+    );
     let mut src = MemorySource::default();
     for s in library().iter().chain([&script]) {
         src.insert(s.name(), s.build());
@@ -119,7 +141,12 @@ fn targets(rt: &mut Runtime) -> Vec<sky_loadorder::GlobalFormId> {
 
 fn show(rt: &mut Runtime) {
     let quest = ObjRef::new(form_handle(gid(QUEST)), "Quest");
-    call(rt, quest, "SetObjectiveDisplayed", vec![Value::Int(10), true.into()]);
+    call(
+        rt,
+        quest,
+        "SetObjectiveDisplayed",
+        vec![Value::Int(10), true.into()],
+    );
 }
 
 #[test]

@@ -44,7 +44,10 @@ impl State {
     fn carrier(&mut self, r: GlobalFormId) -> Option<Option<GlobalFormId>> {
         let holder = *self.inventories.held.get(&r)?;
         let form = self.reference(r).and_then(|s| s.base);
-        Some(form.filter(|&f| self.item_count(holder, f) > 0).map(|_| holder))
+        Some(
+            form.filter(|&f| self.item_count(holder, f) > 0)
+                .map(|_| holder),
+        )
     }
 }
 
