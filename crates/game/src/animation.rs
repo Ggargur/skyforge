@@ -187,6 +187,11 @@ pub const TURN_RATE: f32 = 0.6;
 /// The event the human furniture exit clips raise at their end (an
 /// annotation of every vanilla exit clip, chairs, beds, bedrolls, walls).
 pub const EXIT_DONE: &str = "IdleFurnitureExit";
+/// The event the graph raises as it stands up from furniture, after
+/// [`EXIT_DONE`] where the exit clip raises that. The exits of the smelter
+/// and the grain mill raise only this, and the sawmill's clip ends in it
+/// with nobody asking.
+pub const GRAPH_UP: &str = "IdleChairGetUp";
 /// Longest wait for [`EXIT_DONE`] once the exit event is taken (the
 /// longest vanilla exit, a bedroll's, raises it after about 8 s); twice
 /// this from the exit asked for. Past it the graph starts over standing.
@@ -325,6 +330,7 @@ struct Vars {
     turn_delta: Option<u16>,
     /// The event the furniture exit clips raise as they end.
     exit_done: Option<u16>,
+    graph_up: Option<u16>,
     move_start: Option<u16>,
     move_stop: Option<u16>,
     sprint_stop: Option<u16>,
@@ -557,6 +563,7 @@ impl Animator {
             direction: p.variable("Direction"),
             turn_delta: p.variable("TurnDelta"),
             exit_done: p.event(EXIT_DONE),
+            graph_up: p.event(GRAPH_UP),
             move_start: p.event("moveStart"),
             move_stop: p.event("moveStop"),
             sprint_stop: p.event("SprintStop"),
@@ -1327,10 +1334,11 @@ impl Animator {
                 if e.unsent.is_none() {
                     e.elapsed += dt;
                 }
-                e.done = self
-                    .vars
-                    .exit_done
-                    .is_some_and(|d| self.instance.raised().contains(&d));
+                let raised = self.instance.raised();
+                e.done = [self.vars.exit_done, self.vars.graph_up]
+                    .iter()
+                    .flatten()
+                    .any(|d| raised.contains(d));
             }
         }
         if let Some(t) = &mut self.settle {

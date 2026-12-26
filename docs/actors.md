@@ -187,7 +187,9 @@ enter and exit clips use the root motion:
   the clip ends on the marker. The AI holds it still until the clip is over.
 - Getting up, the exit clip moves it from the marker. The AI waits for the
   graph's `IdleFurnitureExit` and then puts the actor where the clip ended,
-  so it walks off from there.
+  so it walks off from there. Where an exit raises none (the smelter, the
+  grain mill), `IdleChairGetUp` ends it, which the graph raises as it stands
+  up.
 
 The player gets up the same way (#289): its capsule follows the exit clip
 and it is held until the graph ends it. Where the clip ends it must have
@@ -654,10 +656,11 @@ puts the enchanter within 3 units and half a degree of the view measured
 in UESP's picture `File:SR-activity-Enchanting.jpg`. The mouse does not
 turn it and walls do not stop it (UESP, Skyrim:Frostmere Crypt, a
 grindstone whose camera leaves the cell). Once up, the view from before is
-back. The sawmill's clip and the exits of the smelter and the grain mill
-end while the player is still held: from the graph's `IdleChairGetUp` on
-the ordinary third-person view is back, as the bone of a standing body is
-behind its head. TODO(unverified): that the original takes no view key or
+back. The sawmill's clip leaves the player standing on its lever, and the
+exits of the smelter and the grain mill raise no `IdleFurnitureExit`: the
+graph's `IdleChairGetUp` ends the getting up for all three (and sends the
+player off the lever), and from it on the ordinary view is back, as the
+bone of a standing body is behind its head. TODO(unverified): that the original takes no view key or
 wheel under the bench's camera; ours takes neither.
 
 Furniture whose state raises no such event (chairs, beds, the armor

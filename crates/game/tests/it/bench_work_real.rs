@@ -22,6 +22,9 @@ const WHEEL_MODEL: &str = "meshes/furniture/clutter/blacksmithsharpeningwheelani
 const FORGE_MODEL: &str = "meshes/furniture/blacksmithforgemarker.nif";
 /// Riverwood's smith.
 const ALVOR: GlobalFormId = GlobalFormId(0x0001_3482);
+/// Riverwood's sawmill lever and Rorikstead's grain mill.
+const SAWMILL: GlobalFormId = GlobalFormId(0x0007_1DFC);
+const MILL: GlobalFormId = GlobalFormId(0x0001_B55D);
 
 fn riverwood() -> Option<Headless> {
     let mut r = start(
@@ -135,4 +138,51 @@ fn a_smith_who_is_not_the_player_works_the_forge_too() {
     let n = until_playing(&mut r, WHEEL_MODEL, "", 4000);
     assert!(n > 0);
     until_playing(&mut r, FORGE_MODEL, "Bellows", 6000);
+}
+
+/// Whether the walk key takes the player anywhere.
+fn walks(r: &mut Headless) -> bool {
+    let before = r.feet();
+    r.hold(KeyCode::KeyS, 40);
+    r.feet().distance(before) > 30.0
+}
+
+/// Whether the player has a marker.
+fn seated(r: &Headless) -> bool {
+    let me = GlobalFormId(0x14);
+    let ai = r.session.ai().expect("ai");
+    ai.driver.ai.furniture.seat_of(me).is_some()
+}
+
+/// The sawmill's clip leaves the player standing: it is off the lever
+/// without a key, and the first one walks it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_sawmill_lets_the_player_go_when_its_clip_is_over() {
+    let Some(mut r) = riverwood() else { return };
+    r.session.sit(SAWMILL);
+    r.wait(300);
+    assert!(seated(&r));
+    // The clip is 13 seconds.
+    r.wait(700);
+    assert!(!seated(&r), "still on the lever");
+    assert!(walks(&mut r), "held");
+}
+
+/// The grain mill's exit raises no `IdleFurnitureExit`: getting up ends
+/// with the graph, not at the 12 seconds it was given up on.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_mill_is_left_when_its_exit_is_over() {
+    let at = Vec3::new(-81370.0, 5434.0, -4759.0);
+    let Some(mut r) = start(Place::Spot("Tamriel", at), |_| {}) else {
+        return;
+    };
+    r.wait(120);
+    r.session.sit(MILL);
+    r.wait(300);
+    assert!(seated(&r));
+    r.tap(KeyCode::KeyW);
+    r.wait(240);
+    assert!(walks(&mut r), "still held");
 }

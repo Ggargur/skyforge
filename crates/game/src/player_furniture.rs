@@ -47,14 +47,10 @@ use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat, Side};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 
+use crate::animation::GRAPH_UP;
 use crate::animation::Pose;
 use crate::player::Act;
 use crate::player_graph::PlayerGraph;
-
-/// What the human graph raises once it has faded out of a furniture state
-/// (seen at the mills, smelter, tanning rack and alchemy lab), whether
-/// it was told to get up or its clip ended by itself.
-const GRAPH_UP: &str = "IdleChairGetUp";
 
 /// The marker the player is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -237,9 +233,8 @@ impl PlayerFurniture {
 
     /// What the graph raised: `StartAnimatedCamera` gives the view to the
     /// camera bone, `EndAnimatedCamera` takes it back, and so does
-    /// `IdleChairGetUp`: the sawmill's clip and the exits of the smelter
-    /// and the grain mill end seconds before the player is up, and the bone
-    /// of a standing body is behind its head. Off furniture nothing does
+    /// `IdleChairGetUp`: the graph stands up, and the bone of a standing
+    /// body is behind its head. Off furniture nothing does
     /// (the sprint and the feeding raise the camera's events too).
     pub fn hear<'a>(&mut self, raised: impl Iterator<Item = &'a str>) {
         if !self.busy() {
