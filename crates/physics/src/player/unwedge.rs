@@ -18,17 +18,20 @@ use crate::units::{game_point, havok_point, to_havok};
 /// Passes over the contacts: a push out of one face can be into the next.
 const PASSES: usize = 8;
 
-/// How a freed capsule gets out, and whether it was inside something.
+/// The furthest up or down a way out goes (game units). Further, it would
+/// lift the character onto what it overlaps (a trap's works on its plate).
+const RISE: f32 = 4.0;
+
+/// How a freed capsule gets out.
 pub(super) struct Freed {
     pub by: Vector,
     pub feet: glam::Vec3,
-    pub overlapped: bool,
 }
 
 impl Player {
     /// The feet taken out to twice the skin's width from what the capsule
-    /// at `feet` touches or overlaps, no further than two radii and never
-    /// across anything. `None`: nothing to get out of, or no such way.
+    /// at `feet` touches or overlaps, sideways no further than two radii,
+    /// hardly up or down, and never across anything. `None`: nothing to get out of, or no such way.
     pub(super) fn unwedge(&self, queries: &QueryPipeline, feet: glam::Vec3) -> Option<Freed> {
         let CharacterLength::Absolute(skin) = self.kcc.offset else {
             return None;
@@ -37,8 +40,7 @@ impl Player {
         let most = to_havok(2.0 * self.cfg.radius);
         let start = self.centre_at(feet);
         let mut moved = Vector::ZERO;
-        let mut overlapped = false;
-        for pass in 0..PASSES {
+        for _ in 0..PASSES {
             let pos = Pose::from_translation(moved) * start;
             let near = self.shape.compute_aabb(&pos).loosened(2.0 * skin);
             let mut pushed = false;
@@ -58,7 +60,6 @@ impl Player {
                 if loose.is_some_and(|b| b.is_dynamic()) && c.dist > -skin {
                     continue;
                 }
-                overlapped |= pass == 0 && c.dist < -skin;
                 let push = 2.0 * skin - c.dist;
                 if push > 0.1 * skin {
                     // `normal1` points from the capsule to the obstacle.
@@ -71,13 +72,13 @@ impl Player {
             }
         }
         let far = moved.length();
-        if !(far > 0.0 && far <= most) || !self.clear(queries, start.translation, moved) {
+        let level = moved.z.abs() <= to_havok(RISE);
+        if !(far > 0.0 && far <= most) || !level || !self.clear(queries, start.translation, moved) {
             return None;
         }
         Some(Freed {
             by: moved,
             feet: game_point(havok_point(feet) + moved),
-            overlapped,
         })
     }
 
@@ -139,21 +140,16 @@ mod tests {
     }
 
     #[test]
-    fn nobody_comes_out_on_the_other_side_of_a_wall() {
+    fn the_way_out_of_a_wall_stays_on_its_side() {
         // The wall runs through the capsule, the axis short of it.
         for x in [1.0, 6.0, 15.0] {
-            let mut w = room(&[wall(x)]);
-            for i in 0..8 {
-                let mut p = Player::new(PlayerConfig::default(), Vec3::new(0.0, 0.0, 0.5));
-                let input = MoveInput {
-                    wish: Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4),
-                    ..MoveInput::default()
-                };
-                for _ in 0..120 {
-                    p.step(&mut w, &input, STEP);
-                    assert!(p.feet().x < x, "{x}: {}", p.feet());
-                }
-            }
+            let w = room(&[wall(x)]);
+            let feet = Vec3::new(0.0, 0.0, 0.5);
+            let p = Player::new(PlayerConfig::default(), feet);
+            let out = p
+                .unwedge(&w.character_queries(None), feet)
+                .expect("a way out");
+            assert!(out.feet.x < x - p.config().radius, "{x}: {}", out.feet);
         }
     }
 

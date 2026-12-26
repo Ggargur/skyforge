@@ -748,7 +748,7 @@ impl Player {
                 let mut again = Vec::new();
                 let tried = go(out.feet, &mut again);
                 let by = out.by + tried.translation;
-                gives_up = !(out.overlapped || got(by, BLOCKED));
+                gives_up = !got(by, BLOCKED);
                 if !gives_up {
                     touched = again;
                     mv = EffectiveCharacterMovement {

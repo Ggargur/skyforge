@@ -72,9 +72,11 @@ on a capsule it overlaps, or inside clutter, every direction is then refused,
 and it stays there for good. So a move that got nowhere (under 2% of its wish,
 or a fall that does not fall) takes the capsule out to twice the skin from what
 it touches or overlaps, loose clutter only when overlapped, and tries again
-from there (`player/unwedge.rs`). That is kept if the capsule was inside
-something or the second try gains a quarter of the step. It goes no further than
-two radii, and never where a ray from its axis meets a wall. One blocked for
+from there (`player/unwedge.rs`). That is kept only if the second try gains a
+quarter of the step: a capsule overlapping the works of a trap on its plate is
+left as it is. It goes no further than
+two radii, no more than 4 units up or down, and never where a ray from its
+axis meets a wall. One blocked for
 good (square into a wall) is tried for again after 15 steps, or at once in
 another direction. `stuck_real` wanders among walls and people at Whiterun's
 gate, in Riverwood, Helgen's keep and Bleak Falls Barrow, and asks eight ways
