@@ -1913,7 +1913,7 @@ fn branch_again(a: &mut AiActor, host: &mut dyn AiHost, furniture: &mut Furnitur
     a.procedure = Some(Procedure::new(choice.procedure.clone()));
     // One at the same place keeps it: "near self" is where the package
     // started, not where the branch turned.
-    if moves {
+    if moves || a.centre.is_none() {
         place(a, &choice, host);
     }
     a.target_ref = target_reference(a, &choice, host);
