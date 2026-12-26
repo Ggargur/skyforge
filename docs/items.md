@@ -355,13 +355,42 @@ reference down. A script's `AddItem` of a held reference takes it out of
 whoever has it (CK wiki "AddItem - ObjectReference"). Where the holder is neither (one static) or the object is a
 leveled list (24), it lies at the holder instead.
 
+A script that names a held reference reaches the inventory. `RemoveItem`
+takes that one item out and deletes it, or moves it to the other container
+(CK wiki "RemoveItem - ObjectReference"). 133 of the game's script sources
+call it on an alias's reference; `MQ103` takes the Dragonstone back so.
+`MoveTo` takes it out of the inventory and puts it where it is sent (CK wiki
+"DropObject - ObjectReference", notes), and so does `MoveToMyEditorLocation`
+(TODO(unverified): no page says it for that one). `Disable` does
+nothing to it (CK wiki "Using the Vanilla Courier"). `Delete` takes it out
+for good (TODO(unverified): the CK wiki only says a delete waits while an
+alias holds the reference).
+
 While an alias holds it, the reference goes with the last item of its form
-that leaves an inventory, and with a stack dropped whole. A reset holder keeps
-it, and a deleted one leaves it lying where it stood. The marker of a quest
+that leaves an inventory, and with a stack dropped whole (the first such
+reference stands for the stack, any other lies beside it). A drop of one out
+of several puts the alias's reference down first. A reset holder keeps
+it, and a deleted one leaves it lying where it stood (a spent one goes with
+it). The marker of a quest
 target somebody or something carries is on the carrier, and there is none
 while the player carries it.
 
 A save made before this keeps such an item lying where it was.
+
+## Initially Disabled
+
+A reference an alias with this flag creates starts disabled (CK wiki "Quest
+Alias Tab"; only created references have the flag) and waits for a script's
+`Enable`: `MQ101`'s soldiers and prisoners of the side not chosen stay away,
+and Jurgen's horn is not in the tomb. 64 quests of the five masters have 114
+such aliases. Made "in" an inventory, the item is there all the same:
+disabling does not work in one (CK wiki "Using the Vanilla Courier").
+
+No script of the game enables these, so nobody is there: `MQ101`'s aliases
+68, 153 and 154 (torture room), `MQ104`'s soldiers 5 and 6 (their `Enable` is
+commented out), `MS06Start`'s note (the same) and `DA13`'s third skeever.
+
+A save made before this keeps them enabled.
 
 ## Barter
 
