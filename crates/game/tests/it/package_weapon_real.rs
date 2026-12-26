@@ -24,7 +24,8 @@ const ARCHERY: u32 = 0x0010_3299;
 const MARK: u32 = 0x0010_3293;
 const TARGET: u32 = 0x0010_384A;
 const THRYNN: u32 = 0x000D_4FDD;
-/// `ThievesGuildTrainingMeleeRoom18x4` and its mark: three volleys.
+/// `ThievesGuildTrainingMeleeRoom18x4` and its mark: three volleys, over
+/// and over (its template repeats).
 const MELEE: u32 = 0x0010_3581;
 const MELEE_MARK: u32 = 0x0010_329B;
 
@@ -39,10 +40,18 @@ fn move_to(r: &mut Headless, who: GlobalFormId, marker: GlobalFormId) {
 
 /// Gives `who` the package over its own, whatever the hour.
 fn order(r: &mut Headless, who: GlobalFormId, package: u32) {
+    order_with(r, who, package, |_| {});
+}
+
+/// [`order`], with its `UseWeapon` changed.
+fn order_with(r: &mut Headless, who: GlobalFormId, package: u32, change: fn(&mut sky_ai::Uses)) {
     let loaded = sky_game::ai::load_package(r.session.world(), skyrim(package));
     let mut package = loaded.expect("the package");
     package.conditions.clear();
     package.schedule.hour = -1;
+    if let Some(sky_ai::Deed::Weapon(w)) = package.act.as_mut().map(|a| &mut a.deed) {
+        change(w);
+    }
     r.until("the actor run", 30, |s, _| {
         s.ai().is_some_and(|ai| ai.driver.ai.actor(who).is_some())
     });
@@ -133,7 +142,8 @@ fn cynric_shoots_at_his_target_and_holds_for_one_in_the_way() {
     });
 }
 
-/// Thrynn swings at the dummy, three volleys, and puts his weapon away.
+/// Thrynn swings at the dummy, three volleys and no more (his template
+/// would repeat them), and puts his weapon away.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn thrynn_trains_at_the_dummy_and_is_done() {
@@ -143,7 +153,7 @@ fn thrynn_trains_at_the_dummy_and_is_done() {
     let thrynn = skyrim(THRYNN);
     move_to(&mut r, thrynn, skyrim(MELEE_MARK));
     r.wait(120);
-    order(&mut r, thrynn, MELEE);
+    order_with(&mut r, thrynn, MELEE, |w| w.repeat = false);
     r.until("the weapon out", 40, |s, _| {
         s.ai()
             .is_some_and(|ai| (ai.driver.combat.fighter(thrynn)).is_some_and(|f| f.drawn))
@@ -176,6 +186,55 @@ fn thrynn_trains_at_the_dummy_and_is_done() {
     r.wait(120);
     assert!(!states(&r, thrynn).iter().any(|s| s == "1HM_Ready_State"));
     assert_peace(&r, &[thrynn]);
+}
+
+/// Thrynn's template repeats his volleys for good. Broken off by a short
+/// talk, he goes on, and his weapon stays out however long he practises.
+/// Brought down in the middle of it, he is down.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn thrynn_goes_on_after_a_talk_with_his_weapon_out() {
+    let Some(mut r) = start(Place::Cell(GUILD), |_| {}) else {
+        return;
+    };
+    let thrynn = skyrim(THRYNN);
+    move_to(&mut r, thrynn, skyrim(MELEE_MARK));
+    r.wait(120);
+    order(&mut r, thrynn, MELEE);
+    r.until("the weapon out", 40, |s, _| {
+        s.ai()
+            .is_some_and(|ai| (ai.driver.combat.fighter(thrynn)).is_some_and(|f| f.drawn))
+    });
+    let ai = r.session.ai().expect("ai");
+    let (_, act) = ai.driver.ai.act_pending(thrynn).expect("an act");
+    assert!(matches!(act.deed, sky_ai::Deed::Weapon(w) if w.repeat));
+    r.wait(120);
+    r.session
+        .ai_mut()
+        .expect("ai")
+        .driver
+        .ai
+        .talk(thrynn, Some(0.0));
+    r.wait(60);
+    r.session.ai_mut().expect("ai").driver.ai.talk(thrynn, None);
+    // Well past the four seconds after which peace puts a weapon away.
+    for second in 0..15 {
+        r.wait(60);
+        assert!(drawn(&r, thrynn), "put away after {second} s");
+    }
+
+    // What breaks the practice off is not undone by its end.
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.set_essential(thrynn, true);
+    let health = rt.actor_value(thrynn, "health").expect("health");
+    rt.damage_actor_value(thrynn, "health", health + 10.0);
+    for frame in 0..30 {
+        r.wait(1);
+        let ai = r.session.ai().expect("ai");
+        let phase = ai.driver.combat.fighter(thrynn).map(|f| f.phase);
+        let down = Some(sky_game::combat::Phase::Down);
+        assert_eq!(phase, down, "frame {frame}");
+    }
 }
 
 /// A swing without `DoNoDamage` at a person takes health off; without

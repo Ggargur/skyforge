@@ -600,7 +600,7 @@ fn act_of(
         sky_ai::Deed::Weapon(sky_ai::Uses {
             arm,
             always_hit: flag(3),
-            repeat: flag(4),
+            repeat: flag(4) || repeat,
             harmless: flag(7),
             pause: flag(5).then(|| (number(9), number(10))),
             volleys: number(11),

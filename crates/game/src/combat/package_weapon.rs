@@ -90,6 +90,12 @@ impl Combat {
         u: &mut Underway,
         w: Uses,
     ) -> bool {
+        // Not put away by the fighter's peace while it is used.
+        if u.drew
+            && let Some(f) = self.fighters.get_mut(&id)
+        {
+            f.calm = 0.0;
+        }
         if u.left > 0.0 {
             return true;
         }
@@ -132,6 +138,10 @@ impl Combat {
                 let f = self.fighters.entry(id).or_insert_with(|| Fighter::new(0.0));
                 f.drawn = true;
                 f.ranged = ranged;
+                // It was on its way back.
+                if f.phase == Phase::Sheathing {
+                    f.enter(Phase::Ready);
+                }
                 self.weapon_changes.push((id, Some(u8::from(ranged))));
                 let draw = if ranged { "DrawRanged" } else { "DrawMelee" };
                 self.spells.owe(id, draw);

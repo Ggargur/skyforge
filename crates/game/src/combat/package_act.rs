@@ -231,7 +231,8 @@ impl Combat {
 
     /// Lowers what was raised for an act that ends or breaks off. A
     /// weapon drawn is left to the fighter, which fights with it or puts it
-    /// away after [`CALM_TIME`] of peace, when its graph takes that.
+    /// away after [`CALM_TIME`] of peace, when its graph takes that. What
+    /// broke the act off (a killmove, a fall, a fight) keeps its phase.
     fn lower(&mut self, rt: &Runtime, id: GlobalFormId, u: &Underway) {
         if !u.drew || rt.is_dead(id) {
             return;
@@ -241,7 +242,9 @@ impl Combat {
         } else if let Some(f) = self.fighters.get_mut(&id)
             && f.drawn
         {
-            f.enter(Phase::Ready);
+            if f.phase == Phase::Calm {
+                f.enter(Phase::Ready);
+            }
             f.calm = 0.0;
         }
     }

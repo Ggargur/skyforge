@@ -357,9 +357,11 @@ A package with a `UseWeapon` procedure (CK wiki
 [UseWeapon (Procedure)](https://ck.uesp.net/wiki/UseWeapon_(Procedure))) goes
 the same way. In the masters' templates it sits beside a `Travel` to the same
 location, which says where to stand. The actor draws the weapon it holds that
-fits (melee, ranged, any, or the one named) and swings or shoots at the target,
+fits (melee, ranged, any, or the one named; without that one, whatever it
+holds) and swings or shoots at the target,
 in volleys of the number asked, with the pause between them when the package
-sets `VolleyFire`, for good (`RepeatFire`) or for so many volleys, after which
+sets `VolleyFire`, for good (`RepeatFire`, or a branch of the tree that repeats
+when complete, as in `UseWeaponMultiTarget`) or for so many volleys, after which
 the package is done and the weapon put away. A dead target ends it too. A
 weapon stays out if a fight breaks the practice off. NPCs use up no arrows.
 
