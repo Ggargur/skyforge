@@ -31,6 +31,7 @@ mod destruction;
 mod dialogue;
 mod dialogue_real;
 mod doors;
+mod events_census;
 mod fall;
 mod fall_real;
 mod image_space;
