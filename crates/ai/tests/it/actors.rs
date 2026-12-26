@@ -34,7 +34,7 @@ fn floor_nav_with(blocked: impl Fn(u32, u32) -> bool) -> NavWorld {
 
 /// An `n` × `n` floor of 100-unit cells from `origin`, without the
 /// `blocked` cells.
-fn floor_mesh(id: u32, origin: Vec3, n: u32, blocked: impl Fn(u32, u32) -> bool) -> NavMeshData {
+pub(crate) fn floor_mesh(id: u32, origin: Vec3, n: u32, blocked: impl Fn(u32, u32) -> bool) -> NavMeshData {
     let mut vertices = Vec::new();
     for y in 0..=n {
         for x in 0..=n {
@@ -2587,7 +2587,8 @@ fn a_travel_with_no_way_there_does_not_end() {
     let nav = floor_nav_with(|x, _| x == 20);
     let mut ai = walker(travel_to(BAR));
     only_started(&noon_events(&mut ai, &nav, &mut bar_host(), 1500));
-    assert_eq!(ai.actors()[0].activity(), Some(Activity::Standing));
+    // It asks again for its way, and is still on it.
+    assert_eq!(ai.actors()[0].activity(), Some(Activity::Going));
 }
 
 #[test]

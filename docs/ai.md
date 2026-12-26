@@ -114,8 +114,13 @@ another branch: guides, followers told to wait, the default master package
 range, hold-position by distance and the civil war's packages by global. The
 others depend on inputs that do not change or on functions not evaluated.
 
-A travel or an escort that stands short of its place (at the door on the way
-to it) looks again when its actor is put elsewhere (a script's `MoveTo`).
+A walk that fails on the way (the navmesh there not loaded) is asked again by
+a travel and an escort: a travel after 2 to 4 seconds, twice as long after each
+failure, up to 8 to 16 (TODO(unverified)). Meanwhile it is still on its way: a
+scene that waits for the package goes on waiting, at most its 60 seconds
+(see [Scenes](dialogue.md#scenes)), and no `OnPackageEnd` goes out. One that stands
+short of its place (at the door on the way to it) looks again when its actor is
+put elsewhere (a script's `MoveTo`).
 
 ### Where an actor stands when its cell loads
 

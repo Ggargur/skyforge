@@ -536,16 +536,19 @@ impl AiActor {
     }
 
     fn at_own_place(&self) -> bool {
+        self.at_place && self.centre.is_some() && !self.short_of_place()
+    }
+
+    /// Farther than it counts as there from the point it was sent to.
+    fn short_of_place(&self) -> bool {
         let radius = self
             .choice
             .as_ref()
             .and_then(|c| c.location)
             .map_or(0.0, |l| l.radius);
         let feet = self.feet();
-        self.at_place
-            && self
-                .centre
-                .is_some_and(|c| within(feet, c, arrival_tolerance(radius)))
+        self.centre
+            .is_some_and(|c| !within(feet, c, arrival_tolerance(radius)))
     }
 
     /// The hull others meet in place of its capsule ([`sky_physics::Hull`]).
@@ -1875,6 +1878,14 @@ fn evaluate_package(
                 place(a, &choice, host);
                 a.target_ref = target_reference(a, &choice, host);
                 a.choice = Some(choice);
+                // A save may hold one that gave up short of its place:
+                // it sets out again.
+                if !told && a.procedure.as_ref().is_some_and(stands_to_go) && a.short_of_place() {
+                    a.procedure = a
+                        .procedure
+                        .as_ref()
+                        .map(|p| Procedure::new(p.kind.clone()));
+                }
                 // One resumed from a save where it was done told it then.
                 // An activation says so itself ([`Procedure::tries`]): he
                 // also stands where he found no way, and one moved off

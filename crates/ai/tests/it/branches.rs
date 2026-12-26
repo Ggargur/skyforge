@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use sky_ai::package::{Choice, ProcTree, Target, TreeBranch};
-use sky_ai::procedure::Allow;
+use sky_ai::procedure::{Allow, Phase};
+use sky_ai::navmesh::NavWorld;
 use sky_ai::{
     Activity, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package, PackageLocation,
     ProcedureKind,
@@ -13,7 +14,7 @@ use sky_ai::{
 use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 
-use super::actors::{floor_nav, gid, schedule, spec};
+use super::actors::{floor_mesh, floor_nav, gid, schedule, spec};
 
 const PLAYER: u32 = 0x14;
 const GOAL: u32 = 0x100;
@@ -110,6 +111,7 @@ struct Sim {
     ai: Ai,
     host: Host,
     events: Vec<AiEvent>,
+    nav: NavWorld,
 }
 
 impl Sim {
@@ -130,17 +132,17 @@ impl Sim {
             ai,
             host,
             events: Vec::new(),
+            nav: floor_nav(),
         }
     }
 
     fn run(&mut self, seconds: f32) {
-        let nav = floor_nav();
         for _ in 0..(seconds * 60.0) as u32 {
             let (events, _) = self.ai.tick(
                 Frame {
                     dt: 1.0 / 60.0,
                     time: GameTime::from_days_since_start(0.5),
-                    nav: &nav,
+                    nav: &self.nav,
                     collision: None,
                     player: Vec3::new(1500.0, 1500.0, 0.0),
                     ground_ready: &|_| true,
@@ -261,7 +263,7 @@ fn a_travel_that_stood_short_looks_again_after_a_teleport() {
     // Off the navmesh: no way from there.
     s.ai.teleport(gid(ACTOR), Vec3::new(-2000.0, 1500.0, 0.0));
     s.run(3.0);
-    assert_eq!(s.ai.actors()[0].activity(), Some(Activity::Standing));
+    assert_eq!(s.ai.actors()[0].activity(), Some(Activity::Going));
     s.ai.teleport(gid(ACTOR), Vec3::new(500.0, 1500.0, 0.0));
     s.run(3.0);
     assert!(s.x() > 700.0, "{}", s.x());
@@ -376,4 +378,52 @@ fn still() -> Package {
         tree: None,
         ..guide()
     }
+}
+
+/// A way that is not there yet (the navmesh of a far cell is not loaded)
+/// is asked for again. Until it is found the actor is still on its way:
+/// no end is told, and a scene that waits for the package goes on
+/// waiting.
+#[test]
+fn a_travel_whose_way_is_not_loaded_asks_again() {
+    for near in [false, true] {
+        let mut s = Sim::new();
+        s.host.near = near;
+        // Past the floor's end, 3000.
+        s.host.refs.insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
+        s.behind(100.0);
+        for _ in 0..12 {
+            s.behind(100.0);
+            s.run(1.0);
+            let doing = s.ai.actors()[0].activity();
+            assert_ne!(doing, Some(Activity::Standing), "near {near}");
+            assert_ne!(doing, Some(Activity::Idling), "near {near}");
+        }
+        assert!(s.x() < 600.0, "no way yet: {}", s.x());
+        assert_eq!(s.ends(), 0, "{:?}", s.events);
+        // The cells beyond load.
+        let mut nav = NavWorld::new();
+        nav.add(Arc::new(floor_mesh(1, Vec3::ZERO, 60, |_, _| false)));
+        s.nav = nav;
+        for _ in 0..90 {
+            s.behind(100.0);
+            s.run(1.0);
+        }
+        assert!((s.x() - 5000.0).abs() < 110.0, "arrives: {}", s.x());
+        assert_eq!(s.ends(), 1, "{:?}", s.events);
+    }
+}
+
+/// A save made before a travel asked again holds one that gave up short of
+/// its place: loaded, it sets out.
+#[test]
+fn a_load_takes_up_a_travel_that_had_given_up() {
+    let mut s = Sim::new();
+    s.run(1.0);
+    let mut memory = s.ai.memories().remove(0);
+    memory.procedure.phase = Phase::Standing;
+    let mut after = Sim::new();
+    after.ai.restore(vec![memory]);
+    after.run(5.0);
+    assert!(after.x() > 700.0, "{}", after.x());
 }
