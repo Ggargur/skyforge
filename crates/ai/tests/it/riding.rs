@@ -370,6 +370,7 @@ fn a_horse_taken_from_its_marker_stays_where_its_rider_left_it() {
             reference: gid(0x300),
             markers: vec![Marker::new(at, 0.0, MarkerUse::Sit, Side::Front)],
             bedroll: false,
+            perch: false,
             keywords: Vec::new(),
             wait: 0.0,
         }],

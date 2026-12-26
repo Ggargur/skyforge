@@ -229,6 +229,9 @@ pub fn cell_furniture(
             }
         }
         f.bedroll = i.model.contains("bedroll");
+        f.perch = record
+            .as_ref()
+            .is_some_and(|r| r.flags & crate::objects::IS_PERCH != 0);
         f.keywords = record.map(|r| r.keywords).unwrap_or_default();
         out.push(f);
     }
