@@ -347,18 +347,20 @@ impl State {
 
     /// Puts the reference `r`, just made, into `holder`'s inventory, as
     /// one picked up is kept. It stays loose where `holder` is no actor
-    /// or container, or `r` no item (a leveled list). No script is told.
+    /// or container, or `r` no item. No script is told.
     /// TODO(unverified): that the original sends no event for it.
     pub(crate) fn put_inside(&mut self, r: GlobalFormId, holder: GlobalFormId) {
         let Some(form) = self.reference(r).and_then(|s| s.base) else {
             return;
         };
+        let count = self.stack_size(r);
         if self.holds_items(holder)
             && self.item_info(form).is_some()
             && self.inventories.held.len() < MAX_HELD
-            && self.give_quietly(holder, form, 1, 0) > 0
+            && self.give_quietly(holder, form, count, 0) > 0
         {
             self.inventories.held.insert(r, holder);
+            self.inventories.stacks.remove(&r);
             // Disabling what is in an inventory does not work (CK wiki
             // "Using the Vanilla Courier"): an Initially Disabled one is
             // made enabled there.

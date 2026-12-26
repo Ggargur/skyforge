@@ -16,6 +16,7 @@ use sky_records::quest::{
 use sky_records::{Lctn, RecordView};
 
 use crate::handle::form_handle;
+use crate::inventory::MAX_HELD;
 use crate::quest::{AliasDef, AliasFill, QuestDef};
 use crate::state::{RefState, State};
 
@@ -1133,7 +1134,11 @@ impl State {
                 object, at_alias, ..
             } => {
                 let at = self.alias_filled(quest, i32::from(at_alias));
-                let r = self.create_ref(object?, at);
+                let (object, count) = self.object_to_create(object?, at)?;
+                let r = self.create_ref(object, at);
+                if count > 1 && self.inventories.stacks.len() < MAX_HELD {
+                    self.inventories.stacks.insert(r, (count, 0));
+                }
                 // CK wiki "Quest Alias Tab": only a created reference has
                 // the flag.
                 if a.flags & ALIAS_INITIALLY_DISABLED != 0

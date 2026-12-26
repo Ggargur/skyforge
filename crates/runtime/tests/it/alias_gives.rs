@@ -1,4 +1,5 @@
-//! A quest alias gives its items to the reference placed in it, once (#514).
+//! A quest alias gives its items to the reference placed in it, once, and
+//! makes one item of a leveled list (#514).
 
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
@@ -67,7 +68,10 @@ fn list(id: u32, chance_none: u8, item: u32, count: u16) -> Vec<u8> {
 
 fn booted() -> Runtime {
     // 0 the guard (a key and a list of coins), forced into 1; 2 the chest;
-    // 3 a marker, which holds nothing.
+    // 3 a marker, which holds nothing; 4 a list made in the chest; 5 a
+    // list that rolls nothing, made at it.
+    let made =
+        |id: u32, list: u32, how: u32| giving(id, b"ALCO", list, &[], &sub(b"ALCA", &u32s(how)));
     let quest = [
         sub(b"EDID", &zstr("Gives")),
         sub(b"DNAM", &dnam(0)),
@@ -81,6 +85,8 @@ fn booted() -> Runtime {
         giving(1, b"ALFR", 0, &[cnto(COIN, 1)], &[]),
         giving(2, b"ALFR", CHEST, &[cnto(KEY, 2), cnto(COIN, -1)], &[]),
         giving(3, b"ALFR", MARKER, &[cnto(KEY, 1)], &[]),
+        made(4, COINS, 0x8000_0002),
+        made(5, NONE_LIST, 0x0000_0002),
     ]
     .concat();
     let refused = [
@@ -174,6 +180,19 @@ fn whoever_fills_an_alias_gets_its_items() {
 }
 
 #[test]
+fn a_leveled_list_is_made_as_an_item_it_rolls() {
+    let mut rt = started();
+    let made = rt.alias_ref(gid(QUEST), 4).expect("made");
+    assert!(rt.is_held(made));
+    // In the chest: the three coins it stands for.
+    assert_eq!(has(&rt, CHEST, COIN), 3);
+    let player = rt.player();
+    assert_eq!(rt.transfer(form(CHEST), player, form(COIN), 3), 3);
+    assert_eq!(rt.drop_item(player, form(COIN), 1), Some(made));
+    assert_eq!(rt.alias_ref(gid(QUEST), 5), None, "it rolled nothing");
+}
+
+#[test]
 fn the_same_reference_is_given_once_while_it_stays() {
     let mut rt = started();
     let player = rt.player();
@@ -228,5 +247,7 @@ fn a_reset_keeps_what_the_alias_gave_and_a_refusal_gives_nothing() {
     rt.add_item(form(CHEST), form(COIN), 9);
     call(&mut rt, chest, "Reset", vec![Value::None]);
     assert_eq!(has(&rt, CHEST, KEY), 1);
-    assert_eq!(has(&rt, CHEST, COIN), 0);
+    // Only the quest's own reference stays, as one item (a stack picked up
+    // is kept the same way).
+    assert_eq!(has(&rt, CHEST, COIN), 1);
 }

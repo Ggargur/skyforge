@@ -1,7 +1,8 @@
 //! What a quest alias gives: the items of its `CNTO`, added to the
 //! reference placed in it (CK wiki "Quest Alias Tab",
 //! <https://ck.uesp.net/wiki/Quest_Alias_Tab>: added when the reference is
-//! placed into the alias, and not taken back when it leaves).
+//! placed into the alias, and not taken back when it leaves). And what an
+//! alias creates from a leveled list: one rolled item.
 //!
 //! A reference is given once while it stays in the alias: forcing the same
 //! one again, or a load, gives nothing. Leaving and coming back is a new
@@ -132,6 +133,27 @@ impl State {
         let seed = hash(self.inventories.seed ^ r.0 ^ quest.0.rotate_left(24) ^ u64::from(id));
         let level = self.roll_level(Some(r));
         self.roll_items(&alias.items, level, seed)
+    }
+
+    /// What an alias creates of `object` at the reference `at`: the object
+    /// itself, or, of a leveled item list, the first item it rolls and how
+    /// many. None when the list rolls nothing.
+    pub(crate) fn object_to_create(
+        &mut self,
+        object: GlobalFormId,
+        at: Option<GlobalFormId>,
+    ) -> Option<(GlobalFormId, u32)> {
+        if self.world.leveled_items(object).is_none() {
+            return Some((object, 1));
+        }
+        // By the number the new reference will have, so that each rolls
+        // its own.
+        let next = u64::from(self.lookups.created) + 1;
+        let seed = hash(self.inventories.seed ^ object.0 ^ next.rotate_left(40));
+        let level = self.roll_level(at);
+        self.roll_items(&[(object, 1)], level, seed)
+            .first()
+            .copied()
     }
 
     /// The level lists are rolled at for `r`: its encounter zone's, else
