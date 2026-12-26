@@ -219,3 +219,20 @@ fn an_actor_whose_base_is_missing_is_plain() {
         assert!(rt.combat_style(lost).is_none());
     }
 }
+
+/// What is read is kept by the level only, never saved: a save loaded over
+/// the running game answers for the level it holds.
+#[test]
+fn a_load_over_a_running_game_gives_the_pick_of_its_level() {
+    let mut rt = booted();
+    let actor = own(RANKED_REF);
+    let asked = |rt: &Runtime| (rt.actor_level(actor), rt.voice_type(actor));
+    rt.set_player_level(10);
+    let private = asked(&rt);
+    let snap = rt.snapshot();
+    rt.set_player_level(30);
+    assert_eq!(asked(&rt), (Some(45), Some(own(SERGEANT_VOICE))));
+    rt.restore(&snap);
+    assert_eq!(asked(&rt), private);
+    assert_eq!(private, (Some(15), Some(own(PRIVATE_VOICE))));
+}
