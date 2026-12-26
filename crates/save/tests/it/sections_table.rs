@@ -447,6 +447,7 @@ fn full_save() -> SaveGame {
             done: vec![0, 2],
             timers: vec![(1, 2.5)],
             after: vec![7],
+            without: vec![3],
         }],
     };
     // `SGHT`

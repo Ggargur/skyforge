@@ -35,6 +35,27 @@ pub const SCENE_SHOW_ALL_TEXT: u32 = 0x4;
 /// Scene flag: "Repeat Conditions While True". CK wiki "Scenes Tab": when
 /// the scene ends its conditions are asked, and if true it starts again.
 pub const SCENE_REPEAT_CONDITIONS: u32 = 0x8;
+/// Scene flag: "Interruptible" (CK wiki "Scenes Tab": it ends when a scene
+/// without the flag tries to start with one of its actors).
+pub const SCENE_INTERRUPTIBLE: u32 = 0x10;
+
+/// Actor flag (`LNAM`; names from xEdit's TES5 definitions, meaning from
+/// the CK wiki's "Scenes Tab", "Edit Actor Flags").
+pub const ACTOR_NO_PLAYER_ACTIVATION: u32 = 0x1;
+/// Actor flag: the scene does not wait for the actor to be free.
+pub const ACTOR_OPTIONAL: u32 = 0x2;
+
+/// Behaviour flags (`DNAM`; xEdit's TES5 definitions): the scene ends at
+/// the actor's death. Bit 0, a death pause, is unused.
+pub const BEHAVIOUR_DEATH_END: u32 = 0x2;
+/// The scene waits while the actor is in combat.
+pub const BEHAVIOUR_COMBAT_PAUSE: u32 = 0x4;
+/// The scene ends when the actor is in combat.
+pub const BEHAVIOUR_COMBAT_END: u32 = 0x8;
+/// The scene waits while the player talks with the actor.
+pub const BEHAVIOUR_DIALOGUE_PAUSE: u32 = 0x10;
+/// The scene ends when the player talks with the actor.
+pub const BEHAVIOUR_DIALOGUE_END: u32 = 0x20;
 
 /// Action flag (`FNAM` of an action, xEdit's TES5 definitions): the
 /// speaker turns to face its target.
@@ -128,6 +149,9 @@ impl Scen<'_> {
     }
     pub fn repeats(&self) -> bool {
         self.flags & SCENE_REPEAT_CONDITIONS != 0
+    }
+    pub fn interruptible(&self) -> bool {
+        self.flags & SCENE_INTERRUPTIBLE != 0
     }
     pub fn shows_all_text(&self) -> bool {
         self.flags & SCENE_SHOW_ALL_TEXT != 0

@@ -62,6 +62,9 @@ impl ScriptState {
     }
 }
 
+/// The setting with what the HUD says of an actor a scene keeps to itself.
+const BUSY: &str = "sSceneBlockingActorActivation";
+
 /// What the default processing of an activation did, for the log.
 pub(super) fn describe(action: &DefaultAction) -> String {
     match action {
@@ -75,6 +78,7 @@ pub(super) fn describe(action: &DefaultAction) -> String {
         DefaultAction::Teleport(t) => format!("load door to {:?}", t.destination),
         DefaultAction::Container => "container".into(),
         DefaultAction::Talk => "talk".into(),
+        DefaultAction::Busy => "busy in a scene".into(),
         DefaultAction::PickUp => "pick up".into(),
         DefaultAction::Read => "read".into(),
         DefaultAction::UseFurniture => "furniture (not used yet)".into(),
@@ -225,6 +229,14 @@ impl<A: AudioOut> Session<A> {
                     // A living actor: the same choice as the prompt's.
                     let approach = rt.and_then(|rt| rt.approach(a.target));
                     match a.action {
+                        DefaultAction::Busy => {
+                            let text = (self.names.as_ref())
+                                .and_then(|n| n.setting_texts(&self.world, &[BUSY]).pop()?)
+                                .unwrap_or_else(|| "This actor is busy".to_owned());
+                            if let Some(ui) = self.ui.as_mut() {
+                                ui.notify(&text);
+                            }
+                        }
                         _ if body => self.play.item_activation = Some((a.target, a.action)),
                         DefaultAction::Teleport(t) => self.play.teleport = Some((t, pressed)),
                         DefaultAction::Talk => match approach {
