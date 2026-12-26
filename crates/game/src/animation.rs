@@ -528,13 +528,18 @@ struct PairPlay {
     event: Option<u16>,
     /// The killer's side.
     leads: bool,
-    /// Its owner has the weapon out: so when it began, or told since.
-    drawn: bool,
+    /// Its owner has the weapon or a spell out: so when it began, or told
+    /// since. Of [`RAISED`].
+    raised: Option<&'static str>,
 }
 
-/// The state of the human graphs that holds everything done with the
-/// weapon out.
-const DRAWN_STATE: &str = "Weap_Readied_State";
+/// The states of the human graphs that hold everything done with the
+/// weapon out, and with spells or staves, and the event that brings each
+/// back after a pair (the second is taken from anywhere).
+const RAISED: [(&str, &str); 2] = [
+    ("Weap_Readied_State", "WeapEquip"),
+    ("Magic_Behavior_State", "MagicForceEquip"),
+];
 
 /// Seconds a graph is told `HorseExitOut` after `HorseExit`.
 const SADDLE_EXIT_WINDOW: f32 = 0.5;
@@ -753,10 +758,14 @@ impl Animator {
         self.instance.send_named(p, name);
         if let Some(pair) = &mut self.pair {
             // Its owner puts the weapon away, or takes it out, meanwhile.
-            if name.eq_ignore_ascii_case("Unequip") {
-                pair.drawn = false;
-            } else if name.eq_ignore_ascii_case("WeapEquip") {
-                pair.drawn = true;
+            match name.to_ascii_lowercase().as_str() {
+                "unequip" => pair.raised = None,
+                "weapequip" | "magicweap_forceequip" => pair.raised = Some(RAISED[0].1),
+                "magic_equip"
+                | "magicforceequip"
+                | "magicforceequipleft"
+                | "magicforceequipright" => pair.raised = Some(RAISED[1].1),
+                _ => {}
             }
         }
         if is_attack_event(name) {
@@ -784,7 +793,7 @@ impl Animator {
         self.pair = Some(PairPlay {
             event: self.project.event(event),
             leads,
-            drawn: self.drawn_state(),
+            raised: self.hands_up(),
         });
         self.play(event);
     }
@@ -817,14 +826,21 @@ impl Animator {
         self.pair.is_some_and(|p| !p.leads)
     }
 
-    fn drawn_state(&self) -> bool {
-        self.states().iter().any(|s| s == DRAWN_STATE)
+    /// The event of [`RAISED`] for what is out.
+    fn hands_up(&self) -> Option<&'static str> {
+        let states = self.states();
+        RAISED
+            .iter()
+            .find(|(state, _)| states.iter().any(|s| s == state))
+            .map(|&(_, event)| event)
     }
 
     /// After an update of a graph in a pair: the killer's side hears the
     /// end its clips tell, and the pair is over once no paired clip plays.
     /// A weapon that was out and that the pair left sheathed (the rip of
     /// Ildari's heart does) is drawn again: its owner still has it out.
+    /// So are spells and staves, which other pairs leave in the weapon's
+    /// stance.
     fn follow_pair(&mut self) {
         let Some(pair) = self.pair else {
             return;
@@ -846,8 +862,10 @@ impl Animator {
         });
         if !paired {
             self.pair = None;
-            if pair.drawn && !self.drawn_state() {
-                self.send_event("weapEquip");
+            if let Some(event) = pair.raised
+                && self.hands_up() != Some(event)
+            {
+                self.send_event(event);
             }
         }
     }

@@ -17,8 +17,10 @@
 //! * the weapon out: `iRightHandEquipped` / `iLeftHandEquipped` (0 with
 //!   it away), `iRightHandType` / `iLeftHandType` (the graph's
 //!   own numbering, not the `WEAP` animation types:
-//!   [`crate::player_body::graph_hand_type`]; 9 a spell, 10 a shield), `bEquipOK` and
-//!   `WeapEquip`; put away: `Unequip`;
+//!   [`crate::player_body::graph_hand_type`]; 8 a staff, 9 a spell, 10 a
+//!   shield), `bEquipOK` and `WeapEquip`, or for spells and staves
+//!   ([`readies_magic`]) `Magic_Equip` and, with the hands up, the force
+//!   equips; put away: `Unequip`;
 //! * jumping: `JumpStandingStart` standing, `JumpDirectionalStart`
 //!   moving; off a ledge without a jump `JumpFall`; landing `JumpLand`
 //!   (`JumpLandDirectional` moving);
@@ -29,7 +31,10 @@
 //!   (`attackStop` for a draw called off);
 //! * casting: `bWantCastRight` with `BeginCastRight`, then
 //!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
-//!   `BeginCastLeft`, `MLh_SpellRelease_Event`).
+//!   `BeginCastLeft`, `MLh_SpellRelease_Event`); with no hand casting,
+//!   `CastStop`, which the CK wiki's "Animation Events"
+//!   (<https://ck.uesp.net/wiki/Animation_Events>) lists as what a stopped
+//!   cast raises.
 //!
 //! `moveStart` is told when the movement starts, and again whenever a
 //! state the graph is in would take it while the player moves (not during
@@ -55,8 +60,9 @@
 //! their root motion ([`PlayerGraph::take_root_motion`]).
 //!
 //! Unverified: the cast release event (the graph raises
-//! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when the hands
-//! change while drawn; `JumpFall` for a fall without a jump, after
+//! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when a weapon
+//! changes while drawn, and which force equip when a spell does
+//! (chosen by `equip_event`); `JumpFall` for a fall without a jump, after
 //! [`AIRBORNE_LAND`] in the air (a step down stays on the ground); telling
 //! the stance again for [`LAND_SETTLE`] after a landing. TODO(unverified):
 //! how the engine gets a moving player out of a standing state is not known;
@@ -74,7 +80,9 @@ use crate::combat::Swing;
 use crate::physics::StateSpeeds;
 use crate::root_motion::Offset;
 
-/// The graph's hand type of a spell, and of a shield in the left hand.
+/// The graph's hand type of a staff, of a spell, and of a shield in the
+/// left hand.
+pub const HAND_STAFF: u8 = 8;
 pub const HAND_MAGIC: u8 = 9;
 pub const HAND_SHIELD: u8 = 10;
 /// Seconds in the air before a fall without a jump counts (a step down a
@@ -84,6 +92,18 @@ pub const AIRBORNE_LAND: f32 = 0.25;
 /// [`PlayerGraph::update`]). TODO(unverified): the engine's own handling
 /// of a landing is not known.
 pub const LAND_SETTLE: f32 = 0.3;
+/// Seconds an event for the hands is told again until a state takes it:
+/// longer than a state of the human graphs that does not hear it lasts
+/// (their equips and unequips). This port's choice.
+const HANDS_OWED: f32 = 3.0;
+
+/// An event no state took yet.
+#[derive(Debug, Clone, Copy)]
+struct Owed {
+    event: &'static str,
+    /// Seconds since it was first told.
+    elapsed: f32,
+}
 
 /// A jump from the key until its landing.
 #[derive(Debug, Clone, Copy, Default)]
@@ -209,8 +229,8 @@ pub fn changes(was: &Stance, now: &Stance) -> Vec<Cmd> {
         }));
     }
     match (was.drawn, now.drawn) {
-        (None, Some(h)) => out.extend(equip(h)),
-        (Some(a), Some(b)) if a != b => out.extend(equip(b)),
+        (None, Some(h)) => out.extend(equip(None, h)),
+        (Some(a), Some(b)) if a != b => out.extend(equip(Some(a), b)),
         (Some(_), None) => {
             out.extend(equipped(None));
             out.push(Cmd::Event("Unequip"));
@@ -254,7 +274,37 @@ fn land_event(now: &Stance) -> &'static str {
     }
 }
 
-fn equip(h: Hands) -> [Cmd; 6] {
+/// Whether the hands are readied by the magic states: a spell or a staff
+/// in the right one, or in the left beside an empty right. Beside a weapon
+/// the left hand's spell goes with the weapon's states.
+pub fn readies_magic(h: Hands) -> bool {
+    let magic = |t| t == HAND_MAGIC || t == HAND_STAFF;
+    magic(h.right) || (h.right == 0 && magic(h.left))
+}
+
+/// The event that raises `now`, with the hands down (`was` `None`) or up.
+/// The root behavior (`0_master.hkx`) has `Magic_Equip` for the magic
+/// states, `WeapEquip` for the weapon's, neither of which its raised
+/// states hear (of the player), and takes from anywhere
+/// `MagicWeap_ForceEquip` (to a weapon) and `MagicForceEquip`, `...Left`
+/// and `...Right` (to magic: both hands replaced, or one).
+/// TODO(unverified): which of them the engine sends is not known; here the
+/// hand that changed picks, and a weapon swapped for another is told
+/// `WeapEquip` as before.
+fn equip_event(was: Option<Hands>, now: Hands) -> &'static str {
+    match was {
+        None if readies_magic(now) => "Magic_Equip",
+        Some(was) if readies_magic(now) => match (was.right != now.right, was.left != now.left) {
+            (true, false) => "MagicForceEquipRight",
+            (false, true) => "MagicForceEquipLeft",
+            _ => "MagicForceEquip",
+        },
+        Some(was) if readies_magic(was) => "MagicWeap_ForceEquip",
+        _ => "WeapEquip",
+    }
+}
+
+fn equip(was: Option<Hands>, h: Hands) -> [Cmd; 6] {
     let [right, left] = equipped(Some(h));
     [
         Cmd::Var("iRightHandType", f32::from(h.right)),
@@ -262,7 +312,7 @@ fn equip(h: Hands) -> [Cmd; 6] {
         right,
         left,
         Cmd::Var("bEquipOK", 1.0),
-        Cmd::Event("WeapEquip"),
+        Cmd::Event(equip_event(was, h)),
     ]
 }
 
@@ -293,13 +343,7 @@ fn equipped(drawn: Option<Hands>) -> [Cmd; 2] {
 /// again for as long as its weapon is out ([`crate::combat`]).
 fn drawn_state(drawn: Option<Hands>) -> [Cmd; 4] {
     let [right, left] = equipped(drawn);
-    let state = drawn.map_or(0.0, |h| {
-        if h.right == HAND_MAGIC || h.left == HAND_MAGIC {
-            11.0
-        } else {
-            10.0
-        }
-    });
+    let state = drawn.map_or(0.0, |h| if readies_magic(h) { 11.0 } else { 10.0 });
     [
         right,
         left,
@@ -315,6 +359,11 @@ pub(crate) fn hold_weapon(a: &mut Animator, drawn: Option<Hands>) {
         if let Cmd::Var(name, value) = c {
             a.set_variable(name, value);
         }
+    }
+    // An actor draws by `WeapEquip` whatever it holds, a staff too, and
+    // goes back to the weapon's stance (casters: issue #329).
+    if drawn.is_some() {
+        a.set_variable("currentDefaultState", 10.0);
     }
 }
 
@@ -398,6 +447,10 @@ pub struct PlayerGraph {
     landing: Option<Landing>,
     /// `SwimStart` or `SwimStop`, until a state takes it.
     swim_unsent: Option<&'static str>,
+    /// The raise or lowering of the hands, until a state takes it.
+    hands_owed: Option<Owed>,
+    /// `CastStop` after the last cast was let go, until one takes it.
+    stop_owed: Option<Owed>,
     last_feet: Option<Vec3>,
     /// What each state of the graph moves at ([`PlayerGraph::gait_speeds`]).
     speeds: StateSpeeds,
@@ -415,6 +468,8 @@ impl PlayerGraph {
             jump: None,
             landing: None,
             swim_unsent: None,
+            hands_owed: None,
+            stop_owed: None,
             last_feet: None,
             speeds: StateSpeeds::new(),
         }
@@ -464,6 +519,22 @@ impl PlayerGraph {
         }
         for c in act_commands(act, &self.stance) {
             self.apply(c);
+        }
+        // With no hand casting, the graph leaves its casting states
+        // (and the casting walk and run with them).
+        if let PlayerAct::Cast { on, .. } = act {
+            let casting = ["bWantCastRight", "bWantCastLeft"]
+                .iter()
+                .any(|v| self.animator.variable(v) == Some(1.0));
+            if on {
+                self.stop_owed = None;
+            } else if !casting {
+                self.stop_owed = Some(Owed {
+                    event: "CastStop",
+                    elapsed: 0.0,
+                });
+                self.apply(Cmd::Event("CastStop"));
+            }
         }
     }
 
@@ -550,7 +621,37 @@ impl PlayerGraph {
         // The machines in sync with it start by it, also after the graph
         // was started over.
         self.apply(Cmd::Var("iIsInSneak", f32::from(u8::from(now.sneaking))));
+        // What no state took is told again, but not beside a new change
+        // of the hands, whose own event is to be the one taken.
+        let changed = self.stance.drawn != now.drawn;
+        for (owed, wait) in [
+            (&mut self.hands_owed, changed),
+            (&mut self.stop_owed, false),
+        ] {
+            if let Some(o) = owed
+                && !wait
+            {
+                o.elapsed += dt;
+                if o.elapsed < HANDS_OWED {
+                    self.animator.send_event(o.event);
+                } else {
+                    *owed = None;
+                }
+            }
+        }
         for c in changes(&self.stance, &now) {
+            // A weapon swapped for another is told once, as before.
+            if let Cmd::Event(e) = c
+                && self.stance.drawn != now.drawn
+                && (e == "Unequip"
+                    || e.starts_with("Magic")
+                    || (e == "WeapEquip" && self.stance.drawn.is_none()))
+            {
+                self.hands_owed = Some(Owed {
+                    event: e,
+                    elapsed: 0.0,
+                });
+            }
             self.apply(c);
         }
         if now.swimming != self.stance.swimming {
@@ -610,6 +711,11 @@ impl PlayerGraph {
         }
         if self.swim_unsent.is_some_and(|e| self.animator.took(e)) {
             self.swim_unsent = None;
+        }
+        for owed in [&mut self.hands_owed, &mut self.stop_owed] {
+            if owed.is_some_and(|o| self.animator.took(o.event)) {
+                *owed = None;
+            }
         }
     }
 
@@ -969,6 +1075,41 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn spells_and_staves_are_raised_by_the_magic_events() {
+        let h = |right, left| Hands { right, left };
+        let (sword, spell) = (h(2, 0), h(HAND_MAGIC, 0));
+        for (was, now, want) in [
+            (None, spell, "Magic_Equip"),
+            (None, h(0, HAND_MAGIC), "Magic_Equip"),
+            (None, h(HAND_STAFF, 0), "Magic_Equip"),
+            (None, h(0, HAND_STAFF), "Magic_Equip"),
+            (None, h(HAND_MAGIC, HAND_SHIELD), "Magic_Equip"),
+            (None, h(2, HAND_MAGIC), "WeapEquip"),
+            (None, h(0, 0), "WeapEquip"),
+            (Some(sword), spell, "MagicForceEquipRight"),
+            (
+                Some(spell),
+                h(HAND_MAGIC, HAND_MAGIC),
+                "MagicForceEquipLeft",
+            ),
+            (Some(sword), h(0, HAND_MAGIC), "MagicForceEquip"),
+            (Some(spell), sword, "MagicWeap_ForceEquip"),
+            (Some(sword), h(2, HAND_MAGIC), "WeapEquip"),
+        ] {
+            assert_eq!(equip_event(was, now), want, "{was:?} {now:?}");
+        }
+        // Beside a sword the spell goes with the weapon's stance.
+        assert_eq!(
+            drawn_state(Some(h(2, HAND_MAGIC)))[3],
+            Cmd::Var("currentDefaultState", 10.0)
+        );
+        assert_eq!(
+            drawn_state(Some(h(HAND_STAFF, 0)))[3],
+            Cmd::Var("currentDefaultState", 11.0)
+        );
     }
 
     #[test]
