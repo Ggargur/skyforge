@@ -75,12 +75,27 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
     });
     at_the_gate(&mut r, true);
     // Out of doors and free to fight, Survival Mode is offered a few
-    // seconds in. Answered now: else the box comes up where a load starts
-    // its quest's timer over, and takes the keys.
-    r.until("Survival Mode offered", 60, |s, _| s.menu_open());
-    r.tap(KeyCode::Enter);
-    r.wait(30);
-    assert!(!r.session.menu_open(), "answered");
+    // seconds in, and once taken it tells of hunger some time later.
+    // Answered now: else a box comes up where a load starts its quest's
+    // timer over, and takes the keys. The offer may have come while he
+    // walked up, and been answered there.
+    let mut told = false;
+    for _ in 0..7200 {
+        r.wait(1);
+        if r.session.menu_open() {
+            let mode = r.session.runtime().and_then(|rt| rt.survival_mode());
+            told = mode.is_some_and(|m| m.hunger > 0.0);
+            // A box that has only just come up has no buttons to press.
+            r.wait(30);
+            r.tap(KeyCode::Enter);
+            r.wait(30);
+            assert!(!r.session.menu_open(), "answered");
+            if told {
+                break;
+            }
+        }
+    }
+    assert!(told, "nothing told of hunger");
     // Saved and loaded at the gate: he is there again.
     r.quicksave();
     r.wait(30);
