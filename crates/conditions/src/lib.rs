@@ -52,7 +52,8 @@
 //!   true for the location and its children (`PNAM` chain).
 //! - `GetItemCount` is what the host counts (0 without inventories).
 //!   `GetDeadCount` is the host's ([`Queries::dead_count`]; unknown when
-//!   it cannot tell, 0 with no base named). `GetActorValue` is a stub: while [`Queries::actor_value`] gives None
+//!   it cannot tell, 0 with no base named).
+//! - `GetActorValue` is a stub: while [`Queries::actor_value`] gives None
 //!   (its default) the condition passes and is counted as unknown.
 //! - `GetGold`, `GetEquipped`, `GetEquippedShout`, `GetOffersServicesNow`,
 //!   `IsActorAVictim`, `IsInFriendStateWithPlayer`, `GetVMScriptVariable`,
@@ -68,9 +69,11 @@
 //!   `IsCommandedActor` are 0.
 //! - `GetIsVoiceType` and `IsInList` take the form itself or a form list
 //!   holding it; `IsInList` also matches the subject's base object.
-//! - `GetDistance` and `GetWithinDistance` are unknown (see above) while
-//!   either position is, and
-//!   so are `GetCurrentTime` without a clock ([`Queries::game_hour`]) and
+//! - `GetDistance` and `GetWithinDistance` ask the host
+//!   ([`Queries::distance`]: by default the straight line between the two
+//!   positions; the runtime answers "very far" across two interiors or
+//!   worldspaces). They are unknown (see above) while the host cannot
+//!   tell, and so are `GetCurrentTime` without a clock ([`Queries::game_hour`]) and
 //!   `GetIsCurrentWeather` without a sky ([`Queries::current_weather`]).
 //! - `LocationHasKeyword` checks the subject's keywords (the subject is a
 //!   location when location aliases are matched).
