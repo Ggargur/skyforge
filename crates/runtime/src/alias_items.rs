@@ -10,8 +10,11 @@
 //! (a talk page: UESP "Skyrim talk:Aela the Huntress/Archive 1",
 //! <https://en.uesp.net/wiki/Skyrim_talk:Aela_the_Huntress/Archive_1>).
 //!
-//! TODO(unverified): that no `OnItemAdded` is sent, and that only playable
-//! items are given (as of what a record puts in an actor).
+//! Items that are not playable are given too: a follower's hunting bow and
+//! iron arrows are such, which the inventory does not show (UESP
+//! "Skyrim:Followers", <https://en.uesp.net/wiki/Skyrim:Followers>).
+//!
+//! TODO(unverified): that no `OnItemAdded` is sent.
 
 use std::collections::BTreeMap;
 
@@ -76,7 +79,7 @@ impl State {
         }
         let seed = hash(self.inventories.seed ^ r.0 ^ quest.0.rotate_left(24) ^ u64::from(id));
         let level = self.roll_level(Some(r));
-        let mut items = self.roll_items(&alias.items, level, seed);
+        let mut items = self.roll_all_items(&alias.items, level, seed);
         items.truncate(MAX_GIFT_FORMS);
         for (_, n) in &mut items {
             *n = (*n).min(MAX_COUNT);

@@ -355,8 +355,9 @@ anything. Leaving and coming back is a new placement: a follower hired again
 gets another hunting bow, as players report of the original (UESP
 "Skyrim talk:Aela the Huntress/Archive 1", a talk page). A reset keeps what of it is still there (CK wiki
 "Cell Reset"). Leveled lists are rolled at the holder's level, the same for
-the same game, alias and reference. TODO(unverified): that no `OnItemAdded`
-is sent, and that only playable items are given.
+the same game, alias and reference. Items that are not playable
+are given too, and no menu shows them: the follower's bow and arrows are such
+(UESP "Skyrim:Followers"). TODO(unverified): that no `OnItemAdded` is sent.
 
 Which aliases have given, and what, is saved (`ALGV`). A save from before it says none:
 at its load each filled alias of a running quest gives what its reference

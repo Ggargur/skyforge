@@ -125,11 +125,21 @@ impl State {
         level: u16,
         seed: u64,
     ) -> Vec<(GlobalFormId, u32)> {
-        let rolled = resolve_items(&|id| self.leveled_with_additions(id), entries, level, seed);
+        let mut rolled = self.roll_all_items(entries, level, seed);
+        rolled.retain(|&(f, _)| self.item_info(f).is_some_and(|i| i.playable));
         rolled
-            .into_iter()
-            .filter(|&(f, _)| self.item_info(f).is_some_and(|i| i.playable))
-            .collect()
+    }
+
+    /// [`State::roll_items`] with the items that are not playable too.
+    pub(crate) fn roll_all_items(
+        &mut self,
+        entries: &[(GlobalFormId, i32)],
+        level: u16,
+        seed: u64,
+    ) -> Vec<(GlobalFormId, u32)> {
+        let mut rolled = resolve_items(&|id| self.leveled_with_additions(id), entries, level, seed);
+        rolled.retain(|&(f, _)| self.item_info(f).is_some());
+        rolled
     }
 
     /// Moves what `holder`'s record gives it into its inventory, once

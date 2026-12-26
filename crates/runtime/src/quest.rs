@@ -76,7 +76,7 @@ impl AliasFill {
     }
 }
 
-/// The most `CNTO` entries read of one alias (the masters' most is 5).
+/// The most `CNTO` entries read of one alias (the masters' most is 7).
 const MAX_ALIAS_ITEMS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq)]

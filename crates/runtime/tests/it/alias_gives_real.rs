@@ -2,7 +2,10 @@
 //! `SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-runtime --test it alias_gives_real:: -- --ignored --nocapture`.
 
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
 
+use crate::common::call;
 use crate::stage_items_real::{MQ101, MQ104, frames, game};
 
 /// `MQ101KeepDoorKey`, which the captain in the keep is given.
@@ -46,4 +49,26 @@ fn the_jarls_axe_is_an_axe() {
     eprintln!("axe: {base:?}");
     assert_ne!(base, AXE_LIST, "rolled");
     assert!(rt.item_info(base).is_some(), "an item");
+}
+
+/// `DialogueFollower`, whose alias 0 gives `FollowerHuntingBow` and twelve
+/// `FollowerIronArrow`, neither playable.
+#[test]
+#[ignore]
+fn a_hired_follower_has_the_hunting_bow_and_arrows() {
+    let Some((mut rt, _)) = game() else {
+        return;
+    };
+    let [quest, lydia, bow, arrow] =
+        [0x0007_50BA, 0x000A_2C94, 0x0010_E2DD, 0x0010_E2DE].map(GlobalFormId);
+    assert!(rt.start_quest(quest));
+    frames(&mut rt);
+    let quest = ObjRef::new(form_handle(quest), "Quest");
+    let Value::Object(alias) = call(&mut rt, quest, "GetAlias", vec![Value::Int(0)]) else {
+        panic!("no alias");
+    };
+    let her = ObjRef::new(form_handle(lydia), "Actor");
+    call(&mut rt, alias, "ForceRefTo", vec![Value::Object(her)]);
+    assert_eq!(rt.item_count(lydia, bow), 1);
+    assert_eq!(rt.item_count(lydia, arrow), 12);
 }

@@ -15,6 +15,8 @@ const COIN: u32 = 0x813;
 const COINS: u32 = 0x814;
 const NONE_LIST: u32 = 0x815;
 const MARKER_BASE: u32 = 0x816;
+/// Not playable, as the bow a follower is given.
+const HIDDEN: u32 = 0x817;
 const CHEST: u32 = 0xA10;
 const GUARD: u32 = 0xA11;
 const OTHER: u32 = 0xA12;
@@ -83,7 +85,13 @@ fn booted() -> Runtime {
             &sub(b"ALFI", &u32s(1)),
         ),
         giving(1, b"ALFR", 0, &[cnto(COIN, 1)], &[]),
-        giving(2, b"ALFR", CHEST, &[cnto(KEY, 2), cnto(COIN, -1)], &[]),
+        giving(
+            2,
+            b"ALFR",
+            CHEST,
+            &[cnto(KEY, 2), cnto(COIN, -1), cnto(HIDDEN, 1)],
+            &[],
+        ),
         giving(3, b"ALFR", MARKER, &[cnto(KEY, 1)], &[]),
         made(4, COINS, 0x8000_0002),
         made(5, NONE_LIST, 0x0000_0002),
@@ -105,6 +113,8 @@ fn booted() -> Runtime {
         0,
         &[list(COINS, 0, COIN, 3), list(NONE_LIST, 100, COIN, 1)].concat(),
     ));
+    let hidden = record(b"ARMO", 0x4, HIDDEN, &sub(b"EDID", &zstr("X")));
+    file.extend(group(*b"ARMO", 0, &hidden));
     file.extend(group(*b"CONT", 0, &named(b"CONT", CHEST_BASE)));
     file.extend(group(*b"STAT", 0, &named(b"STAT", MARKER_BASE)));
     file.extend(group(*b"NPC_", 0, &named(b"NPC_", GUARD_BASE)));
@@ -176,6 +186,8 @@ fn whoever_fills_an_alias_gets_its_items() {
     assert_eq!(has(&rt, GUARD, COIN), 7);
     assert_eq!(has(&rt, GUARD, COINS), 0, "rolled");
     assert_eq!(has(&rt, CHEST, KEY), 2);
+    assert_eq!(has(&rt, CHEST, HIDDEN), 1, "not playable, given too");
+    assert!(!rt.item_info(form(HIDDEN)).expect("an item").playable);
     assert_eq!(has(&rt, MARKER, KEY), 0, "holds nothing");
 }
 
