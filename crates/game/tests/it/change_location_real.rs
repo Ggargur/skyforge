@@ -1,7 +1,6 @@
 //! The story manager's Change Location event in the running game.
 
 use sky_game::audio::fake::FakeAudio;
-use sky_game::session::Session;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_runtime::{Runtime, form_handle};
