@@ -236,7 +236,7 @@ fn run(
     out
 }
 
-fn spec(feet: Vec3) -> ActorSpec {
+pub(crate) fn spec(feet: Vec3) -> ActorSpec {
     ActorSpec {
         reference: gid(0x50),
         packages: innkeeper(),

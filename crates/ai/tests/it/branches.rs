@@ -1,0 +1,319 @@
+//! A package's branches are asked again while it runs.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::Vec3;
+use sky_ai::package::{Choice, ProcTree, Target, TreeBranch};
+use sky_ai::procedure::Allow;
+use sky_ai::{
+    Activity, Ai, AiConfig, AiEvent, AiHost, Frame, GameTime, Location, Package, PackageLocation,
+    ProcedureKind,
+};
+use sky_conditions::Cond;
+use sky_loadorder::GlobalFormId;
+
+use super::actors::{floor_nav, gid, schedule, spec};
+
+const PLAYER: u32 = 0x14;
+const GOAL: u32 = 0x100;
+const ACTOR: u32 = 0x50;
+
+/// The player's place, and whether he is near enough for the branch.
+struct Host {
+    refs: HashMap<GlobalFormId, Vec3>,
+    near: bool,
+}
+
+impl AiHost for Host {
+    fn conditions_pass(&mut self, _: GlobalFormId, _: &Package) -> bool {
+        true
+    }
+    fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+        self.refs.get(&r).copied()
+    }
+    fn linked_reference(
+        &mut self,
+        _: GlobalFormId,
+        _: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        None
+    }
+    fn branch_conditions_pass(&mut self, _: GlobalFormId, _: GlobalFormId, _: &[Cond]) -> bool {
+        self.near
+    }
+}
+
+/// A condition for the host to answer.
+fn condition() -> Cond {
+    Cond {
+        function: 639,
+        operator: None,
+        or: false,
+        swap_subject_target: false,
+        against: sky_conditions::Against::Float(1.0),
+        params: [sky_conditions::Param::None, sky_conditions::Param::None],
+        run_on: sky_records::condition::RunOn::Subject,
+        reference: None,
+        param3: 0,
+        link_keyword: None,
+    }
+}
+
+/// `EscortPlayerWhenNear`: `Stacked[Escort if the player is near, Travel]`.
+fn guide() -> Package {
+    let choice = |procedure| Choice {
+        procedure,
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(GOAL)),
+            radius: 100.0,
+        }),
+        target: Some(Target::Reference(gid(PLAYER))),
+        allow: Allow {
+            escort_wait: Some(300),
+            ..Allow::default()
+        },
+    };
+    let cond = condition();
+    let tree = ProcTree::build(
+        &[
+            (
+                TreeBranch::Composite {
+                    kind: "Stacked",
+                    children: 2,
+                },
+                Vec::new(),
+            ),
+            (TreeBranch::Procedure("Escort"), vec![cond]),
+            (TreeBranch::Procedure("Travel"), Vec::new()),
+        ],
+        vec![choice(ProcedureKind::Escort), choice(ProcedureKind::Travel)],
+    )
+    .expect("a tree");
+    Package {
+        id: gid(0x200),
+        edid: "Guide".into(),
+        procedure: ProcedureKind::Travel,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: None,
+        target: None,
+        gait: sky_physics::Gait::Walk,
+        allow: Allow::default(),
+        tree: Some(Arc::new(tree)),
+        ignore_combat: false,
+        default_list: false,
+    }
+}
+
+struct Sim {
+    ai: Ai,
+    host: Host,
+    events: Vec<AiEvent>,
+}
+
+impl Sim {
+    fn new() -> Sim {
+        let mut ai = Ai::new(AiConfig::default());
+        let mut s = spec(Vec3::new(500.0, 1500.0, 0.0));
+        s.reference = gid(ACTOR);
+        s.packages = vec![guide()];
+        ai.add(s);
+        let host = Host {
+            refs: HashMap::from([
+                (gid(GOAL), Vec3::new(2500.0, 1500.0, 0.0)),
+                (gid(PLAYER), Vec3::new(2900.0, 100.0, 0.0)),
+            ]),
+            near: false,
+        };
+        Sim {
+            ai,
+            host,
+            events: Vec::new(),
+        }
+    }
+
+    fn run(&mut self, seconds: f32) {
+        let nav = floor_nav();
+        for _ in 0..(seconds * 60.0) as u32 {
+            let (events, _) = self.ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: GameTime::from_days_since_start(0.5),
+                    nav: &nav,
+                    collision: None,
+                    player: Vec3::new(1500.0, 1500.0, 0.0),
+                    ground_ready: &|_| true,
+                },
+                &mut self.host,
+            );
+            self.events.extend(events);
+        }
+    }
+
+    fn kind(&self) -> ProcedureKind {
+        self.ai.actors()[0].procedure_kind().expect("runs").clone()
+    }
+
+    fn x(&self) -> f32 {
+        self.ai.actors()[0].feet().x
+    }
+
+    /// The player at `behind` units behind the actor.
+    fn behind(&mut self, behind: f32) {
+        let at = self.ai.actors()[0].feet() - Vec3::X * behind;
+        self.host.refs.insert(gid(PLAYER), at);
+    }
+
+    fn ends(&self) -> usize {
+        let end = |e: &&AiEvent| matches!(e, AiEvent::End { .. });
+        self.events.iter().filter(end).count()
+    }
+}
+
+/// The guide who started without the player waits once he is near, and
+/// travels on when the player is far again: no package event is repeated.
+#[test]
+fn a_branch_is_taken_as_its_condition_turns() {
+    let mut s = Sim::new();
+    s.run(3.0);
+    assert_eq!(s.kind(), ProcedureKind::Travel);
+    let started = s.events.len();
+    // The player catches up and falls behind, within the branch's radius.
+    s.host.near = true;
+    s.behind(400.0);
+    s.run(2.0);
+    assert_eq!(s.kind(), ProcedureKind::Escort);
+    let at = s.x();
+    s.run(3.0);
+    assert!((s.x() - at).abs() < 1.0, "he waits: {at} -> {}", s.x());
+    // Past the radius: he goes on.
+    s.host.near = false;
+    s.run(3.0);
+    assert_eq!(s.kind(), ProcedureKind::Travel);
+    assert!(s.x() > at + 100.0, "{at} -> {}", s.x());
+    assert_eq!(s.events.len(), started, "{:?}", s.events);
+}
+
+/// The escort waits at the package's distance.
+#[test]
+fn an_escort_waits_at_its_package_s_distance() {
+    let mut s = Sim::new();
+    s.host.near = true;
+    s.behind(200.0);
+    s.run(3.0);
+    let at = s.x();
+    assert!(at > 600.0, "goes while he is near: {at}");
+    // Farther than 300 and nearer than the old constant of 512.
+    s.behind(350.0);
+    s.run(1.0);
+    let held = s.x();
+    s.run(2.0);
+    assert!((s.x() - held).abs() < 1.0, "waits: {held} -> {}", s.x());
+}
+
+/// An end already told is told no second time: not when another branch
+/// runs and the package is then taken, nor after a load.
+#[test]
+fn a_package_that_told_its_end_does_not_tell_it_again() {
+    for load in [false, true] {
+        let mut s = Sim::new();
+        s.run(40.0);
+        assert_eq!(s.ends(), 1, "arrived: {:?}", s.events);
+        s.host.near = true;
+        s.behind(100.0);
+        s.run(2.0);
+        assert_eq!(s.kind(), ProcedureKind::Escort);
+        if load {
+            let memories = s.ai.memories();
+            let events = std::mem::take(&mut s.events);
+            let near = s.host.near;
+            let mut back = Sim::new();
+            back.host.near = near;
+            back.host.refs = s.host.refs.clone();
+            back.ai.restore(memories);
+            back.events = events;
+            s = back;
+            s.run(2.0);
+            assert_eq!(s.kind(), ProcedureKind::Escort);
+        }
+        assert!(s.ai.set_scene_package(gid(ACTOR), Some(guide_again())));
+        s.run(2.0);
+        assert_eq!(s.ends(), 1, "load {load}: {:?}", s.events);
+    }
+}
+
+/// Another package over the guide's.
+fn guide_again() -> Package {
+    Package {
+        id: gid(0x201),
+        tree: None,
+        procedure: ProcedureKind::Wait,
+        ..guide()
+    }
+}
+
+/// A travel that found no way from where it was looks again once a script
+/// moves its actor.
+#[test]
+fn a_travel_that_stood_short_looks_again_after_a_teleport() {
+    let mut s = Sim::new();
+    // Off the navmesh: no way from there.
+    s.ai.teleport(gid(ACTOR), Vec3::new(-2000.0, 1500.0, 0.0));
+    s.run(3.0);
+    assert_eq!(s.ai.actors()[0].activity(), Some(Activity::Standing));
+    s.ai.teleport(gid(ACTOR), Vec3::new(500.0, 1500.0, 0.0));
+    s.run(3.0);
+    assert!(s.x() > 700.0, "{}", s.x());
+}
+
+/// Asked again, a `Random` branch stays with the child it runs while that
+/// one can run, and a tree with no branch to run keeps what runs.
+#[test]
+fn a_random_branch_keeps_its_child() {
+    let choice = |k| Choice {
+        procedure: k,
+        location: None,
+        target: None,
+        allow: Allow::default(),
+    };
+    let cond = |function| Cond {
+        function,
+        ..condition()
+    };
+    let tree = ProcTree::build(
+        &[
+            (
+                TreeBranch::Composite {
+                    kind: "Random",
+                    children: 3,
+                },
+                Vec::new(),
+            ),
+            (TreeBranch::Procedure("Sit"), vec![cond(1)]),
+            (TreeBranch::Procedure("Sandbox"), vec![cond(2)]),
+            (TreeBranch::Procedure("Sleep"), vec![cond(3)]),
+        ],
+        [
+            ProcedureKind::Sit,
+            ProcedureKind::Sandbox,
+            ProcedureKind::Sleep,
+        ]
+        .map(choice)
+        .to_vec(),
+    )
+    .expect("a tree");
+    let package = Package {
+        tree: Some(Arc::new(tree)),
+        ..guide()
+    };
+    let passing = |open: &'static [u16]| move |c: &[Cond]| open.contains(&c[0].function);
+    let running = package.resolve(&mut passing(&[2, 3]), 0);
+    assert_eq!(running.procedure, ProcedureKind::Sandbox);
+    // Another child opens before it: the seed would pick that one now.
+    let again = package.resolve_again(&mut passing(&[1, 2, 3]), 0, &running);
+    assert_eq!(again, None);
+    assert_eq!(package.resolve_again(&mut passing(&[]), 0, &running), None);
+    let other = package.resolve_again(&mut passing(&[3]), 0, &running);
+    assert_eq!(other.map(|c| c.procedure), Some(ProcedureKind::Sleep));
+}
