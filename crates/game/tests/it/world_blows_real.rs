@@ -4,14 +4,12 @@
 
 use glam::Vec3;
 use sky_game::adapt::EYE_HEIGHT;
-use sky_game::audio::fake::FakeAudio;
-use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
-use sky_game::exterior::open_worldspace;
 use sky_game::player::Act;
-use sky_game::session::{Input, Session, SessionConfig};
+use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 
+use crate::common::real::{self, Place};
 use crate::live_real::data_dir;
 use crate::traps_real::Walker;
 
@@ -77,20 +75,11 @@ fn swing(w: &mut Walker) -> Option<GlobalFormId> {
 
 /// The player in Riverwood, looking down at `pitch` degrees.
 fn outdoors(pitch: f32) -> Option<Walker> {
-    let data = data_dir()?;
-    let setup = open_worldspace(&data, None, None, "Tamriel", (4, -11)).expect("Riverwood");
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = SessionConfig::<FakeAudio>::default();
-    config.saves.dir = dir.path().to_path_buf();
-    config.saves.autosave = false;
-    config.scripts = Some(GameLog::new(None).expect("log"));
-    config.audio = Some(Box::new(|_| FakeAudio::default()));
-    config.ui.on = false;
-    config.lod = false;
-    // North of the sawmill, clear of what breaks.
-    config.start_pos = Some(Vec3::new(19815.0, -42800.0, 600.0));
-    config.look = Some((45.0, pitch));
-    Some(Walker::of(Session::exterior(setup, config), dir, 60))
+    // North of the sawmill, clear of what breaks. The eye is 600 up.
+    let feet = Vec3::new(19815.0, -42800.0, 600.0 - EYE_HEIGHT);
+    let look = Some((45.0, pitch));
+    let r = real::start(Place::Spot("Tamriel", feet), |c| c.look = look)?;
+    Some(Walker::of(r, 60))
 }
 
 /// The player in `cell`, `back` units from the placed `target`
@@ -108,7 +97,7 @@ fn inside(cell: &str, target: u64, from: f32, back: f32, up: f32) -> Option<Walk
         aim.y.atan2(aim.x).to_degrees(),
         aim.z.atan2(aim.truncate().length()).to_degrees(),
     );
-    let mut w = Walker::cell(&data, cell, feet, look.0, 60, Difficulty::Adept);
+    let mut w = Walker::cell(cell, feet, look.0, 60, Difficulty::Adept)?;
     w.r.session.look(look.0.to_radians(), look.1.to_radians());
     Some(w)
 }
@@ -197,18 +186,13 @@ fn shoot(mut w: Walker, at: Option<u64>) -> (Option<GlobalFormId>, usize) {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_sword_meets_stone_in_the_barrow() {
-    let Some(data) = data_dir() else { return };
     // Beside the pressure plate of Bleak Falls Barrow's trap hall,
     // where the floor is dirt and what stands behind is stone.
     let start = Vec3::new(8469.0, -5338.0, -2040.0);
-    let mut w = Walker::cell(
-        &data,
-        "BleakFallsBarrow01",
-        start,
-        0.0,
-        60,
-        Difficulty::Adept,
-    );
+    let cell = "BleakFallsBarrow01";
+    let Some(mut w) = Walker::cell(cell, start, 0.0, 60, Difficulty::Adept) else {
+        return;
+    };
     give(&mut w, &[(IRON_SWORD, 1)]);
     w.r.session
         .look(std::f32::consts::PI, (-35f32).to_radians());

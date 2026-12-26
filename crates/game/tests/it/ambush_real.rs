@@ -8,7 +8,6 @@ use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 use winit::keyboard::KeyCode;
 
-use crate::live_real::data_dir;
 use crate::traps_real::Walker;
 
 /// Two of the draugr in the alcoves, woken 2 and 4 seconds after the trigger.
@@ -16,10 +15,9 @@ const DRAUGR: [GlobalFormId; 2] = [GlobalFormId(0x0003_83EC), GlobalFormId(0x000
 
 /// Stands the player in the trigger's box, before the alcoves.
 fn walker(yaw: f32) -> Option<Walker> {
-    let data = data_dir()?;
     let start = Vec3::new(6650.0, -8620.0, -2560.0);
     let cell = "BleakFallsBarrow01";
-    Some(Walker::cell(&data, cell, start, yaw, 30, Difficulty::Adept))
+    Walker::cell(cell, start, yaw, 30, Difficulty::Adept)
 }
 
 /// Whether `id` is aggressive, whether its ambush is over, and whether it
