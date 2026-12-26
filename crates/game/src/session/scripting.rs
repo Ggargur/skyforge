@@ -225,25 +225,25 @@ impl<A: AudioOut> Session<A> {
                     // A living actor: the same choice as the prompt's.
                     let approach = rt.and_then(|rt| rt.approach(a.target));
                     match a.action {
-                        _ if body => self.item_activation = Some((a.target, a.action)),
-                        DefaultAction::Teleport(t) => self.teleport = Some((t, pressed)),
+                        _ if body => self.play.item_activation = Some((a.target, a.action)),
+                        DefaultAction::Teleport(t) => self.play.teleport = Some((t, pressed)),
                         DefaultAction::Talk => match approach {
                             Some(Approach::Pickpocket) => {
-                                self.pickpocket_request = Some(a.target);
+                                self.play.pickpocket_request = Some(a.target);
                             }
                             Some(Approach::Talk) => talk_to = Some(a.target),
                             None => {}
                         },
                         DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
-                            self.item_activation = Some((a.target, a.action));
+                            self.play.item_activation = Some((a.target, a.action));
                         }
-                        DefaultAction::Locked { .. } => self.lock_activation = Some(a.target),
+                        DefaultAction::Locked { .. } => self.play.lock_activation = Some(a.target),
                         // A workbench: its crafting menu (its type and
                         // keywords pick the recipes).
                         DefaultAction::UseFurniture => {
-                            self.bench_activation = Some(a.target);
+                            self.play.bench_activation = Some(a.target);
                             self.furniture.sit_request = Some((a.target, SIT_WAIT));
-                            self.bed_activation = Some(a.target);
+                            self.play.bed_activation = Some(a.target);
                         }
                         _ => {}
                     }
@@ -261,7 +261,7 @@ impl<A: AudioOut> Session<A> {
         } else if !paused
             && !waiting
             && !self.turn.is_dead()
-            && self.teleport.is_none()
+            && self.play.teleport.is_none()
             && let feet = self.rig.player().feet()
             && let Some(door) = self
                 .auto_doors
@@ -278,17 +278,17 @@ impl<A: AudioOut> Session<A> {
                     if let (Some(audio), Some(sound)) = (self.audio.as_mut(), sound) {
                         audio.play_ui(sound);
                     }
-                    self.teleport = Some((t, Instant::now()));
+                    self.play.teleport = Some((t, Instant::now()));
                 }
-                Some(DefaultAction::Locked { .. }) => self.lock_activation = Some(door),
+                Some(DefaultAction::Locked { .. }) => self.play.lock_activation = Some(door),
                 _ => {}
             }
         }
         // A script activated a load door for the player.
         if let Some(t) = sc.host.take_player_teleport() {
-            self.teleport = Some((t, Instant::now()));
+            self.play.teleport = Some((t, Instant::now()));
         }
-        self.talk_request = self.talk_request.or(talk_to);
+        self.play.talk_request = self.play.talk_request.or(talk_to);
         // The crosshair's prompt: picked again only when the view changed
         // (or every PROMPT_REFRESH, for state such as a lock changing).
         let view = (origin, self.camera.yaw, self.camera.pitch);
@@ -324,8 +324,8 @@ impl<A: AudioOut> Session<A> {
             // An actor the crosshair lands on has what its conversation
             // reads built now (its dialogue, its face's morph files), not
             // in the frame it is activated.
-            if target_id != self.prepared_talk {
-                self.prepared_talk = target_id;
+            if target_id != self.play.prepared_talk {
+                self.play.prepared_talk = target_id;
                 if let Some(id) = target_id
                     && let Some(rt) = sc.host.runtime_mut()
                 {

@@ -367,7 +367,7 @@ impl<A: AudioOut> Session<A> {
                 a.request.text,
                 a.request.buttons[a.button.min(a.request.buttons.len() - 1)]
             );
-            self.answers.push(a);
+            self.play.answers.push(a);
         }
         self.update_journal();
         let Some(ui) = self.ui.as_mut() else {

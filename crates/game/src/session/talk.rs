@@ -389,7 +389,7 @@ impl<A: AudioOut> Session<A> {
     /// say (`Say`) are voiced where they stand, and their scripts wait for
     /// them.
     pub(super) fn update_dialogue(&mut self, dt: f32, scene: &mut dyn SceneSink) {
-        if let Some(speaker) = self.talk_request.take() {
+        if let Some(speaker) = self.play.talk_request.take() {
             self.start_dialogue(speaker);
         }
         if let Some(t) = self.talk.as_mut()

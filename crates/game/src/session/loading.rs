@@ -81,7 +81,7 @@ impl<A: AudioOut> Session<A> {
 
     /// Whether the player waits for the world.
     fn waiting_for_world(&self) -> bool {
-        self.opening_wanted
+        self.play.opening_wanted
             || self.covered
             || self.saves.load_next.is_some()
             || self.saves.loading.is_some()

@@ -146,7 +146,7 @@ impl<A: AudioOut> Session<A> {
     /// Nothing else is under way.
     fn may_start(&self) -> Result<(), String> {
         let busy = self.travel.is_waiting()
-            || self.teleport.is_some()
+            || self.play.teleport.is_some()
             || self.saves.flow.is_loading()
             || self.rest.is_some()
             || self.turn.is_dead();
@@ -186,7 +186,7 @@ impl<A: AudioOut> Session<A> {
         let speed = self.rig.player().config().movement.walk.forward;
         let scale = self.sky.as_ref().map_or(self.clock, |s| s.clock).time_scale;
         let way = hours(&self.world, feet, p.position.into(), speed, scale);
-        self.journey = Some(way);
+        self.play.journey = Some(way);
         self.turn.law.entered_by(GlobalFormId::NULL);
         let travel = &mut self.travel;
         let host = self.scripts.as_mut().map(|s| &mut s.host);
@@ -204,7 +204,7 @@ impl<A: AudioOut> Session<A> {
             }
             Trip::Waiting => Ok(()),
             Trip::Nowhere | Trip::Busy => {
-                self.journey = None;
+                self.play.journey = None;
                 Err(self.refuse_travel(Refusal::Unavailable))
             }
         }
