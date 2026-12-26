@@ -1646,12 +1646,11 @@ impl Ai {
                 }
                 continue;
             }
-            // Restrained: stands as it is, and its package is still
-            // chosen. One knocked down is moved as any other.
-            let knocked = matches!(&a.body, Body::Physics(p) if p.knocked());
-            if !knocked && !a.mounted && self.restrained.contains(&a.reference) {
+            // Restrained on furniture: held there as it is, its package
+            // still chosen. On its feet it is ticked, ordered to stand.
+            let restrained = self.restrained.contains(&a.reference);
+            if restrained && a.using.is_some() {
                 a.pending = 0.0;
-                a.halt();
                 a.blend.update(0.0, f.dt);
                 evaluate_package(
                     a,
@@ -1664,7 +1663,7 @@ impl Ai {
                 );
                 continue;
             }
-            if let Some(heading) = a.talking.filter(|_| !a.mounted) {
+            if let Some(heading) = a.talking.filter(|_| !a.mounted && !restrained) {
                 // Stands (the walk clips wind down) and turns to the
                 // player; the package waits.
                 a.pending = 0.0;
@@ -1710,12 +1709,12 @@ impl Ai {
                 stats: &mut stats,
                 furniture: &mut self.furniture,
                 crowd: if near { &crowd } else { &[] },
+                restrained,
             };
             match horse.and_then(|h| self.actors.get_disjoint_mut([idx, h]).ok()) {
                 Some([rider, horse]) => {
-                    let still = self.restrained.contains(&horse.reference)
-                        || self.restrained.contains(&rider.reference);
-                    tick_mounted(rider, horse, still, &mut world)
+                    world.restrained |= self.restrained.contains(&horse.reference);
+                    tick_mounted(rider, horse, &mut world)
                 }
                 None => tick_actor(&mut self.actors[idx], &mut world),
             }
@@ -2175,6 +2174,9 @@ struct Tick<'a, 'f> {
     stats: &'a mut TickStats,
     furniture: &'a mut FurnitureSet,
     crowd: &'a [(GlobalFormId, Vec2, f32)],
+    /// A script restrains the actor, or the horse under it: it is ordered
+    /// to stand, whatever its package or a fight would have it do.
+    restrained: bool,
 }
 
 impl Tick<'_, '_> {
@@ -2197,6 +2199,8 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
     t.evaluate(a);
     let (at, status) = (a.feet(), a.status);
     let (order, how) = decide(a, at, status, t);
+    // It still stands, falls and is pushed as any other.
+    let order = if t.restrained { Order::Stand } else { order };
     // Leaving a marker: back to its entry point.
     if let Some(seat) = a.using
         && order != Order::Use(seat)
@@ -2244,12 +2248,7 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
 /// TODO(unverified): that the original hands the horse the whole package;
 /// the rider only stands while it talks, and takes no furniture from the
 /// saddle.
-fn tick_mounted(
-    rider: &mut AiActor,
-    horse: &mut AiActor,
-    restrained: bool,
-    t: &mut Tick<'_, '_>,
-) {
+fn tick_mounted(rider: &mut AiActor, horse: &mut AiActor, t: &mut Tick<'_, '_>) {
     t.evaluate(rider);
     // A package that does not ask: it gets off at the next tick.
     if !rider.choice.as_ref().is_some_and(|c| c.allow.ride) {
@@ -2258,7 +2257,7 @@ fn tick_mounted(
         let (at, status) = (horse.feet(), horse.status);
         let (order, how) = decide(rider, at, status, t);
         let order = match order {
-            _ if restrained || rider.talking.is_some() => Order::Stand,
+            _ if t.restrained || rider.talking.is_some() => Order::Stand,
             Order::Use(_) => Order::Stand,
             order => order,
         };

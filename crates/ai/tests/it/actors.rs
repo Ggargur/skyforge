@@ -3385,3 +3385,39 @@ fn a_slow_turner_slows_into_the_bend_to_a_goal_beside_it() {
         assert_eq!(a.stats.paths, 1, "{off}");
     }
 }
+
+/// Restraint holds no one in the air, and a push still moves him.
+#[test]
+fn a_restrained_actor_still_falls_and_is_pushed() {
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 300.0);
+    ai.add(spec(start));
+    let mut floor = physics_floor();
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    ai.set_restrained(&BTreeSet::from([gid(0x50)]));
+    let mut ticks = |ai: &mut Ai| {
+        for _ in 0..240 {
+            let frame = Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: Some(&mut floor),
+                player: start,
+                ground_ready: &ready,
+            };
+            ai.tick(frame, &mut host);
+        }
+        ai.actors()[0].feet()
+    };
+    let down = ticks(&mut ai);
+    assert!(down.z < 5.0 && down.truncate().distance(start.truncate()) < 1.0);
+    ai.knock(gid(0x50), Vec3::new(600.0, 0.0, 200.0));
+    let pushed = ticks(&mut ai);
+    assert!(pushed.x - down.x > 100.0, "{pushed}");
+    assert!(ticks(&mut ai).distance(pushed) < 1.0, "walks on");
+}

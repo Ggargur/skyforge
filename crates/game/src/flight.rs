@@ -457,6 +457,9 @@ impl Flights {
             {
                 f.order = Order::Land { at, heading };
                 f.land_here = false;
+                // A patrol's last landing moved there ends it all the same.
+                f.ends_patrol = f.source == Source::Package
+                    && matches!(a.flight_wish(), Some(Wish::Patrol { .. }));
                 continue;
             }
             let wish = a.flight_wish();
@@ -1822,6 +1825,18 @@ mod tests {
         foe: Option<Vec3>,
         seconds: f32,
     ) -> usize {
+        patrol_forced(fl, ai, points, None, foe, seconds)
+    }
+
+    /// [`patrol_over`], obliged to land at `marker` if there is one.
+    fn patrol_forced(
+        fl: &mut Flights,
+        ai: &mut Ai,
+        points: &[Vec3],
+        marker: Option<Vec3>,
+        foe: Option<Vec3>,
+        seconds: f32,
+    ) -> usize {
         let mut ends = 0;
         let nav = sky_ai::NavWorld::new();
         let ready = |_: Vec3| true;
@@ -1833,7 +1848,7 @@ mod tests {
             looped: false,
         };
         let patrols = Patrols {
-            landing: &|_| None,
+            landing: &|_| marker.map(|at| (at, 0.0)),
             route: &|_| route.clone(),
             high: &|p| Some(p.z > AIR_MARKER),
             opens: &|_| false,
@@ -1899,6 +1914,19 @@ mod tests {
         fl.added(&mut ai, id(0x50));
         patrol_over(&mut fl, &mut ai, &points, None, 60.0);
         assert_down_at(&fl, &ai, GROUND);
+    }
+
+    /// The patrol's last landing is at the forced marker: the chain is over
+    /// all the same, and is not flown again.
+    #[test]
+    fn a_patrol_landed_at_a_forced_marker_stays_down() {
+        let (mut ai, mut fl) = patrolling_dragon();
+        let points = [AIR, GROUND];
+        let marker = GROUND + Vec3::new(2000.0, 2000.0, 0.0);
+        patrol_forced(&mut fl, &mut ai, &points, Some(marker), None, 200.0);
+        assert_down_at(&fl, &ai, marker);
+        patrol_forced(&mut fl, &mut ai, &points, Some(marker), None, 60.0);
+        assert_down_at(&fl, &ai, marker);
     }
 
     /// A dragon flying [`AIR`], [`GROUND`], taken to its last landing.
