@@ -156,6 +156,12 @@ pub(crate) struct RefState {
 }
 
 impl RefState {
+    /// Whether `GetDeadCount` counts it: dead, and not from the start.
+    /// Only an actor is counted: a save could mark anything dead.
+    pub(crate) fn counts_as_dead(&self) -> bool {
+        self.signature == *b"ACHR" && self.dead && !self.starts_dead
+    }
+
     /// A reference with default state: enabled, at the origin, unlocked.
     pub(crate) fn created(signature: [u8; 4], base: Option<GlobalFormId>) -> RefState {
         RefState {

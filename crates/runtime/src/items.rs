@@ -230,7 +230,10 @@ impl State {
 
     /// `GetItemCount`, for scripts and conditions: [`State::peek_count`] of
     /// `form`, or the sum over a form list's forms ("GetItemCount", CK
-    /// wiki).
+    /// wiki). TODO(unverified): counting what a leveled list would roll for
+    /// a holder nobody opened is our choice; "GetItemCount -
+    /// ObjectReference" (CK wiki) says the function does not work properly
+    /// on a holder with leveled lists.
     pub(crate) fn count_in(&mut self, holder: GlobalFormId, form: GlobalFormId) -> u64 {
         if self.form_type(form) == "FormList" {
             let forms = crate::natives_items::items_of(self, form);

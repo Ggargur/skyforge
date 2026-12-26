@@ -227,7 +227,12 @@ impl State {
     fn forget_reference(&mut self, id: GlobalFormId) {
         let h = form_handle(id);
         self.put_down_quest_items(id);
-        self.refs.remove(&id);
+        // Only a counted one costs a new count: old explosions come
+        // through here all through a fight.
+        let gone = self.refs.remove(&id).flatten();
+        if gone.is_some_and(|r| r.counts_as_dead()) {
+            self.lookups.dead = None;
+        }
         self.ref_baseline.remove(&id);
         self.in_flight.remove(&id);
         self.types.remove(&id);

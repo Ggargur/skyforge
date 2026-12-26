@@ -392,8 +392,18 @@ both):
   data (unverified).
 - `GetItemCount` (and the condition `GetGold`): a form list is the sum of its
   forms' counts, and a holder nobody opened counts what its record puts in
-  it. Asking stores nothing and decides no level. Menus, trade and crafting
-  ask what is stored instead.
+  it, leveled lists rolled (TODO(unverified): the CK wiki's "GetItemCount -
+  ObjectReference" says the function does not work properly on a holder with
+  leveled lists). Asking stores nothing and decides no level. Menus, trade
+  and crafting ask what is stored instead, except for a vendor's own gold,
+  which trade counts the same way.
+- `GetDeadCount` (`ActorBase`): the actors of that base that are dead and did
+  not start dead; one brought back to life is no longer counted (the CK
+  wiki's "GetDeadCount - ActorBase": the actors of the base "that are dead").
+  TODO(unverified): the condition's page says "have been killed", which could
+  count more. It is counted over the references the runtime holds, once after
+  a death or a return to life and then looked up; the dead flags are saved, so
+  nothing else is.
 
 Also, by what the game's script sources say of each: `Math.abs`, `Floor`,
 `sqrt`, `cos`, `sin` (degrees) and `pow`; `Utility.GetCurrentGameTime` (the

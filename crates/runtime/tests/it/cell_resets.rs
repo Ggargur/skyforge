@@ -405,6 +405,27 @@ fn a_dead_actor_respawns_by_its_bases_flags() {
     assert!(rt.take_changed_references().contains(&lid(LAIR_BANDIT)));
 }
 
+#[test]
+fn a_respawn_lowers_the_dead_count() {
+    let w = world();
+    let mut rt = runtime_on(w.clone());
+    lair_cleared(&mut rt);
+    let base = rt.base_of(lid(LAIR_BANDIT)).unwrap();
+    let dead = |rt: &mut Runtime| {
+        let this = ObjRef::new(form_handle(base), "ActorBase");
+        call(rt, this, "GetDeadCount", Vec::new())
+    };
+    let before = dead(&mut rt);
+    come_back(&mut rt, &w, 300.0);
+    assert!(!rt.is_dead(lid(LAIR_BANDIT)));
+    let after = dead(&mut rt);
+    assert_eq!(
+        before.to_float() - after.to_float(),
+        1.0,
+        "{before:?} {after:?}"
+    );
+}
+
 /// A follower away from home is still one when its home cell resets, and
 /// still waits when told to; a dead one that respawns is and does neither.
 #[test]
