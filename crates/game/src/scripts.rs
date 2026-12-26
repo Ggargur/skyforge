@@ -1148,7 +1148,7 @@ impl ScriptHost {
             cell_ids,
             away,
         } = table;
-        *objects = ObjectGraphs::default();
+        objects.clear();
         posed.clear();
         gone_objects.clear();
         // Who left their cell is the save's to say (the AI marks them as it

@@ -17,6 +17,7 @@ const MQ105: GlobalFormId = GlobalFormId(0x0002_42BA);
 /// The word "Ro" on the floor and the trigger its script enables once its
 /// sequence `Play` has ended.
 const WORD: GlobalFormId = GlobalFormId(0x000B_604D);
+const WORD_MODEL: &str = "meshes/effects/greybeardwords/fxgreybeardshoutro.nif";
 const WORD_TRIGGER: GlobalFormId = GlobalFormId(0x000C_2D4E);
 /// The floor beside the word, outside its trigger, and the word.
 const BESIDE: Vec3 = Vec3::new(-500.0, -1161.0, -985.0);
@@ -61,8 +62,15 @@ fn a_word_on_the_floor_teaches_even_when_saved_as_it_appears() {
     let save = r.save_path();
     r.step(&Input::action(KeyAction::QuickSave));
     r.until("the save", 60, |_, _| save.exists());
+    let before = r.scene.playing.get(WORD_MODEL).cloned();
+    assert_eq!(before.as_ref().expect("told").sequences, ["Play"]);
     r.step(&Input::action(KeyAction::QuickLoad));
-    r.wait(90);
+    // Told anew: the scene goes on with one it is told of again.
+    r.until("the word again", 60, |_, scene| {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let told = scene.playing.get(WORD_MODEL);
+        told != before.as_ref() && told.is_some_and(|p| p.sequences == ["Play"])
+    });
     assert!(!enabled(&mut r, WORD_TRIGGER), "it appears again");
     r.until("the trigger", 90, |s, _| {
         std::thread::sleep(std::time::Duration::from_millis(1));

@@ -17,8 +17,9 @@ use sky_nif::{Block, ExtraValue, Nif};
 use sky_render::Playing;
 
 /// The longest a sequence keeps its object's graph stepped. The longest
-/// of the game's placed models is under half a minute.
-const MOST_SECONDS: f32 = 120.0;
+/// of the game's placed activators is a loop of 300 seconds (`WaterLoop`
+/// of `seruinstemplepuzzle01.nif`), the next one of 85.
+const MOST_SECONDS: f32 = 400.0;
 
 /// Text keys kept of one sequence.
 const MOST_KEYS: usize = 64;

@@ -327,9 +327,10 @@ impl Object {
         self.clock.follow(&self.model.sequences, &names)
     }
 
-    /// Tells of what the clock runs.
-    fn retell(&mut self) {
-        let cue = self.playing.as_ref().map_or(0, |p| p.cue.wrapping_add(1));
+    /// Tells of what the clock runs; `cues` is [`ObjectGraphs::cues`].
+    fn retell(&mut self, cues: &mut u32) {
+        *cues = cues.wrapping_add(1);
+        let cue = *cues;
         self.playing = Some(self.clock.playing(&self.model.sequences, cue));
     }
 
@@ -369,9 +370,21 @@ pub struct ObjectGraphs {
     scratch: PoseScratch,
     /// Benches whose sequence started over since the last step.
     replayed: Vec<GlobalFormId>,
+    /// The last [`Playing::cue`] told of an object other than a bench.
+    cues: u32,
 }
 
 impl ObjectGraphs {
+    /// Drops every graph, for a load. The cues go on: the scene keeps its
+    /// instances, and would take a sequence that starts over in the loaded
+    /// game for the one it is playing.
+    pub fn clear(&mut self) {
+        *self = ObjectGraphs {
+            cues: self.cues,
+            ..ObjectGraphs::default()
+        };
+    }
+
     /// Starts the graph of `id`: in its project's start state, or, where
     /// it was left (`kept`, a [`Stepped::states`]), standing as it did
     /// then. Returns its pose.
@@ -429,7 +442,7 @@ impl ObjectGraphs {
             // On its way again, so that what it awaits comes.
             settling |= o.clock.running(&model.sequences);
             if o.states != o.model.start && !o.model.sequences.is_empty() {
-                o.retell();
+                o.retell(&mut self.cues);
             }
         }
         o.pose = o.model.pose(&o.clips, &mut self.scratch);
@@ -614,7 +627,7 @@ impl ObjectGraphs {
                 o.still = 0.0;
             }
             if changed {
-                o.retell();
+                o.retell(&mut self.cues);
             }
             if let Some(left) = &mut o.leaving {
                 *left -= dt;
@@ -859,6 +872,14 @@ mod tests {
             out.into_iter().filter_map(|s| s.states).next_back()
         };
         let halfway = states(&mut graphs).expect("playing");
+        // Over a load too, where the scene still plays the old one.
+        let mut other = ObjectGraphs::default();
+        other.insert(id, Arc::clone(&model), Some(&halfway));
+        let old = other.playing(id).expect("told");
+        other.clear();
+        assert!(other.is_empty() && other.active() == 0);
+        other.insert(id, Arc::clone(&model), Some(&halfway));
+        assert_ne!(other.playing(id), Some(old), "starts over");
         graphs.insert(id, Arc::clone(&model), Some(&halfway));
         let told = graphs.playing(id).expect("told");
         assert_eq!((told.sequences[0].as_str(), told.at[0]), ("Play", 0.0));
