@@ -197,6 +197,7 @@ impl Flights {
                 f.land_here = false;
                 f.grounding = false;
                 f.perch = None;
+                f.held = false;
                 f.told = false;
             }
             return true;
@@ -1553,6 +1554,11 @@ mod tests {
         fight(&mut fl, &mut ai, 1.0, foe, on_foot);
         assert!(ai.is_flying(id(0x50)), "still up after a load");
         assert_eq!(fl.flier(id(0x50)).unwrap().pos().z, 800.0);
+        // Taken over and landed by hand, the flight ends as any other.
+        let at = Vec3::new(2000.0, 0.0, 0.0);
+        assert!(fl.fly(&mut ai, id(0x50), Order::Land { at, heading: 0.0 }));
+        run(&mut fl, &mut ai, 60.0);
+        assert!(fl.is_empty());
     }
 
     /// A load on the way down to it: he goes on to the perch.
