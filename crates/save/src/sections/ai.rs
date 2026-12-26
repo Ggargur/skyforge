@@ -290,6 +290,8 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.opt(&m.side, |w, s| w.u8(side(*s)));
         // Version 3: a script's move keeps it off its horse.
         w.bool(m.unseated);
+        // Version 4: the package told its end.
+        w.bool(m.told);
     });
 }
 
@@ -310,6 +312,8 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         let side = if r.at_end() { None } else { r.opt(read_side)? };
         // Version 3: absent from an older record.
         let unseated = !r.at_end() && r.bool()?;
+        // Version 4: likewise.
+        let told = !r.at_end() && r.bool()?;
         Ok((|| {
             Some(ActorMemory {
                 reference: reference?,
@@ -321,6 +325,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
                 evaluate_in,
                 side,
                 unseated,
+                told,
             })
         })())
     })?;
@@ -377,6 +382,6 @@ mod tests {
         let [m] = &save.world.ai[..] else {
             panic!("{:?}", save.world.ai);
         };
-        assert_eq!((m.side, m.unseated), (Some(Side::Left), false));
+        assert_eq!((m.side, m.unseated, m.told), (Some(Side::Left), false, false));
     }
 }

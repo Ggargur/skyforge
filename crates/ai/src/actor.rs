@@ -61,6 +61,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
+use sky_conditions::Cond;
 use sky_loadorder::GlobalFormId;
 use sky_physics::{
     CollisionWorld, Hull, MoveInput, Movement, PLAYER, Player, PlayerConfig, STEP, Speeds,
@@ -325,6 +326,9 @@ pub struct ActorMemory {
     /// A script moved it or its horse during that package: it stays off
     /// the horse ([`Ai::unseat`]).
     pub unseated: bool,
+    /// The package told its end ([`AiEvent::End`]): another of its
+    /// branches running since does not tell it again.
+    pub told: bool,
 }
 
 /// Counters of one actor.
@@ -765,6 +769,7 @@ impl Ai {
                         .and_then(Procedure::seat)
                         .and_then(|s| self.furniture.side(s)),
                     unseated: a.unseated == Some(a.package()?.id),
+                    told: a.finished,
                 })
             })
             .chain(
@@ -1347,6 +1352,14 @@ impl Ai {
             {
                 m.procedure = Procedure::new(m.procedure.kind.clone());
             }
+            // A travel that stands short of its place (no way found
+            // from where it was) looks again from where it is now.
+            let stopped = |p: &Procedure| {
+                p.kind == ProcedureKind::Travel && matches!(p.phase, Phase::Standing)
+            };
+            if !a.finished && a.procedure.as_ref().is_some_and(stopped) {
+                a.procedure = Some(Procedure::new(ProcedureKind::Travel));
+            }
         }
     }
 
@@ -1766,7 +1779,7 @@ fn evaluate_package(
         let ended = a.ended.take();
         // A package taken away ends with its change unless its end is one
         // the procedure tells ([`Procedure::finished`]).
-        let ends_here = a.finished_now().is_none();
+        let ends_here = !a.finished && a.finished_now().is_none();
         if let Some(package) = ended {
             if ends_here {
                 events.push(AiEvent::End { actor, package });
@@ -1778,6 +1791,7 @@ fn evaluate_package(
         // the one chosen.
         let next_id = next.and_then(|i| a.packages.get(i)).map(|p| p.id);
         let memory = a.memory.take().filter(|m| Some(m.package) == next_id);
+        let told = memory.as_ref().is_some_and(|m| m.told);
         let rebound = std::mem::take(&mut a.rebound) && next == a.current;
         // One taken away stops even when nothing takes its place.
         if next != a.current || ended.is_some() || memory.is_some() || rebound {
@@ -1835,15 +1849,8 @@ fn evaluate_package(
                     }
                     _ => Procedure::new(choice.procedure.clone()),
                 });
-                let place = resolve_location(a, &choice, host);
-                a.centre = place.map(|p| p.0);
-                a.at_place = place.is_some_and(|p| p.1);
-                a.place_ref = place_reference(a, &choice, host);
+                place(a, &choice, host);
                 a.target_ref = target_reference(a, &choice, host);
-                a.area = match choice.location.map(|l| l.place) {
-                    Some(Location::InCell(_)) => IN_CELL_AREA,
-                    _ => choice.location.map_or(0.0, |l| l.radius).max(MIN_AREA),
-                };
                 a.choice = Some(choice);
                 // One resumed from a save where it was done told it then.
                 // An activation says so itself ([`Procedure::tries`]): he
@@ -1851,12 +1858,65 @@ fn evaluate_package(
                 // his target does not activate it again.
                 a.finished = match &a.procedure {
                     Some(p) if p.kind == ProcedureKind::Activate => p.tries > 0,
-                    _ => a.done_now(),
+                    _ => told || a.done_now(),
                 };
             }
+        } else {
+            branch_again(a, host, furniture);
         }
     }
     a.wish = wish_of(a);
+}
+
+/// Asks the running package's branches again (CK wiki "Follow
+/// (Procedure)": a procedure may be "conditionalized out" while it runs):
+/// another branch than the running one starts its procedure, with no
+/// package event.
+fn branch_again(a: &mut AiActor, host: &mut dyn AiHost, furniture: &mut FurnitureSet) {
+    let actor = a.reference;
+    let Some(p) = a.current.and_then(|i| a.packages.get(i)) else {
+        return;
+    };
+    let Some(old) = a.choice.as_ref() else {
+        return;
+    };
+    let id = p.id;
+    let mut pass = |conds: &[Cond]| host.branch_conditions_pass(actor, id, conds);
+    let Some(choice) = p.resolve_again(&mut pass, a.seed, old) else {
+        return;
+    };
+    let moves = choice.location != old.location;
+    // What only allows something else goes on as it is.
+    if !moves && choice.procedure == old.procedure && choice.target == old.target {
+        a.choice = Some(choice);
+        return;
+    }
+    a.mover = None;
+    a.search = None;
+    a.status = MoveStatus::Idle;
+    if a.using.is_none() {
+        furniture.release(actor);
+    }
+    a.procedure = Some(Procedure::new(choice.procedure.clone()));
+    // One at the same place keeps it: "near self" is where the package
+    // started, not where the branch turned.
+    if moves {
+        place(a, &choice, host);
+    }
+    a.target_ref = target_reference(a, &choice, host);
+    a.choice = Some(choice);
+}
+
+/// Takes the place a choice names: its point, the reference and the area.
+fn place(a: &mut AiActor, choice: &Choice, host: &mut dyn AiHost) {
+    let place = resolve_location(a, choice, host);
+    a.centre = place.map(|p| p.0);
+    a.at_place = place.is_some_and(|p| p.1);
+    a.place_ref = place_reference(a, choice, host);
+    a.area = match choice.location.map(|l| l.place) {
+        Some(Location::InCell(_)) => IN_CELL_AREA,
+        _ => choice.location.map_or(0.0, |l| l.radius).max(MIN_AREA),
+    };
 }
 
 /// What the package gives the procedure besides its place and target.
