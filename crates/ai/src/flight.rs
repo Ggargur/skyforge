@@ -13,6 +13,14 @@
 //! cannot be tighter than `speed / turn rate` (see
 //! [`Flier::turn_radius`]).
 //!
+//! # Perches
+//!
+//! Told to land on a perch ([`Flier::set_perch`]) a flier ends on the
+//! place itself, at its height and by the order's heading: it goes out to
+//! a point far behind the perch, flies the line slowly, and starts the
+//! glide only once it is on it; near the perch and off the line, it goes
+//! out again. The glide ends on the point with no slide.
+//!
 //! # Phases and the graph
 //!
 //! The vanilla dragon graph (`dragonbehavior.hkx`) has a state per phase
@@ -674,7 +682,11 @@ impl Flier {
         ground: &dyn Fn(Vec2) -> Option<f32>,
         cues: &mut Vec<Cue>,
     ) {
-        let r = self.turn_radius();
+        // Room to line up at the speed the line is flown at, also for one
+        // whose cruise is slower than that.
+        let r = self
+            .turn_radius()
+            .max(LAND_SPEED / self.speeds.turn.max(0.01));
         let forward = unit(heading);
         if along > -PERCH_SHORT * r {
             self.inbound = false;
@@ -972,6 +984,29 @@ mod tests {
             }
         }
         assert!(missed.is_empty(), "{}: {missed:?}", missed.len());
+    }
+
+    /// A modded flier's numbers: slow ones get there too, and absurd
+    /// ones leave a finite flier.
+    #[test]
+    fn slow_and_absurd_fliers_told_to_a_perch() {
+        let at = Vec3::new(3000.0, 0.0, 500.0);
+        let order = Order::Land { at, heading: 1.0 };
+        for (cruise, turn) in [(300.0, 1.5), (900.0, 0.5), (1e30, 1e-38), (1e-30, 30.0)] {
+            let speeds = FlightSpeeds {
+                cruise,
+                turn,
+                ..FlightSpeeds::default()
+            };
+            let mut f = Flier::new(Vec3::new(0.0, 0.0, 800.0), 2.0, speeds);
+            f.phase = Phase::Flying;
+            f.set_perch(true);
+            run(&mut f, &order, 300.0);
+            assert!(f.pos().is_finite() && f.yaw().is_finite(), "{cruise} {turn}");
+            if (100.0..5000.0).contains(&cruise) {
+                assert_eq!((f.phase(), f.pos()), (Phase::Grounded, at), "{cruise}");
+            }
+        }
     }
 
     /// The glide under way ends on the perch whatever it is told then.

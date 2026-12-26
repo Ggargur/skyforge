@@ -31,7 +31,9 @@
 //!   on the ground ends with a landing there, and the flier stays down.
 //!   After a fight a chain not yet ended starts again at its first marker;
 //! - one without either, in the air, comes down: at the perch its package
-//!   sits at, or where it is;
+//!   sits at, or where it is. A marker with "Is Perch" is come to from
+//!   behind along its own heading, and the flier stays on it, also while
+//!   a fight would have it on foot;
 //! - one that may not fly (Dragonrend, `SetAllowFlying`) does so whatever
 //!   else it has, and does not take off until it may.
 //!
@@ -40,8 +42,7 @@
 //! A flight lasts from [`Flights::fly`] until the flier is back on the
 //! ground with an order that does not fly (landing, or [`Order::Stay`]):
 //! then the actor is handed back to the AI, which puts its capsule where
-//! it stands. On a perch that opens ([`Patrols::opens`]) the flight goes on
-//! while its package sits there. A flight ends early when its actor is
+//! it stands. On a perch the flight goes on while its package sits there. A flight ends early when its actor is
 //! gone from the AI (its cell unloaded, a script deleted it), or no longer
 //! flies under the AI.
 //! A flier that dies or is thrown down in the air leaves the flight

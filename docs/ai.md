@@ -523,14 +523,21 @@ brings a dragon in the air down where it is. A `Sit` (or an idle marker)
 lands it at the place the package names; on the ground the AI walks it to
 the marker. The graph's perch events (`FlyStopPerch`) are not used.
 
-A dragon perch is a `FURN` whose marker flags have "Is Perch" (xEdit). One
-whose model's behaviour graph knows `Open` (in `Skyrim.esm` the wall of
-Helgen's tower alone) is flown to straight from where the dragon is, held at
-its own height, and sent `Open` once the dragon sits there
-(TODO(unverified): the source of that event in the game). The wall's script
-takes it from there. The dragon stays on it until its package asks for
-something else, and a scene's package counts as arrived. Other perches are
-landed at as any place, on the ground under them.
+A dragon perch is a `FURN` whose marker flags have "Is Perch" (xEdit). A
+dragon told to sit on one comes down on the marker itself, at its height,
+and stays there until its package asks for something else; a scene's package
+counts as arrived. A fight that would have it on foot does not take it down
+(ours; TODO(unverified): what a perched dragon does in a fight).
+
+- A perch whose model's behaviour graph knows `Open` (in `Skyrim.esm` the
+  wall of Helgen's tower alone) is flown to straight from where the dragon
+  is, and sent `Open` once the dragon sits there (TODO(unverified): the
+  source of that event in the game). The wall's script takes it from there.
+- Any other is come to along the marker's heading: out to a point 6 turn
+  radii behind it, then slowly along that line, the glide starting between
+  6 and 1.5 radii out and only on the line; one that gets nearer than that
+  off the line goes out again (the line and its numbers are ours). Until the
+  perch's cell is loaded the dragon flies as to any place.
 
 A package whose tree hovers and waits between shouts
 (`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; the
