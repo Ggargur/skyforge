@@ -1,8 +1,10 @@
 //! What a package has its actor do with its voice or magic out of a
 //! fight: the `Shout` procedure (CK wiki "Shout (Procedure)": go to the
-//! location, use the shout at the target, done when it is over). The AI
-//! walks to the location and turns to the target; the game shouts and says
-//! when the package is done ([`crate::Ai::acted`]).
+//! location, use the shout at the target, done when it is over) and the
+//! `Say` one (CK wiki "Say (Procedure)": a line without the dialogue menu,
+//! done when it is spoken). The AI walks to the location and turns to the
+//! target; the game shouts or says the line and says when the package is
+//! done ([`crate::Ai::acted`]).
 
 use sky_loadorder::GlobalFormId;
 
@@ -24,6 +26,8 @@ pub enum Deed {
     /// vanilla data gives the Greybeards none of those their packages
     /// name.
     Shout(GlobalFormId),
+    /// Say a line of this topic to the target.
+    Say(GlobalFormId),
 }
 
 impl Act {

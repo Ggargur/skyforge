@@ -292,3 +292,56 @@ fn a_missed_phantom_comes_back() {
             .is_some_and(|q| q.stage >= 90)
     });
 }
+
+/// `Say` (CK wiki "Say (Procedure)"): a follower sent away says his line
+/// to the player without a talk menu (`PlayerFollowerSayDismissPackage`,
+/// `00101006`), and the package is done when the line is over.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_follower_says_his_line_and_his_package_is_done() {
+    let Some(mut r) = start(Place::Cell("RiverwoodFaendalsHouse"), |_| {}) else {
+        return;
+    };
+    let faendal = skyrim(0x0001_348C);
+    r.until("Faendal", 30, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.actor(faendal).is_some())
+    });
+    r.wait(60);
+    // He follows the player, and is being sent away: what the package and
+    // the line ask.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let actor = |id| ObjRef::new(form_handle(id), "Actor");
+    let followers = ObjRef::new(form_handle(skyrim(0x0005_C84E)), "Faction");
+    let args = vec![Value::Object(followers), Value::Int(0)];
+    rt.vm_mut()
+        .call_method(actor(faendal), "SetFactionRank", args);
+    rt.run_ops(1_000_000);
+    assert!(rt.vm_mut().set_variable(
+        form_handle(skyrim(0x0007_50BA)),
+        "DialogueFollowerScript",
+        "::iFollowerDismiss_var",
+        Value::Int(1),
+    ));
+    let package = sky_game::ai::load_package(r.session.world(), skyrim(0x0010_1006));
+    let act = package.as_ref().and_then(|p| p.act).expect("an act");
+    assert!(matches!(act.deed, sky_ai::Deed::Say(_)), "{act:?}");
+    let ai = r.session.ai_mut().expect("ai");
+    assert!(ai.driver.ai.set_scene_package(faendal, package));
+    r.until("the act", 30, |s, _| {
+        s.ai()
+            .is_some_and(|ai| ai.driver.ai.act_pending(faendal).is_some())
+    });
+    // Done, and not while he still speaks.
+    let (mut spoke, mut over) = (false, false);
+    r.until("the package done", 60, |s, _| {
+        let pending = s
+            .ai()
+            .is_some_and(|ai| ai.driver.ai.act_pending(faendal).is_some());
+        let saying = s.runtime().is_some_and(|rt| rt.is_saying(faendal));
+        spoke |= saying && pending;
+        over = !saying;
+        !pending
+    });
+    assert!(spoke && over, "spoke {spoke}, over {over}");
+}

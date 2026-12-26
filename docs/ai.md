@@ -320,6 +320,21 @@ voice. Not done: the dragons' trees that shout from a hover, an orbit, a perch
 or between two walks (`ShoutFromHover` and others, whose main procedure is
 not the shout), `JustHeadtrack`, `UseMagic` and `UseWeapon` out of a fight.
 
+## Lines by order
+
+A package that only walks and says (the `Say` template's tree and the
+packages made from it; CK wiki
+[Say (Procedure)](https://ck.uesp.net/wiki/Say_(Procedure)): a line without
+the dialogue menu, done when it is spoken) goes the same way: the actor walks
+to its place, turns to the target and says one line of the topic to it, with
+the response's fragments, and the package is done when the line is over. In the
+masters five packages are made from the template (`00021EBD`, `0002C438`,
+`00101006`, a follower's goodbye, `00104FD6`, `02013013`). The one of them
+aimed at "Self" (`00104FD6`, the soldiers' cheer) is left as before: it only
+walks. So are the trees that say among other things (the children's games, the
+city guards' warnings, `SayToPlayer`, a Dawnguard den's). `FinishSpeaking`,
+`LookAtTarget` and `ForceSubtitle` are not read.
+
 ## Riders and horses
 
 A placed actor's `XHOR` link is its horse (xEdit names it "Horse"; three of

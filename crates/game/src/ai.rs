@@ -475,7 +475,8 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
     let greet = greet(&branches, &chain_refs).map(Arc::new);
     let act = main
         .and_then(|i| procedures.get(i))
-        .and_then(|b| act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs));
+        .and_then(|b| act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs))
+        .or_else(|| say_of(&procedures, &chain_refs));
     let conditional = branches.iter().any(|b| !b.conditions.is_empty());
     let with_conditions: Vec<(TreeBranch<'_>, Vec<Cond>)> = if conditional {
         tree.iter()
@@ -549,6 +550,37 @@ fn act_of(procedure: &str, reads: &[u8], chain: &[&[RawValue]]) -> Option<sky_ai
         deed: sky_ai::Deed::Shout(value(1)?.object?),
         target: value(2)?.target?,
         hold_when_blocked: value(3).and_then(|v| v.flag).unwrap_or(false),
+    })
+}
+
+/// The line of a package that only walks and says (CK wiki "Say
+/// (Procedure)": topic, target, ...): the `Say` template's tree and those
+/// made from it. None without a topic and a target.
+///
+/// TODO(unverified): that the line waits for the walk to the location.
+/// `FinishSpeaking`, `LookAtTarget` (the head turns to the target either
+/// way) and `ForceSubtitle` are not read, nor a topic named by subtype, a
+/// target of "Self", or the trees that say among other things (the
+/// children's games, the city guards' warnings, `SayToPlayer`).
+fn say_of(procedures: &[&RawBranch], chain: &[&[RawValue]]) -> Option<sky_ai::Act> {
+    let is = |b: &RawBranch, name: &str| {
+        (b.procedure.as_deref()).is_some_and(|p| p.eq_ignore_ascii_case(name))
+    };
+    if !procedures.iter().all(|b| is(b, "Travel") || is(b, "Say")) {
+        return None;
+    }
+    let reads = &procedures.iter().find(|b| is(b, "Say"))?.inputs;
+    let value = |n: usize| {
+        let index = *reads.get(n)?;
+        (chain.iter()).find_map(|values| values.iter().rev().find(|v| v.index == Some(index)))
+    };
+    let sky_ai::GreetTopic::Topic(topic) = value(0)?.topic? else {
+        return None;
+    };
+    Some(sky_ai::Act {
+        deed: sky_ai::Deed::Say(topic),
+        target: value(1)?.target?,
+        hold_when_blocked: false,
     })
 }
 

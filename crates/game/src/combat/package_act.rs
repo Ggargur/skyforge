@@ -1,8 +1,11 @@
-//! Shouts by order: what an actor's package has it do out of a fight
-//! ([`sky_ai::Act`]). The AI walks it to its place and turns it to the
-//! target; here it draws breath, shouts and then ends its package (CK wiki
-//! "Shout (Procedure)", <https://ck.uesp.net/wiki/Shout_(Procedure)>). The
-//! shout goes like one in a fight, so scripts hear `OnSpellCast` of it.
+//! Shouts and lines by order: what an actor's package has it do out of a
+//! fight ([`sky_ai::Act`]). The AI walks it to its place and turns it to
+//! the target; here it draws breath, shouts and then ends its package (CK
+//! wiki "Shout (Procedure)",
+//! <https://ck.uesp.net/wiki/Shout_(Procedure)>), or says its line and
+//! ends it once the line is over (CK wiki "Say (Procedure)",
+//! <https://ck.uesp.net/wiki/Say_(Procedure)>). The shout goes like one in
+//! a fight, so scripts hear `OnSpellCast` of it.
 //!
 //! Nothing here is saved: an act broken off by a save is begun again, since
 //! its package's end was not told yet. One broken off by a fight, death,
@@ -25,6 +28,9 @@ use super::*;
 const LOOK_EVERY: f32 = 0.25;
 /// Seconds a shout takes after it goes, before its package is done.
 const SHOUT_ENDS: f32 = 1.0;
+/// Seconds a `Say` waits for its line before its package is done anyway:
+/// for one the host lost (a scene's line waits as long).
+const LINE_WAIT: f32 = sky_runtime::scenes::SAY_WAIT;
 
 #[derive(Debug, Default)]
 pub(super) struct Acting {
@@ -40,7 +46,10 @@ struct Underway {
     at: Vec3,
     /// Seconds until the shout goes, then until it is over.
     left: f32,
+    /// The shout went, or the line was asked for.
     gone: bool,
+    /// The line asked for.
+    line: Option<u32>,
 }
 
 impl Combat {
@@ -61,8 +70,10 @@ impl Combat {
                 continue;
             };
             let asked = ai.act_pending(id) == Some((u.package, u.act));
-            if !asked || ai.is_talking(id) || !self.can_act(ai, rt, id) {
-                if !u.gone {
+            // One saying its line is in a talk: its own.
+            let talking = u.line.is_none() && ai.is_talking(id);
+            if !asked || talking || !self.can_act(ai, rt, id) {
+                if !u.gone && matches!(u.act.deed, Deed::Shout(_)) {
                     self.spells.owe(id, "shoutStop");
                 } else if asked {
                     // It is not shouted a second time.
@@ -71,7 +82,7 @@ impl Combat {
                 continue;
             }
             u.left -= dt;
-            if u.left > 0.0 {
+            if u.left > 0.0 && u.line.is_none_or(|l| rt.say_pending(l)) {
                 self.spells.acting.under.insert(id, u);
                 continue;
             }
@@ -79,7 +90,23 @@ impl Combat {
                 ai.acted(id);
                 continue;
             }
-            let Deed::Shout(shout) = u.act.deed;
+            let shout = match u.act.deed {
+                Deed::Shout(shout) => shout,
+                Deed::Say(topic) => {
+                    let to = match u.act.target {
+                        Target::Reference(r) => Some(r),
+                        _ => None,
+                    };
+                    u.line = rt.say_by_order(id, topic, to);
+                    // Too many lines wait: asked again next frame.
+                    if u.line.is_some() {
+                        u.gone = true;
+                        u.left = LINE_WAIT;
+                    }
+                    self.spells.acting.under.insert(id, u);
+                    continue;
+                }
+            };
             let Some(me) = Self::spot(ai, scales, id) else {
                 continue;
             };
@@ -127,7 +154,7 @@ impl Combat {
         for (id, package, act, at) in ready {
             if self.spells.acting.under.contains_key(&id)
                 || !self.can_act(ai, rt, id)
-                || rt.voice_recovery(id) > 0.0
+                || (matches!(act.deed, Deed::Shout(_)) && rt.voice_recovery(id) > 0.0)
                 || (act.hold_when_blocked && self.in_the_way(ai, rt, player, id, act, at))
             {
                 continue;
@@ -136,11 +163,21 @@ impl Combat {
                 package,
                 act,
                 at,
-                left: NPC_SHOUT_AIM,
+                left: 0.0,
                 gone: false,
+                line: None,
+            };
+            let u = match act.deed {
+                Deed::Shout(_) => {
+                    self.spells.owe(id, "shoutStart");
+                    Underway {
+                        left: NPC_SHOUT_AIM,
+                        ..u
+                    }
+                }
+                Deed::Say(_) => u,
             };
             self.spells.acting.under.insert(id, u);
-            self.spells.owe(id, "shoutStart");
         }
     }
 
