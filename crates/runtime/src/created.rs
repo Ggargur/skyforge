@@ -226,6 +226,7 @@ impl State {
     /// Drops everything kept for the reference `id`.
     fn forget_reference(&mut self, id: GlobalFormId) {
         let h = form_handle(id);
+        self.put_down_quest_items(id);
         self.refs.remove(&id);
         self.ref_baseline.remove(&id);
         self.in_flight.remove(&id);
@@ -283,6 +284,32 @@ impl State {
         self.forget_body_reference(id);
         self.forget_wreck(id);
         self.forget_level(id);
+    }
+}
+
+impl State {
+    /// What quest aliases hold of `holder`'s items lies where it stood:
+    /// nothing a quest needs goes with it.
+    fn put_down_quest_items(&mut self, holder: GlobalFormId) {
+        let kept: Vec<_> = (self.inventories.held.iter())
+            .filter(|&(&r, &h)| {
+                h == holder && r != holder && !self.alias_table.holding(r).is_empty()
+            })
+            .map(|(&r, _)| r)
+            .collect();
+        if kept.is_empty() {
+            return;
+        }
+        let at = self.reference(holder).map(|s| s.position);
+        let cell = self.parent_cell(holder);
+        for r in kept {
+            self.inventories.held.remove(&r);
+            if let Some(s) = self.reference(r) {
+                s.position = at.unwrap_or(s.position);
+                s.cell = cell.or(s.cell);
+            }
+            self.note_enable_flip(r);
+        }
     }
 }
 
