@@ -93,6 +93,9 @@ fn the_forge_blows_then_waits_and_flares_at_each_blow() {
     assert!(r.scene.playing[FORGE_MODEL].cue > cue, "one blow only");
     get_up(&mut r);
     assert_eq!(playing(&r, FORGE_MODEL), ["Wait"]);
+    // Ten seconds on it is as its graph starts, told nothing.
+    r.wait(400);
+    assert!(playing(&r, FORGE_MODEL).is_empty());
 }
 
 #[test]
@@ -138,6 +141,11 @@ fn a_smith_who_is_not_the_player_works_the_forge_too() {
     let n = until_playing(&mut r, WHEEL_MODEL, "", 4000);
     assert!(n > 0);
     until_playing(&mut r, FORGE_MODEL, "Bellows", 6000);
+    // A load over him at work: seated again, he works it again.
+    r.quicksave();
+    r.quickload();
+    r.wait(30);
+    until_playing(&mut r, FORGE_MODEL, "Bellows", 1200);
 }
 
 /// Whether the walk key takes the player anywhere.

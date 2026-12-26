@@ -446,8 +446,11 @@ impl ObjectGraphs {
     /// The user of the bench `id` is gone: it goes back to its start and
     /// then stands.
     pub fn leave(&mut self, id: GlobalFormId) {
-        // One that was never sent anything has nothing to leave.
-        if !self.active.contains(&id) {
+        // One that was never sent anything has nothing to leave. One that
+        // came to rest while used (the bellows' sequence outlasts the
+        // wait) still has.
+        let used = |o: &Object| o.playing.is_some();
+        if !self.active.contains(&id) && !self.objects.get(&id).is_some_and(used) {
             return;
         }
         for event in LEFT {
@@ -455,6 +458,9 @@ impl ObjectGraphs {
         }
         if let Some(o) = self.objects.get_mut(&id).filter(|o| o.model.bench) {
             o.leaving = Some(REST_SECONDS);
+            o.still = 0.0;
+            // Stepped till then, whether or not it took either event.
+            self.active.insert(id);
         }
     }
 
@@ -522,6 +528,9 @@ impl ObjectGraphs {
             // A bench left alone stands, though its idle clip goes on.
             let rested = o.still >= REST_SECONDS || o.leaving.is_some_and(|l| l <= 0.0);
             let played = o.play(false) || replayed.contains(&id);
+            // Left and back: nothing is computed for it any more.
+            let left = rested && o.leaving.is_some() && o.playing.take().is_some();
+            let played = played || left;
             if rested {
                 o.leaving = None;
                 self.active.remove(&id);
@@ -690,10 +699,16 @@ mod tests {
         assert!(out[0].played && out[0].states.is_none(), "{out:?}");
         assert!(graphs.playing(id).is_some());
         assert_eq!(graphs.moving().count(), 0, "strikes nobody");
-        graphs.leave(id);
+        // At rest while still used: it is left all the same.
         for _ in 0..200 {
             graphs.step(0.1);
         }
         assert_eq!(graphs.active(), 0);
+        graphs.leave(id);
+        assert_eq!(graphs.active(), 1);
+        let last: Vec<Stepped> = (0..200).flat_map(|_| graphs.step(0.1)).collect();
+        assert_eq!(graphs.active(), 0);
+        assert!(graphs.playing(id).is_none(), "back to rest");
+        assert!(last.iter().any(|s| s.played), "and said so");
     }
 }

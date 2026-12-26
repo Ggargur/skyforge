@@ -8,7 +8,7 @@ use sky_loadorder::GlobalFormId;
 
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
-use crate::animation::{EXIT_DONE, GRAPH_UP};
+use crate::animation::EXIT_DONE;
 use crate::audio::AudioOut;
 use crate::physics::Mode;
 use crate::player_furniture::{GettingOn, Rise};
@@ -275,7 +275,7 @@ impl<A: AudioOut> Session<A> {
             self.furniture.hear(std::iter::empty());
             return;
         };
-        let up = (graph.raised_events()).any(|e| e.eq_ignore_ascii_case(GRAPH_UP));
+        let up = graph.stood_up();
         self.furniture.hear(graph.raised_events());
         // The sawmill's clip leaves the player standing, with no key.
         if up && self.furniture.seated.is_some() && self.furniture.getting_on.is_none() {

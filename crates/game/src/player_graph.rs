@@ -858,6 +858,11 @@ impl PlayerGraph {
         self.animator.raised_events()
     }
 
+    /// See [`Animator::stood_up`].
+    pub fn stood_up(&self) -> bool {
+        self.animator.stood_up()
+    }
+
     /// See [`Animator::take_root_motion`].
     pub fn take_root_motion(&mut self) -> Offset {
         self.animator.take_root_motion()

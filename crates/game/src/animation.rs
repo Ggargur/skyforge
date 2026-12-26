@@ -1308,6 +1308,7 @@ impl Animator {
             self.exit = None;
             self.rooted = None;
         }
+        let up = self.exit.is_some() && self.stood_up();
         if let Some(e) = &mut self.exit {
             if e.unsent.is_some_and(|x| self.instance.taken().contains(&x)) {
                 e.unsent = None;
@@ -1334,11 +1335,8 @@ impl Animator {
                 if e.unsent.is_none() {
                     e.elapsed += dt;
                 }
-                let raised = self.instance.raised();
-                e.done = [self.vars.exit_done, self.vars.graph_up]
-                    .iter()
-                    .flatten()
-                    .any(|d| raised.contains(d));
+                let done = self.vars.exit_done;
+                e.done = up || done.is_some_and(|d| self.instance.raised().contains(&d));
             }
         }
         if let Some(t) = &mut self.settle {
@@ -1354,6 +1352,15 @@ impl Animator {
         self.playing.clear();
         self.playing
             .extend(self.instance.clips().iter().map(|c| c.animation));
+    }
+
+    /// Whether the graph just raised [`GRAPH_UP`] in a standing state. A
+    /// state left while the furniture is still in use raises it too (the
+    /// woodchopper's picking up, a carried bucket), and then none is.
+    pub fn stood_up(&self) -> bool {
+        let raised = self.instance.raised();
+        self.vars.graph_up.is_some_and(|e| raised.contains(&e))
+            && self.states().iter().any(|s| s == STANDING_STATE)
     }
 
     /// Whether the graph is in its standing states, done fading to them.
