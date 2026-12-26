@@ -291,7 +291,11 @@ fn load_here(r: &mut Headless, side: Side, name: &str, enemies: bool) {
     }
     let now = look(r, side);
     assert_eq!(now.controls, was.controls, "{name}");
-    assert!(now.guide.distance(was.guide) < 200.0, "{name}: {}", now.guide);
+    assert!(
+        now.guide.distance(was.guide) < 200.0,
+        "{name}: {}",
+        now.guide
+    );
     assert!(now.scene >= was.scene, "{name}: {:?}", now.scene);
     assert_eq!(now.enemies, was.enemies, "{name}");
     assert_eq!(now.enemies, [enemies; 2], "{name}");
