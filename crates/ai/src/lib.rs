@@ -52,7 +52,7 @@ pub mod procedure;
 pub mod rng;
 pub mod time;
 
-pub use act::{Act, Casts, Deed};
+pub use act::{Act, Arm, Casts, Deed, Uses};
 pub use actor::{
     ActorMemory, ActorSpec, ActorStats, Ai, AiActor, AiConfig, AiEvent, AiHost, Frame,
     MovementModes, Stance, TickStats,

@@ -78,6 +78,8 @@ struct RawValue {
     topic: Option<sky_ai::GreetTopic>,
     /// The form a target selector names (`PTDA` "Object ID").
     object: Option<GlobalFormId>,
+    /// The object type it names instead (`PTDA` "Object type").
+    object_type: Option<u32>,
 }
 
 /// One branch of a procedure tree, owned.
@@ -151,6 +153,12 @@ fn read_raw(world: &World<'_>, id: GlobalFormId) -> Option<RawPackage> {
                         object: match v.value {
                             sky_records::package::InputValue::Target(t) if t.kind == 1 => {
                                 resolve(t.target)
+                            }
+                            _ => None,
+                        },
+                        object_type: match v.value {
+                            sky_records::package::InputValue::Target(t) if t.kind == 2 => {
+                                Some(t.target)
                             }
                             _ => None,
                         },
@@ -476,7 +484,9 @@ pub fn load_package(world: &World<'_>, id: GlobalFormId) -> Option<Package> {
         None => place_and_target(None, &[], &chain_refs),
     };
     let greet = greet(&branches, &chain_refs).map(Arc::new);
-    let act = main.and_then(|i| procedures.get(i)).and_then(|b| {
+    // A `UseWeapon` sits beside the walk its template ends on.
+    let uses = (procedures.iter()).position(|b| b.procedure.as_deref() == Some("UseWeapon"));
+    let act = uses.or(main).and_then(|i| procedures.get(i)).and_then(|b| {
         let repeat = branches.iter().any(|b| b.repeats);
         act_of(b.procedure.as_deref()?, &b.inputs, &chain_refs, repeat)
     });
@@ -539,8 +549,13 @@ pub(crate) fn placed_at(world: &World<'_>, id: GlobalFormId) -> Option<Vec3> {
 /// the CK wiki's procedure pages: of a `Shout`, location, shout, target and
 /// `HoldWhenBlocked`; of a `UseMagic`, location, spell, target,
 /// `HoldWhenBlocked`, the least and most of the cast time, the cool down
-/// and the number of casts, and `DualCast`. None without a target and a
-/// shout or spell named as a form.
+/// and the number of casts, and `DualCast`. Of a `UseWeapon`, the order of
+/// its CK wiki page: location, weapon, target, `AlwaysHit`, `RepeatFire`,
+/// `VolleyFire`, `CrouchReload`, `DoNoDamage`, `HoldWhenBlocked`, the least
+/// and most pause, the volleys, the least and most shots,
+/// `AllowCombatStart`, `AimWithoutFiring`, `AlwaysPowerAttack`. None
+/// without a target and a shout, spell or weapon (a creature's own,
+/// "Weapons: None", is not done).
 ///
 /// TODO(unverified): `JustHeadtrack`, which only the flying dragons'
 /// trees have, is not read; those are not done. A spell given as a type
@@ -568,13 +583,44 @@ fn act_of(
             dual: value(10).and_then(|v| v.flag).unwrap_or(false),
             repeat,
         })
+    } else if procedure.eq_ignore_ascii_case("UseWeapon") {
+        let flag = |n: usize| value(n).and_then(|v| v.flag).unwrap_or(false);
+        // Aimed and never loosed: one package of the masters, not done.
+        if flag(15) {
+            return None;
+        }
+        let asked = value(1)?;
+        let arm = match (asked.object, asked.object_type) {
+            (Some(form), _) => sky_ai::Arm::Form(form),
+            (_, Some(11)) => sky_ai::Arm::Any,
+            (_, Some(19)) => sky_ai::Arm::Melee,
+            (_, Some(20)) => sky_ai::Arm::Ranged,
+            _ => return None,
+        };
+        sky_ai::Deed::Weapon(sky_ai::Uses {
+            arm,
+            always_hit: flag(3),
+            repeat: flag(4),
+            harmless: flag(7),
+            pause: flag(5).then(|| (number(9), number(10))),
+            volleys: number(11),
+            shots: (number(12), number(13)),
+            starts_fight: flag(14),
+            power: flag(16),
+        })
     } else {
         return None;
+    };
+    // Its `HoldWhenBlocked` is the ninth input it reads.
+    let hold = if matches!(deed, sky_ai::Deed::Weapon(_)) {
+        8
+    } else {
+        3
     };
     Some(sky_ai::Act {
         deed,
         target: value(2)?.target?,
-        hold_when_blocked: value(3).and_then(|v| v.flag).unwrap_or(false),
+        hold_when_blocked: value(hold).and_then(|v| v.flag).unwrap_or(false),
     })
 }
 
@@ -3330,6 +3376,7 @@ mod tests {
             number: None,
             topic: None,
             object: None,
+            object_type: None,
         };
         fill(&mut v);
         v
@@ -3365,6 +3412,42 @@ mod tests {
         assert_eq!(act.deed, sky_ai::Deed::Cast(casts));
         values[0].object = None;
         assert_eq!(act_of("UseMagic", &reads, &[&values], false), None);
+        assert_eq!(act_of("UseWeapon", &reads, &[&values], false), None);
+    }
+
+    /// The inputs of a `UseWeapon` are read in the order of its CK wiki
+    /// page; `HoldWhenBlocked` is the ninth.
+    #[test]
+    fn a_use_weapon_reads_its_inputs_in_order() {
+        let marker = sky_ai::Target::Reference(GlobalFormId(7));
+        let mut values = vec![
+            input(1, |v| v.object_type = Some(20)),
+            input(2, |v| v.target = Some(marker)),
+        ];
+        for i in [4, 5, 7, 8, 14, 16] {
+            values.push(input(i, |v| v.flag = Some(true)));
+        }
+        for (i, n) in (9..=13).zip([2.0, 5.0, 3.0, 1.0, 4.0]) {
+            values.push(input(i, |v| v.number = Some(n)));
+        }
+        let reads: Vec<u8> = (0..18).collect();
+        let act = act_of("UseWeapon", &reads, &[&values], false).expect("an act");
+        assert_eq!(act.target, marker);
+        assert!(act.hold_when_blocked);
+        let uses = sky_ai::Uses {
+            arm: sky_ai::Arm::Ranged,
+            always_hit: false,
+            repeat: true,
+            harmless: true,
+            pause: Some((2.0, 5.0)),
+            volleys: 3.0,
+            shots: (1.0, 4.0),
+            starts_fight: true,
+            power: true,
+        };
+        assert_eq!(act.deed, sky_ai::Deed::Weapon(uses));
+        // A creature's own weapons ("Weapons: None") are not done.
+        values[0].object_type = Some(18);
         assert_eq!(act_of("UseWeapon", &reads, &[&values], false), None);
     }
 

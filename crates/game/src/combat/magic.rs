@@ -2065,6 +2065,7 @@ impl Arrows {
             spell: Some(Arc::clone(item)),
             trap: None,
             burst: None,
+            order: None,
         });
     }
 }

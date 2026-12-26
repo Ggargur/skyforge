@@ -1,11 +1,11 @@
-//! What a package has its actor do with its voice or magic out of a
-//! fight: the `Shout` procedure (CK wiki "Shout (Procedure)": go to the
+//! What a package has its actor do with its voice, magic or weapon out of
+//! a fight: the `Shout` procedure (CK wiki "Shout (Procedure)": go to the
 //! location, use the shout at the target, done when it is over) and the
 //! `UseMagic` one (CK wiki "UseMagic (Procedure)",
 //! <https://ck.uesp.net/wiki/UseMagic_(Procedure)>: cast the spell at the
 //! target a number of times). The AI walks to the location and turns to
-//! the target; the game shouts or casts and says when the package is done
-//! ([`crate::Ai::acted`]).
+//! the target; the game shouts, casts, swings or shoots and says when the
+//! package is done ([`crate::Ai::acted`]).
 
 use sky_loadorder::GlobalFormId;
 
@@ -28,6 +28,41 @@ pub enum Deed {
     /// name.
     Shout(GlobalFormId),
     Cast(Casts),
+    Weapon(Uses),
+}
+
+/// Which weapon a `UseWeapon` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arm {
+    Melee,
+    Ranged,
+    Any,
+    Form(GlobalFormId),
+}
+
+/// The inputs of a `UseWeapon` beside its location and target (CK wiki
+/// "UseWeapon (Procedure)",
+/// <https://ck.uesp.net/wiki/UseWeapon_(Procedure)>). A volley is so many
+/// swings or shots as fast as they go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uses {
+    pub arm: Arm,
+    /// The blow or shot counts as having hit the target.
+    pub always_hit: bool,
+    /// It hurts nobody.
+    pub harmless: bool,
+    /// It goes on for good.
+    pub repeat: bool,
+    /// Pause between volleys (`VolleyFire`), least and most seconds.
+    pub pause: Option<(f32, f32)>,
+    /// Volleys that end the package when it does not repeat.
+    pub volleys: f32,
+    /// Attacks in a volley, least and most.
+    pub shots: (f32, f32),
+    /// Whoever it hits may fight back (`AllowCombatStart`).
+    pub starts_fight: bool,
+    /// Only power attacks.
+    pub power: bool,
 }
 
 /// The inputs of a `UseMagic` beside its location and target.

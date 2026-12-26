@@ -139,6 +139,29 @@ pub struct Arrow {
     pub trap: Option<TrapShot>,
     /// The `EXPL` it sets off where it lands (its `PROJ`'s).
     pub burst: Option<GlobalFormId>,
+    /// Loosed because a package said so, not in a fight.
+    pub order: Option<ByOrder>,
+}
+
+/// What a package's shot or blow is for (`UseWeapon`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ByOrder {
+    pub target: Option<GlobalFormId>,
+    /// Where the target was.
+    pub at: Vec3,
+    /// It hurts nobody.
+    pub harmless: bool,
+    /// The target is hit whatever it meets.
+    pub sure: bool,
+    /// Whoever it hits does not take it for a fight.
+    pub quiet: bool,
+}
+
+impl ByOrder {
+    /// Whether it goes by `actor` without a touch.
+    pub fn passes(&self, actor: GlobalFormId) -> bool {
+        (self.harmless || self.sure) && self.target != Some(actor)
+    }
 }
 
 /// What an object's shot carries to whom it hits.
@@ -306,6 +329,7 @@ mod tests {
             flown: 0.0,
             stuck: None,
             burst: None,
+            order: None,
             spell: None,
             trap: None,
         }

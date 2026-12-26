@@ -1,4 +1,4 @@
-//! Shouts and casts by order: what an actor's package has it do out of a
+//! Shouts, casts and attacks by order: what an actor's package has it do out of a
 //! fight ([`sky_ai::Act`]). The AI walks it to its place and turns it to
 //! the target; here it draws breath, shouts and then ends its package (CK
 //! wiki "Shout (Procedure)",
@@ -18,6 +18,8 @@
 //! students cast real flames at a marker and hold for whoever steps in,
 //! and `MG01`'s teaching Firebolt is a copy whose effect lacks the Hostile
 //! flag. A cast is never the player's, so no crime comes of one.
+//!
+//! A `UseWeapon` is [`super::package_weapon`]'s.
 //!
 //! Nothing here is saved: an act broken off by a save is begun again, since
 //! its package's end was not told yet. One broken off by a fight, death,
@@ -51,7 +53,7 @@ use super::shout::NPC_SHOUT_AIM;
 use super::*;
 
 /// Seconds between looks for who is ready to act.
-const LOOK_EVERY: f32 = 0.25;
+pub(super) const LOOK_EVERY: f32 = 0.25;
 /// Seconds a shout takes after it goes, before its package is done.
 const SHOUT_ENDS: f32 = 1.0;
 /// Degrees to either side of the line of a cast within which another holds
@@ -70,30 +72,41 @@ pub(super) struct Acting {
 }
 
 #[derive(Debug, Clone)]
-struct Underway {
+pub(super) struct Underway {
     package: GlobalFormId,
-    act: Act,
+    pub(super) act: Act,
     /// Where the target was when it began.
-    at: Vec3,
+    pub(super) at: Vec3,
+    /// The reference aimed at, if it is one.
+    pub(super) aimed: Option<GlobalFormId>,
     /// Seconds until the step is over.
-    left: f32,
-    step: Step,
-    /// Casts still to make.
-    casts: u32,
-    /// It had its hands up for this, and is to lower them.
-    drew: bool,
+    pub(super) left: f32,
+    pub(super) step: Step,
+    /// Casts, or volleys, still to make.
+    pub(super) casts: u32,
+    /// Attacks left in this volley.
+    pub(super) shots: u32,
+    /// It had its hands up, or its weapon out, for this, and is to lower
+    /// them.
+    pub(super) drew: bool,
 }
 
 #[derive(Debug, Clone)]
-enum Step {
+pub(super) enum Step {
     /// Drawing breath for a shout.
     Breath,
     /// The shout went.
     Shouted,
     /// Before a cast.
     Waiting,
-    /// The last cast went.
+    /// The last cast, shot or swing went.
     Over,
+    /// The bow drawn.
+    Aiming,
+    /// A swing before its hit.
+    Swinging,
+    /// After a shot or a swing's hit.
+    Followed,
     Casting {
         item: Arc<MagicItem>,
         /// Where a stream points, for its art.
@@ -142,11 +155,10 @@ impl Combat {
                     // It is not shouted a second time.
                     Step::Shouted if asked => ai.acted(id),
                     Step::Casting { .. } => self.owe_release(id, u.act),
+                    Step::Aiming => self.spells.owe(id, "attackStop"),
                     _ => {}
                 }
-                if u.drew {
-                    self.spells.owe(id, "Unequip");
-                }
+                self.lower(ai, rt, id, &u);
                 continue;
             }
             u.left -= dt;
@@ -157,13 +169,12 @@ impl Combat {
                 Deed::Cast(c) => {
                     self.casting_on(ai, scales, rt, player, collision, id, &mut u, c, dt)
                 }
+                Deed::Weapon(w) => self.using_weapon(ai, scales, rt, player, id, &mut u, w),
             };
             if go_on {
                 self.spells.acting.under.insert(id, u);
             } else {
-                if u.drew {
-                    self.spells.owe(id, "Unequip");
-                }
+                self.lower(ai, rt, id, &u);
                 ai.acted(id);
             }
         }
@@ -181,9 +192,15 @@ impl Combat {
                 package,
                 act,
                 at,
+                aimed: match act.target {
+                    Target::Reference(r) => Some(r),
+                    Target::LinkedReference(keyword) => rt.linked_reference(id, keyword),
+                    _ => None,
+                },
                 left: 0.0,
                 step: Step::Waiting,
                 casts: 0,
+                shots: 0,
                 drew: false,
             };
             match act.deed {
@@ -198,9 +215,52 @@ impl Combat {
                     self.spells.owe(id, "shoutStart");
                 }
                 Deed::Cast(c) => u.casts = self.between(c.number).round().max(1.0) as u32,
+                Deed::Weapon(w) => {
+                    // Without the weapon it stands.
+                    if self.armed(id, w.arm).is_none() {
+                        continue;
+                    }
+                    u.casts = self.count((w.volleys, w.volleys));
+                }
             }
             self.spells.acting.under.insert(id, u);
         }
+    }
+
+    /// Lowers what was raised for an act that ends or breaks off. A
+    /// weapon stays out for a fight.
+    fn lower(&mut self, ai: &Ai, rt: &Runtime, id: GlobalFormId, u: &Underway) {
+        if !u.drew || rt.is_dead(id) {
+            return;
+        }
+        if matches!(u.act.deed, Deed::Weapon(_)) {
+            let fights = ai.combat(id).is_some();
+            if let Some(f) = self.fighters.get_mut(&id)
+                && (fights || f.target.is_some())
+            {
+                f.phase = Phase::Ready;
+                return;
+            }
+            self.put_back(id);
+        }
+        self.spells.owe(id, "Unequip");
+    }
+
+    /// Before a load: the weapons drawn by order are away, as their acts
+    /// start over.
+    pub(super) fn drop_acts(&mut self) {
+        let drawn: Vec<_> = self
+            .spells
+            .acting
+            .under
+            .iter()
+            .filter(|(_, u)| u.drew && matches!(u.act.deed, Deed::Weapon(_)))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in drawn {
+            self.put_back(id);
+        }
+        self.spells.acting = Default::default();
     }
 
     /// A step of a shout; false once the package is done.
@@ -398,7 +458,7 @@ impl Combat {
 
     /// A number between the least and the most; a most below the least
     /// is the least, and what is no number of anything is 0.
-    fn between(&mut self, (least, most): (f32, f32)) -> f32 {
+    pub(super) fn between(&mut self, (least, most): (f32, f32)) -> f32 {
         let sane = |v: f32| {
             if v.is_finite() {
                 v.clamp(0.0, MOST_CASTS)
