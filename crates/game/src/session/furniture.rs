@@ -142,7 +142,7 @@ impl<A: AudioOut> Session<A> {
             }
         }
         // Seated: activating gets up (and activates nothing).
-        let activate = self.furniture.seated.is_some() && self.activate.take().is_some();
+        let activate = self.furniture.seated.is_some() && self.play.activate.take().is_some();
         if self.furniture.seated.is_some()
             && crate::player_furniture::wants_up(settled, moving, jump, activate)
         {
