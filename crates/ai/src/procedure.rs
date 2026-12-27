@@ -376,11 +376,26 @@ pub struct Procedure {
     /// The furniture the package names was not there to be taken when it
     /// was looked for (not saved).
     pub unread: bool,
-    /// The furniture it was told to use and has not sat down on yet: its
-    /// activation is behind it, sitting down is none of its own
-    /// ([`crate::Ai::sat_as_ordered`]). Not saved: a load has whoever is
-    /// on furniture activate it again.
-    pub ordered: Option<GlobalFormId>,
+    /// The furniture it was told to use and is on or on its way to.
+    pub ordered: Option<Ordered>,
+}
+
+/// Furniture an actor was told to use ([`crate::Ai::use_furniture`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ordered {
+    pub furniture: GlobalFormId,
+    /// It has sat down on it: its activation, which came before, was not
+    /// told a second time ([`crate::Ai::sat_as_ordered`]).
+    pub sat: bool,
+}
+
+impl Ordered {
+    pub fn new(furniture: GlobalFormId) -> Ordered {
+        Ordered {
+            furniture,
+            sat: false,
+        }
+    }
 }
 
 /// How near its target an `Activate` procedure walks.
@@ -533,12 +548,17 @@ impl Procedure {
     }
 
     /// The furniture's clip left the actor standing (a lever, a pull
-    /// chain): one that did not choose the marker itself is done with it.
+    /// chain): one that did not choose the marker itself, or was told to,
+    /// is done with it.
     pub fn clip_over(&mut self) -> bool {
-        let done = matches!(self.phase, Phase::Using { .. })
-            && (!self.uses_markers() || self.kind == ProcedureKind::Sandbox);
+        let Phase::Using { seat, .. } = self.phase else {
+            return false;
+        };
+        let told = self.ordered.is_some_and(|o| o.furniture == seat.furniture);
+        let done = told || !self.uses_markers() || self.kind == ProcedureKind::Sandbox;
         if done {
             self.phase = Phase::Start;
+            self.ordered = None;
         }
         done
     }
@@ -580,12 +600,15 @@ impl Procedure {
                 }
             }
             if let Some(o) = order {
-                self.ordered = Some(furniture);
+                self.ordered = Some(Ordered::new(furniture));
                 return o;
             }
         }
-        // Up again, or the way there failed.
-        if self.seat().map(|s| s.furniture) != self.ordered {
+        // Up again, or the way there failed. One that has not looked for
+        // its seat yet (another package or branch took over) keeps it.
+        if self.phase != Phase::Start
+            && self.seat().map(|s| s.furniture) != self.ordered.map(|o| o.furniture)
+        {
             self.ordered = None;
         }
         // A follower does not sit on while who it follows walks off.
@@ -1262,6 +1285,10 @@ impl Procedure {
             if let Some(o) = self.going(i) {
                 return o;
             }
+            // A walk to furniture it was told to use failed: then on.
+            if let Some(o) = self.retry(i) {
+                return o;
+            }
             if let (Phase::Start, Some(c)) = (self.phase, i.centre) {
                 let tolerance = i.radius.clamp(MIN_TOLERANCE, 256.0);
                 return self.go(c, Gait::Run, tolerance, Then::Stand);
@@ -1740,7 +1767,7 @@ mod tests {
                 let o = sim.tick(&mut p, Some(Vec3::ZERO), 100.0, Some(Vec3::ZERO));
                 match o {
                     Order::Use(s) if s.furniture == gid(2) => {
-                        assert_eq!(p.ordered, Some(gid(2)));
+                        assert_eq!(p.ordered.map(|o| o.furniture), Some(gid(2)));
                         on += 1;
                     }
                     // A sandbox's time there is up after a while.
@@ -1749,8 +1776,9 @@ mod tests {
                 }
             }
             assert!(on > 100, "{kind:?}: {on}");
-            // Its clip over, one that did not choose the marker leaves it.
-            if kind == ProcedureKind::Travel {
+            // Its clip over, one that was told the marker leaves it (a
+            // sandbox got up by itself above).
+            if kind != ProcedureKind::Sandbox {
                 assert!(p.clip_over());
                 assert!(!matches!(
                     sim.tick(&mut p, Some(Vec3::ZERO), 100.0, None),
@@ -1759,6 +1787,47 @@ mod tests {
                 assert_eq!(p.ordered, None, "the next time is its own");
             }
         }
+    }
+
+    /// A patrol that a script has pull a lever goes on with its patrol.
+    #[test]
+    fn a_patrol_leaves_the_lever_it_was_told_to_pull() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(2, Vec3::ZERO, MarkerUse::Stand)]);
+        let ends = [Vec3::new(300.0, 0.0, 0.0), Vec3::new(600.0, 0.0, 0.0)];
+        sim.links.0.insert(gid(10), (ends[0], Some(gid(11))));
+        sim.links.0.insert(gid(11), (ends[1], Some(gid(10))));
+        sim.place_ref = Some(gid(10));
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        p.order_furniture(gid(2));
+        assert!(matches!(sim.tick(&mut p, None, 0.0, None), Order::Use(_)));
+        assert!(p.clip_over());
+        assert!(matches!(
+            sim.tick(&mut p, None, 0.0, None),
+            Order::Go { .. }
+        ));
+    }
+
+    /// One fleeing to a place whose walk to ordered furniture fails runs
+    /// on to its place.
+    #[test]
+    fn a_flight_goes_on_after_a_failed_walk_to_ordered_furniture() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let chairs = vec![chair(2, Vec3::new(0.0, 600.0, 0.0), MarkerUse::Sit)];
+        sim.furniture.set_cell(gid(0x100), chairs);
+        let safe = Vec3::new(900.0, 0.0, 0.0);
+        let mut p = Procedure::new(ProcedureKind::Flee);
+        p.order_furniture(gid(2));
+        sim.fail_every = 1;
+        for _ in 0..5 {
+            sim.tick(&mut p, Some(safe), 100.0, None);
+        }
+        sim.fail_every = 0;
+        for _ in 0..2000 {
+            sim.tick(&mut p, Some(safe), 100.0, None);
+        }
+        assert!(sim.at.distance(safe) <= 100.0, "{} {:?}", sim.at, p.phase);
     }
 
     /// The one followed walks off: the follower gets up and goes after.

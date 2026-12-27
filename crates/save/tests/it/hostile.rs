@@ -1330,6 +1330,10 @@ fn the_game_s_own_state_round_trips() {
     let mut ordered = save.world.ai[0].clone();
     ordered.reference = gid(LEVER);
     ordered.procedure.order_furniture(gid(BARE_LEVER));
+    ordered.procedure.ordered = Some(sky_ai::procedure::Ordered {
+        furniture: gid(BARE_LEVER),
+        sat: true,
+    });
     save.world.ai.push(ordered);
     // Read back in reference order.
     save.world.ai.sort_by_key(|m| m.reference);

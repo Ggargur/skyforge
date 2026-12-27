@@ -128,7 +128,7 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // Version 2 added the side a marker is entered from, 3 whether a
     // script's move keeps a rider off its horse, 4 whether the package
     // told its end.
-    section!(b"AIPR", 5, ai),
+    section!(b"AIPR", 6, ai),
     // The aliases whose reference had their items.
     section!(b"ALGV", 1, alias_gifts),
     section!(b"ANRG", 1, anim_registrations),

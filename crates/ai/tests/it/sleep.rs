@@ -78,3 +78,42 @@ fn a_sleeper_is_in_bed_at_night_up_for_a_fight_and_up_by_day() {
     tick_at(&mut loaded, &nav, centre, 12.0, 120);
     assert!(!abed(&loaded), "up by day");
 }
+
+/// Told to use a bed, and its package changes before it sits down on it:
+/// the activation is still behind it, also through a save.
+#[test]
+fn an_activation_is_not_heard_again_after_a_new_package_or_a_load() {
+    let nav = floor_nav();
+    let centre = Vec3::new(500.0, 500.0, 0.0);
+    let (mut ai, mut s) = sleeper();
+    let actor = s.reference;
+    let mut other = s.packages[0].clone();
+    other.id = gid(0x205);
+    other.procedure = ProcedureKind::Travel;
+    s.packages[0].schedule.hour = 13;
+    s.packages[0].schedule.duration = 60;
+    s.packages.push(other);
+    ai.add(s);
+    tick_at(&mut ai, &nav, centre, 12.0, 90);
+    assert!(ai.use_furniture(actor, gid(BED)));
+    tick_at(&mut ai, &nav, centre, 12.0, 30);
+    // The new package is chosen on the way.
+    tick_at(&mut ai, &nav, centre, 13.0, 90);
+    let running = |ai: &Ai| ai.actors()[0].package().map(|p| p.id);
+    assert_eq!(running(&ai), Some(gid(0x204)));
+    assert!(ai.use_furniture(actor, gid(BED)), "told again");
+    tick_at(&mut ai, &nav, centre, 13.0, 30);
+    // And back, by a load: the save holds it.
+    let memories = ai.memories();
+    let told = memories[0].procedure.ordered;
+    assert_eq!(told.map(|o| (o.furniture, o.sat)), Some((gid(BED), false)));
+    let (mut loaded, mut s) = sleeper();
+    s.feet = ai.actors()[0].feet();
+    s.packages[0].id = gid(0x206);
+    s.packages[0].procedure = ProcedureKind::Travel;
+    loaded.restore(memories);
+    loaded.add(s);
+    tick_at(&mut loaded, &nav, centre, 13.0, 1);
+    assert!(loaded.sat_as_ordered(actor, gid(BED)));
+    assert!(!loaded.sat_as_ordered(actor, gid(BED)), "once");
+}

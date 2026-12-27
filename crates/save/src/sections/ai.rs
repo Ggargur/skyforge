@@ -1,7 +1,7 @@
 //! The `AIPR` section: what each running actor's AI was doing ([`sky_ai::ActorMemory`]).
 
 use sky_ai::furniture::{MarkerUse, Seat, Side};
-use sky_ai::procedure::{PATROL_TRAIL, Patrol, Phase, Procedure, Then};
+use sky_ai::procedure::{Ordered, PATROL_TRAIL, Patrol, Phase, Procedure, Then};
 use sky_ai::{ActorMemory, ProcedureKind};
 use sky_physics::Gait;
 
@@ -300,6 +300,11 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.bool(m.told);
         // Version 5: the branch of its tree that ran.
         w.opt(&m.branch, |w, &b| w.u32(b));
+        // Version 6: the furniture it was told to use.
+        w.opt(&m.procedure.ordered, |w, o| {
+            w.form(o.furniture);
+            w.bool(o.sat);
+        });
     });
 }
 
@@ -328,12 +333,26 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         } else {
             r.opt(|r| r.u32())?
         };
+        // Version 6: likewise. None when the furniture is gone.
+        let ordered = if r.at_end() {
+            None
+        } else {
+            r.opt(|r| {
+                let furniture = r.form()?;
+                let sat = r.bool()?;
+                Ok(furniture.map(|furniture| Ordered { furniture, sat }))
+            })?
+            .flatten()
+        };
         Ok((|| {
             Some(ActorMemory {
                 reference: reference?,
                 package: package?,
                 seed,
-                procedure: procedure?,
+                procedure: Procedure {
+                    ordered,
+                    ..procedure?
+                },
                 yaw,
                 rng,
                 evaluate_in,

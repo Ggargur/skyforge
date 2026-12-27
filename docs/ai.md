@@ -562,7 +562,12 @@ disabled or has no free marker. `BlockActivation` on the furniture stops it. Nor
 tree picks no pull for the chains, and Hadvar stayed sitting at one with
 the keep behind him. They are activated and nobody moves onto them, as
 before (#514).
-A save keeps one still on his way. TODO(unverified): where the original
+A save keeps one still on his way, and whether he has sat down on it, so
+that the activation is not heard a second time, also when his package or
+branch changes before he sits (`AIPR` version 6). One with a package that
+walks to markers of its own (`Eat`, `Sleep`, `Sit`, `UseIdleMarker`,
+`Patrol`) leaves a lever it was told to pull once its clip is over, too; a
+patrol then starts from its first marker again. TODO(unverified): where the original
 takes one who activates from far away, when it gets him up again, and
 whether `Interaction Keyword` holds back a script.
 

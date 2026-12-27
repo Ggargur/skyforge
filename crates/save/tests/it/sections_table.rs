@@ -667,7 +667,7 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 #[rustfmt::skip]
 const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"ACTV", 1, 25, 0x88b940e7b5bc008b),
-    (*b"AIPR", 5, 105, 0xcc4d086bc6543513),
+    (*b"AIPR", 6, 107, 0x0129934a7bbb198f),
     (*b"ALGV", 1, 11, 0xfb45186a3ed2f6e2),
     (*b"ANRG", 1, 11, 0xe96e9daa4bdd1dd8),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),

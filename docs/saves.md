@@ -217,7 +217,9 @@ dropped and reported.
   patrol trail, its seat or bed and the side it enters it from, its facing, its random state and when it
   next re-evaluates, whether the package told its end and which branch of its
   procedure tree ran (a load asks the tree as the run did: a `Random` branch
-  keeps its child, and with no branch able to run what ran goes on). A load resumes each procedure where it was instead of
+  keeps its child, and with no branch able to run what ran goes on), and the
+  furniture it was told to use (a script's `Activate`) with whether it has sat
+  down on it, so that sitting down activates it no second time. A load resumes each procedure where it was instead of
   restarting the package; an actor whose package changed meanwhile starts
   the new one. A save without it restarts every procedure.
 - Flights (section `FLYR`): each actor in the air (a dragon): the phase
