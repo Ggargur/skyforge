@@ -148,7 +148,7 @@ mod tests {
 
     use super::*;
     use crate::player::{MoveInput, PlayerConfig};
-    use crate::units::{to_game, to_havok};
+    use crate::units::to_game;
     use crate::world::STEP;
 
     /// A floor with its top at z = 0, and a character resting on it.
@@ -264,7 +264,7 @@ mod tests {
         p.step(&mut w, &aside, STEP);
         assert!(!p.resting());
         run(&mut p, &mut w, walk(), 60);
-        walls.map(|c| w.remove_shape(c));
+        walls.into_iter().for_each(|c| w.remove_shape(c));
         run(&mut p, &mut w, walk(), 30);
         assert!(p.feet().x > at.x + 20.0, "{}", p.feet());
     }
