@@ -41,7 +41,7 @@ Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
-- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn; the HUD to do (#602)
+- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes; under vsync on Wayland a frame just over a refresh costs two (#602)
 
 ### Sky, weather and water
 

@@ -83,9 +83,10 @@
 //!
 //! # Doors
 //!
-//! A door's collision follows its open state
-//! ([`world::CollisionWorld::set_collision_enabled`]): while it is open the
-//! closed collision is removed (the animated pose is not simulated).
+//! A door's collision follows how it stands
+//! ([`world::CollisionWorld::set_door`]): the leaves of a model that swings
+//! are solid where they are drawn, and the rest of it throughout; one
+//! without loses its collision while it can be gone through.
 //!
 //! # Characters
 //!
