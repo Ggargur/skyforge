@@ -497,7 +497,19 @@ where the camera faces. The rest comes from what the player does:
 | Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`, `attackPowerStart_Sprint`) |
 | Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
-| Casts and lets go | `bWantCastRight` with `BeginCastRight`, then `MRh_SpellRelease_Event` (left: `...Left`, `MLh_...`); with no hand casting any more, `CastStop` |
+| Casts and lets go | `bWantCastRight` with `BeginCastRight` (left: `...Left`, `MLh_...`) and the events of the spell's cast (below); with no hand casting any more, `CastStop` |
+
+**Casting** follows what the fight holds in each hand
+(`sky_game::player_graph`, `cast.rs`). The graph gets the start event of the
+spell's kind (`MRh_SpellAimedStart`, `...SpellSelfStart`, the two
+concentration starts, `...WardStart`; `DualMagic_...` for a dual cast), then,
+once the spell is charged, `..._SpellReady_Event` (a stream or a ward:
+`..._SpellRelease_Event`). Letting a charged spell go plays
+`..._SpellRelease_Event`, and `CastStop` waits for it to end. A hand whose
+cast ends while the other goes on is told `..._Equipped_Event`. A load or
+putting the hands away drops the cast. TODO(unverified): when the original
+sends these is not public, and the spell still leaves when the key is let go,
+not at the release clip's own event.
 
 **Spells and staves** are readied by the root behaviour's magic states, not
 by the weapon's draw, whose selector gives a spell the sword's clip. That is

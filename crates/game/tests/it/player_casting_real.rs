@@ -127,7 +127,7 @@ fn the_players_spells_play_their_casts_in_both_views() {
         &'static [&'static str],
         &'static [&'static str],
     );
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (
             "firebolt",
             Some(FIREBOLT),
@@ -164,6 +164,13 @@ fn the_players_spells_play_their_casts_in_both_views() {
             &[],
         ),
         (
+            "dual flames",
+            Some(FLAMES),
+            Some(FLAMES),
+            &["dmagpreaimcon", "dmagaimconloop"],
+            &[],
+        ),
+        (
             "dual firebolt",
             Some(FIREBOLT),
             Some(FIREBOLT),
@@ -185,6 +192,18 @@ fn the_players_spells_play_their_casts_in_both_views() {
         run(&mut r, 2.0);
         at_rest(&r, name);
     }
+
+    // One of two let go: its arm comes down, the other goes on.
+    hold_spells(&mut r, Some(FIREBOLT), Some(HEALING));
+    run(&mut r, 3.0);
+    act(&mut r, &[Act::Cast, Act::CastLeft]);
+    run(&mut r, 2.0);
+    act(&mut r, &[Act::Release]);
+    run(&mut r, 2.0);
+    saw(&playing(&r), &["mlh_selfconcentration", "mrh_idle"], "one left");
+    act(&mut r, &[Act::ReleaseLeft]);
+    run(&mut r, 3.0);
+    at_rest(&r, "both let go");
 }
 
 /// Beside a sword the left hand's spell is cast; and a cast that is broken
