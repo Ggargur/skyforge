@@ -442,23 +442,12 @@ pub const LIGHT_OFF_BY_DEFAULT: u32 = 0x0020;
 /// LIGH `DATA` flag: a negative light, which removes light.
 pub const LIGHT_NEGATIVE: u32 = 0x0004;
 
-/// The `XRDS` override when it is a positive radius, else the `LIGH` record
-/// radius.
-///
-/// TODO(unverified): vanilla stores negative `XRDS` values on many
-/// references. They cannot be radii, so they are treated as "no override".
-/// What the field really encodes there is unknown.
-pub fn light_radius(l: &LightInstance) -> f32 {
-    match l.radius_override {
-        Some(r) if r > 0.0 => r,
-        _ => l.data.radius as f32,
-    }
-}
-
 /// A point light for one placed `LIGH` reference; `None` when hidden,
 /// off by default, or useless (zero radius or intensity).
 ///
-/// * colour = authored RGB * `fade` (LIGH `FNAM`), negated for negative
+/// * radius and fade are the base's with the reference's offsets
+///   ([`LightInstance::effective_radius`], [`LightInstance::effective_fade`]);
+/// * colour = authored RGB * that fade, negated for negative
 ///   lights (they subtract, the shader clamps the total at zero);
 /// * attenuation is `saturate(1 - d / radius) ^ falloff` with the LIGH
 ///   falloff exponent (1 = linear). This is the best public description
@@ -475,8 +464,8 @@ pub fn point_light(l: &LightInstance) -> Option<PointLight> {
 /// [`point_light`] without the visibility rule: the light as it shines
 /// whenever its reference is enabled (the script host decides that).
 pub fn point_light_when_enabled(l: &LightInstance) -> Option<PointLight> {
-    let radius = light_radius(l);
-    let intensity = l.fade.max(0.0);
+    let radius = l.effective_radius();
+    let intensity = l.effective_fade();
     let mut color = color(l.data.color) * intensity;
     if l.data.flags & LIGHT_NEGATIVE != 0 {
         color = -color;
@@ -996,7 +985,8 @@ mod tests {
                 ..Default::default()
             },
             fade: 1.0,
-            radius_override: ovr,
+            radius_offset: ovr,
+            fade_offset: 0.0,
             model: None,
             transform: xf([1.0, 2.0, 3.0], [0.0; 3], 1.0),
             flags: RefFlags {
@@ -1024,16 +1014,34 @@ mod tests {
     }
 
     #[test]
-    fn point_lights_use_positive_override_and_skip_hidden_or_dark() {
+    fn point_lights_add_the_offsets_and_skip_hidden_or_dark() {
         let c = 0x0000_80FF;
         assert_eq!(
             point_light(&light(512, Some(64.0), c, false)).map(|l| l.radius),
-            Some(64.0)
+            Some(576.0)
         );
         assert_eq!(
             point_light(&light(512, Some(-9.0), c, false)).map(|l| l.radius),
-            Some(512.0)
+            Some(503.0)
         );
+        assert_eq!(
+            point_light(&light(512, Some(-1e30), c, false)).map(|l| l.radius),
+            Some(20.0)
+        );
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let l = light(512, Some(bad), c, false);
+            assert_eq!(point_light(&l).map(|l| l.radius), Some(512.0));
+        }
+        let mut l = light(512, None, c, false);
+        let base = point_light(&l).unwrap().color;
+        l.fade_offset = 0.5;
+        assert!(close(point_light(&l).unwrap().color, base * 1.5));
+        l.fade_offset = -3.0;
+        assert!(point_light(&l).is_none(), "faded to nothing");
+        l.fade_offset = f32::NAN;
+        assert_eq!(point_light(&l).unwrap().color, base);
+        l.fade = f32::INFINITY;
+        assert!(point_light(&l).is_none());
         assert_eq!(
             point_light(&light(512, None, c, false)).map(|l| l.position),
             Some(Vec3::new(1.0, 2.0, 3.0))
