@@ -121,7 +121,7 @@ Done:
 - People of places never visited are where their packages put them; guides wait for the player
 
 Open:
-- Lock-door packages, hours, owned beds, saved open doors (#249, #256); doors can be walked through while moving (#602)
+- Lock-door packages, hours, owned beds, saved open doors (#249, #256); actors walk through open door leaves, and what the original does with someone in a swinging door's way is unverified (#602)
 - Follower follow-ups (#336); actors swimming (#260, #477); preferred speed (#494)
 
 ### Combat
