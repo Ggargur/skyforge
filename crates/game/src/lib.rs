@@ -28,6 +28,7 @@ pub mod favorites;
 pub mod flight;
 pub mod follower_trade;
 pub mod force_greet;
+pub mod frame_parts;
 pub mod furniture;
 pub mod head_track;
 pub mod help;

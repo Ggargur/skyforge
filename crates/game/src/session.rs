@@ -91,6 +91,7 @@ use crate::combat::Difficulty;
 use crate::combat::player_turn::PlayerTurn;
 use crate::controls::{ControlMap, ControlSettings};
 use crate::exterior::{ExteriorSetup, ExteriorStream};
+use crate::frame_parts::{self, Part};
 use crate::keys::Binds;
 use crate::live::LiveAi;
 use crate::names::Names;
@@ -1039,7 +1040,7 @@ impl<A: AudioOut> Session<A> {
     ) -> FrameView {
         self.saves.hidden = 0.0;
         let (fade, world_dt) = self.tick(dt, input, scene, render);
-        self.update_ui(dt);
+        frame_parts::time(Part::Hud, || self.update_ui(dt));
         self.update_sky(world_dt, fade, render);
         self.update_screen_blood(world_dt, render);
         self.update_screen_look(render);
@@ -1189,7 +1190,7 @@ impl<A: AudioOut> Session<A> {
             self.update_carts(dt);
             self.update_rides();
         }
-        self.update_scripts(dt, paused, scene);
+        frame_parts::time(Part::Scripts, || self.update_scripts(dt, paused, scene));
         self.update_ui_messages();
         self.update_map(dt, scene);
         // After the map, which takes the distant land over in the frame
@@ -1229,7 +1230,9 @@ impl<A: AudioOut> Session<A> {
         }
         self.update_help(world_dt);
         self.update_player_controls(world_dt);
-        self.update_player_body(dt, paused, scene);
+        frame_parts::time(Part::Animation, || {
+            self.update_player_body(dt, paused, scene)
+        });
         self.draw_splash(world_dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for

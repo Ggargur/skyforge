@@ -337,6 +337,33 @@ fn innkeeper_walks_a_capsule_over_a_physics_floor() {
 }
 
 #[test]
+fn a_tick_says_what_share_of_it_moved_bodies() {
+    let nav = floor_nav();
+    let mut ai = Ai::new(AiConfig::default());
+    ai.add(spec(Vec3::new(1500.0, 1500.0, 0.0)));
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), Vec3::new(2400.0, 2400.0, 0.0))]),
+    };
+    let ready = |_: Vec3| true;
+    let mut walking = std::time::Duration::ZERO;
+    for _ in 0..600 {
+        let frame = Frame {
+            dt: 1.0 / 60.0,
+            time: GameTime::from_days_since_start(0.5),
+            nav: &nav,
+            collision: None,
+            player: Vec3::new(1600.0, 1600.0, 0.0),
+            ground_ready: &ready,
+        };
+        let (_, s) = ai.tick(frame, &mut host);
+        assert!(s.walking <= s.time, "{s:?}");
+        walking += s.walking;
+    }
+    assert!(ai.actors()[0].stats.walked > 100.0);
+    assert!(walking > std::time::Duration::ZERO);
+}
+
+#[test]
 fn far_actors_tick_less_often_and_the_budget_defers() {
     let nav = floor_nav();
     let mut ai = Ai::new(AiConfig {
