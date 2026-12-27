@@ -172,6 +172,8 @@ pub(crate) struct InfoDef {
     /// default dialogue one.
     pub output: Option<GlobalFormId>,
     pub prompt: Option<DialogueText>,
+    /// `ANAM`: the `NPC_` the response is said as.
+    pub speaker: Option<GlobalFormId>,
     /// Begin and end fragments as (script, function).
     pub begin: Option<(String, String)>,
     pub end: Option<(String, String)>,
@@ -671,6 +673,7 @@ fn load_info(st: &mut State, id: GlobalFormId) -> Option<InfoDef> {
             shared: i.shared.and_then(res),
             output: i.audio_output.and_then(res),
             prompt: i.prompt.as_ref().map(|t| DialogueText::new(t, info.plugin)),
+            speaker: i.speaker.and_then(res),
             begin,
             end,
         }))
@@ -716,10 +719,25 @@ impl State {
         d
     }
 
+    /// The base of `id` when it is a talking activator (`TACT`), an object
+    /// the player talks to (CK wiki "TalkingActivator").
+    pub(crate) fn talking_activator(&mut self, id: GlobalFormId) -> Option<GlobalFormId> {
+        if self.npc_base(id).is_some() {
+            return None;
+        }
+        let base = self.reference(id)?.base?;
+        (self.form_type(base) == "TalkingActivator").then_some(base)
+    }
+
     /// The voice type of an actor: the `VTCK` of the record its template
-    /// chain gives for "Use Traits", else its race's for its sex.
+    /// chain gives for "Use Traits", else its race's for its sex. A talking
+    /// activator's is its base's `VNAM` (UESP "Skyrim Mod:Mod File
+    /// Format/TACT").
     pub fn voice_type(&mut self, actor: GlobalFormId) -> Option<GlobalFormId> {
-        self.npc_base(actor)?;
+        if self.npc_base(actor).is_none() {
+            let base = self.talking_activator(actor)?;
+            return self.voice_in(base, *b"VNAM", 0);
+        }
         if let Some(v) = self.actor_facts(actor).and_then(|f| f.voice) {
             return Some(v);
         }
@@ -730,18 +748,27 @@ impl State {
 
     /// The voice type of `race` for the sex ([`Dialogue::voices`]).
     fn voice_of(&mut self, race: GlobalFormId, female: bool) -> Option<GlobalFormId> {
-        if let Some(v) = self.dialogue.voices.get(&(race, female)) {
+        self.voice_in(race, *b"VTCK", usize::from(female))
+    }
+
+    /// The `nth` voice type in the `field` of `record`, read once.
+    fn voice_in(
+        &mut self,
+        record: GlobalFormId,
+        field: [u8; 4],
+        nth: usize,
+    ) -> Option<GlobalFormId> {
+        if let Some(v) = self.dialogue.voices.get(&(record, nth == 1)) {
             return *v;
         }
         let world = self.world.clone();
         let order = world.load_order();
         let voice = world
-            .with_record(race, |info, body| {
+            .with_record(record, |info, body| {
                 let d = Subrecords::new(body.data())
                     .filter_map(Result::ok)
-                    .find(|s| s.signature.0 == *b"VTCK")?
+                    .find(|s| s.signature.0 == field)?
                     .data;
-                let nth = usize::from(female);
                 let raw = d.get(nth * 4..nth * 4 + 4)?;
                 let raw = u32::from_le_bytes(raw.try_into().ok()?);
                 sky_records::FormRef(raw)
@@ -751,8 +778,17 @@ impl State {
             })
             .and_then(Result::ok)
             .flatten();
-        self.dialogue.voices.insert((race, female), voice);
+        self.dialogue.voices.insert((record, nth == 1), voice);
         voice
+    }
+
+    /// The voice type of the `NPC_` `npc`, for a line said as it (`ANAM`).
+    fn voice_of_npc(&mut self, npc: GlobalFormId) -> Option<GlobalFormId> {
+        let facts = sky_world::base_facts::base_facts(&*self.world, npc, npc.0)?;
+        match facts.voice {
+            Some(v) => Some(v),
+            None => self.voice_of(facts.race?, facts.female),
+        }
     }
 
     /// The global with EditorID `name` (case-insensitive).
@@ -792,11 +828,29 @@ impl State {
         number: u8,
         speaker: GlobalFormId,
     ) -> Option<String> {
+        self.voice_file_as(info, number, speaker, None)
+    }
+
+    /// [`State::voice_file`] of a response another's `ANAM` names the voice
+    /// of (`said_as`; else `info`'s own).
+    fn voice_file_as(
+        &mut self,
+        info: GlobalFormId,
+        number: u8,
+        speaker: GlobalFormId,
+        said_as: Option<GlobalFormId>,
+    ) -> Option<String> {
         let index = self.dialogue_index();
         let topic = index.info_topic.get(&info)?;
         let t = index.topics.get(topic)?;
         let quest = t.quest.and_then(|q| self.quest_def(q))?;
-        let voice = self.voice_type(speaker)?;
+        // A response said as someone else, whatever says it: that one's
+        // voice (CK wiki "Topic Info", "Speaker").
+        let said_as = said_as.or_else(|| self.info_def(info)?.speaker);
+        let voice = match said_as {
+            Some(npc) => self.voice_of_npc(npc),
+            None => self.voice_type(speaker),
+        }?;
         let voice = self.edid(voice)?;
         let plugin = self
             .world
@@ -1260,7 +1314,7 @@ impl State {
             .iter()
             .map(|r| SpokenResponse {
                 text: r.text.clone(),
-                voice: self.voice_file(owner, r.number, speaker),
+                voice: self.voice_file_as(owner, r.number, speaker, def.speaker),
                 emotion_type: r.emotion_type,
                 emotion_value: r.emotion_value,
             })

@@ -25,7 +25,10 @@
 //!   give is said through [`crate::Runtime::take_say_requests`] like a
 //!   script's `Say`; the action is done when the host reports the line
 //!   over. A speaker nothing fills (an alias that is empty), that is dead
-//!   or has no response to give skips it. The request says who the
+//!   or has no response to give skips it. The speaker need not be an actor:
+//!   objects speak too (a talking activator, or a marker whose lines name
+//!   an `NPC_` in `ANAM`, CK wiki "Topic Info", "Speaker"); a disabled one
+//!   says nothing. The request says who the
 //!   speaker talks to (the action's target alias, `HTID`: the host turns
 //!   its head to it), whether it turns its body too (the action flag
 //!   "Face Target", 0x8000): see [`crate::SayStage`].
@@ -575,6 +578,12 @@ pub(crate) trait Stage {
     /// The actor that fills `alias` of the scene's quest, if it is there
     /// to act.
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId>;
+    /// Who says a dialogue action's line: the actor, or an object the
+    /// alias holds that is there (a talking activator, a marker with the
+    /// voice of the line's `ANAM`).
+    fn speaker(&mut self, alias: i32) -> Option<GlobalFormId> {
+        self.actor(alias)
+    }
     /// Whether the one in `alias` is dead or disabled.
     fn gone(&mut self, alias: i32) -> bool;
     /// The behaviour flags that apply to what fills `alias` now.
@@ -776,7 +785,10 @@ fn begin_actions(
             p.acts[i] = Act::Done;
             continue;
         }
-        let who = stage.actor(a.alias);
+        let who = match a.kind {
+            ActionKind::Say(_) => stage.speaker(a.alias),
+            _ => stage.actor(a.alias),
+        };
         p.look_of(def, i);
         p.acts[i] = match (&a.kind, who) {
             (ActionKind::Say(topic), Some(actor)) => {
@@ -931,6 +943,17 @@ impl Stage for Here<'_> {
         let actor = self.filled(alias)?;
         // Something to act: a placed actor that is not dead.
         (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true)).then_some(actor)
+    }
+
+    fn speaker(&mut self, alias: i32) -> Option<GlobalFormId> {
+        let who = self.filled(alias)?;
+        if self.st.npc_base(who).is_some() {
+            return self.actor(alias);
+        }
+        // An object, placed and not disabled or deleted.
+        // TODO(unverified): that the original has a disabled one say
+        // nothing.
+        (self.st.reference(who).is_some() && !self.st.is_disabled(who)).then_some(who)
     }
 
     fn gone(&mut self, alias: i32) -> bool {

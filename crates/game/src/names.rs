@@ -51,9 +51,9 @@ use crate::pick::PickRole;
 
 /// Base record types the crosshair has a verb for
 /// ([`Names::activate_text`]).
-const PROMPTED: [&[u8; 4]; 17] = [
-    b"DOOR", b"CONT", b"NPC_", b"BOOK", b"ACTI", b"FLOR", b"TREE", b"FURN", b"MISC", b"WEAP",
-    b"ARMO", b"AMMO", b"ALCH", b"INGR", b"KEYM", b"SLGM", b"SCRL",
+const PROMPTED: [&[u8; 4]; 18] = [
+    b"DOOR", b"CONT", b"NPC_", b"BOOK", b"ACTI", b"TACT", b"FLOR", b"TREE", b"FURN", b"MISC",
+    b"WEAP", b"ARMO", b"AMMO", b"ALCH", b"INGR", b"KEYM", b"SLGM", b"SCRL",
 ];
 
 /// What a reference of `base` is to the crosshair (see the module docs):
@@ -424,6 +424,12 @@ impl Names {
             b"CONT" if owned => gmst(&self.steal_from, "sStealFrom", "Steal from"),
             b"CONT" => "Search".to_owned(),
             b"NPC_" => "Talk".to_owned(),
+            // TODO(unverified): the verb the original shows over a talking
+            // activator (`RNAM` is its override, as an activator's; no
+            // vanilla one has it).
+            b"TACT" => self
+                .text(world, base, *b"RNAM")
+                .unwrap_or_else(|| "Talk".to_owned()),
             b"BOOK" => "Read".to_owned(),
             b"ACTI" | b"FLOR" | b"TREE" => self.text(world, base, *b"RNAM").unwrap_or_else(|| {
                 if &sig != b"ACTI" {

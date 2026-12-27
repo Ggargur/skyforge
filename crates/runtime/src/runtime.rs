@@ -167,6 +167,9 @@ pub struct Runtime {
     pub(crate) scriptless: HashSet<GlobalFormId>,
     /// Load doors scripts activated for the player, oldest first.
     pub(crate) teleports: VecDeque<Teleport>,
+    /// Whom a script's `Activate` had the player talk to, until the host
+    /// takes it (the next frame; not saved).
+    pub(crate) player_talk: Option<GlobalFormId>,
     /// Furniture somebody other than the player activated, `(actor,
     /// furniture)`, that the host has not seated yet
     /// ([`Runtime::take_furniture_uses`]). The host takes it in the same
@@ -225,6 +228,7 @@ impl Runtime {
             deferred: None,
             scriptless: HashSet::new(),
             teleports: VecDeque::new(),
+            player_talk: None,
             furniture_uses: Vec::new(),
         }
     }
@@ -600,6 +604,13 @@ impl Runtime {
         self.teleports.pop_front()
     }
 
+    /// The talking that a script's `Activate` by the player started, the
+    /// default processing of an actor or a talking activator (CK wiki
+    /// "Activate - ObjectReference").
+    pub fn take_player_talk(&mut self) -> Option<GlobalFormId> {
+        self.player_talk.take()
+    }
+
     pub(crate) fn activator_value(&self, activator: Option<GlobalFormId>) -> Value {
         let mut st = lock(&self.shared);
         activator.map_or(Value::None, |a| st.form_value(a))
@@ -834,6 +845,11 @@ impl Runtime {
                     let (_, action) = self.activate_one(target, activator, default_only, blocked);
                     if action.ran() {
                         self.activate_children(target);
+                    }
+                    if action == DefaultAction::Talk
+                        && activator.is_some_and(|a| a == self.player())
+                    {
+                        self.player_talk = Some(target);
                     }
                     if let DefaultAction::Teleport(t) = action {
                         if activator.is_some_and(|a| a == self.player()) {
@@ -2609,6 +2625,13 @@ impl Runtime {
     }
 
     /// The voice type `actor` speaks with.
+    /// Of a speaker that is an object, not an actor (a talking activator, a
+    /// marker), whether it is disabled or deleted; None for an actor.
+    pub fn object_gone(&self, id: GlobalFormId) -> Option<bool> {
+        let mut st = lock(&self.shared);
+        (!st.is_actor(id) && id != st.player).then(|| st.is_disabled(id))
+    }
+
     pub fn voice_type(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
         lock(&self.shared).voice_type(actor)
     }

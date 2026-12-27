@@ -2521,6 +2521,11 @@ impl ScriptHost {
         n + rt.tick_triggers(dt)
     }
 
+    /// See [`Runtime::take_player_talk`].
+    pub fn take_player_talk(&mut self) -> Option<GlobalFormId> {
+        self.runtime.as_mut()?.take_player_talk()
+    }
+
     /// A load door a script activated for the player.
     pub fn take_player_teleport(&mut self) -> Option<Teleport> {
         self.runtime.as_mut()?.take_player_teleport()
