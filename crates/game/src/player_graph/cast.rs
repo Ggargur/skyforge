@@ -12,6 +12,11 @@
 //! * a stream or a ward: `..._SpellRelease_Event` takes the charge to the
 //!   spell's loop, which only `CastStop` or `..._Equipped_Event` leave.
 //!
+//! Which hand's machine poses the body goes by `CastBlend`, that the graph
+//! works out as `bWantCastRight - bWantCastLeft`: at 0 each has its own
+//! arm, at -1 the left hand's has both. So a dual cast wants the left hand
+//! alone, until its release has played; else the right arm stays idle.
+//!
 //! A hand is followed by what the fight holds this frame
 //! ([`super::PlayerFrame::casting`]), so whatever ends a cast there ends
 //! it here. A spell let go plays its release before `CastStop`, which
@@ -63,6 +68,7 @@ const NAMES: [Names; 2] = [
     },
 ];
 
+const WANT: [&str; 2] = ["bWantCastLeft", "bWantCastRight"];
 const LEFT: usize = 0;
 
 /// How far the graph came with a hand's cast.
@@ -78,6 +84,7 @@ enum Hand {
     },
     /// Let go: its release plays.
     Releasing {
+        dual: bool,
         ready: bool,
         sent: bool,
         waited: f32,
@@ -131,6 +138,7 @@ impl CastHands {
                 }
                 (None, Hand::Held { pose, ready, .. }) if fired && !pose.stream => {
                     self.hands[i] = Hand::Releasing {
+                        dual: pose.dual,
                         ready,
                         sent: false,
                         waited: 0.0,
@@ -140,12 +148,14 @@ impl CastHands {
                 (None, _) => {}
             }
             match &mut self.hands[i] {
+                // The left hand's machine has both arms.
+                Hand::Held { pose, .. } if follows(pose) => a.set_variable(WANT[i], 0.0),
                 Hand::Held {
                     pose,
                     started,
                     ready,
-                } if !follows(pose) => {
-                    a.set_variable(["bWantCastLeft", "bWantCastRight"][i], 1.0);
+                } => {
+                    a.set_variable(WANT[i], 1.0);
                     if !*started {
                         a.send_event(names.begin);
                         a.send_event(pose.start);
@@ -158,12 +168,15 @@ impl CastHands {
                     }
                 }
                 Hand::Releasing {
+                    dual,
                     ready,
                     sent,
                     waited,
-                    ..
                 } => {
                     *waited += dt;
+                    if *dual {
+                        a.set_variable(WANT[i], 1.0);
+                    }
                     if !*ready {
                         a.send_event(names.ready);
                     }
@@ -174,7 +187,7 @@ impl CastHands {
                         ended[i] = true;
                     }
                 }
-                _ => {}
+                Hand::Idle => {}
             }
         }
         self.end(ended, a)
@@ -219,7 +232,7 @@ impl CastHands {
         let mut any = false;
         for (i, _) in ended.iter().enumerate().filter(|(_, e)| **e) {
             self.hands[i] = Hand::Idle;
-            a.set_variable(["bWantCastLeft", "bWantCastRight"][i], 0.0);
+            a.set_variable(WANT[i], 0.0);
             any = true;
         }
         if !any {

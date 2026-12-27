@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use sky_game::player::Act;
 use sky_game::player_graph::PlayerGraph;
 use sky_game::session::Input;
+use sky_hkx::graph::bone_weight;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
@@ -213,6 +214,89 @@ fn the_players_spells_play_their_casts_in_both_views() {
     act(&mut r, &[Act::ReleaseLeft]);
     run(&mut r, 3.0);
     at_rest(&r, "both let go");
+}
+
+/// The least of the right hand's pose that the dual casting clips give
+/// over `seconds`, in either view; `bone` is that hand's in each rig.
+fn right_hand_dual(r: &mut Headless, bone: [usize; 2], seconds: f32) -> f32 {
+    let mut least = 1.0f32;
+    for _ in 0..(seconds * 60.0) as usize {
+        r.wait(1);
+        let ai = r.session.ai().expect("the AI");
+        for (g, bone) in [ai.driver.player_graph(), ai.driver.view_graph()]
+            .into_iter()
+            .zip(bone)
+        {
+            let g = g.expect("a graph");
+            let p = g.project();
+            let (mut dual, mut all) = (0.0, 0.0);
+            for c in g.clips().iter().filter(|c| !p.is_additive(c.animation)) {
+                let on = c.mask.map_or(1.0, |m| bone_weight(p.bone_weights(m), bone));
+                let path = p.animation_path(c.animation).unwrap_or_default();
+                all += c.weight * on;
+                if path.to_ascii_lowercase().contains("dmag") {
+                    dual += c.weight * on;
+                }
+            }
+            least = least.min(dual / all);
+        }
+    }
+    least
+}
+
+/// The keys are seldom pressed in one frame: whichever hand comes first, the
+/// dual cast has both arms, and its release too.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_dual_cast_moves_both_arms() {
+    let Some(mut r) = booted() else { return };
+    let bone = [
+        "character assets/skeleton",
+        "_1stperson/characterassets/skeletonfirst",
+    ]
+    .map(|p| {
+        let path = format!("meshes/actors/character/{p}.hkx");
+        let rig = r.session.vfs().read(&path).expect("the rig");
+        let pf = sky_hkx::Packfile::parse(&rig).expect("a packfile");
+        let rig = sky_hkx::AnimationContainer::read(&pf).expect("a rig");
+        (rig.skeletons[0].bones.iter())
+            .position(|b| b.name == "NPC R Hand [RHnd]")
+            .expect("the right hand")
+    });
+    act(&mut r, &[Act::Ready]);
+    for spell in [FIREBOLT, FLAMES] {
+        for (first, second) in [(Act::Cast, Act::CastLeft), (Act::CastLeft, Act::Cast)] {
+            hold_spells(&mut r, Some(spell), Some(spell));
+            run(&mut r, 3.0);
+            let at = format!("{spell:x}, {first:?} first");
+            act(&mut r, &[first]);
+            run(&mut r, 0.1);
+            act(&mut r, &[second]);
+            run(&mut r, 1.0);
+            let held = right_hand_dual(&mut r, bone, 0.5);
+            assert!(held > 0.9, "{at}: held {held}");
+            act(&mut r, &[Act::Release]);
+            if spell == FIREBOLT {
+                let gone = right_hand_dual(&mut r, bone, 0.5);
+                assert!(gone > 0.9, "{at}: let go {gone}");
+            }
+            run(&mut r, 2.0);
+            at_rest(&r, &at);
+        }
+    }
+    // One hand's cast after it wants its own hand only.
+    hold_spells(&mut r, Some(FIREBOLT), Some(HEALING));
+    run(&mut r, 3.0);
+    act(&mut r, &[Act::Cast]);
+    run(&mut r, 1.0);
+    for g in [r.session.ai().expect("the AI")]
+        .iter()
+        .flat_map(|a| [a.driver.player_graph(), a.driver.view_graph()])
+    {
+        let a = g.expect("a graph").animator();
+        assert_eq!(a.variable("bWantCastLeft"), Some(0.0));
+        assert_eq!(a.variable("bWantCastRight"), Some(1.0));
+    }
 }
 
 /// Beside a sword the left hand's spell is cast; and a cast that is broken

@@ -505,7 +505,10 @@ spell's kind (`MRh_SpellAimedStart`, `...SpellSelfStart`, the two
 concentration starts, `...WardStart`; `DualMagic_...` for a dual cast), then,
 once the spell is charged, `..._SpellReady_Event` (a stream or a ward:
 `..._SpellRelease_Event`). Letting a charged spell go plays
-`..._SpellRelease_Event`, and `CastStop` waits for it to end. A hand whose
+`..._SpellRelease_Event`, and `CastStop` waits for it to end. The graph works
+out `CastBlend = bWantCastRight - bWantCastLeft`: at 0 each hand's machine has
+its own arm, at -1 the left's has both, so a dual cast, which only the left
+hand's machine plays, wants the left hand alone until its release ends. A hand whose
 cast ends while the other goes on is told `..._Equipped_Event`. A load or
 putting the hands away drops the cast. TODO(unverified): when the original
 sends these is not public, and the spell still leaves when the key is let go,
