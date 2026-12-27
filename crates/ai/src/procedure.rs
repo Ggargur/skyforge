@@ -516,6 +516,17 @@ impl Procedure {
         self.phase = Phase::Ordered(furniture);
     }
 
+    /// The furniture's clip left the actor standing (a lever, a pull
+    /// chain): one that did not choose the marker itself is done with it.
+    pub fn clip_over(&mut self) -> bool {
+        let done = matches!(self.phase, Phase::Using { .. })
+            && (!self.uses_markers() || self.kind == ProcedureKind::Sandbox);
+        if done {
+            self.phase = Phase::Start;
+        }
+        done
+    }
+
     /// Whether the procedure walks to and holds markers of its own.
     fn uses_markers(&self) -> bool {
         matches!(
@@ -540,9 +551,30 @@ impl Procedure {
             if self.kind == ProcedureKind::Activate {
                 self.tries = tries;
             }
+            // A sandbox gets up as from a marker of its own choosing.
+            if self.kind == ProcedureKind::Sandbox {
+                let time = Some(i.rng.range(SANDBOX_USE.0, SANDBOX_USE.1));
+                match &mut self.phase {
+                    Phase::Using { left, .. } => *left = time,
+                    Phase::Going {
+                        then: Then::Use { hold, .. },
+                        ..
+                    } => *hold = time,
+                    _ => {}
+                }
+            }
             if let Some(o) = order {
                 return o;
             }
+        }
+        // A follower does not sit on while who it follows walks off.
+        let far = i.allow.follow.map_or(FOLLOW_FAR, |(_, max)| f32::from(max));
+        if self.kind == ProcedureKind::Follow
+            && self.seat().is_some()
+            && i.target.is_some_and(|t| t.distance(i.at) > far)
+        {
+            i.furniture.release(i.actor);
+            self.phase = Phase::Start;
         }
         if !self.uses_markers() && self.seat().is_some() {
             let tries = self.tries;
@@ -1532,11 +1564,35 @@ mod tests {
                 let o = sim.tick(&mut p, Some(Vec3::ZERO), 100.0, Some(Vec3::ZERO));
                 match o {
                     Order::Use(s) if s.furniture == gid(2) => on += 1,
+                    // A sandbox's time there is up after a while.
+                    _ if kind == ProcedureKind::Sandbox => {}
                     _ => assert_eq!(on, 0, "{kind:?} got up: {o:?}"),
                 }
             }
-            assert!(on > 2000, "{kind:?}: {on}");
+            assert!(on > 100, "{kind:?}: {on}");
+            // Its clip over, one that did not choose the marker leaves it.
+            if kind == ProcedureKind::Travel {
+                assert!(p.clip_over());
+                assert!(!matches!(
+                    sim.tick(&mut p, Some(Vec3::ZERO), 100.0, None),
+                    Order::Use(_)
+                ));
+            }
         }
+    }
+
+    /// The one followed walks off: the follower gets up and goes after.
+    #[test]
+    fn a_follower_gets_up_from_ordered_furniture_to_follow() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(2, Vec3::ZERO, MarkerUse::Sit)]);
+        let mut p = Procedure::new(ProcedureKind::Follow);
+        p.order_furniture(gid(2));
+        let near = sim.tick(&mut p, None, 0.0, Some(Vec3::new(100.0, 0.0, 0.0)));
+        assert!(matches!(near, Order::Use(_)), "{near:?}");
+        let off = sim.tick(&mut p, None, 0.0, Some(Vec3::new(900.0, 0.0, 0.0)));
+        assert!(matches!(off, Order::Go { .. }), "{off:?}");
     }
 
     /// Taken: nobody is seated, and the procedure goes on as before.

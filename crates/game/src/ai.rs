@@ -2703,6 +2703,10 @@ impl AiDriver {
     /// forgotten (TODO(unverified): what the original does for them).
     pub fn seat_activators(&mut self, rt: &mut Runtime) {
         for (actor, furniture) in rt.take_furniture_uses() {
+            // What is no actor here (an activate parent) uses nothing.
+            if self.ai.actor(actor).is_none() {
+                continue;
+            }
             let gone = rt.is_dead(actor) || rt.is_disabled(actor) || rt.is_disabled(furniture);
             if gone || !self.ai.use_furniture(actor, furniture) {
                 eprintln!(
@@ -3088,6 +3092,7 @@ impl AiDriver {
         let mut paces = Vec::new();
         let mut holds = Vec::new();
         let mut seats = Vec::new();
+        let mut over = Vec::new();
         self.holding.clear();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
@@ -3134,6 +3139,10 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            // A lever's or a chain's clip leaves its user standing.
+            if due && a.using().is_some() && anim.stood_up() {
+                over.push(a.reference);
+            }
             // The dead hold nothing, raised again or not.
             if !anim.held().is_empty() {
                 if runtime.is_some_and(|rt| rt.is_dead(a.reference)) {
@@ -3211,6 +3220,9 @@ impl AiDriver {
         }
         for (r, h) in held {
             self.ai.hold(r, h);
+        }
+        for r in over {
+            self.ai.furniture_clip_over(r);
         }
         // With no scripts there is nobody to tell, and the list would grow.
         if runtime.is_some() {

@@ -1017,6 +1017,17 @@ impl Ai {
         true
     }
 
+    /// `actor`'s graph got up from its furniture by itself
+    /// ([`Procedure::clip_over`]).
+    pub fn furniture_clip_over(&mut self, actor: GlobalFormId) {
+        let Some(a) = self.actors.iter_mut().find(|a| a.reference == actor) else {
+            return;
+        };
+        if a.using.is_some() && a.procedure.as_mut().is_some_and(Procedure::clip_over) {
+            self.furniture.release(actor);
+        }
+    }
+
     /// Tells the AI how an actor holds its body: sneaking and swimming
     /// move at their own movement types, where its race has them.
     pub fn set_stance(&mut self, reference: GlobalFormId, stance: Stance) {

@@ -535,7 +535,10 @@ name furniture outright: sawmills, levers, woodpiles, sconces,
 MQ101's two sitters), the runtime hands the pair to the host
 (`take_furniture_uses`), and the actor takes a free marker of it
 (`Ai::use_furniture`): there already, it takes the pose; else it walks to
-the entry. It holds the marker until its package changes (a sandbox too).
+the entry. It holds the marker until its package changes, until the
+furniture's clip leaves it standing (a lever, a pull chain), in a sandbox
+for the time it gives any marker, and a follower only while who it follows
+is within its follow radius.
 Nobody is seated who is dead, disabled, in a fight, riding, restrained,
 without a package or in a cell not loaded, nor on furniture that is
 disabled or has no free marker. `BlockActivation` on the furniture stops it.
