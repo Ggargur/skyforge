@@ -108,3 +108,31 @@ fn paying_the_bounty_is_not_resisting() {
     assert!(!rt.resists_arrest(faction));
     assert_eq!(rt.crime_gold(faction).total(), 0, "paid");
 }
+
+/// Delphine's answer goes on to a second line without a choice, and only
+/// the first names a walk-away topic: Tab during it is taken for an answer.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn tab_during_the_first_of_two_lines_says_its_walk_away() {
+    let inn = Place::Cell("RiverwoodSleepingGiantInn");
+    let Some(mut r) = start(inn, |c| c.ui.on = true) else {
+        return;
+    };
+    let (quest, delphine) = (GlobalFormId(0x0003_2926), GlobalFormId(0x0001_3485));
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.start_quest(quest);
+    assert!(rt.set_stage(quest, 35));
+    r.until("the menu", 60, |s, _| s.talk_to(delphine));
+    // Down to "Why are you looking for a Dragonborn?".
+    for topic in [0, 0, 0, 0, 2] {
+        listed(&mut r);
+        assert!(r.session.choose_topic(topic));
+        r.wait(5);
+    }
+    r.tap(KeyCode::Tab);
+    r.until("the menu closed", 1800, |s, _| !s.menu_open());
+    r.wait(30);
+    let rt = r.session.runtime().expect("runtime");
+    let stages = &rt.quest(quest).expect("quest").stages_done;
+    assert!(stages.contains(&40), "{stages:?}");
+}

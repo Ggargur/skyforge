@@ -613,7 +613,8 @@ fn load_info(st: &mut State, id: GlobalFormId) -> Option<InfoDef> {
                 })
                 .collect(),
             links: i.links.iter().filter_map(|l| res(*l)).collect(),
-            walk_away: (i.has(INFO_WALK_AWAY))
+            // A goodbye opens no list to back out of.
+            walk_away: (i.has(INFO_WALK_AWAY) && !i.has(INFO_GOODBYE))
                 .then(|| i.walk_away_topic.and_then(res))
                 .flatten()
                 .map(|topic| WalkAway {
@@ -1187,8 +1188,7 @@ impl State {
                 break;
             };
             self.dialogue.links = def.links.clone();
-            // A goodbye opens no list to back out of.
-            self.dialogue.walk_away = def.walk_away.filter(|_| !def.has(INFO_GOODBYE));
+            self.dialogue.walk_away = def.walk_away;
             if !def.has(INFO_INVISIBLE_CONTINUE) || def.has(INFO_GOODBYE) {
                 break;
             }
@@ -1489,13 +1489,36 @@ impl crate::Runtime {
         lines
     }
 
-    /// The player leaves the conversation: what `speaker` says to that,
-    /// the walk-away topic of the choices it backs out of, else the
-    /// goodbye.
+    /// The player leaves the conversation at the choices: what `speaker`
+    /// says to that, their walk-away topic, else the goodbye.
     pub fn dialogue_end(&mut self, speaker: GlobalFormId) -> Vec<DialogueLine> {
+        self.dialogue_back_out(speaker, &[])
+    }
+
+    /// The same while `speaker` still says the first of `unsaid`, the rest
+    /// following without a choice: the walk-away topic is that line's own.
+    pub fn dialogue_back_out(
+        &mut self,
+        speaker: GlobalFormId,
+        unsaid: &[DialogueLine],
+    ) -> Vec<DialogueLine> {
         let lines = {
             let mut st = lock(&self.shared);
-            let away = st.dialogue.walk_away.and_then(|w| {
+            let walk_away = match unsaid.split_first() {
+                None => st.dialogue.walk_away,
+                Some((now, next)) => {
+                    let own = st.info_def(now.info).and_then(|d| d.walk_away);
+                    // It follows anyway: its begin fragment has run.
+                    if let Some(at) = own.and_then(|w| next.iter().position(|l| l.topic == w.topic))
+                    {
+                        st.clear_links();
+                        st.dialogue.with = None;
+                        return next[at..].to_vec();
+                    }
+                    own
+                }
+            };
+            let away = walk_away.and_then(|w| {
                 let info = st.valid_info(w.topic, speaker, Some(&self.vm))?;
                 Some((w.topic, info))
             });

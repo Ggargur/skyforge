@@ -70,7 +70,8 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
   Escape or the exit button while its choices are up, or while its line is still said, has the
   speaker say that topic in place of the goodbye, fragments and all; with "Walk Away Invisible in
   Menu" the topic is not listed among the choices (CK wiki "Topic Info"; "Bethesda Tutorial Quest
-  Loose Ends" for backing out during the line). So leaving an arrest resists it
+  Loose Ends" for backing out during the line). While lines follow each other without a choice
+  it is the topic of the one being said. So leaving an arrest resists it
   (`DGCrimeResistArrest`). A response flagged goodbye opens no list and has no walk-away.
   TODO(unverified): that a walk-away topic with no valid response leaves the goodbye. A load, the
   speaker's death and walking out of range say neither.

@@ -37,7 +37,8 @@ fn game() -> Option<Runtime> {
 }
 
 /// `speaker` answers `opening`, the player backs out of the choices: the
-/// walk-away `topic` is said and `quest` gets to `stage`.
+/// walk-away `topic` is said and `quest` gets to `stage`. An answer of
+/// several lines is backed out of during its first.
 fn backed_out(quest: u64, speaker: u64, opening: u64, topic: u64, stage: u16) {
     let Some(mut rt) = game() else {
         return;
@@ -55,10 +56,12 @@ fn backed_out(quest: u64, speaker: u64, opening: u64, topic: u64, stage: u16) {
     assert!(!lines.is_empty(), "the question");
     let topics = rt.dialogue_topics(speaker);
     assert!(!topics.is_empty(), "the choices");
-    for l in &lines {
-        rt.dialogue_line_ended(l);
+    if lines.len() > 1 {
+        lines = rt.dialogue_back_out(speaker, &lines);
+    } else {
+        rt.dialogue_line_ended(&lines[0]);
+        lines = rt.dialogue_end(speaker);
     }
-    lines = rt.dialogue_end(speaker);
     assert_eq!(lines[0].topic, GlobalFormId(topic));
     for l in &lines {
         rt.dialogue_line_ended(l);
@@ -71,6 +74,13 @@ fn backed_out(quest: u64, speaker: u64, opening: u64, topic: u64, stage: u16) {
 #[ignore = "needs SKYRIM_DATA"]
 fn delphine_takes_backing_out_for_an_answer() {
     backed_out(0x0003_2926, 0x0001_3485, 0x0002_0058, 0x000C_A628, 40);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn delphine_is_left_before_she_gets_to_the_choices() {
+    // Two lines, and the walk-away topic is the first one's.
+    backed_out(0x0003_2926, 0x0001_3485, 0x0003_28EB, 0x000C_A628, 40);
 }
 
 #[test]

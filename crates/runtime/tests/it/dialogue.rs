@@ -57,6 +57,10 @@ const T_ASK_ONLY: u32 = 0x0100_1015;
 /// Its walk-away topic has no response.
 const T_ASK_IN_VAIN: u32 = 0x0100_1016;
 const T_UNANSWERABLE: u32 = 0x0100_1017;
+/// Said on without a choice: to a plain line, and to the walk-away topic
+/// itself.
+const T_ASK_ON: u32 = 0x0100_1018;
+const T_ASK_LAST: u32 = 0x0100_1019;
 const I_REFUSE: u32 = 0x0100_2400;
 
 const I_ROOM_FIRST: u32 = 0x0100_2000;
@@ -354,6 +358,7 @@ fn talk_plugin() -> Vec<u8> {
         topic(id, edid, Some(text), Q_GENERIC, b"CUST", 50.0, infos)
     };
     let hidden = INFO_WALK_AWAY_INVISIBLE;
+    let on = hidden | INFO_INVISIBLE_CONTINUE;
     let walked = [
         custom(T_REFUSE, "Refuse", "Never.", &[refuse]),
         custom(
@@ -385,6 +390,18 @@ fn talk_plugin() -> Vec<u8> {
             "AskInVain",
             "Ask in vain.",
             &[asks(0x0100_2404, 0, &[T_YES], T_UNANSWERABLE)],
+        ),
+        custom(
+            T_ASK_ON,
+            "AskOn",
+            "Ask on.",
+            &[asks(0x0100_2406, on, &[T_MORE2, T_REFUSE], T_REFUSE)],
+        ),
+        custom(
+            T_ASK_LAST,
+            "AskLast",
+            "Ask last.",
+            &[asks(0x0100_2407, on, &[T_REFUSE], T_REFUSE)],
         ),
     ]
     .concat();
@@ -1201,6 +1218,30 @@ fn an_answer_a_close_or_a_load_takes_the_walk_away_back() {
     // A walk-away topic with nothing to say: the goodbye.
     let (mut rt, _) = asked(T_ASK_IN_VAIN);
     assert_eq!(goodbye(&mut rt), own(I_BYE));
+}
+
+/// A line others follow without a choice has its own walk-away topic, up
+/// to its end and no longer.
+#[test]
+fn backing_out_of_a_chain_is_out_of_the_line_being_said() {
+    let chain = |topic: u32| {
+        let (mut rt, _) = booted();
+        rt.dialogue_start(own(KEEPER));
+        let said = rt.dialogue_choose(own(KEEPER), own(topic));
+        assert_eq!(said.len(), 2);
+        (rt, said)
+    };
+    for topic in [T_ASK_ON, T_ASK_LAST] {
+        let (mut rt, said) = chain(topic);
+        let lines = rt.dialogue_back_out(own(KEEPER), &said);
+        assert_eq!(texts(&lines), ["Then you are under arrest."]);
+        assert_eq!(rt.dialogue_with(), None);
+        rt.run_ops(1_000_000);
+        assert_eq!(traces(&mut rt), ["begin"], "once");
+    }
+    let (mut rt, said) = chain(T_ASK_ON);
+    let lines = rt.dialogue_back_out(own(KEEPER), &said[1..]);
+    assert_eq!(lines[0].info, own(I_BYE));
 }
 
 #[test]

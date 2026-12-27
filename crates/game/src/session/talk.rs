@@ -680,7 +680,7 @@ impl<A: AudioOut> Session<A> {
                 // Leaving again does not pick another goodbye.
                 DialogueEvent::Leave if talk.conversation.is_leaving() => {}
                 DialogueEvent::Leave => {
-                    let lines = rt.dialogue_end(speaker);
+                    let lines = rt.dialogue_back_out(speaker, &talk.conversation.unsaid());
                     talk.choices.clear();
                     menu.set_topics(&[]);
                     talk.conversation.leave(dialogue::spoken(rt, names, lines));
