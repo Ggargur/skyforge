@@ -1,6 +1,5 @@
-//! The console in the game ([`sky_ui::console_menu`]): its keys, the
-//! lines it gives to the command layer ([`Session::console`]) and the
-//! click that picks a reference, as `prid` does.
+//! The console in the game ([`sky_ui::console_menu`]): its keys and the
+//! lines it gives to the command layer ([`Session::console`]).
 //!
 //! The console key is the control map's `Console` (a place on the
 //! keyboard, not a character) and Escape closes too (UESP
@@ -9,20 +8,13 @@
 //! the menu under it. The world stands still (UESP, same page: it pauses
 //! scenes and dialogue).
 
-use glam::Vec3;
 use sky_ui::{UiKey, UiLayer};
 use winit::keyboard::KeyCode;
 
 use super::{Key, Session};
 use crate::audio::AudioOut;
 use crate::controls::{ControlMap, Device, GAMEPLAY, scan_code};
-use crate::sink::SceneSink;
 use crate::ui::KeyRouter;
-
-/// How far a click picks, in units: whatever is drawn under it.
-/// TODO(unverified): the original's reach, and whether it also picks what
-/// cannot be activated (statics), which this does not.
-const CLICK_REACH: f32 = 100_000.0;
 
 /// The key, when it is the console's: `keys` then keeps it from the game
 /// and the other menus until it is let go.
@@ -103,7 +95,7 @@ impl<A: AudioOut> Session<A> {
         self.ui.as_ref().is_some_and(UiLayer::console_open)
     }
 
-    /// Runs what was entered, and keeps the line of the picked reference.
+    /// Runs what was entered.
     pub(super) fn update_console(&mut self) {
         let Some(console) = self.ui.as_mut().and_then(UiLayer::console) else {
             return;
@@ -117,41 +109,6 @@ impl<A: AudioOut> Session<A> {
             if let Some(console) = self.ui.as_mut().and_then(UiLayer::console) {
                 console.print(&reply);
             }
-        }
-        let picked = self.play.console_selected;
-        let text = picked.map(|r| self.describe(r)).unwrap_or_default();
-        if let Some(console) = self.ui.as_mut().and_then(UiLayer::console) {
-            console.set_selection(&text);
-        }
-    }
-
-    /// A click at window pixels picks the reference drawn there. A click
-    /// on nothing keeps the pick.
-    pub(super) fn console_click(&mut self, (x, y): (f64, f64), scene: &dyn SceneSink) {
-        let (Some(ui), Some(scripts)) = (self.ui.as_ref(), self.scripts.as_ref()) else {
-            return;
-        };
-        let (w, h) = ui.size();
-        let (w, h) = (w.max(1) as f32, h.max(1) as f32);
-        let camera = self.view_camera();
-        let inverse = camera.view_projection(w / h).inverse();
-        let at = Vec3::new(2.0 * x as f32 / w - 1.0, 1.0 - 2.0 * y as f32 / h, 1.0);
-        // Depth is reversed: 1 is the near plane, a half is beyond it.
-        let dir = (inverse.project_point3(Vec3::new(at.x, at.y, 0.5))
-            - inverse.project_point3(at))
-        .normalize_or_zero();
-        if !dir.is_finite() || dir == Vec3::ZERO {
-            return;
-        }
-        let found = scripts.host.pick_reaching(
-            CLICK_REACH,
-            camera.position,
-            dir,
-            scene,
-            &self.rig.world,
-        );
-        if let Some((r, _)) = found {
-            self.play.console_selected = Some(r);
         }
     }
 }

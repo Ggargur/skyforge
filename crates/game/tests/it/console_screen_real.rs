@@ -166,9 +166,8 @@ fn the_console_opens_over_a_menu_and_the_dead_and_acts_on_prid() {
     r.until("the inventory", 30, |s, _| s.menu_open());
     toggle(&mut r);
     run_line(&mut r, "prid player");
-    let ui = r.session.ui_mut().expect("menus");
-    let picked = ui.console().expect("the console").selection();
-    assert!(picked.contains("(00000014)"), "{picked}");
+    let said = history(&mut r);
+    assert!(said.contains("selected ") && said.contains("(00000014)"), "{said}");
     // Tab is the menu's key to leave; the console has it.
     tap(&mut r, KeyCode::Tab, Some('\t'));
     r.wait(30);
@@ -189,4 +188,30 @@ fn the_console_opens_over_a_menu_and_the_dead_and_acts_on_prid() {
     assert!(is_open(&mut r));
     run_line(&mut r, "player.getav health");
     assert!(history(&mut r).contains("health >> "));
+}
+
+/// `coc` typed in the console: the loading screen comes up under it, the
+/// console closes and opens over the screen, and the trip ends.
+#[test]
+#[ignore = "needs the game's data (SKYRIM_DATA)"]
+fn the_console_opens_over_the_loading_screen() {
+    let Some(mut r) = start() else {
+        return;
+    };
+    toggle(&mut r);
+    run_line(&mut r, "coc RiverwoodSleepingGiantInn");
+    r.until("the loading screen", 60, |s, _| s.loading_screen_up());
+    assert!(is_open(&mut r));
+    toggle(&mut r);
+    assert!(!is_open(&mut r));
+    toggle(&mut r);
+    assert!(is_open(&mut r) && r.session.loading_screen_up());
+    // The player lands once the console is shut: the world stands still.
+    r.until("the screen gone", 120, |s, _| !s.loading_screen_up());
+    assert!(is_open(&mut r) && r.session.world_paused());
+    run_line(&mut r, "state");
+    let said = history(&mut r);
+    assert!(said.contains("place interior RiverwoodSleepingGiantInn"), "{said}");
+    toggle(&mut r);
+    r.until("he stands", 60, |s, _| s.stands());
 }

@@ -153,7 +153,7 @@ impl Input {
 impl<A: AudioOut> Session<A> {
     /// Takes the frame's input: what the keys, the mouse and the acts ask
     /// of the systems below, which run later in the frame.
-    pub(super) fn apply_input(&mut self, input: &Input) -> Option<(f64, f64)> {
+    pub(super) fn apply_input(&mut self, input: &Input) {
         // Under the loading screen nothing is done; what is let go is.
         if self.loading.up {
             // The console opens over the loading screen too.
@@ -165,11 +165,10 @@ impl<A: AudioOut> Session<A> {
             if input.pointer.contains(&Pointer::FocusLost) {
                 self.pointer(Pointer::FocusLost);
             }
-            return None;
+            return;
         }
-        let mut click = None;
         for p in &input.pointer {
-            click = self.pointer(*p).or(click);
+            self.pointer(*p);
         }
         for k in &input.keys {
             self.key(*k);
@@ -178,23 +177,19 @@ impl<A: AudioOut> Session<A> {
             self.action(*a);
         }
         self.play.acts.extend(input.acts.iter().copied());
-        click
     }
 
-    /// Returns where the console was clicked.
-    fn pointer(&mut self, p: Pointer) -> Option<(f64, f64)> {
+    fn pointer(&mut self, p: Pointer) {
         // Under the console only what is let go does anything.
         if self.console_is_open() {
             match p {
                 Pointer::Cursor { x, y } => {
                     self.cursor = (x, y);
-                    return None;
+                    return;
                 }
-                Pointer::Button {
-                    button,
-                    pressed: true,
-                } => return (button == PointerButton::Left).then_some(self.cursor),
-                Pointer::Wheel { .. } | Pointer::Motion { .. } => return None,
+                Pointer::Button { pressed: true, .. }
+                | Pointer::Wheel { .. }
+                | Pointer::Motion { .. } => return,
                 Pointer::Button { .. } | Pointer::FocusLost => {}
             }
         }
@@ -265,7 +260,7 @@ impl<A: AudioOut> Session<A> {
                         PointerButton::Left => MOUSE_LEFT,
                         PointerButton::Right => MOUSE_RIGHT,
                         PointerButton::Middle => MOUSE_MIDDLE,
-                        PointerButton::Other => return None,
+                        PointerButton::Other => return,
                     };
                     self.button(code, pressed);
                 }
@@ -276,7 +271,7 @@ impl<A: AudioOut> Session<A> {
                     ui.wheel(notches);
                 }
                 if self.menu_open() || notches == 0.0 {
-                    return None;
+                    return;
                 }
                 let code = if notches > 0.0 { WHEEL_UP } else { WHEEL_DOWN };
                 let bound =
@@ -286,7 +281,7 @@ impl<A: AudioOut> Session<A> {
                 if matches!(bound.and_then(Event::named), Some(Event::Zoom { .. })) {
                     // Nor under the bench's camera (the view key's rule).
                     if !self.player_controls().cam_switch || self.bone_view().is_some() {
-                        return None;
+                        return;
                     }
                     let was = self.view.third_person;
                     let toward = bound == Some("Zoom In");
@@ -333,7 +328,6 @@ impl<A: AudioOut> Session<A> {
                 self.let_go();
             }
         }
-        None
     }
 
     /// The right button drags the world map round and up and down, unless a

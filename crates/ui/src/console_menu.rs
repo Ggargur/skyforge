@@ -1,12 +1,12 @@
 //! The console (`interface/console.swf`, its font from
-//! `fonts_console.swf`): the line being typed, the lines before it and the
-//! reference picked, over everything.
+//! `fonts_console.swf`): the line being typed and the lines before it,
+//! over everything.
 //!
 //! The movie's names are its own. Its class `Console` (in `_global`) has
 //! `Show` and `Hide` (a slide; the instance's `Shown` and `Animating` say
-//! where it is), `AddHistory`, `SetCurrentSelection`, `PreviousCommand` and
-//! `NextCommand`. The instance's fields are `CommandEntry` (a text input,
-//! given the focus by `Show`), `CommandHistory` and `CurrentSelection`.
+//! where it is), `AddHistory`, `PreviousCommand` and `NextCommand`, and
+//! `SetCurrentSelection` for the picked reference, not called here yet. The instance's fields are `CommandEntry` (a text input,
+//! given the focus by `Show`) and `CommandHistory`.
 //! On Enter the movie itself adds the line to the history, remembers it
 //! (32 lines) and calls the game's `ExecuteCommand`; PageUp and PageDown
 //! scroll the history. The movie takes neither the arrows nor the console
@@ -146,13 +146,6 @@ impl ConsoleMenu {
             .set(&format!("{FIELDS}.CommandHistory.scroll"), max);
     }
 
-    /// The reference picked, shown above; "" for none.
-    pub fn set_selection(&mut self, text: &str) {
-        if self.text_of("CurrentSelection") != text {
-            self.call("SetCurrentSelection", &[Value::String(text.to_owned())]);
-        }
-    }
-
     fn text_of(&mut self, field: &str) -> String {
         match self.menu.get(&format!("{FIELDS}.{field}.text")) {
             Value::String(s) => s.replace('\r', "\n"),
@@ -168,11 +161,6 @@ impl ConsoleMenu {
     /// The lines above it.
     pub fn history(&mut self) -> String {
         self.text_of("CommandHistory")
-    }
-
-    /// The picked reference's line.
-    pub fn selection(&mut self) -> String {
-        self.text_of("CurrentSelection")
     }
 
     /// The lines entered since the last take.
