@@ -284,6 +284,27 @@ fn a_dual_cast_moves_both_arms() {
             at_rest(&r, &at);
         }
     }
+    // Let go and pressed again within one frame: both hands' keys, and the
+    // right one's alone. The right arm waits for no release of its own.
+    let both = [Act::Release, Act::Cast, Act::CastLeft];
+    for again in [&both[..], &both[..2]] {
+        let at = format!("again within a frame: {again:?}");
+        hold_spells(&mut r, Some(FIREBOLT), Some(FIREBOLT));
+        run(&mut r, 3.0);
+        act(&mut r, &[Act::Cast, Act::CastLeft]);
+        run(&mut r, 1.5);
+        act(&mut r, again);
+        run(&mut r, 1.5);
+        if again.len() == both.len() {
+            let held = right_hand_dual(&mut r, bone, 0.5);
+            assert!(held > 0.9, "{at}: held {held}");
+        } else {
+            saw(&playing(&r), &["mrh_readyloop"], &at);
+        }
+        act(&mut r, &[Act::Release]);
+        run(&mut r, 2.5);
+        at_rest(&r, &at);
+    }
     // One hand's cast after it wants its own hand only.
     hold_spells(&mut r, Some(FIREBOLT), Some(HEALING));
     run(&mut r, 3.0);

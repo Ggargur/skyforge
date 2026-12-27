@@ -570,12 +570,12 @@ impl MagicItem {
         self.effects.iter().find_map(|e| e.def.projectile)
     }
 
-    /// The largest area of its effects, in feet.
     /// A spell, a scroll or a staff's: what somebody casts.
     pub fn cast_by_hand(&self) -> bool {
         matches!(self.kind, MagicKind::Spell | MagicKind::Scroll) || self.staff
     }
 
+    /// The largest area of its effects, in feet.
     pub fn area(&self) -> u32 {
         self.effects.iter().map(|e| e.area).max().unwrap_or(0)
     }

@@ -124,8 +124,11 @@ impl CastHands {
             let fired = std::mem::take(&mut self.fired[i]);
             match (casting[i], self.hands[i]) {
                 // Let go and pressed again within one frame: the release
-                // goes first, the new charge once a state took it.
-                (Some(next), Hand::Held { pose, ready, .. }) if fired && !pose.stream => {
+                // goes first, the new charge once a state took it. The
+                // right hand of a dual cast has no release of its own.
+                (Some(next), Hand::Held { pose, ready, .. })
+                    if fired && !pose.stream && !follows(&pose) =>
+                {
                     self.hands[i] = Hand::Releasing {
                         dual: pose.dual,
                         ready,
