@@ -67,7 +67,10 @@
 //!   arrived ([`crate::Runtime::scene_package_arrived`]), at most
 //!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
 //!   package being done. One whose actor dies or is disabled meanwhile
-//!   counts as complete (CK wiki "Scenes Tab", "Edit Actor Flags").
+//!   counts as complete (CK wiki "Scenes Tab", "Edit Actor Flags"), and
+//!   so does one its conditions refused, which is never run
+//!   (TODO(unverified): the original's rule). An actor who is not loaded
+//!   is given no package and is waited for the whole time.
 //! - **Timer**: done after its seconds.
 //! - Player dialogue and combat actions (types 3 and 4) are done at once:
 //!   none of the 16276 actions of the masters has either type (only the
@@ -700,13 +703,17 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
 
 /// The CK wiki's "Scenes Tab": the actions of a dead or disabled actor
 /// count as completed. A package waits for no arrival then; it is still
-/// the actor's until the action's end phase ends.
+/// the actor's until the action's end phase ends. Neither does one its
+/// conditions refused as the action started: the actor never runs it.
+/// TODO(unverified): the original's rule for an action none of whose
+/// packages passes.
 fn complete_gone(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage) {
-    for (a, act) in def.actions.iter().zip(&mut p.acts) {
+    for (i, (a, act)) in def.actions.iter().zip(&mut p.acts).enumerate() {
         if let Act::Package { ready, .. } = act
             && !*ready
         {
-            *ready = stage.gone(a.alias);
+            let refused = u32::try_from(i).is_ok_and(|i| p.answers.get(&i) == Some(&false));
+            *ready = refused || stage.gone(a.alias);
         }
     }
 }
