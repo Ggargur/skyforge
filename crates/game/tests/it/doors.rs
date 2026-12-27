@@ -813,6 +813,41 @@ fn a_cell_that_fails_to_load_counts_as_settled() {
 }
 
 #[test]
+fn a_cell_keeps_its_lod_until_its_models_are_in() {
+    let w = world();
+    let mut stream = ExteriorStream::detached(w, gid(fx::TOWN), StreamConfig::default(), 1, false);
+    let at = Vec3::from(fx::TOWN_ARRIVAL.0);
+    let radius = StreamConfig::default().radius;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !stream.ready_around(at, radius) {
+        assert!(Instant::now() < deadline, "never settled");
+        stream.prefetch(at, 0.016);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let (models, _) = stream.assets();
+    let mut scene = RecordingScene {
+        coming: models.into_iter().collect(),
+        ..RecordingScene::default()
+    };
+    // Nothing is in the scene yet, so nothing waits.
+    assert!(stream.lod_waiting_cells(&mut scene).is_empty());
+    stream.attach(&mut scene, None);
+    let waiting = stream.lod_waiting_cells(&mut scene);
+    assert!(!waiting.is_empty());
+    // Arrived (or failed): the cell is complete, and stays so although its
+    // models are asked about no more.
+    let models = std::mem::take(&mut scene.coming);
+    assert!(stream.lod_waiting_cells(&mut scene).is_empty());
+    scene.coming = models;
+    assert!(stream.lod_waiting_cells(&mut scene).is_empty());
+    // Out of the scene and in again, it waits again.
+    stream.detach(&mut scene, None);
+    assert!(stream.lod_waiting_cells(&mut scene).is_empty());
+    stream.attach(&mut scene, None);
+    assert_eq!(stream.lod_waiting_cells(&mut scene), waiting);
+}
+
+#[test]
 fn a_cold_trip_gives_up_at_its_deadline() {
     // Assets never become resident (nothing uploads them) and the cold cap
     // is far away: only the deadline ends the wait.

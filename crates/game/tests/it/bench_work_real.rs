@@ -20,8 +20,9 @@ const WHEEL: GlobalFormId = GlobalFormId(0x0001_C785);
 const FORGE: GlobalFormId = GlobalFormId(0x000D_6987);
 const WHEEL_MODEL: &str = "meshes/furniture/clutter/blacksmithsharpeningwheelanimating.nif";
 const FORGE_MODEL: &str = "meshes/furniture/blacksmithforgemarker.nif";
-/// Riverwood's smith.
+/// Riverwood's smith, and the package that has him hold the grindstone.
 const ALVOR: GlobalFormId = GlobalFormId(0x0001_3482);
+const HOLD: GlobalFormId = GlobalFormId(0x0002_C30A);
 /// Riverwood's sawmill lever and Rorikstead's grain mill.
 const SAWMILL: GlobalFormId = GlobalFormId(0x0007_1DFC);
 const SAWMILL_MODEL: &str = "meshes/furniture/clutter/milllogpile.nif";
@@ -122,6 +123,28 @@ fn a_load_and_a_death_leave_the_wheel_standing() {
     assert!(playing(&r, WHEEL_MODEL).is_empty(), "sprays for the dead");
 }
 
+/// Has Alvor hold `bench`: `MQ102AlvorHoldPosition`, the sit package his
+/// quest alias gives him at the grindstone, aimed at `bench`. Its quest
+/// conditions are taken off.
+fn hold(r: &mut Headless, bench: GlobalFormId) {
+    let package = sky_game::ai::load_package(r.session.world(), HOLD);
+    let mut package = package.expect("the package");
+    package.conditions.clear();
+    package.location = Some(sky_ai::PackageLocation {
+        place: sky_ai::Location::NearReference(bench),
+        radius: 0.0,
+    });
+    // After a load he is run again a few frames later.
+    r.until("Alvor run again", 600, |s, _| {
+        s.ai().is_some_and(|ai| ai.driver.ai.actor(ALVOR).is_some())
+    });
+    let ai = &mut r.session.ai_mut().expect("ai").driver.ai;
+    assert!(ai.set_scene_package(ALVOR, Some(package)));
+}
+
+/// The test gives Alvor the bench: his own work package is a sandbox, which
+/// draws one of the markers about him at random, so that no number of frames
+/// has him at either bench.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_smith_who_is_not_the_player_works_the_forge_too() {
@@ -132,22 +155,26 @@ fn a_smith_who_is_not_the_player_works_the_forge_too() {
     let mut args = vec![object(FORGE)];
     args.extend([0.0, 0.0, 0.0].map(Value::Float));
     args.push(Value::Bool(false));
-    rt.vm_mut().call_method(smith.clone(), "MoveTo", args);
+    rt.vm_mut().call_method(smith, "MoveTo", args);
     r.wait(120);
-    let rt = r.session.runtime_mut().expect("runtime");
-    let forge = ObjRef::new(sky_runtime::form_handle(FORGE), "ObjectReference");
-    let args = vec![Value::Object(smith), Value::Bool(false)];
-    rt.vm_mut().call_method(forge, "Activate", args);
-    // His own day then: the grindstone, and after it the forge.
-    until_playing(&mut r, WHEEL_MODEL, "Sparks", 6000);
-    let n = until_playing(&mut r, WHEEL_MODEL, "", 4000);
+    hold(&mut r, WHEEL);
+    until_playing(&mut r, WHEEL_MODEL, "Sparks", 1800);
+    hold(&mut r, FORGE);
+    let n = until_playing(&mut r, WHEEL_MODEL, "", 1800);
     assert!(n > 0);
-    until_playing(&mut r, FORGE_MODEL, "Bellows", 6000);
-    // A load over him at work: seated again, he works it again.
+    until_playing(&mut r, FORGE_MODEL, "Bellows", 1800);
+    // A load over him at work. A given package is not saved: it is given
+    // again, as the alias would.
     r.quicksave();
     r.quickload();
+    hold(&mut r, FORGE);
     r.wait(30);
     until_playing(&mut r, FORGE_MODEL, "Bellows", 1200);
+    // The scene is not cleared by a load: the blow says the work goes on.
+    until_playing(&mut r, FORGE_MODEL, "Hammer", 1800);
+    let ai = &r.session.ai().expect("ai").driver.ai;
+    let seat = ai.furniture.seat_of(ALVOR).map(|s| s.furniture);
+    assert_eq!(seat, Some(FORGE));
 }
 
 /// Whether the walk key takes the player anywhere.

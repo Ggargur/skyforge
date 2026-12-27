@@ -73,6 +73,7 @@ use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::frame_parts::{self, Part};
 use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::load;
+use sky_game::lod::ViewDistances;
 use sky_game::main_menu::{Choice, LOGO, MainMenuScreen, logo_camera};
 use sky_game::scripted::{Script, ScriptedInput};
 use sky_game::session::{
@@ -159,9 +160,9 @@ struct Args {
     #[arg(long)]
     no_vsync: bool,
     /// Distance where grass starts to fade out, as the original's
-    /// `fGrassStartFadeDistance`.
-    #[arg(long, default_value_t = sky_render::grass::DEFAULT_GRASS_FADE_START)]
-    grass_fade_distance: f32,
+    /// `fGrassStartFadeDistance`; without it the ini's, else 7000.
+    #[arg(long)]
+    grass_fade_distance: Option<f32>,
     /// Grid spacing of the grass, as the original's `iMinGrassSize`
     /// (larger: thinner grass).
     #[arg(long, default_value_t = sky_world::grass::DEFAULT_MIN_GRASS_SIZE)]
@@ -1752,6 +1753,7 @@ fn session_config(
     data_dir: &std::path::Path,
     save_dir: &std::path::Path,
     ini_text: &Option<String>,
+    view: ViewDistances,
     started: Instant,
 ) -> Result<SessionConfig<Engine>> {
     let stream_config = stream_config(args);
@@ -1772,6 +1774,7 @@ fn session_config(
         Some(folder.join(settings::FILE_NAME))
     });
     let mut settings = Settings::load(path, ini_text.as_deref());
+    settings.view = view;
     if let Some(d) = args.difficulty {
         settings.force(settings::DIFFICULTY, d.index() as f32);
     }
@@ -1998,6 +2001,8 @@ fn main() -> Result<()> {
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok()),
     };
+    let ini_path = instance_sources.as_ref().and_then(|s| s.ini.clone());
+    let distances = ViewDistances::read(ini_path.as_deref().or(args.ini.as_deref()));
     // A smoke run leaves the pointer to the desktop.
     let scripted_run = args.max_frames.is_some() || !args.screenshot_at.is_empty();
     let launch = Launch {
@@ -2011,7 +2016,9 @@ fn main() -> Result<()> {
         save_dir: save_dir.clone(),
         config: {
             let args = args.clone();
-            Box::new(move |started| session_config(&args, &data_dir, &save_dir, &ini_text, started))
+            Box::new(move |started| {
+                session_config(&args, &data_dir, &save_dir, &ini_text, distances, started)
+            })
         },
     };
     let script = Script {
@@ -2107,7 +2114,7 @@ fn main() -> Result<()> {
         frame_times: VecDeque::new(),
         render_times: VecDeque::new(),
         vsync: !args.no_vsync,
-        grass_fade: args.grass_fade_distance,
+        grass_fade: args.grass_fade_distance.unwrap_or(distances.grass_fade),
         first_frame: false,
         last: now,
         last_redraw: now,

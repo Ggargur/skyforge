@@ -68,6 +68,8 @@ pub(super) struct LodState {
     removed: Vec<u64>,
     shown: HashSet<u64>,
     hidden: HashSet<Grid>,
+    /// Those of them whose models are still loading.
+    waiting: HashSet<Grid>,
     /// Blocks fading in (shown) or out (hidden, still drawn).
     fades: LodFades,
     /// Fades finished this update (kept to reuse its allocation).
@@ -149,6 +151,16 @@ impl Scene {
         let cells: HashSet<Grid> = cells.into_iter().collect();
         if cells != self.lod.hidden {
             self.lod.hidden = cells;
+            self.lod.dirty = true;
+            self.lod.mask_dirty = true;
+        }
+    }
+
+    /// The cells among the hidden ones whose models are still loading:
+    /// their LOD objects and trees are drawn until they are in.
+    pub fn set_lod_waiting(&mut self, cells: &HashSet<Grid>) {
+        if *cells != self.lod.waiting {
+            self.lod.waiting.clone_from(cells);
             self.lod.dirty = true;
             self.lod.mask_dirty = true;
         }
@@ -263,12 +275,14 @@ impl Scene {
         r.refresh_lod(rebind);
         r.refresh_tree_lod(rebind_trees);
         if std::mem::take(&mut self.lod.dirty) {
-            let hidden = &self.lod.hidden;
+            let (hidden, waiting) = (&self.lod.hidden, &self.lod.waiting);
             for (key, l) in &self.lod.resident {
                 let shown = self.lod.shown.contains(key) || self.lod.fades.fading_out(*key);
                 for s in &l.shapes {
                     let ranges = if shown {
-                        visible_ranges(&s.cells, s.index_count, |c| hidden.contains(&c))
+                        visible_ranges(&s.cells, s.index_count, |c| {
+                            hidden.contains(&c) && !waiting.contains(&c)
+                        })
                     } else {
                         Vec::new()
                     };
@@ -280,10 +294,11 @@ impl Scene {
             }
         }
         if std::mem::take(&mut self.lod.mask_dirty) {
-            r.set_lod_mask(&LodMaskUniform::new(
+            let mask = LodMaskUniform::new(
                 mask_centre(&self.lod.hidden),
                 self.lod.hidden.iter().copied(),
-            ));
+            );
+            r.set_lod_mask(&mask.waiting(self.lod.waiting.iter().copied()));
         }
     }
 }

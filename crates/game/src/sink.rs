@@ -74,6 +74,15 @@ pub trait SceneSink {
         true
     }
     /// Models and textures to load ahead of being drawn (replaces the
+    /// Whether `model` is still on its way to being drawn: neither there
+    /// nor failed. Asks for it if nothing has yet.
+    fn model_coming(&mut self, _model: &str) -> bool {
+        false
+    }
+    /// The cells whose models are still loading: their LOD objects and
+    /// trees stay although their terrain is in.
+    fn set_lod_waiting(&mut self, _cells: &HashSet<Grid>) {}
+
     /// previous set).
     fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>);
     /// Prefetched assets still loading.
@@ -520,6 +529,14 @@ pub fn matrix_bits(m: &Mat4) -> [u32; 16] {
 }
 
 impl SceneSink for Scene {
+    fn model_coming(&mut self, model: &str) -> bool {
+        Scene::model_coming(self, model)
+    }
+
+    fn set_lod_waiting(&mut self, cells: &HashSet<Grid>) {
+        Scene::set_lod_waiting(self, cells);
+    }
+
     fn actor_ready(&mut self, recipe: &sky_render::ActorRecipe) -> bool {
         Scene::actor_ready(self, recipe)
     }
@@ -924,6 +941,10 @@ pub struct RecordingScene {
     pub released: Vec<u64>,
     /// The last [`SceneSink::set_lod_hidden`] call.
     pub lod_hidden: HashSet<Grid>,
+    /// The models [`SceneSink::model_coming`] says are still loading.
+    pub coming: HashSet<String>,
+    /// The last [`SceneSink::set_lod_waiting`] call.
+    pub lod_waiting: HashSet<Grid>,
 }
 
 impl RecordingScene {
@@ -934,6 +955,14 @@ impl RecordingScene {
 }
 
 impl SceneSink for RecordingScene {
+    fn model_coming(&mut self, model: &str) -> bool {
+        self.coming.contains(model)
+    }
+
+    fn set_lod_waiting(&mut self, cells: &HashSet<Grid>) {
+        self.lod_waiting.clone_from(cells);
+    }
+
     fn set_lod_hidden(&mut self, cells: &HashSet<Grid>) {
         self.lod_hidden.clone_from(cells);
     }

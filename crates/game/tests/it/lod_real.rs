@@ -598,3 +598,31 @@ fn coarse_object_lod_can_be_hidden_per_cell() {
         }
     }
 }
+
+/// A cell's terrain is in a frame or more before its models are, and every
+/// model of the loaded grid is in (or has failed) in the end.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_cell_waits_for_its_models_and_stops_waiting() {
+    let mut h = Harness::new(gpu(), (5, -3), false, None);
+    let eye = h.setup.spawn.position;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    while !(h.stream.grid_resident(eye) && h.stream.in_flight() == 0) {
+        h.stream.update(&mut h.scene, eye, 0.016);
+        assert!(Instant::now() < deadline, "never loaded");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let first = h.stream.lod_waiting_cells(&mut h.scene);
+    assert!(!first.is_empty(), "no scene update yet: models are out");
+    let t0 = Instant::now();
+    while !h.stream.lod_waiting_cells(&mut h.scene).is_empty() {
+        h.scene.update(&mut h.renderer, 64 << 20);
+        assert!(Instant::now() < deadline, "a cell waits for ever");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    println!(
+        "{} cells waited, the last {:.2?}",
+        first.len(),
+        t0.elapsed()
+    );
+}
