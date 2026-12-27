@@ -882,16 +882,10 @@ impl Table {
             Some((model, e.shown.as_ref()?))
         });
         let passable = door.open || door.left > 0.0;
-        match shown {
-            Some((model, xf)) => {
-                scene.door_collision(id.0, model, xf, passable) && door.left <= 0.0
-            }
-            // Not in the scene: told again when it is added.
-            None => {
-                scene.set_collision_enabled(id.0, !passable);
-                door.left <= 0.0
-            }
-        }
+        // One not in the scene has no collision: it is told again when
+        // it is added.
+        let done = shown.is_none_or(|(model, xf)| scene.door_collision(id.0, model, xf, passable));
+        done && door.left <= 0.0
     }
 
     /// Follows the doors that swing: only they cost anything a frame.

@@ -297,4 +297,21 @@ fn a_breezehome_door_swings_open_and_shut() {
     assert!(across(&collision) && !beside(&collision), "shut again");
     assert_eq!(draws(&scene), shut, "shut: the model is as it stood");
     let _ = shot(&mut scene, &mut renderer, "4-shut-again");
+
+    // A save with the door open loads with the leaf standing there.
+    let mut loaded = Runtime::new(
+        Arc::clone(&setup.world),
+        MemorySource::default(),
+        GameLog::new(None).expect("log"),
+    );
+    loaded.start_new_game().expect("startup");
+    loaded.reference_loaded(door);
+    loaded.activate(door, None);
+    loaded.take_open_changes();
+    host.load_runtime(loaded, None, false).expect("loaded");
+    scene.set_animation_time(400.0);
+    for _ in 0..60 {
+        frame!(400.0);
+    }
+    assert!(!across(&collision) && beside(&collision), "open as saved");
 }
