@@ -45,7 +45,10 @@ fn backed_out(quest: u64, speaker: u64, opening: u64, topic: u64, stage: u16) {
     let (quest, speaker) = (GlobalFormId(quest), GlobalFormId(speaker));
     rt.start_quest(quest);
     frames(&mut rt);
-    let done = |rt: &Runtime| rt.quest(quest).is_some_and(|q| q.stages_done.contains(&stage));
+    let done = |rt: &Runtime| {
+        rt.quest(quest)
+            .is_some_and(|q| q.stages_done.contains(&stage))
+    };
     assert!(!done(&rt));
     rt.dialogue_start(speaker);
     let mut lines = rt.dialogue_choose(speaker, GlobalFormId(opening));
