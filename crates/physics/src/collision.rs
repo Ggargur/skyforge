@@ -122,7 +122,7 @@ pub struct Part {
     /// constraints name.
     pub rigid_body: Option<u32>,
     /// A door's leaf: the model's `Open` or `Close` sequence moves its
-    /// node ([`swinging_nodes`]). It follows the door's pose
+    /// node. It follows the door's pose
     /// ([`crate::CollisionWorld::set_door`]).
     pub swings: bool,
 }

@@ -3674,7 +3674,7 @@ pub(crate) mod tests {
             facing: Vec2::Y,
             ..Default::default()
         };
-        let mut run = |p: &mut Player, w: &mut CollisionWorld| {
+        let run = |p: &mut Player, w: &mut CollisionWorld| {
             for _ in 0..120 {
                 w.step();
                 p.step(w, &walk, STEP);
