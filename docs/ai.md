@@ -262,6 +262,15 @@ read is not moved by a scene's package either.
 | Escort | Go to the place at the package's preferred speed (CK wiki "Package Flags": it holds for the whole package; a walk without the flag), turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays. Arriving completes it (the same page): `OnPackageEnd` goes out then, and none when it is taken away on the way. One that fights by its place arrives when the fight is over |
 | Flee, UseItemAt, Dialogue | Minimal |
 
+What a sandbox is allowed comes from its data inputs (CK wiki "Sandbox
+(Procedure)"): "Allow Sitting" the sit and lean markers, "Allow Idle
+Markers" the idle markers, "Allow Sleeping" the beds, and "Allow Special
+Furniture" everything with the keyword `FurnitureSpecial` (168 of the
+masters' 515 `FURN` records: forges, grindstones, thrones, levers), which
+590 of their 2889 packages with a sandbox turn off. The templates spell
+the names with and without spaces; both are read, except "AllowSleeping",
+left unread until a sandbox sleeps at night only (#514).
+
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree
 the 58 whose main procedure it is, the others run a later one) walks the actor to
 the target's pivot and, within 180 units of it over the floor and in height,

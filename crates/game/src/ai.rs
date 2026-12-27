@@ -324,7 +324,8 @@ fn place_and_target(
 
 /// What the data inputs `reads` allow, by their names (`names`) and
 /// values (`chain`, instance first): "Allow Sleeping", "Allow Idle
-/// Markers", "Allow Sitting"/"Allow Furniture", "Repeatable?". Inputs
+/// Markers", "Allow Sitting"/"Allow Furniture", "Allow Special
+/// Furniture", "Repeatable?". Inputs
 /// not read keep [`sky_ai::procedure::Allow`]'s defaults.
 fn allow_of(
     reads: &[u8],
@@ -348,17 +349,23 @@ fn allow_of(
         if name.contains("delete") {
             continue;
         }
-        // "Ride Horse if possible?", "RideHorseIfPossible" or "Patrol:
-        // Ride Horse if Possible?", as the templates spell it.
-        if name.replace(' ', "").contains("ridehorse") {
+        // The templates spell one input with and without spaces
+        // ("Allow Sitting", "AllowSitting", "RideHorseIfPossible").
+        let joined = name.replace(' ', "");
+        if joined.contains("ridehorse") {
             allow.ride = value;
             continue;
         }
+        // Only as spelled with spaces: ours sleeps at any hour, the
+        // game at night (CK wiki "Sandbox (Procedure)"), so more
+        // sleepers would be wrong (#514).
         if name.starts_with("allow sleeping") {
             allow.sleeping = value;
-        } else if name.starts_with("allow idle markers") {
+        } else if joined.starts_with("allowidlemarkers") {
             allow.idle_markers = value;
-        } else if name.starts_with("allow sitting") || name.starts_with("allow furniture") {
+        } else if joined.starts_with("allowspecialfurniture") {
+            allow.special = value;
+        } else if joined.starts_with("allowsitting") || joined.starts_with("allowfurniture") {
             allow.furniture = value;
         } else if name.starts_with("repeatable") {
             allow.repeat = value;
@@ -3547,6 +3554,27 @@ mod tests {
         };
         fill(&mut v);
         v
+    }
+
+    /// The templates spell the same input with and without spaces;
+    /// "AllowSleeping" is left unread on purpose ([`allow_of`]).
+    #[test]
+    fn a_sandboxs_inputs_are_read_as_both_templates_spell_them() {
+        let names = [
+            "AllowSitting",
+            "Allow Special Furniture?",
+            "AllowIdleMarkers",
+            "AllowSleeping",
+        ];
+        let names: Vec<(u8, String)> = (0u8..).zip(names.map(str::to_owned)).collect();
+        let values: Vec<RawValue> = (0..4)
+            .map(|i| input(i, |v| v.flag = Some(i == 3)))
+            .collect();
+        let allow = allow_of(&[0, 1, 2, 3], &names, &[&values]);
+        assert_eq!(
+            (allow.furniture, allow.special, allow.idle_markers, allow.sleeping),
+            (false, false, false, false)
+        );
     }
 
     /// The inputs are read in the order of the CK wiki's procedure page;

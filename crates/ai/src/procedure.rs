@@ -80,6 +80,9 @@ use crate::rng::Rng;
 pub const TRAVEL_RETRY: (f32, f32) = (2.0, 4.0);
 /// How many times [`TRAVEL_RETRY`] is doubled.
 pub const TRAVEL_SLOWER: u8 = 2;
+/// The keyword `FurnitureSpecial` of Skyrim.esm: forges, grindstones,
+/// thrones and other places a sandbox must be let use.
+pub const FURNITURE_SPECIAL: GlobalFormId = GlobalFormId(0x0006_E9C7);
 /// Seconds a sandboxing actor idles between walks.
 pub const SANDBOX_IDLE: (f32, f32) = (4.0, 14.0);
 /// Chance that a sandboxing actor uses a marker rather than walks.
@@ -219,7 +222,12 @@ pub enum Then {
 /// What the package allows (sandbox inputs, patrol repeat).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Allow {
+    /// A sandbox's "Allow Sitting": sit and lean markers of furniture
+    /// that is not special.
     pub furniture: bool,
+    /// Its "Allow Special Furniture": furniture with the keyword
+    /// [`FURNITURE_SPECIAL`] (CK wiki "Sandbox (Procedure)").
+    pub special: bool,
     pub idle_markers: bool,
     pub sleeping: bool,
     /// A patrol walks back along a chain that does not loop.
@@ -253,6 +261,7 @@ impl Default for Allow {
     fn default() -> Self {
         Allow {
             furniture: true,
+            special: true,
             idle_markers: true,
             sleeping: false,
             repeat: true,
@@ -836,10 +845,14 @@ impl Procedure {
                 let allow = i.allow;
                 if i.rng.unit() < SANDBOX_USE_CHANCE {
                     let hold = Some(i.rng.range(SANDBOX_USE.0, SANDBOX_USE.1));
-                    let want = |_: &Furniture, m: &Marker| match m.kind {
-                        MarkerUse::Sit | MarkerUse::Lean => allow.furniture,
-                        MarkerUse::Stand => allow.idle_markers,
-                        MarkerUse::Sleep => allow.sleeping,
+                    let want = |f: &Furniture, m: &Marker| {
+                        let special = f.keywords.contains(&FURNITURE_SPECIAL);
+                        match m.kind {
+                            _ if special && !allow.special => false,
+                            MarkerUse::Sit | MarkerUse::Lean => special || allow.furniture,
+                            MarkerUse::Stand => allow.idle_markers,
+                            MarkerUse::Sleep => allow.sleeping,
+                        }
                     };
                     if let Some(o) = self.take_seat(i, centre, radius, None, hold, want) {
                         return o;
@@ -1544,6 +1557,34 @@ mod tests {
             assert!(!matches!(o, Order::Use(_)), "{o:?}");
         }
         assert_eq!(sim.furniture.user(seat), Some(gid(0x88)));
+    }
+
+    /// "Allow Sitting" is for the plain seats, "Allow Special Furniture"
+    /// for the forges and thrones.
+    #[test]
+    fn a_sandbox_uses_special_furniture_only_when_let() {
+        for (furniture, special) in [(true, false), (false, true), (false, false)] {
+            let mut sim = Sim::new(Vec3::ZERO);
+            let mut forge = chair(2, Vec3::new(-100.0, 0.0, 0.0), MarkerUse::Sit);
+            forge.keywords = vec![FURNITURE_SPECIAL];
+            sim.furniture.set_cell(
+                gid(0x100),
+                vec![chair(1, Vec3::new(100.0, 0.0, 0.0), MarkerUse::Sit), forge],
+            );
+            sim.allow = Allow {
+                furniture,
+                special,
+                ..Allow::default()
+            };
+            let mut p = Procedure::new(ProcedureKind::Sandbox);
+            let mut used = [false; 2];
+            for _ in 0..40_000 {
+                if let Order::Use(s) = sim.tick(&mut p, Some(Vec3::ZERO), 400.0, None) {
+                    used[usize::from(s.furniture == gid(2))] = true;
+                }
+            }
+            assert_eq!(used, [furniture, special]);
+        }
     }
 
     #[test]
