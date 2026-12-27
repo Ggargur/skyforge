@@ -73,6 +73,7 @@ Done:
 - Quests, stages, aliases (their items and packages), scenes and the story manager
 - Main quest mechanics: walk-through doors, force-greets, packages that shout, cast or use weapons, things that break
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
+- The story manager's change of location, sent for the player (#514)
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - In the keep, Hadvar's side plays to the first fight, Ralof's to the torture room
 
@@ -81,6 +82,7 @@ Open:
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Talking objects, quest item and script rules, story manager events, alias filling (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
+- Changes of location of other actors; story manager quests that start but were not seen to play (#514)
 
 ### Papyrus VM and natives
 
@@ -170,11 +172,12 @@ Open:
 
 Done:
 - Topics, voice lines, lip sync, emotion, subtitles, services, persuade and intimidate
+- Lines heard and read around their speaker, at the reach of their output model
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
-- Which line is said, bribes cannot be paid (#516); a line of Hamal's is heard from anywhere (#602)
+- Which line is said, bribes cannot be paid (#516)
 
 ### Survival Mode
 
