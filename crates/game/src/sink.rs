@@ -73,7 +73,6 @@ pub trait SceneSink {
     fn actor_ready(&mut self, _recipe: &sky_render::ActorRecipe) -> bool {
         true
     }
-    /// Models and textures to load ahead of being drawn (replaces the
     /// Whether `model` is still on its way to being drawn: neither there
     /// nor failed. Asks for it if nothing has yet.
     fn model_coming(&mut self, _model: &str) -> bool {
@@ -83,6 +82,7 @@ pub trait SceneSink {
     /// trees stay although their terrain is in.
     fn set_lod_waiting(&mut self, _cells: &HashSet<Grid>) {}
 
+    /// Models and textures to load ahead of being drawn (replaces the
     /// previous set).
     fn set_prefetch(&mut self, models: Vec<String>, textures: Vec<String>);
     /// Prefetched assets still loading.
