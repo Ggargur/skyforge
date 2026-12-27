@@ -228,6 +228,8 @@ pub struct Info<'a> {
     pub flags: u16,
     /// `ENAM` reset hours, stored as `hours * 2730` (xEdit).
     pub reset_raw: u16,
+    /// The reset time of the older layout (`DATA`), in days.
+    pub old_reset_days: f32,
     /// `TPIC`: previous topic.
     pub previous_topic: Option<FormRef>,
     /// `PNAM`: the `INFO` above this one in its topic (null for the first).
@@ -268,8 +270,12 @@ impl Info<'_> {
     pub fn is_say_once(&self) -> bool {
         self.has(INFO_SAY_ONCE)
     }
-    /// `ENAM` reset time in game hours (0: never resets).
+    /// The reset time in game hours (0: none).
     pub fn reset_hours(&self) -> f32 {
+        let old = self.old_reset_days * 24.0;
+        if old.is_finite() && old > 0.0 {
+            return old;
+        }
         f32::from(self.reset_raw) / 2730.0
     }
 }
@@ -329,6 +335,17 @@ impl<'a> RecordView<'a> for Info<'a> {
                 b"ANAM" => v.speaker = Some(parse(d, |c| c.form())?),
                 b"TWAT" => v.walk_away_topic = Some(parse(d, |c| c.form())?),
                 b"ONAM" => v.audio_output = Some(parse(d, |c| c.form())?),
+                // Record versions up to 31 keep the flags and the reset
+                // time here, not in `ENAM` (UESP "Skyrim Mod:Mod File
+                // Format/INFO", which gives the two as exclusive).
+                b"DATA" if d.len() == 8 => {
+                    let (flags, days) = parse(d, |c| {
+                        c.skip(2)?;
+                        Ok((c.u16()?, c.f32()?))
+                    })?;
+                    v.flags = flags;
+                    v.old_reset_days = days;
+                }
                 // Leftovers of earlier CK versions (xEdit): kept raw only.
                 b"DATA" | b"SCHR" | b"QNAM" | b"NEXT" => {}
                 _ => return condition_field(&mut v.conditions, sig, d),

@@ -326,7 +326,10 @@ fn full_save() -> SaveGame {
     };
     // `DLOG`
     rt.dialogue_said = vec![(f(4), 13.5)];
+    rt.dialogue_said_by = vec![(f(4), f(2), 15.5)];
+    rt.dialogue_said_by_all = vec![f(6)];
     rt.dialogue_added = vec![f(5)];
+    rt.dialogue_entered = vec![(f(2), f(7))];
     rt.dialogue_talked = vec![f(2)];
     // `FAVS`
     rt.favorites = sky_runtime::favorites::FavoritesSnapshot {
@@ -681,7 +684,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
-    (*b"DLOG", 1, 20, 0x0de3ff711fd34e5a),
+    (*b"DLOG", 1, 46, 0xcfdd0840772559e1),
     (*b"DSTR", 1, 18, 0x906a436446ecb03e),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
     (*b"FLWR", 1, 38, 0x2ed52774dec0a8a8),

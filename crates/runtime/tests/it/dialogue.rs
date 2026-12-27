@@ -12,6 +12,7 @@ use sky_records::dialogue::{
     INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, INFO_WALK_AWAY,
     INFO_WALK_AWAY_INVISIBLE,
 };
+use sky_runtime::ambient::{Mood, Nearby};
 use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use std::time::Duration;
 
@@ -62,6 +63,9 @@ const T_UNANSWERABLE: u32 = 0x0100_1017;
 const T_ASK_ON: u32 = 0x0100_1018;
 const T_ASK_LAST: u32 = 0x0100_1019;
 const I_REFUSE: u32 = 0x0100_2400;
+/// Lines with reset hours and no Say Once.
+const T_COOLDOWN: u32 = 0x0100_101A;
+const T_ASIDE: u32 = 0x0100_101B;
 
 const I_ROOM_FIRST: u32 = 0x0100_2000;
 const I_ROOM_AGAIN: u32 = 0x0100_2001;
@@ -202,6 +206,13 @@ fn topic(
         b.extend(sub(b"FULL", &zstr(t)));
     }
     b.extend(sub(b"PNAM", &priority.to_le_bytes()));
+    // The branches whose lines lead into or out of an exclusive one.
+    if let Some(branch) = [(T_ROOM, 0x0100_3000), (T_ONLY, 0x0100_3004)]
+        .iter()
+        .find(|b| b.0 == id)
+    {
+        b.extend(sub(b"BNAM", &u32b(branch.1)));
+    }
     b.extend(sub(b"QNAM", &u32b(quest)));
     b.extend(sub(b"DATA", &[0, 0, 0, 0]));
     b.extend(sub(b"SNAM", subtype));
@@ -234,7 +245,7 @@ fn quest(id: u32, edid: &str, flags: u16, priority: u8, conds: &[Vec<u8>]) -> Ve
     }
     b.extend(sub(b"NEXT", &[]));
     // A stage, so `SetStage` works.
-    for stage in [10u16, 20] {
+    for stage in [10u16, 20, 30] {
         let mut i = stage.to_le_bytes().to_vec();
         i.extend([0, 0]);
         b.extend(sub(b"INDX", &i));
@@ -344,6 +355,10 @@ fn talk_plugin() -> Vec<u8> {
     let mut bye = info(I_BYE, "unused");
     bye.flags = INFO_GOODBYE;
     bye.shared = Some(I_SHARED);
+    let mut scripted = info(0x0100_2503, "My book?")
+        .links(&[T_YES, T_NO])
+        .cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 30));
+    scripted.script = Some("TIF_Yes");
     let mut shared = info(I_SHARED, "Shared line.");
     shared.lines.push("And a second.");
     let r = INFO_RANDOM;
@@ -359,7 +374,22 @@ fn talk_plugin() -> Vec<u8> {
     };
     let hidden = INFO_WALK_AWAY_INVISIBLE;
     let on = hidden | INFO_INVISIBLE_CONTINUE;
+    let cooling = |id: u32, line| {
+        let mut i = info(id, line);
+        i.reset = 5460;
+        i
+    };
     let walked = [
+        custom(
+            T_COOLDOWN,
+            "Cooldown",
+            "News?",
+            &[
+                cooling(0x0100_2500, "Fresh bread."),
+                info(0x0100_2501, "Nothing new."),
+            ],
+        ),
+        custom(T_ASIDE, "Aside", "And?", &[cooling(0x0100_2502, "Well.")]),
         custom(T_REFUSE, "Refuse", "Never.", &[refuse]),
         custom(
             T_UNANSWERABLE,
@@ -506,7 +536,10 @@ fn talk_plugin() -> Vec<u8> {
             Q_GENERIC,
             b"CUST",
             50.0,
-            &[info(0x0100_2108, "Halt!").cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 10))],
+            &[
+                info(0x0100_2108, "Halt!").cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 10)),
+                scripted,
+            ],
         ),
         topic(
             T_ONLY,
@@ -896,9 +929,79 @@ fn blocking_and_exclusive_branches() {
     // A valid blocking branch is said in place of the greeting.
     assert_eq!(texts(&rt.dialogue_start(own(KEEPER))), ["Halt!"]);
     assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?"]);
+}
+
+/// An exclusive branch is an ordinary one until the speaker says a line of
+/// it, then a blocking one until it says one of another branch (CK wiki
+/// "Dialogue Branch").
+#[test]
+fn an_exclusive_branch_takes_over_once_entered() {
+    let (mut rt, _) = booted();
     assert!(rt.set_stage(own(Q_TOWN), 20));
     rt.run_ops(1_000_000);
-    assert_eq!(list(&mut rt, KEEPER), ["Only this."]);
+    let greeted = |rt: &mut Runtime| {
+        let said = texts(&rt.dialogue_start(own(KEEPER)));
+        (said, list(rt, KEEPER))
+    };
+    let out = greeted(&mut rt);
+    assert_eq!(out.0, ["Welcome to the inn."]);
+    assert_eq!(out.1, ["Rumours?", "A room?", "Only this."]);
+    let only = rt.dialogue_choose(own(KEEPER), own(T_ONLY));
+    assert_eq!(texts(&only), ["Nothing else."]);
+    // A goodbye, of no branch, leaves it in.
+    rt.dialogue_end(own(KEEPER));
+    let inside = (
+        vec!["Nothing else.".to_owned()],
+        vec!["Only this.".to_owned()],
+    );
+    assert_eq!(greeted(&mut rt), inside);
+    rt.dialogue_close(own(KEEPER));
+    // Kept in a save, and the guard is not in it.
+    let snap = rt.snapshot();
+    let (mut copy, _) = fresh();
+    copy.restore(&snap);
+    assert_eq!(copy.snapshot(), snap);
+    assert_eq!(greeted(&mut copy), inside);
+    assert_eq!(texts(&copy.dialogue_start(own(GUARD))), ["Move along."]);
+    // A line of another branch, here a script's, leads out.
+    let room = ObjRef::new(form_handle(own(T_ROOM)), "Topic");
+    let keeper = ObjRef::new(form_handle(own(KEEPER)), "Actor");
+    let args = vec![Value::Object(room), Value::None, Value::Bool(false)];
+    copy.vm_mut().call_method(keeper, "Say", args);
+    copy.run_ops(1_000_000);
+    assert_eq!(copy.take_say_requests().len(), 1);
+    assert_eq!(greeted(&mut copy), out);
+}
+
+/// A blocking branch's line is also the hello, but not one that saying
+/// would use up, one only the menu may say (CK wiki "Dialogue Branch"), or
+/// one whose script may close its choices.
+#[test]
+fn a_blocking_line_is_also_the_hello() {
+    let hello = |rt: &mut Runtime| {
+        let near = Nearby {
+            actor: own(KEEPER),
+            distance: 100.0,
+            sees_player: true,
+            mood: Mood::Calm,
+            at: [100.0, 0.0, 0.0],
+            overrides: Default::default(),
+        };
+        rt.ambient_update(0.25, &[near]);
+        let lines = rt.take_say_requests();
+        texts(&lines.into_iter().flat_map(|s| s.lines).collect::<Vec<_>>())
+    };
+    let (mut rt, _) = booted();
+    assert_eq!(hello(&mut rt), ["Welcome to the inn."]);
+    let (mut rt, _) = booted();
+    assert!(rt.set_stage(own(Q_TOWN), 10));
+    rt.run_ops(1_000_000);
+    assert_eq!(hello(&mut rt), ["Halt!"]);
+    let (mut rt, _) = booted();
+    assert!(rt.set_stage(own(Q_TOWN), 30));
+    rt.run_ops(1_000_000);
+    assert_eq!(hello(&mut rt), ["Welcome to the inn."]);
+    assert_eq!(texts(&rt.dialogue_start(own(KEEPER))), ["My book?"]);
 }
 
 #[test]
@@ -1503,4 +1606,62 @@ fn an_actor_picked_anew_says_the_lines_of_its_new_voice() {
         assert_eq!(texts(&said), [line], "at {player}");
         rt.dialogue_close(own(PICKED));
     }
+}
+
+/// "Hours Until Reset" (CK wiki "Topic Info"): after the line, that speaker
+/// does not say it for that long, with or without Say Once; another does.
+/// Say Once counts for each speaker too.
+#[test]
+fn reset_hours_and_say_once_count_for_each_speaker() {
+    let (mut rt, _) = booted();
+    let say = |rt: &mut Runtime, who: u32, topic: u32| {
+        rt.dialogue_start(own(who));
+        let said = texts(&rt.dialogue_choose(own(who), own(topic)));
+        rt.dialogue_close(own(who));
+        said
+    };
+    // Two reset hours and no Say Once, then what follows it.
+    assert_eq!(say(&mut rt, KEEPER, T_COOLDOWN), ["Fresh bread."]);
+    assert_eq!(say(&mut rt, KEEPER, T_COOLDOWN), ["Nothing new."]);
+    assert_eq!(say(&mut rt, GUARD, T_COOLDOWN), ["Fresh bread."]);
+    // Say Once: the keeper's is spent, not the guard's.
+    assert_eq!(say(&mut rt, KEEPER, T_ROOM), ["First time."]);
+    assert_eq!(say(&mut rt, KEEPER, T_ROOM), ["Again."]);
+    assert_eq!(say(&mut rt, GUARD, T_ROOM), ["First time."]);
+    // It all survives a load, over a running game too.
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    say(&mut copy, GUARD, T_COOLDOWN);
+    say(&mut copy, KEEPER, T_ASIDE);
+    copy.restore(&snap);
+    assert_eq!(copy.snapshot(), snap);
+    assert_eq!(say(&mut copy, KEEPER, T_COOLDOWN), ["Nothing new."]);
+    // Over: said again, and the entries are kept no longer.
+    copy.advance_time(Duration::from_secs(1), false, 2.5);
+    assert!(copy.snapshot().dialogue_said_by.is_empty());
+    assert_eq!(say(&mut copy, KEEPER, T_COOLDOWN), ["Fresh bread."]);
+}
+
+/// A save from before speakers were kept says who said nothing: its Say
+/// Once responses stay said for everybody, as they were.
+#[test]
+fn what_an_older_save_has_said_once_is_said_for_everybody() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    let mut snap = rt.snapshot();
+    // As `sky-save` reads such a save.
+    snap.dialogue_said_by.clear();
+    snap.dialogue_said_by_all = snap.dialogue_said.iter().map(|s| s.0).collect();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    let room = |rt: &mut Runtime, who: u32| {
+        rt.dialogue_start(own(who));
+        texts(&rt.dialogue_choose(own(who), own(T_ROOM)))
+    };
+    assert_eq!(room(&mut copy, GUARD), ["Again."]);
+    // Its two reset hours over, it is one speaker's again.
+    copy.advance_time(Duration::from_secs(1), false, 2.5);
+    assert_eq!(room(&mut copy, GUARD), ["First time."]);
+    assert_eq!(room(&mut copy, KEEPER), ["First time."]);
 }

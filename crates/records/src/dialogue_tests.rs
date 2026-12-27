@@ -139,6 +139,29 @@ fn info_responses_conditions_and_flags() {
     assert_eq!(emit_subrecords(&i.subrecords), b.data());
 }
 
+/// The older layout: `DATA` in place of `ENAM`, its reset time in days.
+#[test]
+fn info_of_the_older_layout_keeps_its_flags_and_reset_time_in_data() {
+    let data = |days: f32| {
+        let mut d = 7u16.to_le_bytes().to_vec();
+        d.extend((INFO_RANDOM | INFO_GOODBYE).to_le_bytes());
+        d.extend(days.to_le_bytes());
+        d
+    };
+    let decode = |d: &[u8]| {
+        let bytes = rec(b"INFO", 0x403, &[sub(b"DATA", d)]);
+        let i = Info::decode(body(&bytes), false).expect("info");
+        (i.flags, i.reset_hours())
+    };
+    let flags = INFO_RANDOM | INFO_GOODBYE;
+    assert_eq!(decode(&data(0.5)), (flags, 12.0));
+    for none in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::MAX] {
+        assert_eq!(decode(&data(none)), (flags, 0.0), "{none}");
+    }
+    // Another size is not this layout: kept raw.
+    assert_eq!(decode(&[7; 4]), (0, 0.0));
+}
+
 #[test]
 fn info_text_uses_ilstrings_when_localized() {
     let bytes = rec(
