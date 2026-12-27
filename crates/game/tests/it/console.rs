@@ -402,3 +402,44 @@ fn lookat_puts_the_crosshair_on_it_and_activate_uses_it() {
     r.wait(5);
     assert!(r.console("state").contains("hour 2.0"));
 }
+
+/// Over the game's data: what `ai` says of Orgnar, who works at the inn's
+/// counter, and of one in a scene's quest nobody runs here.
+#[test]
+#[ignore = "needs the game's data"]
+fn ai_says_what_somebody_is_doing() {
+    let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    wait_for_names(&mut r);
+    r.until("Orgnar's package", 120, |s, _| {
+        s.console("ai 13486").contains("\npackage ") && s.console("ai 13486").contains("clips ")
+    });
+    let said = r.console("ai 13486");
+    println!("{said}");
+    for part in [
+        "Orgnar (00013486): alive, at ",
+        "package ",
+        "procedure ",
+        "move ",
+        "furniture held ",
+        "fight: target none",
+        "left hand ",
+        "states ",
+        ".hkx ",
+    ] {
+        assert!(
+            said.to_lowercase().contains(&part.to_lowercase()),
+            "{part}: {said}"
+        );
+    }
+    assert!(!said.contains("package none"), "{said}");
+    r.console("13486.kill");
+    r.wait(5);
+    assert!(r.console("ai 13486").starts_with("Orgnar (00013486): dead"));
+    // Ralof, far from here.
+    assert!(r.console("ai 2BF9E").contains("not run by the AI"));
+    for line in ["ai player", "ai 60129", "ai zzz", "ai"] {
+        assert!(r.session.console_checked(line).is_err(), "{line}");
+    }
+}

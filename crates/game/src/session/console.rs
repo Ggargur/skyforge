@@ -69,6 +69,7 @@ impl<A: AudioOut> Session<A> {
                 self.console_set(arg(0)?, arg(2)?)
             }
             "lookat" => self.console_look_at(arg(0)?),
+            "ai" => self.console_ai(arg(0)?),
             "fw" => self.console_weather(arg(0)?, line.args.get(1).map(String::as_str)),
             "prid" => {
                 let r = self.console_ref(arg(0)?)?;

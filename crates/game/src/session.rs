@@ -35,6 +35,7 @@ mod books;
 mod carts;
 mod console;
 mod console_acts;
+mod console_ai;
 mod console_player;
 mod controls;
 mod crafting;

@@ -153,7 +153,7 @@ Pull requests that could change frame cost report these numbers.
 `Session::console(line)` runs one line of the console and returns its answer:
 there is no menu yet (#607), and a program reaches it by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state` and `lookat` are ours. Forms are hex ids through the load order (leading zeros
+`state`, `lookat` and `ai` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
@@ -169,6 +169,7 @@ the commands.
 | `setav <name> <value>`, `kill`, `resurrect`, `unlock` | the actor value's base; as `Kill` with no killer; as `Resurrect` (refused once the player's death is under way); unlocks |
 | `coc <cell>`, `player.moveto <ref> [x y z]` | one trip, as a load door's; refused while fast travel could not start. `coc` arrives at the `COCMarkerHeading`, else the newest `XMarkerHeading` or `XMarker` (CK wiki "CenterOnCell") |
 | `fw <weather> [1]` | as `ForceActive`; `1` keeps the place from replacing it |
+| `ai <ref>` | ours: of an actor, one thing a line: alive, dead or off and where; package, procedure and activity; the move, its goal and path; furniture held and in use; combat target and order; scene and phase; hands; the graph's states and clips with weights; what an idle has it hold. One the AI does not run (its cell is not loaded) says so; the player is `state`'s |
 | `set <global> to <value>` | `gamehour`, `timescale` (0 freezes the hour) and `gamedayspassed` set the clock; a load goes back to the launch's `timescale`. Any other global is kept in the save |
 | `player.setangle <x\|z> <degrees>` | `z` the compass heading, `x` the pitch, below zero up |
 | `lookat <ref>` | ours: the player turns so the crosshair's line passes through the middle of the reference's bounds, as far as the pitch allows; refused where it is not. What stands in between stays: `state`'s `crosshair` line says what is met, a frame later |

@@ -481,6 +481,11 @@ impl AiActor {
         self.mover.as_ref()?.left(self.feet())
     }
 
+    /// How the move its package or the game asked for goes, and where to.
+    pub fn moving(&self) -> (MoveStatus, Option<Vec3>) {
+        (self.status, self.mover.as_ref().map(|m| m.goal))
+    }
+
     /// The package running, if any.
     pub fn package(&self) -> Option<&Package> {
         self.packages.get(self.current?)

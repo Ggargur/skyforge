@@ -76,6 +76,11 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
     ),
     (&["unlock"], "", "unlocks the door or container"),
     (
+        &["ai"],
+        "<ref>",
+        "what somebody is doing: package, way, scene, clips",
+    ),
+    (
         &["set"],
         "<global> to <value>",
         "sets a global: gamehour, timescale, ...",
