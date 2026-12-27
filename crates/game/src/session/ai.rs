@@ -19,6 +19,7 @@ use crate::adapt::EYE_HEIGHT;
 use crate::audio::{AudioOut, GameAudio};
 use crate::combat::Gear;
 use crate::combat::player_turn::Landed;
+use crate::frame_parts::{self, Part};
 use crate::live::{LiveAi, LiveConfig, LiveFrame, LiveStats};
 use crate::physics::{Mode, PhysicsData};
 use crate::player::Act;
@@ -732,6 +733,9 @@ impl<A: AudioOut> Session<A> {
             ground_ready: &ready,
         });
         self.ai_perf.add(&stats);
+        let walking = stats.tick.walking;
+        frame_parts::add(Part::Walking, walking);
+        frame_parts::add(Part::Ai, stats.time.saturating_sub(walking));
         // The walk moves the player; the view turns with the body and
         // the look stays free.
         if !self.travel.is_waiting()

@@ -733,6 +733,9 @@ pub struct TickStats {
     pub path_failures: usize,
     /// Path searches that had to wait for the next frame.
     pub paths_waiting: usize,
+    /// The share of `time` spent moving bodies (the character controller,
+    /// or the navmesh step for those without collision).
+    pub walking: Duration,
     pub time: Duration,
 }
 
@@ -2428,6 +2431,12 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
 
 /// Moves the body of `a` as `order` says.
 fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<'_, '_>) {
+    let start = Instant::now();
+    walk_body(a, order, allow, listed, t);
+    t.stats.walking += start.elapsed();
+}
+
+fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<'_, '_>) {
     let Tick {
         f,
         dt,

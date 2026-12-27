@@ -70,6 +70,7 @@ use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
 use sky_game::controls::{ControlSettings, PointerGrab, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
+use sky_game::frame_parts::{self, Part};
 use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::load;
 use sky_game::main_menu::{Choice, LOGO, MainMenuScreen, logo_camera};
@@ -873,6 +874,8 @@ struct App {
     /// the session continues the count from it, and then owns it.
     window_frames: u64,
     max_frames: Option<u64>,
+    /// When the last redraw ended, for the frame's report by part.
+    redrawn: Option<Instant>,
     /// Milliseconds between the last redraws.
     frame_times: VecDeque<f32>,
     /// Milliseconds the last frames took to draw (`--no-vsync` only).
@@ -1029,6 +1032,12 @@ impl App {
 
     fn redraw(&mut self) -> bool {
         let now = Instant::now();
+        if let Some(done) = self.redrawn.take() {
+            // Between the last redraw and this one the display was waited
+            // for.
+            frame_parts::add(Part::Display, now - done);
+            frame_parts::end_frame(now - self.last_redraw);
+        }
         if self.frame_times.len() == FRAME_TIMES {
             self.frame_times.pop_front();
         }
@@ -1039,6 +1048,7 @@ impl App {
             Some(view) => {
                 let quit = view.quit;
                 self.draw(view);
+                self.redrawn = Some(Instant::now());
                 quit
             }
             None => false,
@@ -1070,6 +1080,10 @@ impl App {
                 r[r.len() / 2],
                 r[(r.len() * 95 / 100).min(r.len() - 1)]
             );
+        }
+        let parts = frame_parts::report();
+        if !parts.is_empty() {
+            eprintln!("{parts}");
         }
         if let Some(gfx) = &self.gfx {
             let g = gfx.renderer.grass_stats();
@@ -1315,6 +1329,8 @@ impl App {
     /// callbacks then): the game goes on, assets still upload, and it
     /// counts toward `--max-frames`.
     fn tick_hidden(&mut self) -> bool {
+        // Frames without a picture are not in the report by part.
+        self.redrawn = None;
         self.prepare();
         if matches!(self.game, Game::Menu(_)) {
             let now = Instant::now();
@@ -1392,7 +1408,12 @@ impl App {
         // Never blocks: uploads whatever finished loading since last frame.
         scene.set_animation_view(Some(view.eye));
         scene.set_animation_time(view.anim_time);
+        let update = Instant::now();
+        scene.take_pose_time();
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
+        let posing = scene.take_pose_time();
+        frame_parts::add(Part::Animation, posing);
+        frame_parts::add(Part::Upload, update.elapsed().saturating_sub(posing));
         for (path, err) in scene.failures().iter().skip(self.failures_logged) {
             eprintln!("failed to load {path}: {err}");
         }
@@ -1407,6 +1428,7 @@ impl App {
         }
         gfx.renderer.set_map_view(view.map_view);
         let fade = view.fade;
+        let planning = Instant::now();
         let plan = if view.map_view {
             plan_frame(&[], view.camera.position)
         } else if let Some(sky) = sky_plan {
@@ -1416,8 +1438,12 @@ impl App {
         } else {
             scene.frame_plan(view.camera.position)
         };
+        frame_parts::add(Part::Plan, planning.elapsed());
 
-        let frame = match gfx.surface.get_current_texture() {
+        let waiting = Instant::now();
+        let current = gfx.surface.get_current_texture();
+        frame_parts::add(Part::Display, waiting.elapsed());
+        let frame = match current {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -1468,10 +1494,13 @@ impl App {
                 move |rgb| shutters.iter().for_each(|s| s.take(rgb.clone())),
             );
         }
+        frame_parts::add(Part::Record, render_started.elapsed());
         if !self.vsync {
             // Timing run: wait for the GPU, so the time covers recording
             // the frame and drawing it.
-            let _ = gfx.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            frame_parts::time(Part::Display, || {
+                let _ = gfx.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            });
             if self.render_times.len() == FRAME_TIMES {
                 self.render_times.pop_front();
             }
@@ -1483,7 +1512,7 @@ impl App {
             Game::Menu(m) => m.screen.as_mut().map(MainMenuScreen::ui_mut),
             _ => None,
         } {
-            ui.render(&texture);
+            frame_parts::time(Part::Hud, || ui.render(&texture));
         }
         let frame_no = match &self.game {
             Game::Playing(s) => s.frame(),
@@ -1505,8 +1534,10 @@ impl App {
                 Err(e) => eprintln!("screenshot: {e:#}"),
             }
         }
-        gfx.window.pre_present_notify();
-        gfx.gpu.queue.present(frame);
+        frame_parts::time(Part::Display, || {
+            gfx.window.pre_present_notify();
+            gfx.gpu.queue.present(frame);
+        });
         if !self.first_frame {
             self.first_frame = true;
             eprintln!("time to first frame: {:.2?}", self.started.elapsed());
@@ -2063,6 +2094,7 @@ fn main() -> Result<()> {
         scripted: ScriptedInput::new(script),
         window_frames: 0,
         max_frames: args.max_frames,
+        redrawn: None,
         frame_times: VecDeque::new(),
         render_times: VecDeque::new(),
         vsync: !args.no_vsync,
