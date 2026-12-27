@@ -458,7 +458,10 @@ fn ralofs_way_down(r: &mut Headless, turns: f32) {
                 "no {stage}: Ralof {} me {} stages {:?}",
                 position(r, alias(r, Side::Ralof.guide())),
                 position(r, player(r)),
-                r.session.runtime().and_then(|rt| rt.quest(OPENING_QUEST)).map(|q| q.stages_done)
+                r.session
+                    .runtime()
+                    .and_then(|rt| rt.quest(OPENING_QUEST))
+                    .map(|q| q.stages_done)
             );
             // Ralof waits round the corner for the player to come up to
             // him (stage 360, the trigger's box): once at his heels, on

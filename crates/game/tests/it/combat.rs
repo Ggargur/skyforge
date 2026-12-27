@@ -2741,7 +2741,11 @@ fn an_aggressive_actor_does_not_start_on_one_a_wall_hides() {
         assert!(w.settle(std::time::Duration::from_secs(5)));
         a.collision = Some(w);
         a.run(3.0, |a, _| a.rt.combat_target(npc).is_some());
-        assert_eq!(a.rt.combat_target(npc) == Some(other), attacks, "wall {wall}");
+        assert_eq!(
+            a.rt.combat_target(npc) == Some(other),
+            attacks,
+            "wall {wall}"
+        );
     }
 }
 
@@ -2788,7 +2792,10 @@ fn hidden_enemies_do_not_use_up_the_rays_for_good() {
     let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
     let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
     w.insert_box(Vec3::new(0.0, 0.0, -10.0), Vec3::new(4000.0, 4000.0, 10.0));
-    w.insert_box(Vec3::new(100.0, 100.0, 100.0), Vec3::new(2000.0, 5.0, 100.0));
+    w.insert_box(
+        Vec3::new(100.0, 100.0, 100.0),
+        Vec3::new(2000.0, 5.0, 100.0),
+    );
     assert!(w.settle(std::time::Duration::from_secs(5)));
     a.collision = Some(w);
     a.run(10.0, |a, _| a.rt.combat_target(npc).is_some());

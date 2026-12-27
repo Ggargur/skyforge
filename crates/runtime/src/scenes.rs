@@ -939,9 +939,8 @@ impl Stage for Here<'_> {
     }
 
     fn gone(&mut self, alias: i32) -> bool {
-        self.filled(alias).is_some_and(|actor| {
-            self.st.is_dead(actor) == Some(true) || self.st.is_disabled(actor)
-        })
+        self.filled(alias)
+            .is_some_and(|actor| self.st.is_dead(actor) == Some(true) || self.st.is_disabled(actor))
     }
 
     fn doing(&mut self, alias: i32) -> u32 {
