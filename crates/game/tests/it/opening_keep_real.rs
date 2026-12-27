@@ -423,8 +423,8 @@ const STORE_ROOM_DOOR: GlobalFormId = GlobalFormId(0x0009_38F2);
 const STORE_ROOM_LEAF: Vec3 = Vec3::new(1152.0, 4176.0, -70.0);
 
 /// The player who comes to the store room's door after his guide has shut
-/// it opens it, with the use key.
-fn open_the_store_room(r: &mut Headless, follower: &mut Follower) {
+/// it opens it, with the use key. Returns the frames that took.
+fn open_the_store_room(r: &mut Headless, follower: &mut Follower) -> usize {
     let here = position(r, player(r));
     let rt = r.session.runtime().expect("scripts");
     // `GetOpenState`: 3 is closed.
@@ -441,7 +441,10 @@ fn open_the_store_room(r: &mut Headless, follower: &mut Follower) {
         r.face(STORE_ROOM_LEAF);
         r.tap(KeyCode::KeyE);
         follower.stand(r, 15);
+        // Stopping, standing twice and the key down and up.
+        return 33;
     }
+    0
 }
 
 /// On after Hadvar from the first room: down the stairs (305) and through
@@ -458,7 +461,7 @@ fn hadvars_way_down(r: &mut Headless, turns: f32) {
             position(r, alias(r, Side::Hadvar.guide())),
             position(r, player(r))
         );
-        open_the_store_room(r, &mut follower);
+        frames += open_the_store_room(r, &mut follower);
         follower.frame(r);
         frames += 1;
     }
@@ -492,7 +495,7 @@ fn ralofs_way_down(r: &mut Headless, turns: f32) {
                     .and_then(|rt| rt.quest(OPENING_QUEST))
                     .map(|q| q.stages_done)
             );
-            open_the_store_room(r, &mut follower);
+            frames += open_the_store_room(r, &mut follower);
             // Ralof waits round the corner for the player to come up to
             // him (stage 360, the trigger's box): once at his heels, on
             // into the box.
