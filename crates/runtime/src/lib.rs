@@ -79,7 +79,15 @@
 //! - `SetStage` returns at once; the fragment runs on its own stack
 //!   shortly after. Fragments on one quest still run in order (the
 //!   fragment script instance runs one stack at a time).
-//! - A shut-down stage stops the quest when the last of its fragments ends.
+//! - A shut-down stage stops the quest when the last of its fragments ends,
+//!   and runs whenever the quest stops (CK wiki "Quest Stages Tab"): by
+//!   `Stop` or a scene's `Stop Quest on End` it is set then, unless a script
+//!   set it in this run. While its fragments run the quest is stopping: its
+//!   aliases hold, `IsStopping` is true, `IsRunning` and `IsStopped` false,
+//!   a `Stop` in it does nothing and `Start` is refused (TODO(unverified),
+//!   the last two answers and the refusal).
+//! - A quest's registered updates and its aliases' end as it stops (CK wiki
+//!   "RegisterForUpdate - Form").
 //! - Stopping a quest clears its aliases and keeps its stages and
 //!   objectives until it starts again, which resets it (CK wiki "Quest
 //!   Data Tab"). A run-once quest cannot start again (TODO(unverified)).
@@ -391,8 +399,8 @@
 //!   other is.
 //! - `Quest.IsActive`/`SetActive`: a quest is active when set so; only a
 //!   running quest can become active (`SetActive(true)` returns false
-//!   otherwise) and stopping a quest clears it. `IsStopped` is simply
-//!   "not running", including a quest that never ran. `Reset` clears the
+//!   otherwise) and stopping a quest clears it. `IsStopped` is "not
+//!   running and not stopping", including a quest that never ran. `Reset` clears the
 //!   stage (to 0), stages done, log, objectives and the completed and
 //!   failed flags, and leaves the quest running, active and its aliases
 //!   filled; it does nothing to a stopped or a Run Once quest.

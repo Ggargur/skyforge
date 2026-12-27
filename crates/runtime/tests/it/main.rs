@@ -86,6 +86,7 @@ mod script_resets;
 mod services;
 mod shared_answers;
 mod shouts;
+mod shut_down;
 mod snapshot;
 mod snapshot_checks;
 mod sound;

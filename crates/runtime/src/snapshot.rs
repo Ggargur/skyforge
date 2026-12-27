@@ -647,6 +647,8 @@ impl Runtime {
             user_logs,
             weather,
             // A cache of records, rebuilt on demand.
+            // Found again from the fragments and commands on a restore.
+            stopping: _,
             world: _,
         } = &mut *guard;
         let barter = barter.snapshot();
@@ -1189,6 +1191,7 @@ impl Runtime {
                 CommandSnapshot::StageSet { quest, stage } => Command::StageSet { quest, stage },
             })
             .collect();
+        st.find_stopping(&snap.fragments);
         st.refused_quests = snap.refused_quests.clone();
         st.rng = snap.rng;
         st.questions.restore(&snap.questions, &self.vm);

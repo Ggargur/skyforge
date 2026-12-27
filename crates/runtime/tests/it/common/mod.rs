@@ -1106,6 +1106,7 @@ pub fn library() -> Vec<Script> {
             .func("", "IsActive", nat("Bool", &[]))
             .func("", "SetActive", nat("Bool", &[b]))
             .func("", "IsStopped", nat("Bool", &[]))
+            .func("", "IsStopping", nat("Bool", &[]))
             .func("", "CompleteAllObjectives", nat("None", &[]))
             .func("", "FailAllObjectives", nat("None", &[]))
             .func(

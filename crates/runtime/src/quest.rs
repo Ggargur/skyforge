@@ -126,6 +126,10 @@ pub struct StageDef {
     pub log_entries: Vec<LogEntryDef>,
 }
 
+pub(crate) fn is_shut_down(stage: &StageDef) -> bool {
+    stage.flags & sky_records::quest::STAGE_SHUT_DOWN != 0
+}
+
 /// A stage fragment: `script.fragment()` runs when `stage` is set and
 /// the conditions of its `log_entry` pass.
 #[derive(Debug, Clone, PartialEq)]
@@ -333,6 +337,19 @@ impl QuestDef {
 
     pub fn stage(&self, index: u16) -> Option<&StageDef> {
         self.stages.iter().find(|s| s.index == index)
+    }
+
+    /// The shut-down stage to run as the quest stops, `done` being the
+    /// stages done in this run: none once one of them was (by `SetStage`
+    /// or an earlier stop). TODO(unverified): that the game does not run a
+    /// stage again which a script set; and which one of three quests of
+    /// the masters with more than one gets, here the first flagged.
+    pub fn shut_down_stage(&self, done: &BTreeSet<u16>) -> Option<u16> {
+        let mut flagged = self.stages.iter().filter(|s| is_shut_down(s));
+        if flagged.clone().any(|s| done.contains(&s.index)) {
+            return None;
+        }
+        flagged.next().map(|s| s.index)
     }
 
     /// The start-up stage, if one is flagged.
