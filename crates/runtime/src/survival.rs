@@ -177,6 +177,18 @@ impl Runtime {
         })
     }
 
+    /// `text` with Survival Mode's `[SURV=...]` as it shows now (see
+    /// [`crate::text_tags::survival`]): for a description, book or perk
+    /// that does not go through [`Runtime::expand_text`].
+    pub fn survival_text(&self, text: &str) -> String {
+        if !text.contains('[') {
+            return text.to_owned();
+        }
+        let mut st = lock(&self.shared);
+        let running = form(&st, PLUGIN, ENABLED).and_then(|id| st.global(id)) == Some(1.0);
+        crate::text_tags::survival(text, running)
+    }
+
     /// The settings' switch. The mode's main script acts on it a few seconds
     /// of play later. False without the plugin.
     pub fn set_survival_wanted(&mut self, on: bool) -> bool {

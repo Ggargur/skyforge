@@ -1619,13 +1619,15 @@ impl crate::Runtime {
     /// alias `Name` of `quest` (`names` gives a form's full and short
     /// name: the host reads them from its string tables). A tag that has
     /// nothing to stand for (an unknown global, an alias nothing fills,
-    /// no actor talked with) stays as written.
+    /// no actor talked with) stays as written. Survival Mode's `[SURV=...]`
+    /// goes first ([`crate::Runtime::survival_text`]).
     pub fn expand_text_in(
         &self,
         text: &str,
         quest: Option<GlobalFormId>,
         names: &mut NamesOf<'_>,
     ) -> String {
+        let text = &self.survival_text(text);
         if !text.contains('<') {
             return text.to_owned();
         }

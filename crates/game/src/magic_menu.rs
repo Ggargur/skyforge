@@ -21,7 +21,9 @@
 //! each shown effect's `DNAM` with `<mag>`, `<dur>` and `<area>` filled
 //! in, with the caster's perks on them as a cast has them
 //! ([`sky_runtime::Runtime::shown_effects`]). An effect on the player
-//! with no text shows its ability's `DESC`. A greater power already used
+//! with no text shows its ability's `DESC`. Survival Mode's `[SURV=...]`
+//! shows its words only while the mode runs
+//! ([`sky_runtime::text_tags::survival`]). A greater power already used
 //! is dimmed by the movie's own flag for a line that cannot be had; it is
 //! still chosen. TODO(unverified): that the original marks it at all.
 //!
@@ -282,6 +284,7 @@ fn shout_entry(
     // The shout's own description, or what its spell does.
     let description = names
         .and_then(|n| n.description(world, shout))
+        .map(|d| rt.survival_text(&d))
         .filter(|d| !d.is_empty())
         .or_else(|| {
             let item = rt.magic_item(spell?)?;
@@ -359,6 +362,7 @@ fn effect_entries(rt: &Runtime, world: &World<'_>, names: Option<&Names>) -> Vec
                         (source.spell_type == spell_type::ABILITY
                             && source.kind == MagicKind::Spell)
                             .then(|| names?.description(world, e.source))?
+                            .map(|d| rt.survival_text(&d))
                     })
                     .unwrap_or_default(),
                 card: MagicCard::Effect { remaining },

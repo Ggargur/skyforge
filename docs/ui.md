@@ -409,6 +409,11 @@ durations after the same perks as a cast's (resistances apart); a shout's learne
 recharge; an effect's time left. An effect with no description of its own shows
 its ability's `DESC`.
 
+Every description (item cards, this menu, active effects, crafting, books and
+perks) shows Survival Mode's own text, `[SURV=words]` in the data, as `words`
+while the mode runs and not at all while it does not
+(`sky_runtime::text_tags::survival`; TODO(unverified), inferred from the data).
+
 A greater power already used is dimmed: its entry is not `enabled`, the
 movie's own flag for a line that cannot be had. The movie answers a choice of
 such a line with `ShowShoutFail`, and the power is chosen all the same
