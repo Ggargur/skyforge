@@ -170,7 +170,8 @@ fn a_smith_who_is_not_the_player_works_the_forge_too() {
     hold(&mut r, FORGE);
     r.wait(30);
     until_playing(&mut r, FORGE_MODEL, "Bellows", 1200);
-    // The scene is not cleared by a load: the blow says the work goes on.
+    // The old bellows are gone in the frame the player stands again, before
+    // Alvor is run again: the hammer and the seat say the work goes on.
     until_playing(&mut r, FORGE_MODEL, "Hammer", 1800);
     let ai = &r.session.ai().expect("ai").driver.ai;
     let seat = ai.furniture.seat_of(ALVOR).map(|s| s.furniture);
@@ -325,5 +326,38 @@ fn an_activate_package_puts_a_person_on_the_lever() {
         let ai = &s.ai().expect("ai").driver.ai;
         ai.furniture.seat_of(ALVOR).map(|s| s.furniture) == Some(SAW_LEVER)
             && ai.actor(ALVOR).is_some_and(|a| a.pose().is_some())
+    });
+}
+
+/// Who of Riverwood is on a marker their sandbox took, and which.
+fn sandbox_sitter(r: &Headless) -> Option<(GlobalFormId, sky_ai::furniture::Seat)> {
+    r.session.ai()?.driver.ai.actors().iter().find_map(|a| {
+        let package = a.package()?;
+        let sandbox = package.procedure == sky_ai::ProcedureKind::Sandbox;
+        a.pose()?;
+        sandbox.then_some((a.reference, a.using()?))
+    })
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_sandboxing_person_takes_up_their_marker_again_after_a_load() {
+    let Some(mut r) = riverwood() else { return };
+    r.until("somebody sandboxing on a marker", 120, |s, _| {
+        s.ai().is_some_and(|ai| {
+            (ai.driver.ai.actors().iter()).any(|a| {
+                let sandbox = a.package().is_some_and(|p| {
+                    p.procedure == sky_ai::ProcedureKind::Sandbox
+                });
+                sandbox && a.using().is_some() && a.pose().is_some()
+            })
+        })
+    });
+    let (who, seat) = sandbox_sitter(&r).expect("the sitter");
+    r.quicksave();
+    r.quickload();
+    r.until("back on the marker", 30, |s, _| {
+        let actor = s.ai().and_then(|ai| ai.driver.ai.actor(who));
+        actor.is_some_and(|a| a.using() == Some(seat) && a.pose().is_some())
     });
 }
