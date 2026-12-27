@@ -5,8 +5,8 @@
 //! stands for one. Needs SKYRIM_DATA.
 
 use glam::Vec3;
-use sky_loadorder::GlobalFormId;
 use sky_game::sink::RecordingScene;
+use sky_loadorder::GlobalFormId;
 use sky_render::{Aabb, ModelLoader, ModelOptions, PickMesh, harvested_key};
 use winit::keyboard::KeyCode;
 
