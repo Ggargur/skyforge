@@ -62,8 +62,11 @@ fn alduin_hovers_over_the_mound_shouts_and_leaves() {
         return;
     };
     for stage in [50, 60, 75] {
+        // The quest's own scene may get there first, by the clock of its
+        // lines; a stage is not set twice.
+        let by_itself = stage != 50 && done(&r, stage as u16);
         let rt = r.session.runtime_mut().expect("runtime");
-        assert!(rt.set_stage(skyrim(MQ106), stage));
+        assert!(by_itself || rt.set_stage(skyrim(MQ106), stage));
         r.wait(30);
     }
     let alduin = alias(&r, ALIAS_ALDUIN);

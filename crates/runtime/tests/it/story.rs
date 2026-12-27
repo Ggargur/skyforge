@@ -8,9 +8,10 @@ use std::time::Duration;
 use common::*;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::testutil::Script;
 use sky_papyrus::{MemorySource, ObjRef, Value};
 use sky_runtime::ambient::{Mood, Nearby};
-use sky_runtime::story::{EVENT_ACTOR_DIALOGUE, EVENT_SCRIPT, StoryEvent};
+use sky_runtime::story::{EVENT_ACTOR_DIALOGUE, EVENT_CHANGE_LOCATION, EVENT_SCRIPT, StoryEvent};
 use sky_runtime::{Runtime, form_handle};
 
 const NPC_A: u32 = 0x0100_0820;
@@ -38,6 +39,23 @@ const Q_NO_MEMBER: u32 = 0x0100_0D35;
 const Q_ANY: u32 = 0x0100_0D36;
 /// Its own event conditions want R1 to be B.
 const Q_GATED: u32 = 0x0100_0D37;
+/// The new location of a `CLOC` event must be [`LOC`].
+const Q_ARRIVE: u32 = 0x0100_0D38;
+/// Makes a reference, then wants a location the event does not have.
+const Q_HALF: u32 = 0x0100_0D39;
+const LOC_B: u32 = 0x0100_0841;
+/// Interior cells in [`LOC`], in [`LOC_B`] and in no location.
+const AT_LOC: u32 = 0x0100_0901;
+const AT_LOC_B: u32 = 0x0100_0902;
+const NOWHERE: u32 = 0x0100_0903;
+const CLOC_ROOT: u32 = 0x0100_0F02;
+const PLAYER: u32 = 0x14;
+const GUILD: u32 = 0x0100_0850;
+const NOBODYS: u32 = 0x0100_0851;
+/// Any placed reference in [`GUILD`].
+const Q_GUILD: u32 = 0x0100_0D3A;
+/// Makes a reference, initially disabled.
+const Q_LETTER: u32 = 0x0100_0D3B;
 const S_ONE: u32 = 0x0100_0E00;
 const ROOT: u32 = 0x0100_0F00;
 /// A package with no interrupt flag.
@@ -221,7 +239,10 @@ fn gmst_i(name: &str, v: i32) -> Vec<u8> {
 fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
     let mut f = tes4(0, 0, &["Test.esm"], None);
     let npc = |id, name: &str| record(b"NPC_", 0, id, &sub(b"EDID", &zstr(name)));
-    let mut npcs = npc(NPC_A, "Alva");
+    let member = [u(GUILD), vec![0; 4]].concat();
+    let alva = [sub(b"EDID", &zstr("Alva")), sub(b"SNAM", &member)].concat();
+    f.extend(group(*b"FACT", 0, &record(b"FACT", 0, GUILD, &[])));
+    let mut npcs = record(b"NPC_", 0, NPC_A, &alva);
     npcs.extend(npc(NPC_B, "Borg"));
     npcs.extend(npc(NPC_C, "Cade"));
     f.extend(group(*b"NPC_", 0, &npcs));
@@ -301,11 +322,64 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
         NPC_B,
     );
     quests.extend(quest(Q_GATED, "Gated", &[r1_is_b]));
+    // A location alias filled from a member of the change of location.
+    let loc_alias = |id: u32, member: &[u8; 2], flags: u32, conds: &[Vec<u8>]| {
+        let mut v = sub(b"ALLS", &u(id));
+        v.extend(sub(b"ALID", &zstr("Place")));
+        v.extend(sub(b"FNAM", &u(flags)));
+        v.extend(sub(b"ALFE", b"CLOC"));
+        v.extend(sub(b"ALFD", &[member[0], member[1], 0, 0]));
+        for c in conds {
+            v.extend(c.clone());
+        }
+        v.extend(sub(b"ALED", &[]));
+        v
+    };
+    quests.extend(scripted_quest(
+        Q_ARRIVE,
+        "Arrive",
+        &["ArriveScript"],
+        &[
+            loc_alias(0, b"L1", 2, &[]),
+            // `GetIsID LOC`.
+            loc_alias(1, b"L2", 0, &[is_id(LOC)]),
+        ],
+    ));
+    let mut made = sub(b"ALST", &u(0));
+    made.extend(sub(b"ALID", &zstr("Made")));
+    made.extend(sub(b"FNAM", &u(0)));
+    made.extend(sub(b"ALCO", &u(NPC_C)));
+    made.extend(sub(b"ALCA", &u(0)));
+    made.extend(sub(b"ALCL", &u(0)));
+    made.extend(sub(b"ALED", &[]));
+    quests.extend(quest(
+        Q_HALF,
+        "Half",
+        &[made, loc_alias(1, b"L2", 0, &[is_id(LOC)])],
+    ));
+    // A matching alias with `GetInFaction GUILD`.
+    let mut guild = sub(b"ALST", &u(0));
+    guild.extend(sub(b"ALID", &zstr("Member")));
+    guild.extend(sub(b"FNAM", &u(0)));
+    // Either of two factions, the first of which nobody is in.
+    guild.extend(ctda(EQ | 1, 1.0, 71, NOBODYS, 0));
+    guild.extend(ctda(EQ, 1.0, 71, GUILD, 0));
+    guild.extend(sub(b"ALED", &[]));
+    quests.extend(quest(Q_GUILD, "Guild", &[guild]));
+    let mut letter = sub(b"ALST", &u(0));
+    letter.extend(sub(b"ALID", &zstr("Letter")));
+    letter.extend(sub(b"FNAM", &u(0x8000)));
+    letter.extend(sub(b"ALCO", &u(NPC_C)));
+    letter.extend(sub(b"ALCA", &u(0)));
+    letter.extend(sub(b"ALCL", &u(0)));
+    letter.extend(sub(b"ALED", &[]));
+    quests.extend(quest(Q_LETTER, "Letter", &[letter]));
     f.extend(group(*b"QUST", 0, &quests));
     f.extend(group(*b"SCEN", 0, &scene(S_ONE, Q_ONE)));
 
     let mut nodes = smen(ROOT, b"ADIA");
     nodes.extend(smen(SCRIPT_ROOT, b"SCPT"));
+    nodes.extend(smen(CLOC_ROOT, b"CLOC"));
     for n in tree {
         nodes.extend(n.clone());
     }
@@ -342,6 +416,22 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
     contents.extend(group(label, 6, &group(label, 8, &refs)));
     let subblock = group(0i32.to_le_bytes(), 3, &contents);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
+    let lctn = |id, name: &str| record(b"LCTN", 0, id, &sub(b"EDID", &zstr(name)));
+    let mut locations = lctn(LOC, "Here");
+    locations.extend(lctn(LOC_B, "There"));
+    f.extend(group(*b"LCTN", 0, &locations));
+    for (id, edid, location) in [
+        (AT_LOC, "AtLoc", Some(LOC)),
+        (AT_LOC_B, "AtLocB", Some(LOC_B)),
+        (NOWHERE, "Nowhere", None),
+    ] {
+        let mut b = sub(b"EDID", &zstr(edid));
+        if let Some(l) = location {
+            b.extend(sub(b"XLCN", &u(l)));
+        }
+        let block = group(0i32.to_le_bytes(), 3, &record(b"CELL", 0, id, &b));
+        f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &block)));
+    }
     f
 }
 
@@ -354,6 +444,8 @@ fn fresh(tree: &[Vec<u8>]) -> Runtime {
     for s in library().iter().chain(game_scripts().iter()) {
         src.insert(s.name(), s.build());
     }
+    let arrived = arrive_script();
+    src.insert(arrived.name(), arrived.build());
     let mut rt = Runtime::new(world, src, sky_papyrus::MemoryLog::default());
     rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
@@ -966,4 +1058,175 @@ fn the_snapshot_check_refuses_hostile_values() {
     let mut s = ok.clone();
     s.started = (0..=MAX_SAVED as u32).map(|i| (own(i + 1), 0.0)).collect();
     assert!(s.check().is_err(), "too many");
+}
+
+// ---------------------------------------------------- change of location
+
+/// Traces what `OnStoryChangeLocation` says.
+fn arrive_script() -> Script {
+    let code = "Cast ::s a\nCast ::t b\nStrCat ::s ::s \" \" \nStrCat ::s ::s ::t\n\
+                Cast ::t c\nStrCat ::s ::s \" \"\nStrCat ::s ::s ::t\n\
+                CallStatic Debug Trace ::NoneVar ::s 0";
+    let f = sky_papyrus::testutil::Func::new("None")
+        .params(&[
+            ("a", "ObjectReference"),
+            ("b", "Location"),
+            ("c", "Location"),
+        ])
+        .locals(&[("::NoneVar", "None"), ("::s", "String"), ("::t", "String")])
+        .code(code);
+    Script::new("ArriveScript")
+        .extends("Quest")
+        .func("", "OnStoryChangeLocation", f)
+}
+
+fn arrive(flags: u32, quests: &[(u32, f32)]) -> Vec<Vec<u8>> {
+    vec![smqn(N0, CLOC_ROOT, 0, &[], flags, 0, 0, quests)]
+}
+
+fn enter(rt: &mut Runtime, cell: u32) {
+    rt.set_player_cell(Some(own(cell)));
+    rt.run_ops(1_000_000);
+}
+
+#[test]
+fn a_change_of_the_players_location_is_sent_once_with_old_and_new() {
+    let mut rt = fresh(&arrive(0, &[(Q_ARRIVE, 0.0)]));
+    // The first cell of a session is no change.
+    enter(&mut rt, AT_LOC);
+    assert!(!running(&rt, Q_ARRIVE), "he was nowhere before");
+    enter(&mut rt, AT_LOC_B);
+    assert!(!running(&rt, Q_ARRIVE), "the new location is another");
+    enter(&mut rt, AT_LOC);
+    let told: Vec<_> = rt
+        .take_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            sky_runtime::Message::Trace { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    let [old, new] = [LOC_B, LOC].map(|l| format!("({:08X})", own(l).0));
+    let (a, b) = (told[0].find(&old), told[0].find(&new));
+    assert!(a.is_some() && a < b, "{told:?}");
+    let player = GlobalFormId::new(0, PLAYER);
+    let event = rt.quest_story_event(own(Q_ARRIVE)).expect("started");
+    assert_eq!(event.kind, EVENT_CHANGE_LOCATION);
+    assert_eq!(event.refs, [Some(player), None]);
+    assert_eq!(event.locations, [Some(own(LOC_B)), Some(own(LOC))]);
+    assert_eq!(rt.alias_location(own(Q_ARRIVE), 0), Some(own(LOC_B)));
+    assert_eq!(rt.alias_location(own(Q_ARRIVE), 1), Some(own(LOC)));
+    // The same location again is no change.
+    rt.stop_quest(own(Q_ARRIVE));
+    enter(&mut rt, AT_LOC);
+    assert!(!running(&rt, Q_ARRIVE));
+}
+
+#[test]
+fn a_load_sends_no_change_of_location() {
+    let mut rt = fresh(&arrive(0, &[(Q_ARRIVE, 0.0)]));
+    enter(&mut rt, AT_LOC_B);
+    let save = rt.snapshot();
+    // Loaded over a game whose player is somewhere else.
+    enter(&mut rt, NOWHERE);
+    rt.restore(&save);
+    enter(&mut rt, AT_LOC);
+    assert!(!running(&rt, Q_ARRIVE), "the host says where he is");
+}
+
+#[test]
+fn a_hundred_changes_with_a_quest_that_cannot_start_leave_nothing() {
+    let mut rt = fresh(&arrive(0, &[(Q_HALF, 0.0)]));
+    // Never in `LOC`: the second alias never fills.
+    enter(&mut rt, AT_LOC_B);
+    enter(&mut rt, NOWHERE);
+    let first = rt.snapshot();
+    for i in 0..100 {
+        enter(&mut rt, if i % 2 == 0 { AT_LOC_B } else { NOWHERE });
+    }
+    let last = rt.snapshot();
+    assert!(!running(&rt, Q_HALF));
+    assert_eq!(last.refused_quests, first.refused_quests);
+    assert_eq!(last.refused_quests.len(), 1);
+    assert_eq!(last.created_refs, first.created_refs);
+    assert_eq!(last.refs.len(), first.refs.len());
+}
+
+#[test]
+fn an_alias_of_a_factions_member_follows_who_is_in_it() {
+    let mut rt = fresh(&[]);
+    assert!(rt.start_quest(own(Q_GUILD)));
+    assert_eq!(rt.alias_ref(own(Q_GUILD), 0), Some(own(A)));
+    rt.stop_quest(own(Q_GUILD));
+    // A joins no more, B does: what the records say is not the last word.
+    let actor = |id| ObjRef::new(form_handle(own(id)), "Actor");
+    let guild = Value::Object(ObjRef::new(form_handle(own(GUILD)), "Faction"));
+    call(&mut rt, actor(A), "RemoveFromFaction", vec![guild.clone()]);
+    call(&mut rt, actor(B), "AddToFaction", vec![guild]);
+    assert!(rt.start_quest(own(Q_GUILD)));
+    assert_eq!(rt.alias_ref(own(Q_GUILD), 0), Some(own(B)));
+}
+
+#[test]
+fn a_stopping_quest_takes_back_what_nobody_can_have_seen() {
+    let mut rt = fresh(&[]);
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let letter = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let kept = |rt: &mut Runtime| rt.snapshot().refs.iter().any(|r| r.id == letter);
+    assert!(kept(&mut rt));
+    rt.stop_quest(own(Q_LETTER));
+    assert!(!kept(&mut rt), "disabled and held by nobody");
+    // Enabled, it has been seen: it stays.
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let letter = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let object = ObjRef::new(form_handle(letter), "ObjectReference");
+    call(&mut rt, object, "Enable", vec![]);
+    rt.stop_quest(own(Q_LETTER));
+    assert!(rt.snapshot().refs.iter().any(|r| r.id == letter));
+}
+
+#[test]
+fn what_a_change_of_location_started_loads_as_it_was() {
+    let tree = arrive(0, &[(Q_ARRIVE, 0.0)]);
+    let mut rt = fresh(&tree);
+    enter(&mut rt, AT_LOC_B);
+    enter(&mut rt, AT_LOC);
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let letter = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let save = rt.snapshot();
+    let mut loaded = fresh(&tree);
+    loaded.restore(&save);
+    enter(&mut loaded, AT_LOC);
+    assert!(running(&loaded, Q_ARRIVE));
+    assert_eq!(
+        loaded.quest_story_event(own(Q_ARRIVE)),
+        rt.quest_story_event(own(Q_ARRIVE))
+    );
+    let told = loaded.take_messages();
+    assert!(
+        !told
+            .iter()
+            .any(|m| matches!(m, sky_runtime::Message::Trace { .. })),
+        "not told again: {told:?}"
+    );
+    loaded.stop_quest(own(Q_LETTER));
+    assert!(!loaded.snapshot().refs.iter().any(|r| r.id == letter));
+}
+
+#[test]
+fn what_a_stopping_quest_takes_back_is_out_of_the_world() {
+    let mut rt = fresh(&[]);
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let made = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let object = ObjRef::new(form_handle(made), "ObjectReference");
+    call(&mut rt, object.clone(), "Enable", vec![]);
+    rt.take_changed_references();
+    assert!(rt.is_shown(made));
+    // As the last stage of MQ104 does: disabled, and the quest stops
+    // before the host has looked.
+    call(&mut rt, object, "Disable", vec![]);
+    rt.stop_quest(own(Q_LETTER));
+    assert!(rt.take_changed_references().contains(&made));
+    assert!(!rt.is_shown(made), "the host takes it out");
 }

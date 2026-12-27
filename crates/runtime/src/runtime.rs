@@ -257,12 +257,11 @@ impl Runtime {
                 continue;
             };
             if def.data.start_game_enabled() {
-                let refused_before = lock(&self.shared).refused_quests.len();
                 if lock(&self.shared).start_quest(q, false) {
                     report.started += 1;
                 } else {
                     report.not_started += 1;
-                    if lock(&self.shared).refused_quests.len() > refused_before {
+                    if lock(&self.shared).refused_quests.contains(&q) {
                         report.refused += 1;
                     }
                     // Like any quest that is not running: scripts attached.
@@ -839,6 +838,7 @@ impl Runtime {
                 }
                 Command::LocationChanged { actor, from, to } => {
                     self.send_location_change(actor, from, to);
+                    lock(&self.shared).story_location_change(actor, from, to);
                 }
                 Command::CellMoved {
                     reference,
@@ -977,6 +977,24 @@ impl Runtime {
             };
             self.attach_scripts(alias_handle(i), Some(class), scripts, true);
         }
+        self.tell_story(q);
+    }
+
+    /// `OnStoryChangeLocation` to the scripts of a quest a change of
+    /// location started (CK wiki "OnStoryChangeLocation - Quest").
+    /// TODO(unverified): where it comes among `OnInit` and the start-up
+    /// stage's fragments.
+    fn tell_story(&mut self, q: GlobalFormId) {
+        let Some(event) = lock(&self.shared).story.events.get(&q).cloned() else {
+            return;
+        };
+        if event.kind != crate::story::EVENT_CHANGE_LOCATION {
+            return;
+        }
+        let args = [event.refs[0], event.locations[0], event.locations[1]]
+            .map(|f| self.activator_value(f));
+        self.vm
+            .send_event(form_handle(q), "OnStoryChangeLocation", args.to_vec());
     }
 
     /// Take the results of finished fragments, stop quests whose last

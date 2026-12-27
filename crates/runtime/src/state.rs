@@ -811,9 +811,12 @@ impl State {
         let q = self.quest_state(id);
         q.running = false;
         q.active = false;
+        let mut held = Vec::new();
         for slot in self.alias_table.slots_of(id) {
+            held.extend(self.aliases.get(slot).and_then(|a| a.filled));
             self.fill_slot(slot, None);
         }
+        self.unmake_unseen(&held);
         self.quest_scenes_stop(id);
         self.story_quest_stopped(id);
     }
@@ -1202,7 +1205,9 @@ impl State {
         let mut invert = false;
         for _ in 0..MAX_PARENT_DEPTH {
             let Some(r) = self.reference(cur) else {
-                return invert;
+                // Made at play and taken out of the game: the host, told
+                // that it changed, must not show it again.
+                return invert ^ (cur.plugin_index() == crate::conditions::CREATED_PLUGIN);
             };
             match r.enable_parent {
                 Some((parent, opposite)) => {

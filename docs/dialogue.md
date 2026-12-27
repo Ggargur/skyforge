@@ -391,10 +391,30 @@ location. What the original does to pick the pair is not documented
 node), how many rounds each node did, and the event of each running quest (saved in `STMG`,
 see [saves](saves.md)).
 
-Sources: the Creation Kit wiki (Story Manager, SM Event Node, Scenes, Actor Dialogue Event) and
+### Change of location
+
+The player's change of location, the one `OnLocationChange` hears of
+([scripting](scripting.md)), also goes to the manager as `CLOC`: `R1` the player, `L1` the
+location he left, `L2` the one he is in (CK wiki "Change Location Event": the actor, the old and
+the new location). A quest it starts gets `OnStoryChangeLocation`. A load sends none. Only the
+player's changes are sent: the page says the actor is "almost always the player", and names no
+case of another. TODO(unverified): that it is sent when the new location is none (the page says
+"enters a new Location"), and where it comes beside `OnLocationChange`.
+
+An alias that matches among everything placed and needs its reference in a faction (a
+`GetInFaction` condition, or an OR group of nothing else) asks only the placed actors of those
+factions: asking every persistent reference cost up to half a second in the middle of play.
+
+A stopping quest takes back what its aliases made and nobody can have seen (disabled, in no
+inventory, in no other alias), and a quest that does not start leaves none of what it made: a
+quest that starts and stops at every change of location would otherwise leave a bounty letter
+each time. TODO(unverified): when the original deletes what an alias made.
+
+Sources: the Creation Kit wiki (Story Manager, SM Event Node, Scenes, Actor Dialogue Event,
+Change Location Event) and
 UESP (`SMEN`, `SMBN`, `SMQN`). Not verified (`TODO(unverified)` in the code): the numbers of
-the `O1` event member (read by 42 scene and 5 quest conditions), the `XNAM` field, other event
-senders (`CLOC` on moving to a new location), and which conditions are checked again after the
+the `O1` event member (read by 42 scene and 5 quest conditions), the `XNAM` field, the other
+events of the game (only `ADIA`, `SCPT` and `CLOC` are sent), and which conditions are checked again after the
 start. The `GetEventData` function numbers follow the masters (1 is only used with a form list,
 3 only with a keyword) and the editor's order: `GetIsID`, `IsInList`, `GetValue`, `HasKeyword`.
 The reset time is stored as the editor's hours times 24 (576 is the 24 hours of the town scene

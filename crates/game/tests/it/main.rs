@@ -24,6 +24,7 @@ mod calendar_real;
 mod carts_real;
 mod cells;
 mod chair_entry_real;
+mod change_location_real;
 mod claw_doors_real;
 mod collision_vs_render;
 mod combat;

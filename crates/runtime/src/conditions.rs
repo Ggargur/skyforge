@@ -104,6 +104,11 @@ fn merge_versions<T: Copy + PartialEq>(
 pub(crate) struct Lookups {
     /// Persistent, non-deleted `REFR`/`ACHR`, in FormID order.
     pub(crate) persistent: Option<Arc<Vec<GlobalFormId>>>,
+    /// The placed actors among them.
+    pub(crate) persistent_actors: Option<Arc<Vec<GlobalFormId>>>,
+    /// The factions each of those has by its records, and the level its
+    /// templates were picked at.
+    pub(crate) base_factions: HashMap<GlobalFormId, (u16, Vec<(GlobalFormId, i8)>)>,
     /// Every `LCTN`, in FormID order.
     pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
     pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
@@ -125,6 +130,28 @@ pub(crate) struct Lookups {
 /// the speaker (`SpeakerCache`). A script can change a
 /// form list a voice type is looked up in, which is not allowed for.
 pub(crate) const SPEAKER_FIXED: [u16; 3] = [70, 72, 426];
+
+/// Factions one of which `conditions` cannot do without: those of the
+/// first OR group (or lone condition) that is nothing but `GetInFaction ==
+/// 1` on the reference itself.
+fn needed_factions(conditions: &[Cond]) -> Option<Vec<GlobalFormId>> {
+    const GET_IN_FACTION: u16 = 71;
+    let faction = |c: &Cond| {
+        let asks = c.function == GET_IN_FACTION
+            && c.run_on == sky_records::condition::RunOn::Subject
+            && !c.swap_subject_target
+            && c.operator == Some(sky_records::condition::Operator::Equal)
+            && c.against == sky_conditions::Against::Float(1.0);
+        match c.params[0] {
+            sky_conditions::Param::Form(f) if asks => f,
+            _ => None,
+        }
+    };
+    // A group runs on to the first condition without the OR flag.
+    conditions
+        .split_inclusive(|c| !c.or)
+        .find_map(|group| group.iter().map(faction).collect())
+}
 
 /// Condition queries answered from the state, for conditions of `quest`.
 /// With a VM, `GetVMQuestVariable` reads the quest's script variables.
@@ -884,7 +911,7 @@ impl State {
         }
     }
 
-    fn persistent_refs(&mut self) -> Arc<Vec<GlobalFormId>> {
+    pub(crate) fn persistent_refs(&mut self) -> Arc<Vec<GlobalFormId>> {
         if let Some(p) = &self.lookups.persistent {
             return p.clone();
         }
@@ -893,6 +920,66 @@ impl State {
         let ids = Arc::new(ids);
         self.lookups.persistent = Some(ids.clone());
         ids
+    }
+
+    fn persistent_actors(&mut self) -> Arc<Vec<GlobalFormId>> {
+        if let Some(a) = &self.lookups.persistent_actors {
+            return a.clone();
+        }
+        let all = self.persistent_refs();
+        let actors = all.iter().copied().filter(|&r| {
+            let signature = self.world.with_record(r, |info, _| info.signature.0);
+            matches!(signature, Some(Ok(s)) if &s == b"ACHR")
+        });
+        let actors = Arc::new(actors.collect::<Vec<_>>());
+        self.lookups.persistent_actors = Some(actors.clone());
+        actors
+    }
+
+    /// The factions `actor` has by its records, read once per level:
+    /// without the rest of its state, which all actors at once would cost
+    /// a frame.
+    fn record_factions(&mut self, actor: GlobalFormId) -> &[(GlobalFormId, i8)] {
+        let level = self.world.look_level(actor);
+        let known = self.lookups.base_factions.get(&actor);
+        if known.is_none_or(|k| k.0 != level) {
+            let factions = self.actor_base(actor).and_then(|base| {
+                sky_world::actor_stats::base_factions(&*self.world, base, actor.0).ok()
+            });
+            let factions = factions.unwrap_or_default();
+            self.lookups.base_factions.insert(actor, (level, factions));
+        }
+        self.lookups.base_factions.get(&actor).map_or(&[], |k| &k.1)
+    }
+
+    /// Reads what [`State::actors_of`] asks of every placed actor, off the
+    /// frame.
+    pub(crate) fn warm_actor_factions(&mut self) {
+        for &r in self.persistent_actors().iter() {
+            self.record_factions(r);
+        }
+    }
+
+    /// The placed actors that are in one of `factions`: by the factions of
+    /// their state where one is kept, else by their records'; and those a
+    /// quest alias makes members.
+    fn actors_of(&mut self, factions: &[GlobalFormId]) -> Vec<GlobalFormId> {
+        let mut out = Vec::new();
+        for &r in self.persistent_actors().iter() {
+            let member = match self.actors.states.get(&r) {
+                Some(a) => factions
+                    .iter()
+                    .any(|f| a.factions.get(f).is_some_and(|&rank| rank >= 0)),
+                None => self
+                    .record_factions(r)
+                    .iter()
+                    .any(|f| f.1 >= 0 && factions.contains(&f.0)),
+            };
+            if member || self.alias_factions(r).iter().any(|f| factions.contains(f)) {
+                out.push(r);
+            }
+        }
+        out
     }
 
     fn all_locations(&mut self) -> Arc<Vec<GlobalFormId>> {
@@ -1095,8 +1182,22 @@ impl State {
         for &s in slots.iter().flatten() {
             self.fill_slot(s, None);
         }
-        self.refused_quests.push(quest);
+        self.unmake_since(made_before);
+        // Once: an event tries the same quest again and again.
+        if !self.refused_quests.contains(&quest) {
+            self.refused_quests.push(quest);
+        }
         false
+    }
+
+    /// Takes back the references made since `before`: a quest that did not
+    /// start leaves none, and nothing has heard of them yet.
+    fn unmake_since(&mut self, before: u32) {
+        for local in before..self.lookups.created {
+            let id = GlobalFormId::new(CREATED_PLUGIN, local + 1);
+            self.forget_reference(id);
+        }
+        self.lookups.created = before;
     }
 
     /// What this fill made "in" another alias's reference goes into its
@@ -1219,7 +1320,13 @@ impl State {
                             self.loaded_candidates(&a.conditions, closest)
                         } else {
                             let mut c = vec![self.player];
-                            c.extend(self.persistent_refs().iter().copied());
+                            // Only the members of a faction the alias
+                            // cannot do without, where it names one: an
+                            // event must not ask everything placed.
+                            match needed_factions(&a.conditions) {
+                                Some(f) => c.extend(self.actors_of(&f)),
+                                None => c.extend(self.persistent_refs().iter().copied()),
+                            }
                             c
                         };
                         if let Some(n) = near_alias {

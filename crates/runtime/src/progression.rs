@@ -450,7 +450,13 @@ impl State {
     pub fn set_player_level(&mut self, level: u16) {
         let level = level.clamp(1, MAX_LEVEL);
         self.attach_leveling();
+        let before = self.progression.level;
         self.set_level(level);
+        // Leveled actors' factions are read again here, in the level-up's
+        // menu or the load, not at the next change of location.
+        if level != before && self.lookups.persistent_actors.is_some() {
+            self.warm_actor_factions();
+        }
     }
 
     /// The level, in the world too when this game owns its leveling.

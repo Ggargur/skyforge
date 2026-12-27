@@ -64,6 +64,17 @@
 //! TODO(unverified) (no page says), as is that interiors use the same
 //! chance.
 //!
+//! # Change of location
+//!
+//! `CLOC` goes with each change of the player's location that
+//! `OnLocationChange` hears of ([`crate::location_events`]): `R1` the
+//! player, `L1` the old location, `L2` the new one (CK wiki "Change
+//! Location Event"), and the quests it starts get `OnStoryChangeLocation`.
+//! Either location may be none. TODO(unverified): that the original sends
+//! it with no new location (the page says "enters a new Location"), where
+//! it comes beside `OnLocationChange`, and whether another actor's change
+//! is ever sent (the page: "almost always the player").
+//!
 //! # Saves
 //!
 //! The story manager's memory is saved (section `STMG`): when it started
@@ -100,6 +111,9 @@ pub const MAX_SAVED: usize = 1 << 16;
 pub const EVENT_ACTOR_DIALOGUE: [u8; 4] = *b"ADIA";
 /// Event code: a script's `Keyword.SendStoryEvent`.
 pub const EVENT_SCRIPT: [u8; 4] = *b"SCPT";
+
+/// Event code: the player is in another location.
+pub const EVENT_CHANGE_LOCATION: [u8; 4] = *b"CLOC";
 
 /// One event sent to the story manager.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -383,6 +397,12 @@ impl State {
     pub(crate) fn warm_story(&mut self) {
         self.story_tree();
         self.social_settings();
+        // An alias may ask every placed reference: a new game has read
+        // them all by now, a loaded one has not.
+        for &r in self.persistent_refs().iter() {
+            self.reference(r);
+        }
+        self.warm_actor_factions();
     }
 
     pub(crate) fn social_settings(&mut self) -> Social {
@@ -585,6 +605,25 @@ impl State {
         }
         self.story.current = outer;
         ok
+    }
+
+    // -------------------------------------------------- change of location
+
+    /// Sends the `CLOC` event of the player's change of location: `R1` the
+    /// player, `L1` where he was, `L2` where he is (see the module docs).
+    pub(crate) fn story_location_change(
+        &mut self,
+        actor: GlobalFormId,
+        from: Option<GlobalFormId>,
+        to: Option<GlobalFormId>,
+    ) {
+        if actor != self.player {
+            return;
+        }
+        let mut e = StoryEvent::new(EVENT_CHANGE_LOCATION);
+        e.refs[0] = Some(actor);
+        e.locations = [from, to];
+        self.send_story_event(e);
     }
 
     // ------------------------------------------------------------ social
