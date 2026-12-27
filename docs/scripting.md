@@ -673,6 +673,7 @@ In order:
    - a living actor is pickpocketed by a sneaking player or talked to, as
      [below](#living-actors), or neither;
    - [load doors](load-doors.md) move the player;
+   - the player's key harvests a plant ([Items](items.md#harvesting));
    - containers, actors and items are logged.
 2. `OnActivate` is sent.
 3. A door's `OnOpen` or `OnClose` is sent (a container's goes with

@@ -186,6 +186,31 @@ added, seen or not. A chair someone owns is sat on freely. A bed the player
 rents is the player's, as a script gave it (`SetActorOwner`). Unverified:
 the owner telling the player off by voice.
 
+## Harvesting
+
+Activating a plant (`FLOR`, or a `TREE` with an ingredient: mushrooms,
+flowers, bushes, nests, egg sacs, hung food and coin purses) harvests it
+(`sky_runtime::harvest`; CK wiki "Flora" and "Tree"):
+
+- its ingredient (`PFIG`), or what a leveled list gives at the player's
+  level, goes to the player, with the HUD's "added" line and the plant's
+  sound (`SNAM`), if the season's chance (`PFPC`) comes up;
+- "Mod Ingredients Harvested" perks change the count (Green Thumb: two);
+- an owned one is [theft](#theft);
+- it runs `OnActivate` as any activation does;
+- it shows the harvested look of its model
+  ([Rendering](rendering.md#harvested-plants)) and has no crosshair prompt,
+  until its cell resets or a script calls `Reset` on it. It is saved
+  (section `HARV`).
+
+Nothing is done per frame for it: the model changes when the plant does.
+
+Only the player's activate key harvests. A script's `Activate` on a plant,
+and an actor's, give nothing. Unverified: the seasons are the months by
+threes from First Seed; a plant with all four chances 0 gives anyway; a
+failed chance leaves it harvested with nothing; "Ingredients Harvested"
+counts harvests, not ingredients.
+
 ## Lockpicking
 
 A door or container with a lock (`XLOC`: level, key, flags) is locked until
