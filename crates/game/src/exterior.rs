@@ -375,6 +375,21 @@ pub fn remove_instances(scene: &mut dyn SceneSink, instances: &[Instance]) {
     });
 }
 
+/// The models `c`'s statics are drawn with (actors are not in any LOD).
+fn static_models(c: &LoadedCell) -> Vec<String> {
+    let placed = c.instances.iter().filter(|i| i.actor.is_none());
+    let refs = c.refs.iter().filter_map(|r| r.draw.as_ref());
+    let mut models: Vec<String> = placed
+        .map(|i| i.model.clone())
+        .chain(refs.filter(|d| d.actor.is_none()).map(|d| d.model.clone()))
+        .collect();
+    // A primitive is a collision shape with nothing to draw.
+    models.retain(|m| !sky_world::is_primitive_model(m));
+    models.sort_unstable();
+    models.dedup();
+    models
+}
+
 /// Streams exterior cells into a scene around the camera.
 pub struct ExteriorStream {
     worldspace: GlobalFormId,
@@ -388,6 +403,9 @@ pub struct ExteriorStream {
     /// arrive for them) until they leave the range.
     failed: HashSet<Grid>,
     attached: bool,
+    /// Cells in the scene some of whose models have not been seen there
+    /// yet, with those models ([`ExteriorStream::lod_waiting_cells`]).
+    awaiting: HashMap<Grid, Vec<String>>,
 }
 
 impl ExteriorStream {
@@ -427,6 +445,7 @@ impl ExteriorStream {
             failures: Vec::new(),
             failed: HashSet::new(),
             attached: true,
+            awaiting: HashMap::new(),
         }
     }
 
@@ -488,6 +507,7 @@ impl ExteriorStream {
         for g in grids {
             if let Some(c) = self.cells.get(&g) {
                 Self::show(scene, host.as_deref_mut(), g, c);
+                self.awaiting.insert(g, static_models(c));
                 self.lights_dirty |= !c.lights.is_empty();
             }
         }
@@ -578,6 +598,17 @@ impl ExteriorStream {
             .collect()
     }
 
+    /// Cells in the scene still waiting for a model: their LOD objects and
+    /// trees stay until every one has arrived or failed. A model once seen
+    /// is not asked about again, so a cell that is complete stays so.
+    pub fn lod_waiting_cells(&mut self, scene: &mut dyn SceneSink) -> HashSet<Grid> {
+        self.awaiting.retain(|_, models| {
+            models.retain(|m| scene.model_coming(m));
+            !models.is_empty()
+        });
+        self.awaiting.keys().copied().collect()
+    }
+
     /// References of every loaded cell, for [`ScriptHost::warm`].
     pub fn reference_ids(&self) -> Vec<GlobalFormId> {
         self.cells
@@ -645,6 +676,7 @@ impl ExteriorStream {
                         continue;
                     }
                     Self::show(scene, host.as_deref_mut(), g, &c);
+                    self.awaiting.insert(g, static_models(&c));
                     self.lights_dirty |= !c.lights.is_empty();
                     self.cells.insert(g, c);
                 }
@@ -671,6 +703,7 @@ impl ExteriorStream {
         scene.remove_terrain(terrain_key(g));
         scene.remove_water(terrain_key(g));
         scene.remove_grass(terrain_key(g));
+        self.awaiting.remove(&g);
         if let Some(h) = host {
             h.cell_unloaded(CellKey::Grid(g));
             if forget {
@@ -749,6 +782,23 @@ mod tests {
             diffuse: format!("textures/landscape/{name}.dds"),
             normal: None,
         }
+    }
+
+    #[test]
+    fn a_cell_does_not_wait_for_a_primitive() {
+        let at = |m: &str| Instance::new(m, glam::Mat4::IDENTITY);
+        let cell = LoadedCell {
+            edid: String::new(),
+            instances: vec![at("meshes/a.nif"), at("primitive:box:1,2,3:12")],
+            lights: Vec::new(),
+            terrain: None,
+            grass: None,
+            water: None,
+            max_height: None,
+            refs: Vec::new(),
+            cell: None,
+        };
+        assert_eq!(static_models(&cell), ["meshes/a.nif"]);
     }
 
     #[test]

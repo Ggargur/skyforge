@@ -39,10 +39,23 @@ impl Frustum {
         }
     }
 
+    /// The left, right, bottom and top sides alone, whatever the depth
+    /// convention: for what tests its distance itself (grass, LOD).
+    pub fn sides(view_projection: Mat4) -> Frustum {
+        let [x, y, w] = [0, 1, 3].map(|i| view_projection.row(i));
+        Frustum {
+            planes: [w + x, w - x, w + y, w - y, Vec4::ZERO],
+        }
+    }
+
     /// Whether any of `local` under `transform` may be in view. A box or
     /// transform that is not finite counts as seen.
     pub fn sees(&self, local: &Aabb, transform: &Mat4) -> bool {
-        let b = moved(local, transform);
+        self.sees_box(&moved(local, transform))
+    }
+
+    /// [`sees`](Self::sees) for a box already in the world.
+    pub fn sees_box(&self, b: &Aabb) -> bool {
         let (centre, half) = (b.center(), (b.max - b.min) * 0.5 + SLACK);
         !self.planes.iter().any(|p| {
             let n = p.truncate();

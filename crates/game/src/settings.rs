@@ -23,6 +23,8 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::lod::ViewDistances;
+
 pub const FILE_NAME: &str = "preferences.txt";
 /// A larger file is not read.
 const MAX_FILE: u64 = 64 * 1024;
@@ -84,7 +86,7 @@ const OPTIONS: [(&str, &str, &str, f32, f32, f32); 10] = [
 ];
 
 /// The values in an ini text's sections, by `section/key` in lower case.
-fn ini_values(text: &str) -> BTreeMap<String, String> {
+pub(crate) fn ini_values(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut section = String::new();
     for line in text.lines() {
@@ -164,6 +166,9 @@ pub struct Settings {
     /// The ini's value or the default: what "reset to defaults" gives.
     base: BTreeMap<String, f32>,
     values: BTreeMap<String, f32>,
+    /// How far things are drawn: the ini text's, until the viewer reads
+    /// `SkyrimPrefs.ini` too.
+    pub view: ViewDistances,
     /// The file's lines, with this run's changes.
     file: BTreeMap<String, String>,
     /// Changed and not written: a value, or `None` to forget the key.
@@ -175,6 +180,7 @@ impl Settings {
     /// is read or written).
     pub fn load(path: Option<PathBuf>, ini_text: Option<&str>) -> Settings {
         let mut s = Settings {
+            view: ini_text.map_or_else(ViewDistances::default, ViewDistances::from_ini),
             ini: ini_text.map(ini_values).unwrap_or_default(),
             file: path
                 .as_deref()

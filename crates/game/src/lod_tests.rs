@@ -584,7 +584,7 @@ fn tree_lod_loads_from_loose_files() {
             .is_empty()
     );
 
-    // The stream reads the list once and shows the trees with the block.
+    // The tree stream reads the list once and shows the trees.
     let vfs = Arc::new(vfs);
     let settings = LodSettings {
         south_west: (0, 0),
@@ -592,7 +592,7 @@ fn tree_lod_loads_from_loose_files() {
         min_level: 4,
         max_level: 8,
     };
-    let mut s = LodStream::new(vfs, "Test", settings, None, LodConfig::default(), 1);
+    let mut s = LodStream::trees(vfs, "Test", settings, 75000.0, 1).expect("tree list");
     let mut sink = FakeSink::default();
     settle(
         &mut s,
@@ -633,4 +633,56 @@ fn dropping_the_stream_does_not_wait_for_loads() {
     drop(s);
     assert!(!waited_out.load(Ordering::SeqCst), "drop waited for a load");
     drop(release_tx);
+}
+
+#[test]
+fn trees_reach_past_the_ground_drawn_at_their_level() {
+    let settings = LodSettings::DEFAULT;
+    let eye = Vec2::new(2048.0, 2048.0);
+    let ground = select(&settings, eye, &LodDistances::default());
+    let trees = select(&settings, eye, &LodDistances::trees(75000.0));
+    let finest = |set: &BTreeSet<LodBlock>| -> BTreeSet<LodBlock> {
+        set.iter().copied().filter(|b| b.level == 4).collect()
+    };
+    let (ground, trees) = (finest(&ground), finest(&trees));
+    assert!(ground.is_subset(&trees));
+    // Every level-4 block within the distance has its trees.
+    let far = LodBlock::new(4, 16, 0);
+    assert!(far.distance(eye) < 75000.0 && far.distance(eye) > 60000.0);
+    assert!(trees.contains(&far) && !ground.contains(&far));
+    // None at no distance.
+    assert!(finest(&select(&settings, eye, &LodDistances::trees(0.0))).is_empty());
+}
+
+#[test]
+fn view_distances_come_from_the_inis() {
+    let d = ViewDistances::default();
+    assert_eq!(ViewDistances::from_ini(""), d);
+    let v = ViewDistances::from_ini(
+        "[TerrainManager]\r\nfBlockLevel0Distance=60000\r\nfBlockLevel1Distance=nan\r\n\
+         fBlockMaximumDistance=1e30\r\nfTreeLoadDistance=-5\r\n\
+         [Grass]\r\nfGrassStartFadeDistance=abc\r\n",
+    );
+    assert_eq!(v.lod.level0, 60000.0);
+    assert_eq!(v.lod.level1, d.lod.level1);
+    assert_eq!(v.lod.maximum, 1_000_000.0);
+    assert_eq!((v.trees, v.grass_fade), (0.0, d.grass_fade));
+    // The prefs beside the ini go over it; neither is needed.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ini = dir.path().join("Skyrim.ini");
+    assert_eq!(ViewDistances::read(Some(&ini)), d);
+    std::fs::write(
+        &ini,
+        "[Grass]\nfGrassStartFadeDistance=1000\n[TerrainManager]\n",
+    )
+    .expect("ini");
+    assert_eq!(ViewDistances::read(Some(&ini)).grass_fade, 1000.0);
+    std::fs::write(
+        dir.path().join("SkyrimPrefs.ini"),
+        "[Grass]\nfGrassStartFadeDistance=2300\n[TerrainManager]\nfTreeLoadDistance=12500\n",
+    )
+    .expect("prefs");
+    let v = ViewDistances::read(Some(&ini));
+    assert_eq!((v.grass_fade, v.trees), (2300.0, 12500.0));
+    assert_eq!(ViewDistances::read(None), d);
 }

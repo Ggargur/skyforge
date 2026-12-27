@@ -948,10 +948,10 @@ impl<A: AudioOut> Session<A> {
             skies: HashMap::new(),
             lod: LodView {
                 on: config.lod,
-                stream: None,
+                streams: Vec::new(),
                 space: None,
                 since: None,
-                failures_logged: 0,
+                failures_logged: [0; 2],
             },
             audio: None,
             audio_start: config.audio,
