@@ -124,6 +124,70 @@ pub struct Part {
     /// The block of the `bhkRigidBody` (`None` for phantoms): what
     /// constraints name.
     pub rigid_body: Option<u32>,
+    /// A door's leaf: the model's `Open` or `Close` sequence moves its
+    /// node. It follows the door's pose
+    /// ([`crate::CollisionWorld::set_door`]).
+    pub swings: bool,
+}
+
+/// The node blocks that the sequences `Open` and `Close` move, and all
+/// that hangs off them: the ones whose translation or rotation keys
+/// change. A door's frame has none, or one that stays put.
+fn swinging_nodes(nif: &Nif) -> std::collections::HashSet<u32> {
+    let mut named = std::collections::HashSet::new();
+    for block in nif.blocks() {
+        let Block::Sequence(s) = block else {
+            continue;
+        };
+        let door = |n: &str| n.eq_ignore_ascii_case("open") || n.eq_ignore_ascii_case("close");
+        if !s.name.as_deref().is_some_and(door) {
+            continue;
+        }
+        for c in &s.blocks {
+            let Some(Block::Interpolator(i)) = nif.resolve(c.interpolator) else {
+                continue;
+            };
+            let sky_nif::Interpolator::Transform { data, .. } = **i else {
+                continue;
+            };
+            let moves = matches!(nif.resolve(data), Some(Block::AnimData(d))
+                if matches!(&**d, sky_nif::AnimData::Transform(t) if keys_move(t)));
+            if moves && let Some(n) = &c.node_name {
+                named.insert(n.as_str());
+            }
+        }
+    }
+    let mut moved = std::collections::HashSet::new();
+    if named.is_empty() {
+        return moved;
+    }
+    // The walk gives a parent before its children.
+    for v in nif.walk() {
+        let own = v.block.av_object().and_then(|a| a.name());
+        if own.is_some_and(|n| named.contains(n)) || v.parent.is_some_and(|p| moved.contains(&p)) {
+            moved.insert(v.index);
+        }
+    }
+    moved
+}
+
+/// Whether the keys take a node anywhere: two of one channel differ.
+fn keys_move(t: &sky_nif::TransformData) -> bool {
+    fn vary<T: Copy>(keys: &[sky_nif::Key<T>], apart: impl Fn(T, T) -> bool) -> bool {
+        let first = keys.first().map(|k| k.value);
+        first.is_some_and(|a| keys.iter().any(|k| apart(a, k.value)))
+    }
+    let float = |g: &sky_nif::KeyGroup<f32>| vary(&g.keys, |a, b| (a - b).abs() > 1e-4);
+    let turns = match &t.rotation {
+        sky_nif::RotationKeys::Quaternion { keys, .. } => vary(keys, |a, b| {
+            a.iter().zip(b).any(|(a, b)| (a - b).abs() > 1e-4)
+        }),
+        sky_nif::RotationKeys::Xyz { x, y, z } => float(x) || float(y) || float(z),
+    };
+    turns
+        || vary(&t.translation.keys, |a, b| {
+            a.iter().zip(b).any(|(a, b)| (a - b).abs() > 1e-2)
+        })
 }
 
 /// A joint's frame in model space (Havok units): its pivot, and a
@@ -290,6 +354,13 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
         .blocks()
         .iter()
         .any(|b| matches!(b, Block::SkinInstance(_)));
+    // A graph's models move whatever it names; a door without one swings
+    // by its sequences.
+    let swinging = if animated {
+        Default::default()
+    } else {
+        swinging_nodes(nif)
+    };
     let mut parts = Vec::new();
     let mut seen = std::collections::HashSet::new();
     // Body block to the body's frame in model space.
@@ -325,6 +396,7 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                 let base = Part {
                     node: v.index,
                     rigid_body: co.body,
+                    swings: swinging.contains(&v.index),
                     layer: rb.filter.layer,
                     motion: motion_of(rb, skinned),
                     mass: rb.mass,

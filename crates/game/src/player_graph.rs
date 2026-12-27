@@ -497,6 +497,16 @@ pub struct PlayerGraph {
 }
 
 impl PlayerGraph {
+    /// Lets go of everything ([`Animator::drop_held`]).
+    pub fn drop_held(&mut self) {
+        self.animator.drop_held();
+    }
+
+    /// What the graph has the player hold ([`crate::anim_objects`]).
+    pub fn held(&self) -> &crate::anim_objects::Held {
+        self.animator.held()
+    }
+
     pub fn new(project: Arc<Project>) -> PlayerGraph {
         let mut animator = Animator::new(project, 0.0);
         animator.set_variable("bSprintOK", 1.0);

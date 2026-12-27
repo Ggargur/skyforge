@@ -69,6 +69,7 @@ fn clip(name: &str, animation: &str, mode: ClipMode, triggers: Vec<ClipTrigger>)
             time_fraction: 0.0,
             flags: 0,
             triggers,
+            payloads: Vec::new(),
         }),
     )
 }
@@ -94,6 +95,8 @@ fn state(id: i32, name: &str, generator: u32, transitions: Vec<Transition>) -> S
         transitions,
         enter_events: Vec::new(),
         exit_events: Vec::new(),
+        enter_payloads: Vec::new(),
+        exit_payloads: Vec::new(),
         probability: 1.0,
         enable: true,
     }
@@ -3203,4 +3206,41 @@ fn a_sequence_blended_with_a_clip_at_no_weight_plays() {
     };
     assert_eq!(played(true), ["Sparks"]);
     assert!(played(false).is_empty());
+}
+
+#[test]
+fn an_event_s_text_is_read_and_comes_with_it_when_raised() {
+    let mut g = graph();
+    let root = g.root.unwrap() as usize;
+    let NodeKind::StateMachine(sm) = &mut g.nodes[root].kind else {
+        panic!("root");
+    };
+    let event = MOVE_STOP;
+    sm.states[1].enter_events = vec![event, event];
+    sm.states[1].enter_payloads = vec![(event, "AnimObjectAxe".into())];
+    sm.states[1].exit_events = vec![event];
+    let back = BehaviorGraph::parse(&write_behavior(&g)).unwrap();
+    let NodeKind::StateMachine(read) = &back.node(back.root.unwrap()).unwrap().kind else {
+        panic!("root");
+    };
+    let moving = &read.states[1];
+    // Both events of that id have the one text written.
+    assert_eq!(
+        moving.enter_payloads[0],
+        (event, "AnimObjectAxe".to_owned())
+    );
+    assert!(moving.exit_payloads.is_empty());
+
+    let mut p = Project::new(character(""), vec![("Behaviors\\Root.hkx".into(), back)]);
+    (0..7).for_each(|i| p.set_length(i, 1.0));
+    let mut run = Instance::new(&p);
+    run.update(&p, 0.0);
+    assert!(run.payloads().is_empty());
+    run.set_named(&p, "Speed", 100.0);
+    assert!(run.send_named(&p, "moveStart"));
+    run.update(&p, 0.1);
+    let told: Vec<&str> = run.payloads().iter().map(|x| x.1.as_str()).collect();
+    assert_eq!(told.first(), Some(&"AnimObjectAxe"));
+    run.update(&p, 0.1);
+    assert!(run.payloads().is_empty(), "told once");
 }

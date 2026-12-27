@@ -46,7 +46,7 @@
 //! | `hkbBlendingTransitionEffect` | `duration` 80, `toGeneratorStartTimeFraction` 84, `flags` 88, `endMode` 90, `blendCurve` 91 |
 //! | `hkbExpressionCondition`, `hkbStringCondition` | the expression 16 |
 //! | `hkbClipGenerator` | `animationName` 72, `triggers` 80, `cropStartAmountLocalTime` 88, `cropEndAmountLocalTime` 92, `startTime` 96, `playbackSpeed` 100, `enforcedDuration` 104, `mode` 114, `flags` 115 |
-//! | `hkbClipTriggerArray` | `triggers` 16 (32 bytes: `localTime` 0, event id 8, `relativeToEndOfClip` 24) |
+//! | `hkbClipTriggerArray` | `triggers` 16 (32 bytes: `localTime` 0, event id 8, payload 16, `relativeToEndOfClip` 24) |
 //! | `hkbBlenderGenerator`, `hkbPoseMatchingGenerator` | `blendParameter` 76, `minCyclicBlendParameter` 80, `maxCyclicBlendParameter` 84, `indexOfSyncMasterChild` 88, `flags` 90, `children` 96 |
 //! | `hkbBlenderGeneratorChild` | `generator` 48, `boneWeights` 56, `weight` 64, `worldFromModelWeight` 68 |
 //! | `hkbBoneWeightArray` | `boneWeights` 48 (`f32`, one per bone of the rig) |
@@ -68,6 +68,7 @@
 //! | `BSBoneSwitchGeneratorBoneData` | `pGenerator` 48, `spBoneWeight` 56 |
 //! | `hkbStateMachine` (sync) | `syncVariableIndex` 124, `startStateMode` 134 |
 //! | `hkbStateMachineEventPropertyArray` | `events` 16 (16 bytes: id 0, payload 8) |
+//! | `hkbStringEventPayload` | `data` 16 (the text) |
 //!
 //! Member lists are those of HKX2Library (see the crate docs);
 //! offsets follow from the base classes and alignment and are checked on
@@ -97,6 +98,9 @@ const PTR: usize = 8;
 pub const MAX_NODES: usize = 1 << 16;
 /// Upper bound on the elements of any array read here.
 const MAX_ARRAY: u32 = 1 << 20;
+/// The longest event payload read (the vanilla ones are editor ids and
+/// node names).
+const MAX_PAYLOAD: usize = 256;
 /// Character properties read, and the bones of one's list, at most.
 const MAX_PROPERTIES: u32 = 1024;
 const MAX_BONES: u32 = 4096;
@@ -235,6 +239,9 @@ pub struct Clip {
     pub time_fraction: f32,
     pub flags: u8,
     pub triggers: Vec<ClipTrigger>,
+    /// The text some triggers send with their event, by their place in
+    /// [`Clip::triggers`].
+    pub payloads: Vec<(usize, String)>,
 }
 
 /// `hkbBlenderGeneratorChild`.
@@ -368,6 +375,10 @@ pub struct State {
     pub transitions: Vec<Transition>,
     pub enter_events: Vec<i32>,
     pub exit_events: Vec<i32>,
+    /// The text some of those events carry (`hkbStringEventPayload`), by
+    /// event: an `AnimObjLoad`'s names the `ANIO` to load.
+    pub enter_payloads: Vec<(i32, String)>,
+    pub exit_payloads: Vec<(i32, String)>,
     pub probability: f32,
     pub enable: bool,
 }
@@ -966,6 +977,8 @@ impl GraphReader<'_, '_> {
                 transitions: transitions(pf, pf.ptr(field(s, 80)?))?,
                 enter_events: event_ids(pf, pf.ptr(field(s, 64)?))?,
                 exit_events: event_ids(pf, pf.ptr(field(s, 72)?))?,
+                enter_payloads: event_payloads(pf, pf.ptr(field(s, 64)?))?,
+                exit_payloads: event_payloads(pf, pf.ptr(field(s, 72)?))?,
                 probability: pf.f32(field(s, 108)?, "probability")?,
                 enable: pf.u8(field(s, 112)?, "enable")? != 0,
             });
@@ -1045,10 +1058,14 @@ fn clip(pf: &Packfile<'_>, at: u32) -> Result<Clip> {
         _ => ClipMode::Count,
     };
     let mut triggers = Vec::new();
+    let mut payloads = Vec::new();
     if let Some(t) = pf.ptr(field(at, 80)?) {
         let (start, n) = array(pf, field(t, 16)?, 32, "triggers")?;
         for i in 0..n {
             let e = field(start, 32 * i)?;
+            if let Some(text) = payload(pf, field(e, 16)?)? {
+                payloads.push((i as usize, text));
+            }
             triggers.push(ClipTrigger {
                 local_time: pf.f32(e, "localTime")?,
                 event: pf.i32(field(e, 8)?, "event")?,
@@ -1067,6 +1084,7 @@ fn clip(pf: &Packfile<'_>, at: u32) -> Result<Clip> {
         time_fraction: pf.f32(field(at, 108)?, "userControlledTimeFraction")?,
         flags: pf.u8(field(at, 115)?, "flags")?,
         triggers,
+        payloads,
     })
 }
 
@@ -1110,4 +1128,34 @@ fn event_ids(pf: &Packfile<'_>, at: Option<u32>) -> Result<Vec<i32>> {
     (0..n)
         .map(|i| pf.i32(field(start, 16 * i)?, "event id"))
         .collect()
+}
+
+/// The text behind an event's payload pointer at `at`, when it is an
+/// `hkbStringEventPayload`; one longer than [`MAX_PAYLOAD`] is not read.
+fn payload(pf: &Packfile<'_>, at: u32) -> Result<Option<String>> {
+    let Some(p) = pf.ptr(at) else {
+        return Ok(None);
+    };
+    if pf.class_at(p) != Some("hkbStringEventPayload") {
+        return Ok(None);
+    }
+    Ok(pf
+        .string(field(p, 16)?)
+        .filter(|s| !s.is_empty() && s.len() <= MAX_PAYLOAD))
+}
+
+/// The payloads of an event array's events, by event.
+fn event_payloads(pf: &Packfile<'_>, at: Option<u32>) -> Result<Vec<(i32, String)>> {
+    let Some(at) = at else {
+        return Ok(Vec::new());
+    };
+    let (start, n) = array(pf, field(at, 16)?, 16, "events")?;
+    let mut out = Vec::new();
+    for i in 0..n {
+        let e = field(start, 16 * i)?;
+        if let Some(text) = payload(pf, field(e, 8)?)? {
+            out.push((pf.i32(e, "event id")?, text));
+        }
+    }
+    Ok(out)
 }

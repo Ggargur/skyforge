@@ -313,12 +313,13 @@ put on `L_TRIGGER` (unverified).
 
 ## Doors and activation
 
-Collision is removed while a door is open and restored when it closes. The
-runtime journals the open state, so scripts and activation both move the
-collision. A door's collision goes at once as it opens and comes back when
-its model's `Close` sequence has finished swinging the leaf into the frame
-([Load doors](load-doors.md#door-swing)). Unverified: whether the original
-turns the collision off at the start of the swing.
+A door's collision follows its open state, which the runtime journals, so
+scripts and activation both move it. The leaves of a swinging door go with
+their sequence and stay solid where they are drawn; the rest of the model
+never goes. A leaf moving into a character lets them through until they
+stand clear, and actors pass an open leaf. A model whose collision no
+sequence moves is off while open and until `Close` has run out. See
+[Load doors](load-doors.md#door-swing).
 
 Activation picks use collision where the reference has it (clutter, doors),
 and the render triangles otherwise.

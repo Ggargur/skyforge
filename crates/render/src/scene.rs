@@ -64,6 +64,7 @@ mod alpha;
 mod body;
 #[path = "scene_doors.rs"]
 mod doors;
+pub use doors::LeafPose;
 #[path = "scene_effects.rs"]
 mod effects;
 mod face;
@@ -809,6 +810,9 @@ pub struct Scene {
     /// Actors (by key) whose weapon is in hand.
     /// Actors holding a weapon, and which ([`crate::WeaponAttach::slot`]).
     weapons_drawn: HashMap<String, u8>,
+    /// What idles have actors hold ([`Scene::set_held_objects`]): the
+    /// models of each actor key that holds any.
+    held: HashMap<String, Vec<String>>,
     /// Moving faces by actor key ([`Scene::set_actor_face`]), the files
     /// they read, and the forked meshes of faces dropped since the last
     /// update.
@@ -955,6 +959,7 @@ impl Scene {
             static_local: Vec::new(),
             motion_dirty: false,
             weapons_drawn: HashMap::new(),
+            held: HashMap::new(),
             faces: HashMap::new(),
             face_tris: TriCache::default(),
             face_vfs,
@@ -1327,6 +1332,37 @@ impl Scene {
         self.motion_dirty = true;
     }
 
+    /// Draws in the hands of each actor of `held` (its key, the models)
+    /// what its idle has it hold, each on the node its model names
+    /// ([`crate::Model::hangs_from`]), and nothing on any other actor.
+    /// Call with every holder each time: the models load on the workers,
+    /// and only a change rebuilds the actors.
+    pub fn set_held_objects(&mut self, held: &[(&str, Vec<String>)]) {
+        let same = held.len() == self.held.len()
+            && held
+                .iter()
+                .all(|(k, m)| self.held.get(*k).is_some_and(|h| h == m));
+        if same {
+            return;
+        }
+        self.held = held
+            .iter()
+            .map(|(k, m)| (normalize_path(k), m.clone()))
+            .collect();
+        for model in self.held.values().flatten() {
+            self.models.request(model);
+        }
+        self.actors_dirty = true;
+        self.fx.placed.actors_dirty = true;
+    }
+
+    /// The models the actor `key` holds, as last told.
+    pub fn held_objects(&self, key: &str) -> &[String] {
+        self.held
+            .get(&normalize_path(key))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Whether an actor is drawn under `key` (added and not removed).
     pub fn has_actor(&self, key: &str) -> bool {
         let key = normalize_path(key);
@@ -1487,7 +1523,17 @@ impl Scene {
             let mut head_items: Vec<(usize, u32)> = Vec::new();
             let mut any = false;
             let tint = ActorTint::new(recipe.skin_tone, recipe.hair_color);
-            for (part_index, part) in recipe.parts.iter().enumerate() {
+            // Held things are parts that hang from a node, as a shield
+            // does; a body that lies holds nothing.
+            let limp = recipe.dead || self.ragdolls.contains_key(key);
+            let held: Vec<crate::ActorPart> = (self.held.get(key).into_iter().flatten())
+                .filter(|_| !limp)
+                .map(|model| crate::ActorPart {
+                    model: model.clone(),
+                    ..Default::default()
+                })
+                .collect();
+            for (part_index, part) in recipe.parts.iter().chain(&held).enumerate() {
                 let shapes = match &part.variant {
                     Some(k) => self.variants.get(k).map(|v| &v.shapes),
                     None => self.resident.get(&part.model),
@@ -2277,7 +2323,8 @@ impl Scene {
                 self.actors
                     .iter()
                     .flat_map(|(_, _, a)| a.parts.iter().map(|p| (&p.model, true))),
-            );
+            )
+            .chain(self.held.values().flatten().map(|m| (m, true)));
         let prefetch = self.prefetch_models.iter().map(|k| (k, false));
         for (key, is_drawn) in drawn.chain(prefetch) {
             if !is_drawn && !room {
@@ -2563,6 +2610,7 @@ impl Scene {
     /// changes that actor's draws).
     fn is_actor_part(&self, key: &str) -> bool {
         actors_wear(self.actors.iter().map(|(_, _, r)| r.as_ref()), key)
+            || self.held.values().flatten().any(|m| m == key)
     }
 
     fn make_resident(&mut self, r: &mut Renderer, key: &str, model: &Model) {

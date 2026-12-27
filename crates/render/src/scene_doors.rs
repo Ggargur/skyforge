@@ -145,7 +145,47 @@ impl DoorPose {
     }
 }
 
+/// Where a placed door's leaves are now ([`Scene::door_pose`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeafPose {
+    /// Per NIF node block away from rest, how far it has moved (in model
+    /// space).
+    pub nodes: Vec<(u32, Mat4)>,
+    /// The sequence still runs.
+    pub moving: bool,
+}
+
 impl Scene {
+    /// Where the leaves of the door placed as `model` at `transform` are,
+    /// as it is drawn now ([`Scene::set_door`]). None while the model is
+    /// not resident: nothing is known of them.
+    pub fn door_pose(&self, model: &str, transform: &Mat4) -> Option<LeafPose> {
+        let key = sky_vfs::normalize_path(model);
+        let graph = self.effect_graphs.get(&key)?;
+        let door = (self.instances.iter())
+            .find(|p| p.key == key && p.transform == *transform)?
+            .door?;
+        let at_rest = LeafPose {
+            nodes: Vec::new(),
+            moving: false,
+        };
+        // A model with nothing that moves stands as it is.
+        let Some(graph) = graph else {
+            return Some(at_rest);
+        };
+        let Some(pose) = door.pose(graph, self.anim_time) else {
+            return Some(at_rest);
+        };
+        let moving = door
+            .sequence(graph, self.anim_time)
+            .is_some_and(|(s, t)| t < f64::from(graph.duration(s)));
+        let nodes = (graph.nodes.iter().zip(&pose.delta))
+            .filter(|(_, d)| !d.abs_diff_eq(Mat4::IDENTITY, 1e-4))
+            .map(|(n, d)| (n.block, *d))
+            .collect();
+        Some(LeafPose { nodes, moving })
+    }
+
     /// Tells the door placed as `model` at `transform` that it is `open`
     /// (or shut): with `swing` it plays its `Open` or `Close` sequence
     /// from now, else it stands at the end of it. Returns how long the

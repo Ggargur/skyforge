@@ -108,10 +108,11 @@ Open:
 Done:
 - Behavior graphs for every race, creatures included; first and third person player; furniture and crafting benches
 - Root motion for furniture and attacks, walking at the clips' pace, additive clips, head tracking, legs under a guard
+- The props of idles in hand: axe, broom, tankard, lute, pickaxe (`ANIO` records)
 
 Open:
 - Turn and stop root motion, other graph modifiers (#254); flying leftovers (#267); additive and blend checks (#269, #307)
-- Idle markers and props held in animations (#516, #602); lips of some NPCs, legs when attacking on the move (#602)
+- Idle markers (#516); the 13 props the human `mt_behavior.hkx` does not name (#602); lips of some NPCs, legs when attacking on the move (#602)
 
 ### AI
 
@@ -121,7 +122,7 @@ Done:
 - People of places never visited are where their packages put them; guides wait for the player
 
 Open:
-- Lock-door packages, hours, owned beds, saved open doors (#249, #256); doors can be walked through while moving (#602)
+- Lock-door packages, hours, owned beds, saved open doors (#249, #256); actors walk through open door leaves, and what the original does with someone in a swinging door's way is unverified (#602)
 - Follower follow-ups (#336); actors swimming (#260, #477); preferred speed (#494)
 
 ### Combat

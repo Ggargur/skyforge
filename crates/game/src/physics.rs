@@ -34,7 +34,7 @@ use sky_physics::{
     Player, PlayerConfig, PoseUpdate, STEP, Speeds, TriggerEvent, TurnRates, WorldStats,
 };
 use sky_render::terrain::{QUAD_GRID, TerrainMesh, quadrant_origin};
-use sky_render::{Aabb, BonePose, CloseUp, Instance, NodePoses, Playing, WaterPlane};
+use sky_render::{Aabb, BonePose, CloseUp, Instance, LeafPose, NodePoses, Playing, WaterPlane};
 use sky_vfs::Vfs;
 use sky_world::World;
 
@@ -593,6 +593,22 @@ impl SceneSink for PhysicsSink<'_> {
 
     fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
         self.scene.set_door(model, transform, open, swing)
+    }
+
+    fn door_pose(&self, model: &str, transform: &Mat4) -> Option<LeafPose> {
+        self.scene.door_pose(model, transform)
+    }
+
+    fn door_collision(&mut self, key: u64, model: &str, xf: &Mat4, passable: bool) -> bool {
+        let Some(w) = self.world.as_deref_mut() else {
+            return self.scene.door_collision(key, model, xf, passable);
+        };
+        let pose = self.scene.door_pose(model, xf);
+        if let Some(p) = &pose {
+            w.set_node_poses(key, &p.nodes);
+        }
+        w.set_door(key, passable, pose.is_some());
+        pose.is_some_and(|p| !p.moving)
     }
 
     fn add_terrain(&mut self, key: u64, mesh: TerrainMesh) {

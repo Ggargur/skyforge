@@ -696,6 +696,19 @@ block's `ResourceFurnitureScript` gives firewood on the chopping clip's
 `AddToInventory`. `--sit <formid>` takes a furniture's marker at the
 start.
 
+What an idle puts in the hands (a woodchopper's axe and split logs, a
+broom, a tankard, a lute) is an `ANIO` record the graph names in the text
+of its `AnimObjLoad` and `AnimObjDraw` events, hung from the skeleton node
+the mesh's `Prn` names and taken away on `AnimObjectUnequip`
+(`sky_game::anim_objects`, which says what has no source). It is also let
+go when the graph stands up from furniture (the exits of the cooking pot
+and the smelter raise no unload), when it is dropped out of its idle
+(`IdleForceDefaultState`, a weapon drawn, a stagger, a knockdown, a
+bleedout), by the dead, and by a load. Nothing
+of it is saved: the graph asks again as it enters its states. Of the 80
+`ANIO` editor ids (82 records), the human `mt_behavior.hkx` files (third and first person)
+name 67 between them.
+
 At a crafting bench the view is the actor's own camera. The bench states of
 `mt_behavior.hkx` (sharpening wheel, forge, enchanter, tanning rack,
 alchemy lab, cooking spit and pot, smelter, oven, mills) raise

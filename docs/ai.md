@@ -696,7 +696,8 @@ blocked, it steps up onto the next tread if all of these hold:
 This stands in for the original's character controller and is unverified.
 
 **Inner doors.** Doors without a teleport are not in the navmesh door list,
-and a closed one blocks the path with its collision. A walker whose next
+and a closed one blocks the path with its collision (an open one's leaves
+do not stop actors, see [Load doors](load-doors.md#door-swing)). A walker whose next
 stretch goes through a closed, unlocked door opens it:
 
 - through the runtime's activation when scripts run;

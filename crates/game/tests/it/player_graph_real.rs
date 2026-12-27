@@ -433,6 +433,12 @@ fn the_player_s_graph_chops_wood_on_a_woodchopping_block() {
     println!("raised: {raised:?}");
     let chops = raised.iter().filter(|e| *e == "AddToInventory").count();
     assert!(chops > 0, "no AddToInventory in 20 s: {raised:?}");
+    // The axe and the split logs ([`sky_game::anim_objects`]).
+    let held: Vec<&str> = g.held().drawn().collect();
+    assert!(
+        held.contains(&"AnimObjectAxe") && held.contains(&"AnimObjectChopWoodLeft"),
+        "{held:?}"
+    );
     // Getting up.
     f.pose = None;
     let mut up = Vec::new();
@@ -442,6 +448,7 @@ fn the_player_s_graph_chops_wood_on_a_woodchopping_block() {
     }
     println!("getting up: {up:?}");
     assert!(!g.busy(), "still getting up after 8 s");
+    assert!(g.held().is_empty(), "{:?}", g.held());
 }
 
 /// One way of leaving the ground and coming back.
