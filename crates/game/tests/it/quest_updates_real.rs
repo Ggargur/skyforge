@@ -64,7 +64,10 @@ fn bleak_falls_barrow_is_announced_and_followed() {
         }
     }
     let banner = "STARTED: BLEAK FALLS BARROW";
-    assert!(seen.iter().any(|(b, l)| b == banner && !l.is_empty()), "{seen:?}");
+    assert!(
+        seen.iter().any(|(b, l)| b == banner && !l.is_empty()),
+        "{seen:?}"
+    );
     let rt = r.session.runtime_mut().expect("scripts");
     assert!(rt.quest(QUEST).expect("quest").active, "followed");
     assert!(!rt.quest_targets().is_empty(), "points the way");
@@ -113,6 +116,12 @@ fn the_quest_after_helgen_takes_over_from_unbound() {
     assert!(followed(&r, 0x3372B), "Unbound, the first");
     play(&mut r, "setstage MQ102 10", 900);
     assert!(followed(&r, 0x4E50D), "Before the Storm: {banners:?}");
-    assert!(banners.contains(&"COMPLETED: UNBOUND".to_owned()), "{banners:?}");
-    assert!(banners.contains(&"STARTED: BEFORE THE STORM".to_owned()), "{banners:?}");
+    assert!(
+        banners.contains(&"COMPLETED: UNBOUND".to_owned()),
+        "{banners:?}"
+    );
+    assert!(
+        banners.contains(&"STARTED: BEFORE THE STORM".to_owned()),
+        "{banners:?}"
+    );
 }

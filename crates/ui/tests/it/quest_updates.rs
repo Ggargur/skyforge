@@ -76,8 +76,16 @@ fn quests_are_announced_one_after_another() {
     };
     // The banner and its sound, then the objective's line in and out
     // (the movie asks for those two), all before the next quest.
-    assert_eq!(sounds("FIRST"), "UIQuestNew UIObjectiveNew UIObjectiveFade", "{heard:?}");
-    assert_eq!(sounds("SECOND"), "UIQuestNew UIObjectiveNew UIObjectiveFade", "{heard:?}");
+    assert_eq!(
+        sounds("FIRST"),
+        "UIQuestNew UIObjectiveNew UIObjectiveFade",
+        "{heard:?}"
+    );
+    assert_eq!(
+        sounds("SECOND"),
+        "UIQuestNew UIObjectiveNew UIObjectiveFade",
+        "{heard:?}"
+    );
     assert!(heard.iter().all(|(_, b)| !b.is_empty()), "{heard:?}");
     assert_eq!(banner(&mut ui), "RIVERWOOD DISCOVERED");
 }

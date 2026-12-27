@@ -453,7 +453,6 @@ pub mod location_events;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;
-pub mod notices;
 mod message;
 mod natives;
 mod natives_answers;
@@ -462,6 +461,7 @@ mod natives_crime;
 mod natives_items;
 mod natives_opening;
 mod natives_world;
+pub mod notices;
 pub mod outfits;
 pub mod owners;
 pub mod perk_tree;
@@ -526,8 +526,8 @@ pub use handle::{
 pub use message::{Question, SavedQuestion, put_args};
 pub use natives::{IMPLEMENTED, PLAYER_EYE_HEIGHT};
 pub use natives_opening::SaveRequest;
-pub use player_marker::PlayerMarker;
 pub use notices::{ObjectiveChange, QuestNotice};
+pub use player_marker::PlayerMarker;
 pub use quest::{EarlierRun, ObjectiveState, QuestStatus};
 pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{
