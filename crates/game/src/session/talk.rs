@@ -30,8 +30,11 @@
 //!
 //! `ObjectReference.Say` lines are voiced where the speaker stands, move its
 //! lips, and show their subtitle at the bottom of the HUD for the nearest
-//! speaker in range ([`SUBTITLE_RANGE`], or any distance for a scene that
-//! shows all text and for a response that forces its subtitle). A scene's line also says who the speaker talks to: its
+//! speaker in range ([`SUBTITLE_RANGE`], or any distance for a response
+//! that forces its subtitle). A line of a speaker in another interior or
+//! worldspace is neither heard nor read, unless it has no place: its
+//! output model does not attenuate, or `Say` asked for the player's head
+//! ([`Reach`]). A scene's line also says who the speaker talks to: its
 //! head turns that way, and with the action's "Face Target" flag its body
 //! too ([`turns_to_target`]). The script that called `Say` waits
 //! until the line ends ([`sky_runtime::Runtime::say_finished`]); when it
@@ -72,11 +75,41 @@ pub const TALK_RANGE: f32 = 400.0;
 /// holds one, and the number passed round for the 2011 game's INI, another
 /// one, was not checked against Special Edition: ours stays.
 pub const SUBTITLE_RANGE: f32 = 1500.0;
+
+/// Where a scripted line is heard and read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// It has no place: its output model does not attenuate, or it speaks
+    /// in the player's head.
+    Anywhere,
+    /// Around its speaker, who is in the player's interior or worldspace.
+    Near,
+    /// Its speaker is elsewhere.
+    Nowhere,
+}
+
+/// The reach of a line: `placed` when its output model attenuates with
+/// distance, `elsewhere` when its speaker is not in the player's space.
+/// TODO(unverified): that a line is not heard or read from another
+/// interior or worldspace (the maintainer's knowledge of the game; no
+/// source says it).
+pub fn reach(placed: bool, in_head: bool, elsewhere: bool) -> Reach {
+    match (in_head || !placed, elsewhere) {
+        (true, _) => Reach::Anywhere,
+        (false, false) => Reach::Near,
+        (false, true) => Reach::Nowhere,
+    }
+}
+
 /// Whether the subtitle of a scripted line shows for a speaker `distance`
-/// away: near enough, or the line shows `anywhere` (its scene shows all
-/// text, or the response forces its subtitle).
-pub fn subtitle_shows(distance: f32, anywhere: bool) -> bool {
-    anywhere || distance <= SUBTITLE_RANGE
+/// away. A `forced` one does however far (CK wiki "Topic Info", "Force
+/// Subtitle"), within the player's space.
+pub fn subtitle_shows(reach: Reach, distance: f32, forced: bool) -> bool {
+    match reach {
+        Reach::Anywhere => true,
+        Reach::Near => forced || distance <= SUBTITLE_RANGE,
+        Reach::Nowhere => false,
+    }
 }
 
 /// Whether a scripted line turns its speaker's body to its target: the
@@ -133,6 +166,10 @@ pub(super) struct Scripted {
     subtitle: Option<String>,
     /// The response being said forces its subtitle.
     forced: bool,
+    /// The output model it is heard through, when not the default.
+    output: Option<GlobalFormId>,
+    /// Where the response being said is heard.
+    reach: Reach,
     /// How a scene stages the line.
     stage: SayStage,
     /// The speaker's body was turned to the target ([`Ai::talk`]).
@@ -161,6 +198,8 @@ impl Scripted {
             speech: None,
             subtitle: None,
             forced: false,
+            output: None,
+            reach: Reach::Near,
             stage,
             facing: false,
             warmed: false,
@@ -171,17 +210,17 @@ impl Scripted {
 
 impl Scripted {
     /// The line `text` is being said.
-    fn show(&mut self, text: &str, forced: bool) {
+    fn show(&mut self, text: &str, forced: bool, output: Option<GlobalFormId>) {
         self.subtitle = (!text.is_empty()).then(|| subtitle_text(&self.name, text));
         self.forced = forced;
+        self.output = output;
     }
 
     /// The subtitle of the line being said, for a speaker `distance` away.
     fn subtitle_at(&self, distance: f32) -> Option<&str> {
-        let anywhere = self.stage.show_all_text || self.forced;
         self.subtitle
             .as_deref()
-            .filter(|_| subtitle_shows(distance, anywhere))
+            .filter(|_| subtitle_shows(self.reach, distance, self.forced))
     }
 }
 
@@ -466,6 +505,7 @@ impl<A: AudioOut> Session<A> {
         };
         let player = self.camera.position;
         let space = self.travel.current();
+        let me = rt.player();
         let mut finished = Vec::new();
         for s in &mut self.scripted {
             if !std::mem::replace(&mut s.warmed, true) {
@@ -501,12 +541,13 @@ impl<A: AudioOut> Session<A> {
                         voice,
                         emotion,
                         forced,
+                        output,
                         ..
                     } => {
                         eprintln!("say {:08x}: {text:?}", s.speaker.local_id());
-                        s.show(&text, forced);
+                        s.show(&text, forced, output);
                         s.voice = match (self.audio.as_mut(), &voice, mouth) {
-                            (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at)),
+                            (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at, output)),
                             _ => None,
                         };
                         match s.voice {
@@ -538,6 +579,21 @@ impl<A: AudioOut> Session<A> {
             if s.conversation.is_closed() {
                 finished.push((s.id, s.speaker, s.facing));
                 continue;
+            }
+            // Asked each frame: the speaker walks and either may change
+            // space while it talks.
+            let placed = self
+                .audio
+                .as_mut()
+                .is_none_or(|a| a.voice_model(s.output).is_some());
+            let elsewhere = rt.distance(s.speaker, me) == Some(f32::MAX);
+            s.reach = reach(placed, s.stage.in_head, elsewhere);
+            if let (Some(audio), Some(v), Some(at)) = (self.audio.as_mut(), s.voice, mouth) {
+                match s.reach {
+                    Reach::Anywhere => {}
+                    Reach::Near => audio.place_speech(v, at, true),
+                    Reach::Nowhere => audio.place_speech(v, at, false),
+                }
             }
             // The lips of the line being said (the face stays up between
             // its lines).
@@ -600,7 +656,10 @@ impl<A: AudioOut> Session<A> {
             .scripted
             .iter()
             .filter_map(|s| {
-                let d = Vec3::from(rt.position(s.speaker)?).distance(player);
+                let d = match s.reach {
+                    Reach::Anywhere => 0.0,
+                    _ => Vec3::from(rt.position(s.speaker)?).distance(player),
+                };
                 Some((d, s.subtitle_at(d)?))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -705,6 +764,7 @@ impl<A: AudioOut> Session<A> {
                     text,
                     voice,
                     emotion,
+                    output,
                     ..
                 } => {
                     eprintln!(
@@ -714,7 +774,7 @@ impl<A: AudioOut> Session<A> {
                     let shown = self.settings.on(DIALOGUE_SUBTITLES);
                     menu.subtitle(if shown { &text } else { "" });
                     talk.voice = match (self.audio.as_mut(), &voice, mouth(rt, speaker)) {
-                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at)),
+                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at, output)),
                         _ => None,
                     };
                     match talk.voice {
@@ -805,28 +865,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_forced_subtitle_shows_however_far_its_speaker_is() {
-        let said = |forced: bool| {
-            let mut s = Scripted::new(
-                1,
-                GlobalFormId::new(0, 1),
-                "Ulfric".into(),
-                Vec::new(),
-                SayStage::default(),
-                dialogue::LINE_PAUSE,
-            );
-            s.show("Fus.", forced);
-            s.subtitle_at(SUBTITLE_RANGE * 10.0).map(str::to_owned)
-        };
-        assert_eq!(said(false), None);
-        assert_eq!(said(true).as_deref(), Some("Ulfric: Fus."));
+    fn a_line_is_heard_around_its_speaker_in_the_players_space() {
+        assert_eq!(reach(true, false, false), Reach::Near);
+        assert_eq!(reach(true, false, true), Reach::Nowhere);
+        // No place: a model without attenuation, or in the player's head.
+        assert_eq!(reach(false, false, true), Reach::Anywhere);
+        assert_eq!(reach(true, true, true), Reach::Anywhere);
     }
 
     #[test]
-    fn a_scene_that_shows_all_text_shows_it_at_any_distance() {
-        assert!(subtitle_shows(SUBTITLE_RANGE, false));
-        assert!(!subtitle_shows(SUBTITLE_RANGE + 1.0, false));
-        assert!(subtitle_shows(SUBTITLE_RANGE * 10.0, true));
+    fn a_subtitle_shows_near_and_a_forced_one_farther() {
+        let far = SUBTITLE_RANGE + 1.0;
+        assert!(subtitle_shows(Reach::Near, SUBTITLE_RANGE, false));
+        assert!(!subtitle_shows(Reach::Near, far, false));
+        assert!(subtitle_shows(Reach::Near, far, true));
+        assert!(!subtitle_shows(Reach::Nowhere, 0.0, true));
+        assert!(subtitle_shows(Reach::Anywhere, f32::MAX, false));
     }
 
     #[test]
@@ -835,7 +889,7 @@ mod tests {
         let face = SayStage {
             target,
             face_target: true,
-            show_all_text: false,
+            in_head: false,
             dying: false,
             cuts: None,
         };

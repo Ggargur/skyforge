@@ -326,9 +326,27 @@ pauses was running is not saved: after a load the line is said at once.
 A scene line says who it is for (the action's target alias, `HTID`: 6328 of the 11894 lines of
 the masters have one): the speaker's head turns to it, and with the action flag `0x8000` ("Face
 Target", 2825 lines) its body too, unless the speaker runs a scene package or talks to the
-player. The scene flag `0x4` is "Show All Text" (UESP's `SCEN` page): the subtitles of its lines
-show at any distance instead of within 1500 units. Not verified: that this is what the original
-does with the flag and the distance it otherwise uses.
+player.
+
+## Where a line is heard
+
+A line a script, a scene or an actor's own AI has said is voiced and subtitled only around its
+speaker: in the player's interior or worldspace (TODO(unverified): from the maintainer's
+knowledge of the game, no source says it). Elsewhere it still runs for the length of its voice
+file, silent and unread, so scenes and waiting scripts go on; walking in mid-line brings it back.
+
+- The voice falls off as its output model says: the response's "Audio Output Override" (`INFO`
+  `ONAM`, CK wiki "Topic Info": "audible at a much larger radius than usual"), else the default
+  object `DOP2`, `SOMDialogue3DDefault` (full to 70 units, gone at 3000). The overrides of the
+  masters reach up to 10000 (dragons, Paarthurnax, Alduin), 8000 (424 responses) and 6000.
+- A model that does not attenuate has no place: `SOMDialogue2D` (322 responses, among them the
+  Daedric princes' and Potema's) is heard and read anywhere (CK wiki "Sound Output Model",
+  "Attenuates With Distance"). So is a `Say` with `abSpeakInPlayersHead` (CK wiki "Say -
+  ObjectReference").
+- The subtitle shows within 1500 units (TODO(unverified)), and at any distance in the player's
+  space for a response flagged "Force Subtitle" (CK wiki "Topic Info").
+- The scene flag `0x4`, "Show All Text", changes nothing: UESP's `SCEN` page calls it whether the
+  box is selected in the Creation Kit, and 1394 of the masters' 2130 scenes carry it.
 
 The head stays on that target once the line is over, until another action of the actor names
 one or the scene ends (CK wiki "Scenes Tab"); the action flag "Headtrack Player" (`0x20000`,

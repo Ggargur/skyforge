@@ -1,0 +1,65 @@
+//! Lines heard and read only near (issue #602), on the game's data: the
+//! priestess's line of a scene that loops in Markarth from the start of
+//! every game. Needs a GPU and
+//! SKYRIM_DATA.
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
+//!     --test it voices_near_real:: -- --ignored --nocapture
+//! ```
+
+use sky_audio::VoiceId;
+use sky_game::audio::bank::VOICE_CATEGORY;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::session::Session;
+use sky_loadorder::GlobalFormId;
+
+use crate::common::Headless;
+use crate::common::real::{Place, start};
+
+/// The responses of `T01ExaltedProtocolScene`.
+const HAMALS: [&str; 3] = ["000c7004", "000c7006", "000c7007"];
+
+fn audio(s: &Session<FakeAudio>) -> &FakeAudio {
+    &s.audio().expect("audio").out
+}
+
+/// The voice line playing whose file name holds one of `names`.
+fn voice_of(s: &Session<FakeAudio>, names: &[&str]) -> Option<VoiceId> {
+    let a = audio(s);
+    a.playing
+        .iter()
+        .find(|(_, p)| p.1.category == VOICE_CATEGORY && names.iter().any(|n| p.0.contains(n)))
+        .map(|(&id, _)| id)
+}
+
+fn subtitle(r: &mut Headless) -> Option<String> {
+    let hud = r.session.ui_mut().and_then(|u| u.hud()).expect("hud");
+    hud.shown_subtitle().map(str::to_owned)
+}
+
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_scene_line_said_in_another_city_is_neither_heard_nor_read() {
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |c| {
+        c.ui.on = true;
+        c.audio = Some(Box::new(FakeAudio::timed));
+    }) else {
+        return;
+    };
+    r.until("her line", 180, |s, _| voice_of(s, &HAMALS).is_some());
+    let voice = voice_of(&r.session, &HAMALS).expect("playing");
+    r.wait(10);
+    let volume = audio(&r.session)
+        .volumes
+        .iter()
+        .rev()
+        .find(|(id, _)| *id == voice)
+        .map(|v| v.1);
+    assert_eq!(volume, Some(0.0), "silent from another space");
+    let shown = subtitle(&mut r);
+    assert!(
+        !shown.as_deref().is_some_and(|t| t.contains("Hamal")),
+        "{shown:?}"
+    );
+}
