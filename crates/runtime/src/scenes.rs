@@ -69,8 +69,8 @@
 //!   package being done. One whose actor dies or is disabled meanwhile
 //!   counts as complete (CK wiki "Scenes Tab", "Edit Actor Flags"), and
 //!   so does one its conditions refused, which is never run
-//!   (TODO(unverified): the original's rule). An actor who is not loaded
-//!   is given no package and is waited for the whole time.
+//!   (TODO(unverified): the original's rule). An actor the AI has not
+//!   taken up (never loaded) is given no package and is waited for.
 //! - **Timer**: done after its seconds.
 //! - Player dialogue and combat actions (types 3 and 4) are done at once:
 //!   none of the 16276 actions of the masters has either type (only the

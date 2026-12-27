@@ -3315,7 +3315,8 @@ fn directed_world(done: f32) -> Arc<World<'static>> {
 
 /// A scene's package is asked its conditions as its action starts, offstage
 /// as on screen: one that stops holding stays, and the arrival is told to
-/// the scene; one refused at the start is not taken up later.
+/// the scene; one refused at the start is not taken up later, and is not
+/// waited for.
 #[test]
 fn offstage_a_scene_package_keeps_the_answer_of_its_start() {
     let id = |local: u32| GlobalFormId::new(1, local);
@@ -3333,24 +3334,31 @@ fn offstage_a_scene_package_keeps_the_answer_of_its_start() {
         assert!(rt.start_quest(id(HER_QUEST)));
         rt.run_ops(1_000_000);
         assert!(rt.start_scene(id(HER_SCENE), true));
-        // The action starts, and is asked.
+        // The action starts, and is asked. Refused, it is complete and the
+        // scene ends.
         for _ in 0..3 {
             g.frame();
         }
         let rt = g.host.runtime_mut().expect("runtime");
-        assert_eq!(rt.scene_packages(), [(gid(ACTOR), id(TO_TOWN))]);
+        let given = if held {
+            vec![(gid(ACTOR), id(TO_TOWN))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(rt.scene_packages(), given);
+        assert_eq!(rt.scene_playing(id(HER_SCENE)), held);
         rt.set_stage(id(HER_QUEST), 20);
         rt.run_ops(1_000_000);
-        let mut over = false;
         for _ in 0..300 {
             g.frame();
             let rt = g.host.runtime_mut().expect("runtime");
-            over = !rt.scene_playing(id(HER_SCENE));
-            if over {
+            if !rt.scene_playing(id(HER_SCENE)) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(over, held, "the arrival, told to the scene");
+        let rt = g.host.runtime_mut().expect("runtime");
+        assert!(!rt.scene_playing(id(HER_SCENE)), "the arrival, told");
+        assert_eq!(rt.scene_packages(), []);
     }
 }
