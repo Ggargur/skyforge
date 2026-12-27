@@ -31,7 +31,13 @@ pub struct Models(HashMap<String, String>);
 impl Models {
     pub fn read(world: &World<'_>) -> Models {
         let mut map = HashMap::new();
-        for id in world.ids_with_signature(*b"ANIO") {
+        // Two vanilla editor ids are two records' (Dawnguard's and
+        // HearthFires' `AnimObjectDrawBlade` and `AnimObjectWoodScrap`):
+        // the later in the load order. TODO(unverified): which one the
+        // original takes.
+        let mut ids = world.ids_with_signature(*b"ANIO");
+        ids.sort();
+        for id in ids {
             let found = world.with_record(id, |_, body| {
                 let edid = sky_esp::Subrecords::new(body.data())
                     .filter_map(Result::ok)

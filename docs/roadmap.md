@@ -111,7 +111,7 @@ Done:
 
 Open:
 - Turn and stop root motion, other graph modifiers (#254); flying leftovers (#267); additive and blend checks (#269, #307)
-- Idle markers (#516); the 13 props no human movement graph names (#602); lips of some NPCs, legs when attacking on the move (#602)
+- Idle markers (#516); the 13 props the human `mt_behavior.hkx` does not name (#602); lips of some NPCs, legs when attacking on the move (#602)
 
 ### AI
 

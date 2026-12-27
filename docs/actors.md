@@ -704,7 +704,8 @@ the mesh's `Prn` names and taken away on `AnimObjectUnequip`
 go when the graph is dropped out of its idle (`IdleForceDefaultState`, a
 weapon drawn, a stagger, a knockdown), by the dead, and by a load. Nothing
 of it is saved: the graph asks again as it enters its states. Of the 80
-`ANIO` records, the human `mt_behavior.hkx` of both views names 67.
+`ANIO` editor ids (82 records), the human `mt_behavior.hkx` files (third and first person)
+name 67 between them.
 
 At a crafting bench the view is the actor's own camera. The bench states of
 `mt_behavior.hkx` (sharpening wheel, forge, enchanter, tanning rack,
