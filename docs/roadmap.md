@@ -76,7 +76,7 @@ Done:
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
 - The story manager's change of location, sent for the player (#514)
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
-- In the keep, Hadvar's side plays through the store room, Ralof's to the torture room
+- In the keep, Hadvar's side plays out of the way out to `MQ102`, Ralof's to the torture room
 
 Open:
 - The rest of the keep and the opening (#288)
