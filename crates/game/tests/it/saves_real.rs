@@ -418,6 +418,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         followers,
         teammates,
         breath,
+        harvested,
         teleports,
         tethers,
         held_idles,
@@ -580,6 +581,9 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         o.push("followers".into());
     }
     list("teammates", teammates, &b.teammates, &mut o);
+    if *harvested != b.harvested {
+        o.push("harvested".into());
+    }
     if breath.to_bits() != b.breath.to_bits() {
         o.push("breath".into());
     }

@@ -94,6 +94,27 @@ impl StartDate {
         )
     }
 
+    /// The season `days` game days after the start: 0 spring (First Seed
+    /// to Second Seed) to 3 winter. TODO(unverified): which months the
+    /// harvest chances of spring are for.
+    pub fn season(self, days: f64) -> usize {
+        let passed = if days.is_finite() && days > 0.0 {
+            days.min(f64::from(u32::MAX / 2)) as u32
+        } else {
+            0
+        };
+        let mut day = (self.day_of_year + passed) % YEAR;
+        let mut month = 0;
+        for (_, length) in MONTHS {
+            if day < length {
+                break;
+            }
+            day -= length;
+            month += 1;
+        }
+        ((month + 10) % 12) / 3
+    }
+
     /// The date `days` game days after the start (a fraction of a day is
     /// ignored; a negative or not-a-number count is the start).
     pub fn date_text(self, days: f64) -> String {
@@ -185,5 +206,17 @@ mod tests {
     #[test]
     fn a_huge_count_does_not_panic() {
         assert!(StartDate::default().date_text(1e300).contains("4E"));
+    }
+
+    #[test]
+    fn the_seasons_are_the_months_by_threes_from_first_seed() {
+        // The game starts in Last Seed, the summer's last month.
+        let start = StartDate::default();
+        assert_eq!(start.season(0.0), 1);
+        assert_eq!(start.season(15.0), 2, "Hearthfire");
+        let new_year = StartDate::new(1.0, 0.0, 202.0);
+        assert_eq!(new_year.season(0.0), 3, "Morning Star");
+        assert_eq!(new_year.season(59.0), 0, "First Seed");
+        assert_eq!(start.season(f64::NAN), 1);
     }
 }

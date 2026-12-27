@@ -77,6 +77,7 @@ pub mod entry_point {
     pub const MAKE_LOCKPICKS_UNBREAKABLE: u8 = 65;
     pub const SHOULD_APPLY_PLACED_ITEM: u8 = 84;
     pub const MOD_LOCKPICKING_CRIME_CHANCE: u8 = 86;
+    pub const MOD_INGREDIENTS_HARVESTED: u8 = 87;
     pub const MOD_LOCKPICKING_KEY_REWARD_CHANCE: u8 = 90;
     pub const MOD_COMMANDED_ACTOR_LIMIT: u8 = 68;
     pub const APPLY_SNEAKING_SPELL: u8 = 69;

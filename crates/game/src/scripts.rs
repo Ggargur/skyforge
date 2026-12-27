@@ -645,12 +645,36 @@ impl Table {
         }
     }
 
+    /// Shows the plant `id` harvested (`Some`: whether it is a tree) or
+    /// with its own model again: the next [`Table::apply`] adds it anew.
+    fn set_harvested(&mut self, id: GlobalFormId, harvested: Option<bool>) {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return;
+        };
+        let Some(d) = e.draw.as_mut().filter(|d| d.actor.is_none()) else {
+            return;
+        };
+        let (path, _) = sky_render::split_harvested_key(&d.model);
+        let want = match harvested {
+            Some(tree) => sky_render::harvested_key(path, tree),
+            None => path.to_owned(),
+        };
+        if want == d.model {
+            return;
+        }
+        if let Some(old) = e.shown.take() {
+            take_back(&mut self.add, &mut self.remove, (id.0, &d.model, old));
+        }
+        d.model = want;
+    }
+
     /// Draws the actor `id` as the runtime has it: lying down (dead, or a
     /// living actor thrown down as a ragdoll, [`Runtime::is_fallen`]) or
     /// standing, and a corpse whose head was cut off (a killmove, in this
     /// or an earlier session) beheaded ([`Runtime::note_beheaded`]).
     fn set_body(&mut self, id: GlobalFormId, rt: &Runtime) {
         self.set_model(id, rt.damaged_model(id));
+        self.set_harvested(id, rt.harvested_look(id));
         self.set_dead(id, rt.is_fallen(id));
         self.set_decapitated(id, rt.is_beheaded(id));
     }
@@ -2317,6 +2341,10 @@ impl ScriptHost {
     ) -> Option<CrosshairPrompt> {
         let e = self.table.entries.get(&id)?;
         let rt = self.runtime.as_ref()?;
+        // Nothing left to harvest, nothing to say.
+        if rt.is_harvested(id) {
+            return None;
+        }
         let info = rt.reference_info(id);
         // A leveled lock shows the level it has risen to.
         let lock = rt.lock_level_of(id).map(|l| l.value());

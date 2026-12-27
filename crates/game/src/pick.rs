@@ -182,19 +182,22 @@ pub fn first<'a>(
         };
         let b = local.transformed(&c.transform);
         if activatable {
-            let Some(at_box) = ray_enters(origin, dir, &b) else {
-                continue;
-            };
-            if at_box > reach {
-                continue;
-            }
+            // Triangles answer for themselves, also from inside their
+            // box (a tall bush's holds the eye of who stands by it); a
+            // box alone is picked only from outside.
             let t = if scene.has_triangles(c.model) {
+                if ray_box(origin, dir, &b).is_none_or(|(near, _)| near > reach) {
+                    continue;
+                }
                 match scene.ray_hit(c.model, &c.transform, origin, dir) {
                     Some(t) => t,
                     None => continue,
                 }
             } else {
-                at_box
+                match ray_enters(origin, dir, &b) {
+                    Some(t) => t,
+                    None => continue,
+                }
             };
             if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
                 best = Some((c.id, t));
@@ -281,6 +284,28 @@ mod tests {
         // Out of reach by collision.
         let rays = Rays(HashMap::from([(1, Some(600.0))]));
         assert_eq!(pick(vec![cand(1, true)], &rays), None);
+    }
+
+    #[test]
+    fn a_mesh_is_picked_from_inside_its_box() {
+        let square = vec![
+            Vec3::new(0.0, -5.0, -5.0),
+            Vec3::new(0.0, 5.0, -5.0),
+            Vec3::new(0.0, 5.0, 5.0),
+            Vec3::new(0.0, -5.0, 5.0),
+        ];
+        let mut scene = RecordingScene {
+            bounds: Some(cube(Vec3::ZERO, 200.0)),
+            ..RecordingScene::default()
+        };
+        let mesh = sky_render::PickMesh::from_triangles(square, vec![[0, 1, 2], [0, 2, 3]]);
+        scene.picks.insert("meshes/a.nif".into(), mesh);
+        let rays = Rays(HashMap::new());
+        let hit = first(Vec3::ZERO, Vec3::X, 512.0, [cand(1, true)], &scene, &rays);
+        assert!(
+            hit.is_some_and(|(_, t)| (t - 100.0).abs() < 1e-3),
+            "{hit:?}"
+        );
     }
 
     #[test]

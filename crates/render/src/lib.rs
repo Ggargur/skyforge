@@ -53,7 +53,9 @@ pub use lights::{Fog, LightSelector, Lighting, PointLight, ShadingSpace};
 pub use map_picture::MapShot;
 pub use material::{Material, PipelineKey};
 pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh, ray_box};
-pub use model::{InvMarker, Model, ModelOptions, SkyKind, SkyShape};
+pub use model::{
+    InvMarker, Model, ModelOptions, SkyKind, SkyShape, harvested_key, split_harvested_key,
+};
 pub use pick::PickMesh;
 pub use precipitation::PrecipitationFrame;
 pub use scene::LeafPose;

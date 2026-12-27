@@ -41,8 +41,10 @@ fn the_human_skeleton_gives_its_inertia_and_damping() {
     assert!((heaviest_turn - 0.253).abs() < 0.01, "{heaviest_turn}");
 }
 
-/// Long chains and many legs: with the solver's default iterations these
-/// were still creeping after half a minute, their joints never settling.
+/// Long chains and many legs: with the solver's default iterations the
+/// dragon, cow, mudcrab and sabrecat were still creeping after half a
+/// minute, their joints never settling (the wolf, giant and mammoth rest
+/// without the extra ones).
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn dropped_skeletons_come_to_rest() {

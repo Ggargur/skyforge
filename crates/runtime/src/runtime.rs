@@ -147,6 +147,9 @@ pub struct StartupReport {
 /// most; the oldest is dropped past this.
 pub const MAX_QUEUED_TELEPORTS: usize = 8;
 
+/// Furniture activations the host has not taken yet, at most.
+const MAX_QUEUED_FURNITURE: usize = 64;
+
 /// Game state plus the Papyrus VM, bound together. See the crate docs.
 pub struct Runtime {
     pub(crate) vm: Vm,
@@ -164,6 +167,11 @@ pub struct Runtime {
     pub(crate) scriptless: HashSet<GlobalFormId>,
     /// Load doors scripts activated for the player, oldest first.
     pub(crate) teleports: VecDeque<Teleport>,
+    /// Furniture somebody other than the player activated, `(actor,
+    /// furniture)`, that the host has not seated yet
+    /// ([`Runtime::take_furniture_uses`]). The host takes it in the same
+    /// frame, so a save never holds one.
+    pub(crate) furniture_uses: Vec<(GlobalFormId, GlobalFormId)>,
 }
 
 /// Startup work deferred until every script is attached.
@@ -217,6 +225,7 @@ impl Runtime {
             deferred: None,
             scriptless: HashSet::new(),
             teleports: VecDeque::new(),
+            furniture_uses: Vec::new(),
         }
     }
 
@@ -509,6 +518,12 @@ impl Runtime {
         blocked: Option<bool>,
     ) -> (usize, DefaultAction) {
         let action = self.default_processing(target, default_only, blocked);
+        if let (DefaultAction::UseFurniture, Some(actor)) = (action, activator)
+            && actor != self.player()
+            && self.furniture_uses.len() < MAX_QUEUED_FURNITURE
+        {
+            self.furniture_uses.push((actor, target));
+        }
         let arg = self.activator_value(activator);
         let handlers = if default_only {
             0
@@ -570,6 +585,14 @@ impl Runtime {
         self.teleports.push_back(t);
     }
 
+    /// Who activated furniture since the last call and is to use it, the
+    /// default processing of furniture (CK wiki "Activate -
+    /// ObjectReference"): `(actor, furniture)`, in order. The player's is
+    /// in what [`Runtime::activate`] returns.
+    pub fn take_furniture_uses(&mut self) -> Vec<(GlobalFormId, GlobalFormId)> {
+        std::mem::take(&mut self.furniture_uses)
+    }
+
     /// The next trip a script gave the player: its `Activate` on a load
     /// door (the activate key returns its own from [`Runtime::activate`])
     /// or its `MoveTo` on the player.
@@ -607,7 +630,11 @@ impl Runtime {
             b"ACHR" => "Actor",
             _ => base.map_or("Form", |b| st.form_type(b)),
         };
-        let (action, open) = activation::decide(target, &facts, ignore_block);
+        let (mut action, open) = activation::decide(target, &facts, ignore_block);
+        // Nothing is left to harvest.
+        if action == DefaultAction::Harvest && st.harvested.contains(&target) {
+            action = DefaultAction::None;
+        }
         if let Some(state) = open
             && let Some(r) = st.reference(target)
             && r.open_state != state

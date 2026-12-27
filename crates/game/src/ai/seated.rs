@@ -5,6 +5,7 @@
 //!   executioner's block (`HeadChopBlockHookupSCRIPT`) waits for that from
 //!   the executioner, the guard and the victim. Read from that script; the
 //!   only other word on it found is a web search's excerpt of forum posts.
+//!   One whose activation put it there does not activate it again.
 //! * A part in an idle played together is played again to an actor back
 //!   on its marker after a load ([`sky_runtime::scene_idles`]).
 //! * A clip that raises `KillActor` kills the actor playing it, with no
@@ -145,7 +146,10 @@ impl AiDriver {
                             a.play(&idle);
                         }
                     }
-                    rt.activate(furniture, Some(actor));
+                    // One who sits because it activated it has done so.
+                    if !self.ai.sat_as_ordered(actor, furniture) {
+                        rt.activate(furniture, Some(actor));
+                    }
                 }
                 SeatEvent::Left(actor) => rt.drop_held_idle(actor),
                 SeatEvent::Kill(actor) => {

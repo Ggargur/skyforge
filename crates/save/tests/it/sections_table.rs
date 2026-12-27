@@ -560,6 +560,8 @@ fn full_save() -> SaveGame {
     };
     // `BRTH`
     rt.breath = 17.5;
+    // `HARV`
+    rt.harvested = vec![f(44)];
     // `ACTV`
     rt.delayed_activations = vec![(f(1), f(2), 2.5)];
     rt.object_states = vec![(f(3), vec![(1 << 32 | 4, 2)])];
@@ -684,6 +686,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
     (*b"FLWR", 1, 38, 0x2ed52774dec0a8a8),
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
+    (*b"HARV", 1, 5, 0xc707cec7b25cf739),
     (*b"INVT", 3, 69, 0x99f110501b2dfc77),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
@@ -1068,4 +1071,24 @@ fn a_hostile_breath_is_refused() {
     for held in [f32::NAN, f32::INFINITY, -1.0, 1e30] {
         assert!(with(held).is_err(), "{held}");
     }
+}
+
+/// The harvested plants come back, and one listed twice is refused.
+#[test]
+fn a_plant_harvested_twice_is_refused() {
+    let with = |plants: Vec<sky_loadorder::GlobalFormId>| {
+        let mut save = full_save();
+        save.runtime.harvested = plants;
+        read(&sky_save::write_without(
+            &save,
+            &PLUGINS,
+            &all_but(*b"HARV"),
+        ))
+    };
+    let plant = full_save().runtime.harvested;
+    assert_eq!(
+        with(plant.clone()).expect("read").0.runtime.harvested,
+        plant
+    );
+    assert!(with([plant.clone(), plant].concat()).is_err());
 }

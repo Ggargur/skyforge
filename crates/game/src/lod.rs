@@ -4,19 +4,21 @@
 //!
 //! * [`select`] is the pure level rule: a quadtree over the worldspace's
 //!   LOD grid, a block split into its four children while the camera is
-//!   closer to it than the distance of the children's level. The
-//!   distances are the original's `[TerrainManager]` defaults (High
-//!   preset): level 4 within `fBlockLevel0Distance` (35000), level 8 within
-//!   `fBlockLevel1Distance` (70000), level 16 within
-//!   `fBlockMaximumDistance` (250000), level 32 beyond. Distances are
-//!   measured to the nearest point of the block.
+//!   closer to it than the distance of the children's level: level 4
+//!   within `fBlockLevel0Distance`, level 8 within `fBlockLevel1Distance`,
+//!   level 16 within `fBlockMaximumDistance`, level 32 beyond. They are the
+//!   inis' `[TerrainManager]` values ([`LodDistances`]; the High preset's,
+//!   35000, 70000 and 250000, without them). Distances are measured to the
+//!   nearest point of the block.
 //! * [`swap`] decides when blocks change level: an old block stays drawn
 //!   until every new block that overlaps it is ready, then they swap in the
 //!   same frame. So moving never opens a hole and two levels never draw
 //!   the same ground.
 //! * [`LodStream`] runs both every frame; loads never block the caller.
-//!   A block's `.btr`, `.bto` and `.btt` (tree billboards) load together;
-//!   the scene dissolves swapped blocks into each other.
+//!   A block's `.btr` and `.bto` load together; the tree billboards
+//!   (`.btt`) have a stream of their own ([`LodStream::trees`]) with its
+//!   distance, `fTreeLoadDistance`. The scene dissolves swapped blocks
+//!   into each other.
 //!
 //! LOD under the cells loaded at full detail is hidden: object segments
 //! per cell, level-4 water per cell, terrain per pixel (see
