@@ -3,10 +3,10 @@
 //! `SKYRIM_DATA=... cargo test -p sky-game --test it swing_legs_real:: -- --ignored --nocapture`
 //!
 //! The swing is a full-body blend of standing, walking and running attack
-//! clips, placed by the way the actor goes and by `SpeedDamped`, which in
-//! third person the graph moves only while an attack state runs. So a
-//! swing's legs start at the speed the last swing left (none before the
-//! first) and reach the running clip some tenths of a second later, while
+//! clips, placed by the way the actor goes and by `SpeedDamped`, which the
+//! graph moves only in a few states, the attack states among them. So a
+//! sword's swing starts its legs at the speed the last one left (none before
+//! the first) and reaches the running clip some tenths of a second later, while
 //! the body already runs. TODO(unverified): whether the original's engine
 //! also writes `SpeedDamped`; no source says, so this engine does not.
 
@@ -189,9 +189,9 @@ fn vanilla() -> Option<(Arc<Project>, Legs)> {
 }
 
 /// Each way has its own running swing, and once the damped speed has
-/// caught up the planted foot goes back against the way the body goes. A
-/// clip of another way would leave it at twice the run's speed or more.
-/// What is left is the clips' own slide.
+/// caught up the planted foot goes back against the way the body goes. The
+/// opposite way's clip would leave it near twice the body's speed. What is
+/// left is the clips' own slide.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_swing_on_the_move_steps_the_way_the_player_goes() {
