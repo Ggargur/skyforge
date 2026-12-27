@@ -1480,3 +1480,29 @@ fn a_package_of_an_actor_who_dies_or_is_disabled_is_not_waited_for() {
         assert_eq!(rt.scene_packages(), []);
     }
 }
+
+/// `IsInScene`: 1 for whom a playing scene has, 0 for anyone else and
+/// once it is over.
+#[test]
+fn the_condition_is_in_scene_asks_the_playing_scenes() {
+    let in_scene = [sky_conditions::Cond {
+        function: 590,
+        operator: Some(sky_records::condition::Operator::Equal),
+        or: false,
+        swap_subject_target: false,
+        against: sky_conditions::Against::Float(1.0),
+        params: [sky_conditions::Param::None, sky_conditions::Param::None],
+        run_on: sky_records::condition::RunOn::Subject,
+        reference: None,
+        param3: -1,
+        link_keyword: None,
+    }];
+    let mut rt = fresh();
+    assert!(!rt.conditions_pass(own(A), &in_scene));
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    assert!(rt.conditions_pass(own(A), &in_scene));
+    assert!(!rt.conditions_pass(rt.player(), &in_scene));
+    assert!(rt.stop_scene(own(S_TALK)));
+    assert!(!rt.conditions_pass(own(A), &in_scene));
+}

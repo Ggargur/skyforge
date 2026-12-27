@@ -688,7 +688,7 @@ activating it does not seat them (above).
 
 **Sitting down does things.** An actor on its marker activates the furniture,
 so its scripts get `OnActivate`; one whose activation put it there has done so
-already and does not again (but does after a load, as anybody on furniture). A clip that raises `KillActor` kills the
+already and does not again. A clip that raises `KillActor` kills the
 actor playing it, with no killer, and one that raises `Decapitate` takes its
 head off unless the actor is essential or protected (`ai/seated.rs`). That is
 how Helgen's first execution runs: the headsman, the captain and the prisoner

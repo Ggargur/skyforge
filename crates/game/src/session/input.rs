@@ -156,8 +156,11 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn apply_input(&mut self, input: &Input) {
         // Under the loading screen nothing is done; what is let go is.
         if self.loading.up {
-            for k in input.keys.iter().filter(|k| !k.pressed) {
-                self.key(*k);
+            // The console opens over the loading screen too.
+            for k in &input.keys {
+                if !self.console_key(*k) && !k.pressed {
+                    self.key(*k);
+                }
             }
             if input.pointer.contains(&Pointer::FocusLost) {
                 self.pointer(Pointer::FocusLost);
@@ -177,6 +180,19 @@ impl<A: AudioOut> Session<A> {
     }
 
     fn pointer(&mut self, p: Pointer) {
+        // Under the console only what is let go does anything.
+        if self.console_is_open() {
+            match p {
+                Pointer::Cursor { x, y } => {
+                    self.cursor = (x, y);
+                    return;
+                }
+                Pointer::Button { pressed: true, .. }
+                | Pointer::Wheel { .. }
+                | Pointer::Motion { .. } => return,
+                Pointer::Button { .. } | Pointer::FocusLost => {}
+            }
+        }
         match p {
             Pointer::Cursor { x, y } => {
                 // The right button drags the figure of character creation.
@@ -387,6 +403,9 @@ impl<A: AudioOut> Session<A> {
     /// A key: to the menu that has the input, or the game's held keys and
     /// one-shot actions.
     fn key(&mut self, k: Key) {
+        if self.console_key(k) {
+            return;
+        }
         // A key held since before it opened the name field (R, Done) does
         // not type into it.
         if self.name_opener == Some(k.code) {

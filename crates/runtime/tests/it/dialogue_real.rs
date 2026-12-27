@@ -1554,3 +1554,58 @@ fn a_line_about_grelod_waits_for_her_death() {
     assert!(g.rt.kill(grelod, None));
     assert!(holds(&g, grelod, &count).0);
 }
+
+/// "Hours Until Reset" on the masters' own line: alms given to a beggar
+/// (four hours) are not asked of the player by that beggar again, and by
+/// another they are.
+#[test]
+#[ignore]
+fn a_beggar_given_alms_is_not_offered_them_again_until_the_reset() {
+    let Some(mut g) = new_game() else { return };
+    let player = g.rt.player();
+    g.rt.add_item(player, GlobalFormId(0xF), 100);
+    let beggars = [g.actor("Brenuin"), g.actor("Silda")];
+    let alms = GlobalFormId(0x0006_001F);
+    let offered = |g: &mut Game, who: GlobalFormId| {
+        g.rt.dialogue_start(who);
+        let listed = g.rt.dialogue_topics(who).iter().any(|c| c.topic == alms);
+        g.rt.dialogue_close(who);
+        listed
+    };
+    assert!(offered(&mut g, beggars[0]) && offered(&mut g, beggars[1]));
+    g.rt.dialogue_start(beggars[0]);
+    let given = g.rt.dialogue_choose(beggars[0], alms);
+    assert!(!given.is_empty());
+    g.rt.dialogue_close(beggars[0]);
+    assert!(!offered(&mut g, beggars[0]), "within the reset");
+    assert!(offered(&mut g, beggars[1]), "another beggar");
+    g.rt.advance_time(Duration::from_secs(1), false, 4.5);
+    assert!(offered(&mut g, beggars[0]), "reset");
+}
+
+/// Farengar asks for his book back in a blocking line with choices, whose
+/// script sets the stage that ends the line. Called out as the player
+/// walks by, it would close its own choices.
+#[test]
+#[ignore]
+fn a_line_whose_script_closes_its_choices_is_not_called_out_in_passing() {
+    let Some(mut g) = new_game() else { return };
+    let line = GlobalFormId(0x000E_0EB9);
+    assert!(g.rt.set_stage(GlobalFormId(0x000D_0800), 180));
+    g.rt.run_ops(1_000_000);
+    let farengar = g.actor("FarengarSecretFire");
+    let passing = sky_runtime::ambient::Nearby {
+        distance: 200.0,
+        sees_player: true,
+        ..nearby(farengar, sky_runtime::ambient::Mood::Calm)
+    };
+    g.rt.ambient_update(0.25, &[passing]);
+    for s in g.rt.take_say_requests() {
+        assert!(s.lines.iter().all(|l| l.info != line));
+        g.rt.say_finished(s.id);
+    }
+    g.rt.run_ops(1_000_000);
+    let said = g.rt.dialogue_start(farengar);
+    assert_eq!(said.first().map(|l| l.info), Some(line));
+    assert!(!g.rt.dialogue_topics(farengar).is_empty());
+}

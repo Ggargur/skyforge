@@ -21,6 +21,8 @@ const EITHER: u32 = 0x0100_000B;
 const ANYONE: u32 = 0x0100_000C;
 const MALE_VOICE: u32 = 0x0100_000D;
 const FEMALE_VOICE: u32 = 0x0100_000E;
+/// The keyword `TEMPLATE` has and no other record.
+const BEAST: u32 = 0x0100_001A;
 const RANKED: u32 = 0x0100_000F;
 const RANKS: u32 = 0x0100_0010;
 const PRIVATE: u32 = 0x0100_0011;
@@ -49,6 +51,14 @@ fn npc(id: u32, female: bool, template: Option<u32>) -> Vec<u8> {
     }
     if let Some(t) = template {
         body.extend(sub(b"TPLT", &t.to_le_bytes()));
+    }
+    if id == TEMPLATE {
+        body.extend(sub(b"KWDA", &BEAST.to_le_bytes()));
+    }
+    if id == LEVELED {
+        // "Use Keywords" too (template flag 0x1000).
+        // Past the subrecord's header of six bytes.
+        body[6 + 19] = 0x10;
     }
     record(b"NPC_", 0, id, &body)
 }
@@ -301,4 +311,13 @@ fn a_load_forgets_what_was_read_of_a_created_actor() {
     assert_eq!(rt.voice_type(actor), Some(own(PRIVATE_VOICE)));
     rt.restore(&other.snapshot());
     assert_eq!(rt.voice_type(actor), Some(own(SERGEANT_VOICE)));
+}
+
+/// A base that uses its template's keywords has those of the pick its
+/// leveled list gives, to scripts and conditions alike.
+#[test]
+fn a_leveled_actor_has_the_keywords_of_its_template() {
+    let rt = booted();
+    assert!(rt.actor_has_keyword(own(LEVELED_REF), own(BEAST)));
+    assert!(!rt.actor_has_keyword(own(PLAIN_REF), own(BEAST)));
 }

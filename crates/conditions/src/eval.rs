@@ -146,6 +146,11 @@ pub trait Queries {
     fn dead_count(&mut self, base: GlobalFormId) -> Option<i32> {
         None
     }
+    /// `IsInScene`: whether a playing scene has the actor in it. None in
+    /// a host that plays no scenes.
+    fn in_scene(&mut self, actor: GlobalFormId) -> bool {
+        false
+    }
     /// Whether a reference is in `cell`.
     fn in_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) -> bool {
         false
@@ -1102,8 +1107,9 @@ fn function(
         },
         635 => on_ref(q, &|q, s| b(q.is_in_favor_state(s))),
         454 => q.teammate_count() as f32,
-        // No scenes or summons yet.
-        590 | 700 => 0.0,
+        590 => on_ref(q, &|q, s| b(q.in_scene(s))),
+        // No summons yet.
+        700 => 0.0,
         580 => on_ref(q, &|q, s| b(q.is_bleeding_out(s))),
         606 => match (form(p1), form(p2)) {
             (Some(l), Some(k)) => q.keyword_data(l, k),

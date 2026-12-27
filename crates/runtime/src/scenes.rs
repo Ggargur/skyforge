@@ -1049,7 +1049,7 @@ impl State {
 
     /// The scenes playing that `actor` has a part in, each with the phase it
     /// is at, in FormID order.
-    fn parts_of(&mut self, actor: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
+    pub(crate) fn parts_of(&mut self, actor: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
         let playing: Vec<_> = (self.scenes.playing.iter())
             .map(|(&s, p)| (s, p.phase, p.without.clone()))
             .collect();

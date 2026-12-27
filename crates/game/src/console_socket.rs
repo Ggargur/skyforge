@@ -213,7 +213,7 @@ mod unix {
             }
             match session {
                 // Under the loading screen a press does nothing.
-                Some(s) => self.hold(s.loading_screen_up(), &mut input),
+                Some(s) => self.hold(s.loading_screen_up() && !s.console_is_open(), &mut input),
                 None => {
                     for hold in self.holds.drain(..) {
                         hold.reply.send(Err("the game is gone".into()));
@@ -308,7 +308,12 @@ mod unix {
                     if !loading || self.holds[i].keys.is_empty() {
                         for &key in &self.holds[i].keys {
                             if !held(&self.holds, key) {
-                                input.merge(Input::press(key));
+                                let mut press = Input::press(key);
+                                // What the key types on a US layout.
+                                for k in &mut press.keys {
+                                    k.text = key_text(key);
+                                }
+                                input.merge(press);
                             }
                         }
                         self.holds[i].down = true;
@@ -437,8 +442,22 @@ mod unix {
             "f1" => K::F1,
             "f5" => K::F5,
             "f9" => K::F9,
+            "tilde" | "`" => K::Backquote,
+            "backspace" => K::Backspace,
+            "pageup" => K::PageUp,
+            "pagedown" => K::PageDown,
             _ => return None,
         })
+    }
+
+    /// The character a key of [`key_code`] types.
+    fn key_text(key: KeyCode) -> Option<char> {
+        if key == KeyCode::Space {
+            return Some(' ');
+        }
+        let name = format!("{key:?}");
+        let c = (name.strip_prefix("Key")).or_else(|| name.strip_prefix("Digit"))?;
+        c.chars().next().map(|c| c.to_ascii_lowercase())
     }
 
     fn accept(listener: &UnixListener, requests: &SyncSender<Request>) {
@@ -544,6 +563,18 @@ mod unix {
         use std::io::Read;
 
         use super::*;
+
+        /// A letter, digit or space held by a client types as a player's
+        /// key does; the console's own keys type nothing.
+        #[test]
+        fn a_held_key_types_what_it_does_on_a_us_layout() {
+            let typed = |name| key_code(name).and_then(key_text);
+            assert_eq!((typed("w"), typed("1")), (Some('w'), Some('1')));
+            assert_eq!(typed("space"), Some(' '));
+            for name in ["tilde", "enter", "backspace", "pageup", "escape"] {
+                assert!(key_code(name).is_some() && typed(name).is_none(), "{name}");
+            }
+        }
 
         /// A list of references or a report of frames is one line of some
         /// 100 KB: all of it goes out.

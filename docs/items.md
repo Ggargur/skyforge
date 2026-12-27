@@ -355,6 +355,20 @@ Natives:
 - `Actor`: `EquipItem`, `UnequipItem`, `IsEquipped`, `GetEquippedWeapon`,
   `GetEquippedArmorInSlot`, `GetEquippedShield`.
 
+Given a reference, `AddItem`, `RemoveItem` and `GetItemCount` mean that very
+object (the CK wiki's pages of the three): `AddItem` takes it from where it
+lies or from whoever holds it, `RemoveItem` deletes it or hands it on,
+`GetItemCount` answers 1 for its holder. Only a reference a quest alias
+names is followed from one inventory to another by trade, containers and the
+like; another one stays noted with whoever took it, and counts there while
+an item of its form is there. Copies of one form in one inventory are not
+told apart, so which improvement or charge goes with a named reference is
+the port's rule ([`copies`](../crates/runtime/src/copies.rs)). `AddItem`
+does not take an `Initially Disabled` reference lying in the world. Scripts
+of the masters that hand one to the player `Enable` it first; six quests
+also add one to an NPC without, which gives nothing here (TODO(unverified):
+what the original does).
+
 `Actor.SetOutfit` changes an actor's default outfit: the old one's pieces
 leave the inventory, the new one's are given and worn, whenever the actor
 is loaded and on its body, and they are what a reset or a respawn gives

@@ -473,6 +473,7 @@ pub mod ragdoll;
 pub mod regard;
 mod runtime;
 mod runtime_items;
+pub mod said_by;
 pub mod scene_idles;
 pub mod scenes;
 pub mod script_effects;

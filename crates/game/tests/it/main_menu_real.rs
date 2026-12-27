@@ -10,7 +10,7 @@ use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace_from;
 use sky_game::load::Sources;
 use sky_game::main_menu::{Choice, MainMenuScreen, mount, open};
-use sky_game::session::{Input, Pointer, Session, SessionConfig, UiConfig};
+use sky_game::session::{Input, Key, Pointer, Session, SessionConfig, UiConfig};
 use sky_game::sink::{NoRender, RecordingScene};
 use sky_ui::{SaveRow, UiKey, UiLayer, Value};
 use sky_world::World;
@@ -412,4 +412,43 @@ fn a_far_arrival_is_black_until_its_ground_is_there() {
     }
     assert!((game.0.camera().position - from).truncate().length() > 20_000.0);
     assert_eq!(game.0.fast_travels().0, 1);
+}
+
+/// The console opens over the main menu, where only `help` has a game to
+/// answer from, and its keys are not the menu's.
+#[test]
+#[ignore = "needs the game's data (SKYRIM_DATA)"]
+fn the_console_opens_over_the_main_menu() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut s = screen(dir.path());
+    let key = |s: &mut MainMenuScreen<FakeAudio>, code, text: Option<char>| {
+        for pressed in [true, false] {
+            let keys = vec![Key {
+                code,
+                pressed,
+                repeat: false,
+                text: text.filter(|_| pressed),
+            }];
+            let input = Input {
+                keys,
+                ..Input::default()
+            };
+            assert_eq!(s.step(DT, &input, None), None);
+        }
+    };
+    key(&mut s, KeyCode::Backquote, Some('`'));
+    assert!(s.ui_mut().console_open());
+    for line in ["help", "coc Riverwood"] {
+        for c in line.chars() {
+            key(&mut s, KeyCode::KeyW, Some(c));
+        }
+        key(&mut s, KeyCode::Enter, None);
+    }
+    let said = s.ui_mut().console().expect("the console").history();
+    assert!(said.contains("getstage <quest>"), "{said}");
+    assert!(said.contains("no game is running"), "{said}");
+    key(&mut s, KeyCode::Escape, None);
+    steps(&mut s, None, 60);
+    assert!(!s.ui_mut().console_open());
+    assert!(!s.waiting(), "no key reached the menu");
 }

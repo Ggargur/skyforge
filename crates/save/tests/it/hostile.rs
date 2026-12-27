@@ -500,6 +500,29 @@ fn hostile_dialogue_hours_are_refused() {
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(matches!(with(bad), Err(Error::Corrupt(_))), "{bad}");
     }
+    // Who said what: a finite hour, no entry twice.
+    let by = |entries: Vec<(u32, f64)>, all: Vec<u32>| {
+        let mut save = SaveGame::default();
+        let said = entries.iter().map(|&(i, u)| (gid(i), gid(MARKER), u));
+        save.runtime.dialogue_said_by = said.collect();
+        save.runtime.dialogue_said_by_all = all.into_iter().map(gid).collect();
+        let bytes = sky_save::write(&save, order.load_order());
+        sky_save::read(&bytes, order.load_order())
+    };
+    assert!(by(vec![(LEVER, f64::MAX)], vec![LEVER]).is_ok());
+    for bad in [
+        by(vec![(LEVER, f64::NAN)], vec![]),
+        by(vec![(LEVER, 1.0), (LEVER, 2.0)], vec![]),
+        by(vec![], vec![LEVER, LEVER]),
+    ] {
+        assert!(matches!(bad, Err(Error::Corrupt(_))));
+    }
+    // A speaker is in one exclusive branch.
+    let mut save = SaveGame::default();
+    save.runtime.dialogue_entered = vec![(gid(MARKER), gid(LEVER)); 2];
+    let bytes = sky_save::write(&save, order.load_order());
+    let read = sky_save::read(&bytes, order.load_order());
+    assert!(matches!(read, Err(Error::Corrupt(_))));
 }
 
 /// Effects a hostile `MAGI` gives: numbers that are not finite, a

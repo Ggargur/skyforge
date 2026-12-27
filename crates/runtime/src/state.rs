@@ -1326,8 +1326,9 @@ impl State {
     }
 
     /// `HasKeyword`, for scripts, conditions and the engine: the form's own
-    /// (a reference has its base's), an actor's race's, and a spell's
-    /// effects'.
+    /// (a reference has its base's), an actor's race's and those of the
+    /// record its template chain gives for "Use Keywords" (CK wiki
+    /// "Template Data"), and a spell's effects'.
     ///
     /// The CK wiki's "Race" page gives its keywords to all actors of the
     /// race, but does not name `HasKeyword`, whose pages speak of the base
@@ -1340,6 +1341,11 @@ impl State {
     /// TODO(unverified): any effect counts, not only the one being applied.
     pub fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
         if self.keywords_ref(form).contains(&keyword) {
+            return true;
+        }
+        if let Some(from) = self.actor_facts(form).map(|f| f.keywords_from)
+            && self.keywords_ref(from).contains(&keyword)
+        {
             return true;
         }
         if let Some(race) = self.actor_race(form) {

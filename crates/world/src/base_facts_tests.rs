@@ -61,6 +61,7 @@ fn facts_of(n: u8) -> BaseFacts {
         comes_back: false,
         off_stealth_meter: false,
         data_from: id(u64::from(n)),
+        keywords_from: id(u64::from(n)),
         ghost: false,
         invulnerable: false,
         bleeds: true,
@@ -127,6 +128,13 @@ fn each_fact_comes_from_the_record_its_flag_names() {
                 comes_back: true,
                 off_stealth_meter: true,
                 data_from: id(2),
+                ..own
+            },
+        ),
+        (
+            template_flags::KEYWORDS,
+            BaseFacts {
+                keywords_from: id(2),
                 ..own
             },
         ),
@@ -223,6 +231,7 @@ fn one_reference_gets_one_pick() {
         // It keeps its own base data.
         let picked = |n| BaseFacts {
             data_from: id(1),
+            keywords_from: id(1),
             ..facts_of(n)
         };
         assert!(got == picked(5) || got == picked(6), "{got:?}");

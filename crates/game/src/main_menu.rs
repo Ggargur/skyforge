@@ -20,13 +20,15 @@ use sky_vfs::Vfs;
 use sky_world::World;
 
 use crate::audio::AudioOut;
+use crate::console;
 use crate::controls::ControlMap;
 use crate::journal::{self, SaveEntry};
 use crate::load::Sources;
+use crate::session::console_screen::console_key;
 use crate::session::ui::ui_assets;
 use crate::session::{AudioStart, Input, Pointer, PointerButton, UiConfig};
 use crate::sink::UiTarget;
-use crate::ui::{MenuKeys, menu_key};
+use crate::ui::{KeyRouter, MenuKeys, menu_key};
 
 /// The main theme (`Skyrim - Sounds.bsa`). TODO(unverified): its volume.
 pub const THEME: &str = "music/special/mus_maintheme.xwm";
@@ -109,6 +111,8 @@ pub struct MainMenuScreen<A: AudioOut> {
     /// A save being decoded on a worker.
     checking: Option<Receiver<Result<PathBuf, String>>>,
     cursor: (f64, f64),
+    /// The keys the console took.
+    console_keys: KeyRouter,
 }
 
 impl<A: AudioOut> MainMenuScreen<A> {
@@ -143,6 +147,7 @@ impl<A: AudioOut> MainMenuScreen<A> {
             wanted: None,
             checking: None,
             cursor: (0.0, 0.0),
+            console_keys: KeyRouter::default(),
         }
     }
 
@@ -199,13 +204,13 @@ impl<A: AudioOut> MainMenuScreen<A> {
                 }
             }
         }
-        // While a choice is under way the menu only draws.
-        if !self.waiting() {
-            self.input(input);
-        }
+        // While a choice is under way the menu only draws; the console
+        // still has its keys.
+        self.input(input);
         self.ui
             .update(Duration::from_secs_f32(dt), &HudState::default());
         self.ui.take_answers();
+        self.update_console();
         let events = self
             .ui
             .main_menu()
@@ -258,13 +263,37 @@ impl<A: AudioOut> MainMenuScreen<A> {
         }
     }
 
+    /// No game runs behind the main menu: of the commands only `help` has
+    /// an answer.
+    fn update_console(&mut self) {
+        let Some(console) = self.ui.console() else {
+            return;
+        };
+        for line in console.take_lines() {
+            match console::parse(&line) {
+                Some(l) if l.command == "help" => console.print(&console::help()),
+                Some(_) => console.print("no game is running"),
+                None => console.print(""),
+            }
+        }
+    }
+
     fn input(&mut self, input: &Input) {
         // A key still held from the game, or from the last question, does
         // not answer the next one ([`crate::ui::KeyRouter`]).
-        for k in input.keys.iter().filter(|k| !k.repeat) {
+        for k in &input.keys {
+            if console_key(&mut self.ui, &self.controls, &mut self.console_keys, *k)
+                || k.repeat
+                || self.waiting()
+            {
+                continue;
+            }
             if let Some(key) = menu_key(&self.controls, MenuKeys::Plain, k.code) {
                 self.ui.key(key, k.pressed);
             }
+        }
+        if self.waiting() || self.ui.console_open() {
+            return;
         }
         for p in &input.pointer {
             match *p {

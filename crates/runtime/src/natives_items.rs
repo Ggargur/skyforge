@@ -3,7 +3,9 @@
 //! An item argument may be a base item, a leveled item list (rolled, as
 //! the original does for `AddItem`), a form list (each of its forms, as
 //! the CK wiki says for `AddItem`, `RemoveItem` and `GetItemCount`), or a
-//! reference (`AddItem` takes the reference into the container).
+//! reference: that very one, which `AddItem` takes from where it lies or
+//! is held, `RemoveItem` takes out and `GetItemCount` looks for (the CK
+//! wiki's pages of the three).
 //!
 //! What each hand holds is the inventory's hands, or what the game
 //! equipped an NPC with ([`crate::inventory`]).
@@ -170,7 +172,11 @@ fn get_item_count(st: &mut State, c: &NativeCall<'_>) -> Res {
     };
     // A read moves nothing in: it decides no level (see
     // [`sky_world::leveling`]).
-    let n = st.count_in(holder, form);
+    let n = if st.reference(form).is_some() {
+        u64::from(st.holds_reference(holder, form))
+    } else {
+        st.count_in(holder, form)
+    };
     Ok(Value::Int(n.min(i32::MAX as u64) as i32))
 }
 

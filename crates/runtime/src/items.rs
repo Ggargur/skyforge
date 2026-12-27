@@ -378,6 +378,17 @@ impl State {
         self.inventories.held.contains_key(&r)
     }
 
+    /// Whether the very reference `r` is in `holder`'s inventory. One
+    /// that no quest alias names is not followed about ([`crate::inventory`]),
+    /// so it counts only while its holder has an item of its form.
+    pub(crate) fn holds_reference(&mut self, holder: GlobalFormId, r: GlobalFormId) -> bool {
+        self.inventories.held.get(&r) == Some(&holder)
+            && self
+                .reference(r)
+                .and_then(|s| s.base)
+                .is_some_and(|base| self.item_count(holder, base) > 0)
+    }
+
     /// Whether `r` has an inventory: the player, an actor or a container.
     pub(crate) fn holds_items(&mut self, r: GlobalFormId) -> bool {
         let Some((signature, base)) = self.reference(r).map(|s| (s.signature, s.base)) else {

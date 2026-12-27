@@ -148,10 +148,12 @@ Done:
 - Barter and vendor lists, lockpicking, pickpocketing, books, item charge and improvement
 - Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
 - Harvesting plants, nests, egg sacs and coin purses, with its look, theft and regrowth
+- Scripts give, take and count the very item a reference names
 
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
 - Torches, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
+- Scripts on an item's base for copies that never lay in the world (#516)
 
 ### Magic
 
@@ -182,10 +184,11 @@ Done:
 - Lines heard and read around their speaker, at the reach of their output model
 - Backing out of a conversation says its walk-away topic: an arrest left unanswered is resisted
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
+- Which line is said: reset hours and Say Once for each speaker, blocking lines as hellos, exclusive branches
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
-- Which line is said (#516)
+- A blocking line that saying would use up, or whose script may close its choices, is not called out as a hello (#516)
 
 ### Survival Mode
 
@@ -212,18 +215,19 @@ Done:
 - Magic, favourites, skills, training, sleep and wait menus
 - Main menu, loading screens, character creation
 - Journal: quests, stats, save and load, settings, controls, help
-- Console commands on a session, no menu yet: help, state, prid, quest stages and variables, position, actor values, inventory
+- Console commands on a session: help, state, prid, quest stages and variables, position, actor values, inventory
 - Console commands that change the game: additem, equipitem, addspell, setstage, coc, player.moveto, setav, kill, resurrect, unlock, fw
 - Console commands for driving a session: set (hour, time scale, days, globals), player.setangle, lookat, activate, ai
 - Console: a free camera for pictures (tfc, cam) and a killing blow dealt as the fight's (strike)
 - Console socket (`--console-socket`): a program runs console lines, holds keys, takes pictures and ends the game
+- The console in the game (the ~ key): the game's own movie, typed lines run, history, over play, menus and loading
 - `skyforge-ctl`: starts the game, drives it over the socket, plays a file of requests and compares pictures
 - Mouse wheel, interface translations, mods' menus under a script budget
 
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
 - Quest messages on the HUD (#516); menu pause leftovers (#322); CLIK keys (#177); controls (#297)
-- Console: tgm, tcl, frame costs, what is near, tai, and the rest of the original's commands; its menu; goals to play toward, replays and rebuilding in place for `skyforge-ctl` (#607)
+- Console: tgm, tcl, frame costs, what is near, tai, and the rest of the original's commands; clicking a reference to select it; goals to play toward, replays and rebuilding in place for `skyforge-ctl` (#607)
 
 ### Map and travel
 
