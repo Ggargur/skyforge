@@ -176,13 +176,12 @@ const RUN_SPEED: f32 = 250.0;
 /// Script sound instances kept at most (oldest forgotten).
 const MAX_SCRIPT_VOICES: usize = 256;
 
-/// How a spoken line falls off: full within talking distance. The
-/// game's own curve comes from the voice type's sound output model,
-/// which is not read yet.
+/// How a spoken line falls off while the output models are not read, or
+/// with none: the values of the game's `SOMDialogue3DDefault`.
 const SPEECH_ATTENUATION: Attenuation = Attenuation {
-    min: 250.0,
+    min: 70.0,
     max: 3000.0,
-    curve: [1.0, 0.5, 0.25, 0.1, 0.0],
+    curve: [1.0, 0.5, 0.2, 0.05, 0.0],
 };
 /// Seconds a cut-off line fades out over.
 const SPEECH_CUT_FADE: f32 = 0.08;
@@ -468,6 +467,8 @@ impl<O: AudioOut> GameAudio<O> {
             self.reverb = self.ambience.reverb;
             self.out.set_reverb(self.reverb);
         }
+        // Ready before the first line is said.
+        self.bank.outputs();
         let location = self.location_music(f.here, f.worldspace);
         let rt = runtime.as_deref();
         // Combat music while anyone attacks the player.
@@ -528,13 +529,35 @@ impl<O: AudioOut> GameAudio<O> {
         self.stats.update_max = self.stats.update_max.max(took);
     }
 
-    /// Plays the voice file `path` (a dialogue line) at `position`.
-    pub fn speak(&mut self, path: &str, position: [f32; 3]) -> VoiceId {
+    /// The falloff of a line heard through the output model `over`, the
+    /// dialogue one without (CK wiki "Topic Info", "Audio Output
+    /// Override"); `None`: it has no place and is heard anywhere.
+    pub fn voice_model(&mut self, over: Option<GlobalFormId>) -> Option<Attenuation> {
+        let default = Some(SPEECH_ATTENUATION);
+        let Some(o) = self.bank.outputs() else {
+            return default;
+        };
+        let model = over.or(o.dialogue);
+        model
+            .and_then(|m| o.models.get(&m).copied())
+            .unwrap_or(default)
+    }
+
+    /// Plays the voice file `path` (a dialogue line) at `position` (`None`:
+    /// in the player's head, whatever its output model), heard through the
+    /// output model `over` ([`GameAudio::voice_model`]).
+    pub fn speak(
+        &mut self,
+        path: &str,
+        position: Option<[f32; 3]>,
+        over: Option<GlobalFormId>,
+    ) -> VoiceId {
+        let model = self.voice_model(over);
         let id = self.out.play(
             path,
             PlayParams {
-                position: Some(position),
-                attenuation: SPEECH_ATTENUATION,
+                position: position.filter(|_| model.is_some()),
+                attenuation: model.unwrap_or(SPEECH_ATTENUATION),
                 category: bank::VOICE_CATEGORY,
                 ..PlayParams::default()
             },
@@ -578,6 +601,15 @@ impl<O: AudioOut> GameAudio<O> {
             self.voices_held = held;
             self.out
                 .set_category(bank::VOICE_CATEGORY, self.voice_volume, held);
+        }
+    }
+
+    /// Moves a spoken line that has a place to where its speaker is now,
+    /// or silences it (`heard` false: the speaker is in another space).
+    pub fn place_speech(&mut self, id: VoiceId, position: [f32; 3], heard: bool) {
+        if self.speech.contains(&id) {
+            self.out.set_position(id, position);
+            self.out.set_volume(id, if heard { 1.0 } else { 0.0 });
         }
     }
 

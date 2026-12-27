@@ -73,6 +73,7 @@ Done:
 - Quests, stages, aliases (their items and packages), scenes and the story manager
 - Main quest mechanics: walk-through doors, force-greets, packages that shout, cast or use weapons, things that break
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
+- The story manager's change of location, sent for the player (#514)
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - In the keep, Hadvar's side plays to the first fight, Ralof's to the torture room
 
@@ -81,6 +82,7 @@ Open:
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Talking objects, quest item and script rules, story manager events, alias filling (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
+- Changes of location of other actors; story manager quests that start but were not seen to play (#514)
 
 ### Papyrus VM and natives
 
@@ -171,12 +173,13 @@ Open:
 
 Done:
 - Topics, voice lines, lip sync, emotion, subtitles, services, persuade, bribes and intimidate
+- Lines heard and read around their speaker, at the reach of their output model
 - Backing out of a conversation says its walk-away topic: an arrest left unanswered is resisted
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
-- Which line is said (#516); a line of Hamal's is heard from anywhere (#602)
+- Which line is said (#516)
 
 ### Survival Mode
 
@@ -204,12 +207,13 @@ Done:
 - Main menu, loading screens, character creation
 - Journal: quests, stats, save and load, settings, controls, help
 - Console commands on a session, no menu yet: help, state, prid, quest stages and variables, position, actor values, inventory
+- Console commands that change the game: additem, equipitem, addspell, setstage, coc, player.moveto, setav, kill, resurrect, unlock, fw
 - Mouse wheel, interface translations, mods' menus under a script budget
 
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
 - Quest messages on the HUD (#516); menu pause leftovers (#322); CLIK keys (#177); controls (#297)
-- Console: the commands that change the game (additem, setstage, coc, tgm and others); its menu and remote fronts (#607)
+- Console: tgm, tcl, set timescale and the rest of the original's commands; its menu and remote fronts (#607)
 
 ### Map and travel
 

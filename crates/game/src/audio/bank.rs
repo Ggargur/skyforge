@@ -267,6 +267,50 @@ pub enum Ask {
     Defaults,
     /// Every material (`MATT`).
     Materials,
+    /// Every output model (`SOPM`), and the dialogue one.
+    Outputs,
+}
+
+/// The output models spoken lines are heard through.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Outputs {
+    /// `DOP2`: the default object "Dialogue Output Model (3D)".
+    pub dialogue: Option<GlobalFormId>,
+    /// Each `SOPM`'s falloff; `None`: it does not attenuate with distance.
+    pub models: HashMap<GlobalFormId, Option<Attenuation>>,
+}
+
+/// Every output model and the default object of dialogue's.
+pub fn read_outputs(w: &World<'_>) -> Outputs {
+    let models = w.ids_with_signature(*b"SOPM").into_iter();
+    Outputs {
+        dialogue: w.default_object(*b"DOP2"),
+        models: models
+            .filter_map(|id| Some((id, read_output(w, id)?.0)))
+            .collect(),
+    }
+}
+
+/// A `SOPM`'s falloff (`None`: none with distance) and reverb send.
+fn read_output(w: &World<'_>, m: GlobalFormId) -> Option<(Option<Attenuation>, f32)> {
+    let (attenuates, a, send) = read(w, m, b"SOPM", |b, l, _| {
+        let s = Sopm::decode(b, l).ok()?;
+        Some((s.attenuates(), s.attenuation, s.reverb_send))
+    })?;
+    // A radius that is no number would make a gain that is none.
+    let a = a.filter(|a| a.min_distance.is_finite() && a.max_distance.is_finite());
+    let attenuation = match (attenuates, a) {
+        (false, _) => None,
+        (true, Some(a)) => Some(Attenuation {
+            min: a.min_distance,
+            max: a.max_distance,
+            // Guess: the five points are evenly spaced between the two
+            // distances.
+            curve: a.curve.map(|c| f32::from(c) / 100.0),
+        }),
+        (true, None) => Some(Attenuation::default()),
+    };
+    Some((attenuation, f32::from(send.unwrap_or(0)).min(100.0) / 100.0))
 }
 
 /// The materials (`MATT`): by Havok material id, and their parents.
@@ -344,6 +388,7 @@ pub enum Answer {
     WorldMusic(GlobalFormId, Option<GlobalFormId>),
     Defaults(Defaults),
     Materials(Arc<Materials>),
+    Outputs(Arc<Outputs>),
 }
 
 impl Answer {
@@ -357,6 +402,7 @@ impl Answer {
             Ask::WorldMusic(id) => Answer::WorldMusic(id, None),
             Ask::Defaults => Answer::Defaults(Defaults::default()),
             Ask::Materials => Answer::Materials(Arc::default()),
+            Ask::Outputs => Answer::Outputs(Arc::default()),
         }
     }
 }
@@ -378,6 +424,7 @@ pub fn answer(world: &World<'_>, ask: Ask) -> Answer {
         Ask::WorldMusic(id) => Answer::WorldMusic(id, read_world_music(world, id)),
         Ask::Defaults => Answer::Defaults(read_defaults(world)),
         Ask::Materials => Answer::Materials(Arc::new(read_materials(world))),
+        Ask::Outputs => Answer::Outputs(Arc::new(read_outputs(world))),
     }
 }
 
@@ -440,25 +487,9 @@ pub fn read_sound(w: &World<'_>, id: GlobalFormId) -> Option<SoundDef> {
     // Without an output model the sound is positional with the default
     // attenuation (a guess).
     def.attenuation = Some(Attenuation::default());
-    if let Some(m) = model {
-        let sopm = read(w, m, b"SOPM", |b, l, _| {
-            let s = Sopm::decode(b, l).ok()?;
-            Some((s.attenuates(), s.attenuation, s.reverb_send))
-        });
-        if let Some((attenuates, a, send)) = sopm {
-            def.reverb_send = f32::from(send.unwrap_or(0)).min(100.0) / 100.0;
-            def.attenuation = match (attenuates, a) {
-                (false, _) => None,
-                (true, Some(a)) => Some(Attenuation {
-                    min: a.min_distance,
-                    max: a.max_distance,
-                    // Guess: the five points are evenly spaced between the
-                    // two distances.
-                    curve: a.curve.map(|c| f32::from(c) / 100.0),
-                }),
-                (true, None) => Some(Attenuation::default()),
-            };
-        }
+    if let Some((attenuation, send)) = model.and_then(|m| read_output(w, m)) {
+        def.attenuation = attenuation;
+        def.reverb_send = send;
     }
     Some(def)
 }
@@ -579,6 +610,7 @@ pub struct SoundBank {
     world_music: HashMap<GlobalFormId, Option<GlobalFormId>>,
     defaults: Option<Defaults>,
     materials: Option<Arc<Materials>>,
+    outputs: Option<Arc<Outputs>>,
     /// Category changes from scripts.
     states: HashMap<GlobalFormId, CategoryState>,
     /// The player's volumes ([`SoundBank::set_user_volumes`]).
@@ -604,6 +636,7 @@ impl SoundBank {
             world_music: HashMap::new(),
             defaults: None,
             materials: None,
+            outputs: None,
             states: HashMap::new(),
             master: 1.0,
             user: HashMap::new(),
@@ -638,6 +671,7 @@ impl SoundBank {
             Ask::WorldMusic(id) => self.world_music.contains_key(&id),
             Ask::Defaults => self.defaults.is_some(),
             Ask::Materials => self.materials.is_some(),
+            Ask::Outputs => self.outputs.is_some(),
         }
     }
 
@@ -711,6 +745,10 @@ impl SoundBank {
             Answer::Materials(m) => {
                 self.asked.remove(&Ask::Materials);
                 self.materials = Some(m);
+            }
+            Answer::Outputs(o) => {
+                self.asked.remove(&Ask::Outputs);
+                self.outputs = Some(o);
             }
         }
     }
@@ -834,6 +872,12 @@ impl SoundBank {
     pub fn materials(&mut self) -> Option<Arc<Materials>> {
         self.get(Ask::Materials);
         self.materials.clone()
+    }
+
+    /// The output models (`None` while being read).
+    pub fn outputs(&mut self) -> Option<Arc<Outputs>> {
+        self.get(Ask::Outputs);
+        self.outputs.clone()
     }
 
     /// The default objects (`None` while being read).

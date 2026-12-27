@@ -131,6 +131,7 @@ fn trading_with_belethor() {
         responses: Vec::new(),
         goodbye: false,
         force_subtitle: false,
+        output: None,
     });
     for _ in 0..10 {
         rt.run_ops(1_000_000);
@@ -500,6 +501,7 @@ fn the_fence_and_investor_perks() {
         responses: Vec::new(),
         goodbye: false,
         force_subtitle: false,
+        output: None,
     });
     for _ in 0..10 {
         rt.run_ops(1_000_000);

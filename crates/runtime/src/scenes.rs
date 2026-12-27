@@ -28,9 +28,7 @@
 //!   or has no response to give skips it. The request says who the
 //!   speaker talks to (the action's target alias, `HTID`: the host turns
 //!   its head to it), whether it turns its body too (the action flag
-//!   "Face Target", 0x8000) and whether the subtitle shows at any
-//!   distance (the scene flag "Show All Text", 0x4): see
-//!   [`crate::SayStage`].
+//!   "Face Target", 0x8000): see [`crate::SayStage`].
 //!   A **looping** one (the action flag 0x10000) says it again, after a
 //!   pause between the action's `DMIN` and `DMAX` seconds (CK wiki
 //!   "Scenes Tab", "Looping"), until its phase ends; each time the
@@ -250,8 +248,6 @@ pub(crate) struct SceneDef {
     pub stops_quest_on_end: bool,
     /// "Repeat Conditions While True".
     pub repeats: bool,
-    /// "Show All Text": the subtitles show at any distance.
-    pub show_all_text: bool,
     pub actors: Vec<ActorDef>,
     pub conditions: Vec<Cond>,
     pub phases: Vec<PhaseDef>,
@@ -379,7 +375,6 @@ impl SceneDef {
                 begins_on_quest_start: s.begins_on_quest_start(),
                 stops_quest_on_end: s.stops_quest_on_end(),
                 repeats: s.repeats(),
-                show_all_text: s.shows_all_text(),
                 actors: s
                     .actors
                     .iter()
@@ -768,7 +763,7 @@ fn begin_actions(
                     stage: SayStage {
                         target,
                         face_target: a.face && target.is_some(),
-                        show_all_text: def.show_all_text,
+                        in_head: false,
                         ..SayStage::default()
                     },
                 });
@@ -1986,8 +1981,7 @@ mod tests {
         let mut to_nobody = action(ActionKind::Say(topic), 6, 0, 0);
         to_nobody.target = 3;
         to_nobody.face = true;
-        let mut def = scene(1, vec![to_b, to_self, to_nobody]);
-        def.show_all_text = true;
+        let def = scene(1, vec![to_b, to_self, to_nobody]);
         let mut f = Fake {
             actors: vec![(6, gid(1)), (9, gid(2))],
             ..Default::default()
@@ -2004,7 +1998,7 @@ mod tests {
         let all = |target, face| SayStage {
             target,
             face_target: face,
-            show_all_text: true,
+            in_head: false,
             dying: false,
             cuts: None,
         };

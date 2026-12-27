@@ -105,10 +105,7 @@ impl<A: AudioOut> Session<A> {
                 eprintln!("equip: no weapon, armor or ammunition named {name}");
                 continue;
             };
-            if rt.item_count(me, item) == 0 {
-                rt.add_item(me, item, 1);
-            }
-            match crate::inventory::equip(&**world, rt, me, item) {
+            match crate::inventory::equip_given(&**world, rt, me, item) {
                 Ok(off) => eprintln!("equip: {name} (took off {} other)", off.len()),
                 Err(e) => eprintln!("equip: {name}: {e}"),
             }

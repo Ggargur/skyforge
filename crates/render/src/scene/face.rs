@@ -80,6 +80,12 @@ pub(super) struct Face {
 }
 
 impl Face {
+    /// Lets the forks go, to be made again; the meshes to free.
+    pub(super) fn forget_forks(&mut self) -> impl Iterator<Item = MeshId> + use<> {
+        self.built = false;
+        std::mem::take(&mut self.forks).into_iter().map(|f| f.mesh)
+    }
+
     /// The fork mesh of shape `shape` of part `part`, if made.
     pub(super) fn mesh_of(&self, part: usize, shape: usize) -> Option<MeshId> {
         self.forks

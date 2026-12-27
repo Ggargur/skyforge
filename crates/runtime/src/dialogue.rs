@@ -150,6 +150,9 @@ pub(crate) struct InfoDef {
     pub links: Vec<GlobalFormId>,
     pub walk_away: Option<WalkAway>,
     pub shared: Option<GlobalFormId>,
+    /// `ONAM`: the output model the response is heard through, not the
+    /// default dialogue one.
+    pub output: Option<GlobalFormId>,
     pub prompt: Option<DialogueText>,
     /// Begin and end fragments as (script, function).
     pub begin: Option<(String, String)>,
@@ -278,9 +281,9 @@ pub struct SayStage {
     /// The speaker turns its body to the target too (the action flag
     /// "Face Target"). Only with a target.
     pub face_target: bool,
-    /// The subtitle shows whatever the distance (the scene flag "Show
-    /// All Text").
-    pub show_all_text: bool,
+    /// `Say`'s `abSpeakInPlayersHead`: the voice is heard wherever the
+    /// speaker is.
+    pub in_head: bool,
     /// The speaker has just died and this is its last line: the host does
     /// not cut it for the speaker being dead.
     pub dying: bool,
@@ -474,6 +477,8 @@ pub struct DialogueLine {
     /// Its subtitle shows however far the speaker is (the response flag
     /// "Force Subtitle", CK wiki "Topic Info").
     pub force_subtitle: bool,
+    /// The response's "Audio Output Override" (`SOPM`).
+    pub output: Option<GlobalFormId>,
 }
 
 /// One line of a [`DialogueLine`].
@@ -622,6 +627,7 @@ fn load_info(st: &mut State, id: GlobalFormId) -> Option<InfoDef> {
                     hidden: i.has(INFO_WALK_AWAY_INVISIBLE),
                 }),
             shared: i.shared.and_then(res),
+            output: i.audio_output.and_then(res),
             prompt: i.prompt.as_ref().map(|t| DialogueText::new(t, info.plugin)),
             begin,
             end,
@@ -1165,6 +1171,7 @@ impl State {
             responses,
             goodbye: def.has(INFO_GOODBYE),
             force_subtitle: def.has(INFO_FORCE_SUBTITLE),
+            output: def.output,
         })
     }
 
@@ -1399,6 +1406,11 @@ impl crate::Runtime {
             st.dialogue.with = Some(speaker);
             st.dialogue.conversation.clear();
             st.clear_links();
+            // A hello not begun yet would be said over the greeting.
+            st.dialogue.drop_own_requests(speaker);
+            if !st.dialogue.speaks_a_line(speaker) {
+                st.ambient.speaking.remove(&speaker);
+            }
             let lines = match st.greeting(speaker, Some(&self.vm)) {
                 Some((t, i)) => st.say_info(t, i, speaker, Some(&self.vm)),
                 None => Vec::new(),
@@ -1914,7 +1926,10 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
             id: request,
             speaker,
             topic,
-            stage: SayStage::default(),
+            stage: SayStage {
+                in_head: matches!(c.args.get(2), Some(Value::Bool(true))),
+                ..SayStage::default()
+            },
         });
         st.dialogue.say_waiting.insert(request, c.stack);
         st.dialogue.say_speakers.insert(request, speaker);
