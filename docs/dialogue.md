@@ -16,7 +16,8 @@ In the viewer, activating an actor opens the base game's `dialoguemenu.swf` (`sk
 the greeting and answers are subtitled and voiced from the speaker's `sound/voice/<plugin>/
 <voice type>/<quest>_<topic>_<form id>_<n>.fuz` (the voice type of its base, or of the
 template under "Use Traits", else its race's: [actors](actors.md#who-governs-what)) at where it stands, arrow keys and Enter (or
-the mouse) pick a topic, Enter skips a line and Tab leaves with the goodbye. `--talk-to
+the mouse) pick a topic, Enter skips a line and Tab leaves with the goodbye
+(or the walk-away topic, below). `--talk-to
 <reference form id>` and `--talk-topic <n>` start a conversation without input, for smoke
 runs. A vendor's barter line (`ShowBarterMenu` in its fragment) opens the barter menu
 ([Items](items.md#barter)).
@@ -65,6 +66,14 @@ choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes
   a second, holds a target for `fAIHoldDefaultHeadTrackTimer` (5 s) once out of reach,
   and lets go at once when asleep, knocked or bled down, dead or in a killmove. A sneaking
   player it has not detected is not looked at. Nothing of it is saved.
+- **Backing out.** A response flagged Walk Away names a topic (`TWAT`) among its links. Tab,
+  Escape or the exit button while its choices are up, or while its line is still said, has the
+  speaker say that topic in place of the goodbye, fragments and all; with "Walk Away Invisible in
+  Menu" the topic is not listed among the choices (CK wiki "Topic Info"; "Bethesda Tutorial Quest
+  Loose Ends" for backing out during the line). So leaving an arrest resists it
+  (`DGCrimeResistArrest`). A response flagged goodbye opens no list and has no walk-away.
+  TODO(unverified): that a walk-away topic with no valid response leaves the goodbye. A load, the
+  speaker's death and walking out of range say neither.
 - **Leaving.** Walking more than `TALK_RANGE` away, or into another space, cuts the line
   and ends the conversation without a goodbye. The speaker's death does the same (its
   line is cut, its end fragment runs, the menu closes and its face and head are let go);

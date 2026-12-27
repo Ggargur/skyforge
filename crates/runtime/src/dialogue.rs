@@ -85,7 +85,8 @@ use sky_papyrus::{NativeCall, NativeResult, ObjRef, StackId, Value, Vm};
 use sky_records::dialogue::{
     BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, CATEGORY_PLAYER, INFO_FORCE_SUBTITLE,
     INFO_GOODBYE, INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE,
-    SUBTYPE_FORCE_GREET, SUBTYPE_GOODBYE, SUBTYPE_HELLO, SUBTYPE_RUMORS,
+    INFO_WALK_AWAY, INFO_WALK_AWAY_INVISIBLE, SUBTYPE_FORCE_GREET, SUBTYPE_GOODBYE, SUBTYPE_HELLO,
+    SUBTYPE_RUMORS,
 };
 use sky_records::vmad::Fragments;
 use sky_records::{Dial, Dlbr, Info, LString, RecordView, StringTable};
@@ -147,11 +148,21 @@ pub(crate) struct InfoDef {
     pub conditions: Vec<Cond>,
     pub responses: Vec<ResponseDef>,
     pub links: Vec<GlobalFormId>,
+    pub walk_away: Option<WalkAway>,
     pub shared: Option<GlobalFormId>,
     pub prompt: Option<DialogueText>,
     /// Begin and end fragments as (script, function).
     pub begin: Option<(String, String)>,
     pub end: Option<(String, String)>,
+}
+
+/// The topic said when the player backs out of the list a response opens
+/// (`TWAT` of a response flagged Walk Away; CK wiki, "Topic Info").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WalkAway {
+    topic: GlobalFormId,
+    /// Not listed among the choices (Walk Away Invisible in Menu).
+    hidden: bool,
 }
 
 impl InfoDef {
@@ -215,6 +226,9 @@ pub(crate) struct Dialogue {
     pub(crate) conversation: Vec<GlobalFormId>,
     /// The topics the last response linked to.
     links: Vec<GlobalFormId>,
+    /// What backing out of them says; over with them. Not saved: a load
+    /// ends the conversation.
+    walk_away: Option<WalkAway>,
     /// `Say` calls the host has not taken yet, by request number.
     pub say_requests: Vec<SayRequest>,
     /// The stack of each `Say` call that waits for its line to end, by
@@ -329,6 +343,7 @@ impl Dialogue {
             // A load ends the conversation.
             with: _,
             links: _,
+            walk_away: _,
             say_requests: _,
             say_waiting: _,
             next_say: _,
@@ -362,6 +377,7 @@ impl Dialogue {
         self.added = added.iter().copied().collect();
         self.with = None;
         self.links.clear();
+        self.walk_away = None;
         self.opening = None;
         self.conversation.clear();
         self.say_requests.clear();
@@ -597,6 +613,13 @@ fn load_info(st: &mut State, id: GlobalFormId) -> Option<InfoDef> {
                 })
                 .collect(),
             links: i.links.iter().filter_map(|l| res(*l)).collect(),
+            walk_away: (i.has(INFO_WALK_AWAY))
+                .then(|| i.walk_away_topic.and_then(res))
+                .flatten()
+                .map(|topic| WalkAway {
+                    topic,
+                    hidden: i.has(INFO_WALK_AWAY_INVISIBLE),
+                }),
             shared: i.shared.and_then(res),
             prompt: i.prompt.as_ref().map(|t| DialogueText::new(t, info.plugin)),
             begin,
@@ -1063,7 +1086,12 @@ impl State {
             .filter_map(|t| self.valid_info(t, speaker, vm).map(|i| (t, i)))
             .collect();
         if !linked.is_empty() {
-            return linked.into_iter().map(|(t, i)| self.choice(t, i)).collect();
+            let hidden = self.dialogue.walk_away.filter(|w| w.hidden);
+            return linked
+                .into_iter()
+                .filter(|(t, _)| hidden.is_none_or(|w| w.topic != *t))
+                .map(|(t, i)| self.choice(t, i))
+                .collect();
         }
         if let Some(only) = self.blocking_single(speaker, vm) {
             return vec![only];
@@ -1159,6 +1187,8 @@ impl State {
                 break;
             };
             self.dialogue.links = def.links.clone();
+            // A goodbye opens no list to back out of.
+            self.dialogue.walk_away = def.walk_away.filter(|_| !def.has(INFO_GOODBYE));
             if !def.has(INFO_INVISIBLE_CONTINUE) || def.has(INFO_GOODBYE) {
                 break;
             }
@@ -1215,6 +1245,7 @@ impl State {
 
     pub(crate) fn clear_links(&mut self) {
         self.dialogue.links.clear();
+        self.dialogue.walk_away = None;
     }
 }
 
@@ -1458,12 +1489,18 @@ impl crate::Runtime {
         lines
     }
 
-    /// The player leaves the conversation: the goodbye `speaker` says.
+    /// The player leaves the conversation: what `speaker` says to that,
+    /// the walk-away topic of the choices it backs out of, else the
+    /// goodbye.
     pub fn dialogue_end(&mut self, speaker: GlobalFormId) -> Vec<DialogueLine> {
         let lines = {
             let mut st = lock(&self.shared);
+            let away = st.dialogue.walk_away.and_then(|w| {
+                let info = st.valid_info(w.topic, speaker, Some(&self.vm))?;
+                Some((w.topic, info))
+            });
             st.clear_links();
-            let lines = match st.goodbye(speaker, Some(&self.vm)) {
+            let lines = match away.or_else(|| st.goodbye(speaker, Some(&self.vm))) {
                 Some((t, i)) => st.say_info(t, i, speaker, Some(&self.vm)),
                 None => Vec::new(),
             };
@@ -1662,6 +1699,7 @@ impl crate::Runtime {
             let mut st = lock(&self.shared);
             let requests = std::mem::take(&mut st.dialogue.say_requests);
             let links = std::mem::take(&mut st.dialogue.links);
+            let walk_away = st.dialogue.walk_away.take();
             let (mut said, mut empty) = (Vec::new(), Vec::new());
             for r in requests {
                 st.dialogue.crime_victim = st
@@ -1689,6 +1727,7 @@ impl crate::Runtime {
             st.dialogue.crime_victim = None;
             // A scripted line does not change the player's list.
             st.dialogue.links = links;
+            st.dialogue.walk_away = walk_away;
             (said, empty)
         };
         for s in &said {

@@ -102,6 +102,7 @@ mod traps;
 mod triggers;
 mod use_events;
 mod vehicle;
+mod walk_away_real;
 mod weather;
 mod whereabouts;
 mod whereabouts_real;

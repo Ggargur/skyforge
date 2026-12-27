@@ -9,7 +9,8 @@ use sky_papyrus::testutil::Script;
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_records::dialogue::{
     BRANCH_BLOCKING, BRANCH_EXCLUSIVE, BRANCH_TOP_LEVEL, INFO_FORCE_SUBTITLE, INFO_GOODBYE,
-    INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE,
+    INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, INFO_WALK_AWAY,
+    INFO_WALK_AWAY_INVISIBLE,
 };
 use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use std::time::Duration;
@@ -45,6 +46,18 @@ const T_MORE: u32 = 0x0100_100C;
 const T_MORE2: u32 = 0x0100_100D;
 const T_SHARED: u32 = 0x0100_100E;
 const T_NO_TEXT: u32 = 0x0100_100F;
+
+/// A question whose response the player may not back out of for free:
+/// its walk-away topic is `T_REFUSE`, listed or not.
+const T_ASK: u32 = 0x0100_1012;
+const T_ASK_OPENLY: u32 = 0x0100_1013;
+const T_REFUSE: u32 = 0x0100_1014;
+/// Links only the walk-away topic it does not list.
+const T_ASK_ONLY: u32 = 0x0100_1015;
+/// Its walk-away topic has no response.
+const T_ASK_IN_VAIN: u32 = 0x0100_1016;
+const T_UNANSWERABLE: u32 = 0x0100_1017;
+const I_REFUSE: u32 = 0x0100_2400;
 
 const I_ROOM_FIRST: u32 = 0x0100_2000;
 const I_ROOM_AGAIN: u32 = 0x0100_2001;
@@ -110,6 +123,7 @@ struct I {
     shared: Option<u32>,
     prompt: Option<&'static str>,
     script: Option<&'static str>,
+    walk_away: Option<u32>,
 }
 
 fn info(id: u32, line: &'static str) -> I {
@@ -143,6 +157,9 @@ impl I {
         b.extend(sub(b"ENAM", &enam));
         for l in &self.links {
             b.extend(sub(b"TCLT", &u32b(*l)));
+        }
+        if let Some(t) = self.walk_away {
+            b.extend(sub(b"TWAT", &u32b(t)));
         }
         if let Some(s) = self.shared {
             b.extend(sub(b"DNAM", &u32b(s)));
@@ -326,6 +343,51 @@ fn talk_plugin() -> Vec<u8> {
     let mut shared = info(I_SHARED, "Shared line.");
     shared.lines.push("And a second.");
     let r = INFO_RANDOM;
+    let asks = |id: u32, flags: u16, links: &[u32], away: u32| {
+        let mut i = info(id, "Well?").flags(INFO_WALK_AWAY | flags).links(links);
+        i.walk_away = Some(away);
+        i
+    };
+    let mut refuse = info(I_REFUSE, "Then you are under arrest.").flags(INFO_GOODBYE);
+    refuse.script = Some("TIF_Yes");
+    let custom = |id: u32, edid: &str, text: &str, infos: &[I]| {
+        topic(id, edid, Some(text), Q_GENERIC, b"CUST", 50.0, infos)
+    };
+    let hidden = INFO_WALK_AWAY_INVISIBLE;
+    let walked = [
+        custom(T_REFUSE, "Refuse", "Never.", &[refuse]),
+        custom(
+            T_UNANSWERABLE,
+            "Unanswerable",
+            "Hm.",
+            &[info(0x0100_2405, "Never said.").cond(ctda(EQ, 1.0, GET_IS_ID, 0x0100_0999, 0))],
+        ),
+        custom(
+            T_ASK,
+            "Ask",
+            "Ask me.",
+            &[asks(0x0100_2401, hidden, &[T_REFUSE, T_YES], T_REFUSE)],
+        ),
+        custom(
+            T_ASK_OPENLY,
+            "AskOpenly",
+            "Ask me openly.",
+            &[asks(0x0100_2402, 0, &[T_REFUSE, T_YES], T_REFUSE)],
+        ),
+        custom(
+            T_ASK_ONLY,
+            "AskOnly",
+            "Only ask.",
+            &[asks(0x0100_2403, hidden, &[T_REFUSE], T_REFUSE)],
+        ),
+        custom(
+            T_ASK_IN_VAIN,
+            "AskInVain",
+            "Ask in vain.",
+            &[asks(0x0100_2404, 0, &[T_YES], T_UNANSWERABLE)],
+        ),
+    ]
+    .concat();
     let topics = [
         topic(
             T_HELLO,
@@ -502,7 +564,7 @@ fn talk_plugin() -> Vec<u8> {
         ),
     ]
     .concat();
-    f.extend(group(*b"DIAL", 0, &topics));
+    f.extend(group(*b"DIAL", 0, &[topics, walked].concat()));
 
     let refs = [
         placed(b"ACHR", KEEPER, 0x400, KEEPER_NPC, [0.0; 3], None, None),
@@ -1076,6 +1138,83 @@ fn the_bribe_cost_and_crime_gold_tags_follow_the_actor_talked_with() {
     assert_eq!(rt.expand_text("<bribecost>"), cost.to_string());
     assert_eq!(rt.expand_text("<CrimeGold> gold"), "0 gold");
     rt.dialogue_end(own(KEEPER));
+}
+
+// ------------------------------------------------------------- walk away
+
+fn asked(topic: u32) -> (Runtime, MemoryLog) {
+    let (mut rt, log) = booted();
+    rt.dialogue_start(own(KEEPER));
+    assert_eq!(
+        texts(&rt.dialogue_choose(own(KEEPER), own(topic))),
+        ["Well?"]
+    );
+    rt.run_ops(1_000_000);
+    rt.take_messages();
+    (rt, log)
+}
+
+#[test]
+fn backing_out_says_the_walk_away_topic_and_runs_its_fragment() {
+    let (mut rt, _) = asked(T_ASK);
+    let lines = rt.dialogue_end(own(KEEPER));
+    assert_eq!(texts(&lines), ["Then you are under arrest."]);
+    assert_eq!(lines[0].topic, own(T_REFUSE));
+    assert_eq!(rt.dialogue_with(), None);
+    assert!(!rt.dialogue_said(own(I_BYE)), "in place of the goodbye");
+    rt.run_ops(1_000_000);
+    assert_eq!(traces(&mut rt), ["begin"]);
+    // Said once: the next conversation ends with the goodbye.
+    rt.dialogue_start(own(KEEPER));
+    let bye = rt.dialogue_end(own(KEEPER));
+    assert_eq!(bye[0].info, own(I_BYE));
+}
+
+#[test]
+fn the_walk_away_topic_is_listed_unless_flagged_invisible() {
+    let (mut rt, _) = asked(T_ASK);
+    assert_eq!(list(&mut rt, KEEPER), ["Yes, please."]);
+    let (mut rt, _) = asked(T_ASK_OPENLY);
+    assert_eq!(list(&mut rt, KEEPER), ["Never.", "Yes, please."]);
+    // Alone and unlisted: nothing to choose, the topic list does not
+    // come back in its place, and leaving still says it.
+    let (mut rt, _) = asked(T_ASK_ONLY);
+    assert!(list(&mut rt, KEEPER).is_empty());
+    assert_eq!(rt.dialogue_end(own(KEEPER))[0].info, own(I_REFUSE));
+}
+
+#[test]
+fn an_answer_a_close_or_a_load_takes_the_walk_away_back() {
+    let goodbye = |rt: &mut Runtime| rt.dialogue_end(own(KEEPER))[0].info;
+    let (mut rt, _) = asked(T_ASK);
+    rt.dialogue_choose(own(KEEPER), own(T_YES));
+    assert_eq!(goodbye(&mut rt), own(I_BYE));
+    let (mut rt, _) = asked(T_ASK);
+    rt.dialogue_close(own(KEEPER));
+    rt.dialogue_start(own(KEEPER));
+    assert_eq!(goodbye(&mut rt), own(I_BYE));
+    // A load over the conversation.
+    let (mut rt, _) = asked(T_ASK);
+    let snap = rt.snapshot();
+    rt.restore(&snap);
+    assert_eq!(goodbye(&mut rt), own(I_BYE));
+    // A walk-away topic with nothing to say: the goodbye.
+    let (mut rt, _) = asked(T_ASK_IN_VAIN);
+    assert_eq!(goodbye(&mut rt), own(I_BYE));
+}
+
+#[test]
+fn a_scripts_say_leaves_the_walk_away_of_the_conversation() {
+    let (mut rt, _) = asked(T_ASK);
+    let room = ObjRef::new(form_handle(own(T_ROOM)), "Topic");
+    rt.vm_mut().call_method(
+        ObjRef::new(form_handle(own(GUARD)), "Actor"),
+        "Say",
+        vec![Value::Object(room), Value::None, Value::Bool(false)],
+    );
+    rt.run_ops(1_000_000);
+    rt.take_say_requests();
+    assert_eq!(rt.dialogue_end(own(KEEPER))[0].info, own(I_REFUSE));
 }
 
 // -------------------------------------------- activation without a menu

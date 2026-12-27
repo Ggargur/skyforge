@@ -160,6 +160,7 @@ mod unvisited_real;
 mod use_events_real;
 mod viewer_saves_real;
 mod water;
+mod walk_away_real;
 mod water_real;
 mod whirlwind_real;
 mod word_wall_real;
