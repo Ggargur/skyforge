@@ -133,8 +133,12 @@
 //! - An actor going home to a cell of the shown space that is not shown
 //!   stays hidden until that cell loads.
 //! - A load door counts as reached within [`LiveConfig::door_reach`] of
-//!   its origin, in plan view and in height, apart, or as near in plan view
-//!   to the point in front of it as a walk to the package's location ends.
+//!   its origin, in plan view and in height, apart, and less than a floor
+//!   (128) from its door triangle, or as near in plan view to the point in
+//!   front of it as a walk to the package's location ends: up to the
+//!   location's radius, 256 at most, whatever the procedure and with no
+//!   look for a wall, as the walker stops there and a nearer limit would
+//!   leave it standing.
 //! - Non-persistent actors move like persistent ones. A visitor keeps its
 //!   record's draw.
 //! - Actors sent to one place offstage stand on a spiral around it; the
@@ -481,12 +485,20 @@ const UNASKED_HOLD: Duration = Duration::from_secs(1);
 /// ends ([`arrival_tolerance`]) when that is farther.
 const DOOR_APPROACH: f32 = 64.0;
 
-/// Whether feet at `feet` are at the load door whose origin is at `door`:
-/// within `reach` in plan view and in height, apart, as the origin need
-/// not be on the floor (68 units under it at the way out of Helgen's
-/// keep).
-fn at_door(feet: Vec3, door: Vec3, reach: f32) -> bool {
-    feet.truncate().distance(door.truncate()) <= reach && (feet.z - door.z).abs() <= reach
+/// Feet this far above or below a door's floor are on another one, as in
+/// [`within`].
+const STOREY: f32 = 128.0;
+
+/// Whether feet at `feet` are at the load door whose origin is at `door`
+/// and whose floor is where `floor` is (the point in front of it, or the
+/// door itself with no navmesh): within `reach` of the origin in plan view
+/// and in height, apart, as the origin need not be on the floor (68 units
+/// under it at the way out of Helgen's keep), and on that floor, not on
+/// one above or below it.
+fn at_door(feet: Vec3, door: Vec3, floor: Vec3, reach: f32) -> bool {
+    feet.truncate().distance(door.truncate()) <= reach
+        && (feet.z - door.z).abs() <= reach
+        && (floor == door || (feet.z - floor.z).abs() < STOREY)
 }
 
 /// A running actor not seen waiting for a door this long (seconds) since
@@ -3238,8 +3250,9 @@ impl LiveAi {
                 .iter()
                 .filter(|d| ways.leads_toward(d.to, place.space))
                 .find(|d| {
-                    at_door(feet, d.door, self.cfg.door_reach)
-                        || within(feet, d.approach(nav), walked)
+                    let floor = d.approach(nav);
+                    at_door(feet, d.door, floor, self.cfg.door_reach)
+                        || within(feet, floor, walked)
                 })
                 .copied();
             if far || door.is_some() {
@@ -3689,10 +3702,18 @@ mod tests {
             Vec3::new(-4508.09, -20509.35, -3209.63),
             Vec3::new(-4507.64, -20507.82, -3209.61),
         ] {
-            assert!(at_door(feet, door, 160.0), "{feet}");
-            for floor in [-256.0, 192.0] {
-                assert!(!at_door(feet + Vec3::Z * floor, door, 160.0), "{floor}");
+            // The floor of its door triangle, or none known.
+            let floor = feet.with_z(-3209.0);
+            assert!(at_door(feet, door, floor, 160.0), "{feet}");
+            assert!(at_door(feet, door, door, 160.0), "{feet}");
+            for off in [-256.0, 192.0] {
+                let other = feet + Vec3::Z * off;
+                assert!(!at_door(other, door, floor, 160.0), "{off}");
             }
+            // Within reach of the origin, but on the floor under the door's.
+            let under = feet - Vec3::Z * 130.0;
+            assert!(at_door(under, door, door, 160.0));
+            assert!(!at_door(under, door, floor, 160.0));
         }
     }
 
