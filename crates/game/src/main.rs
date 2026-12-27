@@ -69,7 +69,7 @@ use sky_game::audio::vfs_reader;
 use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
 use sky_game::console_socket::{ConsoleSocket, write_png};
-use sky_game::controls::{ControlSettings, PointerGrab, wants_pointer};
+use sky_game::controls::{ControlSettings, PointerGrab, typed_char, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::frame_parts::{self, Part};
 use sky_game::keys::{Binds, KeyAction, apply_key};
@@ -99,7 +99,8 @@ use winit::event::{
     DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key as Logical, KeyCode, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 #[derive(Parser, Debug, Clone)]
@@ -908,6 +909,9 @@ struct App {
     /// The focus came back since the last frame: the click that brought
     /// it does nothing in the game.
     just_focused: bool,
+    /// The dead accent of the console key, which the system still puts
+    /// on the next character ([`sky_game::controls::typed_char`]).
+    console_accent: Option<char>,
     /// A `--max-frames` or `--screenshot-at` run: never takes the pointer.
     scripted_run: bool,
     /// `--console-socket`.
@@ -1676,15 +1680,34 @@ impl ApplicationHandler for App {
                 if let PhysicalKey::Code(code) = event.physical_key
                     && !(is_synthetic && event.state == ElementState::Pressed)
                 {
+                    let pressed = event.state == ElementState::Pressed;
+                    let mut text = None;
+                    if pressed && let Some(t) = event.text.as_deref() {
+                        let base = match event.key_without_modifiers() {
+                            Logical::Character(c) => c.chars().next(),
+                            _ => None,
+                        };
+                        text = typed_char(t, base, self.console_accent.take());
+                    }
+                    // A text field takes the key as its own, accent and all.
+                    let field = match &mut self.game {
+                        Game::Playing(s) => s
+                            .ui_mut()
+                            .is_some_and(sky_ui::UiLayer::field_wants_text),
+                        _ => false,
+                    };
+                    if pressed
+                        && !field
+                        && code == KeyCode::Backquote
+                        && let Logical::Dead(accent) = &event.logical_key
+                    {
+                        self.console_accent = *accent;
+                    }
                     self.input.keys.push(Key {
                         code,
-                        pressed: event.state == ElementState::Pressed,
+                        pressed,
                         repeat: event.repeat,
-                        text: event
-                            .text
-                            .as_ref()
-                            .and_then(|t| t.chars().next())
-                            .filter(|_| event.state == ElementState::Pressed),
+                        text,
                     });
                 }
             }
@@ -2150,6 +2173,7 @@ fn main() -> Result<()> {
         grab: PointerGrab::default(),
         focused: false,
         just_focused: false,
+        console_accent: None,
         scripted_run,
         scripted: ScriptedInput::new(script),
         window_frames: 0,
