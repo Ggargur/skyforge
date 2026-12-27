@@ -539,6 +539,8 @@ mod tests {
             block,
             effect: false,
             local_center: Vec3::ZERO,
+            bounds: None,
+            bone_boxes: None,
         }
     }
 

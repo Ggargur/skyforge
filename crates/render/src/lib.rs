@@ -33,6 +33,7 @@ pub mod skin_particles;
 pub mod sky;
 pub mod terrain;
 pub mod texture;
+mod view_cull;
 pub mod water;
 
 pub use actor::{
@@ -61,6 +62,7 @@ pub use screen_blood::{MAX_SCREEN_SPLATS, ScreenBloodFrame, ScreenSplat};
 pub use skin_particles::SkinParticles;
 pub use sky::{CloudFrame, SkyFrame, SunFrame};
 pub use texture::{TextureUpload, gpu_format};
+pub use view_cull::Frustum;
 pub use water::{
     DepthProperties, RelatedWaters, SkyColors, UnderFog, WaterColors, WaterLayer, WaterPlane,
     WaterStyle,

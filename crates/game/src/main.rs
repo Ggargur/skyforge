@@ -1444,7 +1444,8 @@ impl App {
         } else if fade >= 1.0 {
             plan_frame(&[], view.camera.position)
         } else {
-            scene.frame_plan(view.camera.position)
+            let aspect = gfx.config.width as f32 / gfx.config.height.max(1) as f32;
+            scene.frame_plan_seen(&view.camera, aspect)
         };
         frame_parts::add(Part::Plan, planning.elapsed());
 

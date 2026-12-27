@@ -53,6 +53,7 @@ use crate::skin::{
     section_ranges, visible_ranges, weight_sibling,
 };
 use crate::texture::TextureUpload;
+use crate::view_cull::{self, Frustum};
 pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, MAX_CLIPS};
@@ -159,6 +160,11 @@ struct ResidentShape {
     effect: bool,
     /// The centre in its own space (before `local`).
     local_center: Vec3,
+    /// The mesh's box in that space (`None`: always drawn).
+    bounds: Option<Aabb>,
+    /// Skinned shapes: the box of each bone's vertices
+    /// ([`crate::view_cull`]).
+    bone_boxes: Option<Arc<[Option<Aabb>]>>,
 }
 
 /// Whether any of `actors` wears the model `key` (normalised path).
@@ -216,6 +222,8 @@ struct StaticLocal {
     /// A shield's [`crate::ActorPart::stowed_for`]: `weapon`'s second place
     /// is nowhere, taken while one of those weapons is held.
     stowed_for: u8,
+    /// The mesh's box, under the item's transform.
+    bounds: Option<Aabb>,
 }
 
 impl StaticLocal {
@@ -788,6 +796,10 @@ pub struct Scene {
     /// Model-space centre of each `actor_skinned` item, and local
     /// transform and centre of each `actor_static` item.
     skinned_local: Vec<Vec3>,
+    /// Each `actor_skinned` item's bone boxes, and its box as last posed
+    /// (in the actor's frame; `None`: always drawn).
+    skinned_boxes: Vec<Option<Arc<[Option<Aabb>]>>>,
+    skinned_bounds: Vec<Option<Aabb>>,
     /// The shape of each `actor_skinned` item a blow can land on.
     skinned_body: Vec<Option<body::SkinnedBody>>,
     /// Blood on bodies by id ([`Scene::add_body_blood`]).
@@ -937,6 +949,8 @@ impl Scene {
             motion: HashMap::new(),
             posed_index: HashMap::new(),
             skinned_local: Vec::new(),
+            skinned_boxes: Vec::new(),
+            skinned_bounds: Vec::new(),
             skinned_body: Vec::new(),
             body_blood: Default::default(),
             static_local: Vec::new(),
@@ -1333,15 +1347,35 @@ impl Scene {
     /// Everything to draw this frame for a camera at `eye`: the instanced
     /// batches of [`Scene::draw_items`] plus the skinned actor draws.
     pub fn frame_plan(&self, eye: Vec3) -> FramePlan {
-        let mut plan = plan_frame(&self.draw_items(), eye);
+        self.plan(eye, None)
+    }
+
+    /// [`Scene::frame_plan`] without what `camera` cannot see: placed,
+    /// moving and hung shapes and actors whose boxes are outside its view
+    /// ([`crate::Frustum`]). The picture is the same. The view model, the
+    /// close up, the item view, effects and particles are kept whole.
+    pub fn frame_plan_seen(&self, camera: &crate::FlyCamera, aspect: f32) -> FramePlan {
+        let view = Frustum::of(camera.view_projection(aspect));
+        self.plan(camera.position, Some(&view))
+    }
+
+    fn plan(&self, eye: Vec3, view: Option<&Frustum>) -> FramePlan {
+        let mut plan = plan_frame(&self.items(view), eye);
         let membranes = self.membrane_items();
+        // The world's skinned shapes in view; a membrane lies over one.
+        let seen = |i: &usize| {
+            let item = &self.actor_skinned[*i];
+            let bounds = self.skinned_bounds.get(*i).copied().flatten();
+            view.zip(bounds)
+                .is_none_or(|(v, b)| v.sees(&b, &item.transform))
+        };
+        let world = |r: std::ops::Range<usize>| r.filter(seen).map(|i| &self.actor_skinned[i]);
         match &self.view_model {
             Some((skinned, statics)) => {
                 let s = &self.actor_skinned;
                 plan.add_skinned(
-                    s[..skinned.start]
-                        .iter()
-                        .chain(&s[skinned.end..])
+                    world(0..skinned.start)
+                        .chain(world(skinned.end..s.len()))
                         .chain(&membranes),
                     eye,
                 );
@@ -1354,10 +1388,14 @@ impl Scene {
                     plan.add_view_model(&held, &s[skinned.clone()], eye);
                 }
             }
-            None => plan.add_skinned(self.actor_skinned.iter().chain(&membranes), eye),
+            None => {
+                let all = world(0..self.actor_skinned.len());
+                plan.add_skinned(all.chain(&membranes), eye);
+            }
         }
         if let Some(view) = self.moving_close_up.values().next() {
-            plan.add_close_up(*view, &self.placed_items(self.draw_effects, true), eye);
+            let close = self.placed_items(self.draw_effects, true, None);
+            plan.add_close_up(*view, &close, eye);
         }
         self.plan_item(&mut plan);
         plan.blood = self.blood_draws();
@@ -1433,6 +1471,7 @@ impl Scene {
         let mut posed = Vec::new();
         let mut drawn = 0;
         let mut skinned_local = Vec::new();
+        let mut skinned_boxes = Vec::new();
         let mut skinned_body = Vec::new();
         let mut static_local = Vec::new();
         let mut view_model = None;
@@ -1513,6 +1552,7 @@ impl Scene {
                             slot: part.attach.as_ref().map_or(u8::from(arrow), |a| a.slot),
                             arrow,
                             stowed_for: part.stowed_for,
+                            bounds: s.bounds,
                         };
                         let held = self.weapons_drawn.get(key).copied();
                         (l.node, l.node_xf) = match (&part.attach, weapon) {
@@ -1575,6 +1615,7 @@ impl Scene {
                             0
                         };
                         skinned_local.push(s.center);
+                        skinned_boxes.push(s.bone_boxes.clone());
                         let body = s.body.as_ref();
                         skinned_body.push(body.map(|m| body::SkinnedBody::new(m, skin, &skel)));
                         skinned.push(SkinnedItem {
@@ -1642,6 +1683,8 @@ impl Scene {
         self.actor_static = statics;
         self.view_model = view_model;
         self.skinned_local = skinned_local;
+        self.skinned_bounds = vec![None; skinned_boxes.len()];
+        self.skinned_boxes = skinned_boxes;
         self.skinned_body = skinned_body;
         self.static_local = static_local;
         self.posed_index = posed
@@ -1982,6 +2025,19 @@ impl Scene {
                 match changed.last_mut() {
                     Some(d) if d.end == a.range.start => d.end = a.range.end,
                     _ => changed.push(a.range.clone()),
+                }
+            }
+            // Where its skinned shapes are now.
+            for k in a.skinned.clone() {
+                if let (Some(item), Some(boxes), Some(bounds)) = (
+                    self.actor_skinned.get(k),
+                    self.skinned_boxes.get(k),
+                    self.skinned_bounds.get_mut(k),
+                ) {
+                    let palette = self.palette.get(item.palette as usize..);
+                    *bounds = boxes
+                        .as_ref()
+                        .and_then(|b| view_cull::posed_box(b, palette?));
                 }
             }
         }
@@ -2564,6 +2620,11 @@ impl Scene {
                 block: s.block,
                 effect: s.effect,
                 local_center: s.mesh.bounds.map_or(Vec3::ZERO, |b| b.center()),
+                bounds: s.mesh.bounds,
+                bone_boxes: s.skin.as_ref().and_then(|k| {
+                    let boxes = view_cull::bone_boxes(&s.mesh.vertices, &k.vertices, k.bones.len());
+                    boxes.map(Arc::from)
+                }),
             });
         }
         self.effect_graphs
@@ -2588,14 +2649,25 @@ impl Scene {
     /// One draw per resident shape of every instance but those drawn close
     /// up; instances whose model is still loading are skipped.
     pub fn draw_items(&self) -> Vec<DrawItem> {
-        let mut out = self.placed_items(self.draw_effects, false);
-        match &self.view_model {
-            // The view model's are drawn apart ([`Scene::frame_plan`]).
-            Some((_, statics)) => {
-                out.extend_from_slice(&self.actor_static[..statics.start]);
-                out.extend_from_slice(&self.actor_static[statics.end..]);
+        self.items(None)
+    }
+
+    /// [`Scene::draw_items`], only those `view` may see when it is given.
+    fn items(&self, view: Option<&Frustum>) -> Vec<DrawItem> {
+        let mut out = self.placed_items(self.draw_effects, false, view);
+        // The view model's are drawn apart ([`Scene::frame_plan`]).
+        let held = match &self.view_model {
+            Some((_, statics)) => statics.clone(),
+            None => 0..0,
+        };
+        for (i, item) in self.actor_static.iter().enumerate() {
+            let bounds = self.static_local.get(i).and_then(|l| l.bounds);
+            let seen = view
+                .zip(bounds)
+                .is_none_or(|(v, b)| v.sees(&b, &item.transform));
+            if seen && !held.contains(&i) {
+                out.push(*item);
             }
-            None => out.extend_from_slice(&self.actor_static),
         }
         out.extend_from_slice(&self.fx.draws);
         if self.view_model.is_none() {
@@ -2608,12 +2680,12 @@ impl Scene {
     /// What the local map shows: the placed objects, with no actors and no
     /// effect shapes (mist and light shafts would hide the floor).
     pub fn map_plan(&self, eye: Vec3) -> FramePlan {
-        plan_frame(&self.placed_items(false, false), eye)
+        plan_frame(&self.placed_items(false, false, None), eye)
     }
 
     /// The draws of the placed and moving instances; with `close_up`, of
     /// those drawn close up alone.
-    fn placed_items(&self, effects: bool, close_up: bool) -> Vec<DrawItem> {
+    fn placed_items(&self, effects: bool, close_up: bool, view: Option<&Frustum>) -> Vec<DrawItem> {
         let mut out = Vec::new();
         let placed = self
             .instances
@@ -2679,10 +2751,16 @@ impl Scene {
                     .and_then(|p| p.moved(s.block, s.local))
                     .or_else(by_clips)
                     .unwrap_or(s.local);
+                let transform = *xf * local;
+                if let (Some(v), Some(b)) = (view, &s.bounds)
+                    && !v.sees(b, &transform)
+                {
+                    continue;
+                }
                 out.push(DrawItem {
                     mesh: s.mesh,
                     material: s.material,
-                    transform: *xf * local,
+                    transform,
                     blended: s.blended,
                     center: xf.transform_point3(s.center),
                     no_sort: s.no_sort,
@@ -2865,6 +2943,7 @@ mod tests {
             slot: 0,
             arrow: false,
             stowed_for: 0,
+            bounds: None,
         };
         let mut item = DrawItem {
             mesh: MeshId(0),
@@ -3216,6 +3295,121 @@ mod tests {
 
     fn at(m: &Mat4) -> Vec3 {
         m.w_axis.truncate()
+    }
+
+    /// One skinned shape for each posed actor, its box a 10 unit cube
+    /// about the bone.
+    fn give_shapes(scene: &mut Scene) {
+        let cube = Aabb {
+            min: Vec3::splat(-5.0),
+            max: Vec3::splat(5.0),
+        };
+        for (i, a) in scene.posed.iter_mut().enumerate() {
+            a.skinned = i..i + 1;
+            scene.actor_skinned.push(SkinnedItem {
+                mesh: MeshId(i as u32),
+                material: MaterialId(0),
+                transform: a.transform,
+                palette: a.range.start as u32,
+                morph: 0.0,
+                tint: ActorTint::default(),
+                ranges: std::iter::once(0..3).collect(),
+                blended: false,
+                center: a.transform.w_axis.truncate(),
+            });
+            let boxes: Arc<[Option<Aabb>]> = Arc::from(vec![Some(cube)]);
+            scene.skinned_boxes.push(Some(boxes));
+            scene.skinned_bounds.push(None);
+        }
+        scene.pose_palette(true);
+    }
+
+    fn drawn(plan: &FramePlan) -> Vec<u32> {
+        let mut out: Vec<u32> = plan.skinned.iter().map(|b| b.mesh.0).collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Actors 1000 units apart along +X: from between the first two,
+    /// looking on, the first is behind; a ragdoll carried back comes into
+    /// view though its actor's place is not in it. The view model is
+    /// drawn wherever it is.
+    #[test]
+    fn a_camera_leaves_out_the_actors_it_cannot_see() {
+        let mut scene = posed_scene(&["a", "b", "c"], false);
+        give_shapes(&mut scene);
+        let camera = crate::FlyCamera {
+            position: Vec3::new(500.0, 0.0, 100.0),
+            ..crate::FlyCamera::default()
+        };
+        let seen = |s: &Scene| drawn(&s.frame_plan_seen(&camera, 1.0));
+        assert_eq!(seen(&scene), [1, 2]);
+        assert_eq!(drawn(&scene.frame_plan(camera.position)), [0, 1, 2]);
+        let names: Arc<[String]> = vec!["npc head [head]".to_owned()].into();
+        scene.set_ragdoll(
+            "a",
+            Some(BonePose {
+                names,
+                bones: vec![Mat4::from_translation(Vec3::new(1500.0, 0.0, 100.0))],
+            }),
+        );
+        scene.pose_palette(false);
+        assert_eq!(seen(&scene), [0, 1, 2], "the fallen bones are ahead");
+        scene.view_model = Some((0..1, 0..0));
+        scene.set_ragdoll("a", None);
+        scene.pose_palette(true);
+        let plan = scene.frame_plan_seen(&camera, 1.0);
+        assert_eq!(plan.view_model.skinned.len(), 1, "kept whole");
+        assert_eq!(drawn(&plan), [1, 2]);
+    }
+
+    /// A placed object behind the eye is left out, its box taken where
+    /// the instance stands.
+    #[test]
+    fn a_camera_leaves_out_the_objects_it_cannot_see() {
+        let mut scene = Scene::new(Arc::new(Vfs::builder().build().unwrap()), 1);
+        let shape = ResidentShape {
+            mesh: MeshId(0),
+            material: MaterialId(0),
+            local: Mat4::IDENTITY,
+            blended: false,
+            no_sort: false,
+            center: Vec3::ZERO,
+            textures: Vec::new(),
+            skin: None,
+            body: None,
+            index_count: 3,
+            heavy: None,
+            source: Arc::new(Material::default()),
+            name: None,
+            index: 0,
+            nodes: Arc::from(Vec::new()),
+            hangs_from: None,
+            scabbard: false,
+            arrow: false,
+            block: 0,
+            effect: false,
+            local_center: Vec3::ZERO,
+            bounds: Some(Aabb {
+                min: Vec3::splat(-5.0),
+                max: Vec3::splat(5.0),
+            }),
+            bone_boxes: None,
+        };
+        scene.resident.insert("a.nif".into(), vec![shape]);
+        let at = |x| Instance::new("a.nif", Mat4::from_translation(Vec3::X * x));
+        scene.add_instances([at(500.0), at(-500.0)]);
+        scene.set_moving(1, "a.nif", Mat4::from_translation(Vec3::X * -900.0));
+        let camera = crate::FlyCamera::default();
+        let plan = scene.frame_plan_seen(&camera, 1.0);
+        assert_eq!(plan.instances.len(), 1);
+        assert_eq!(plan.instances[0].model[3][0], 500.0);
+        assert_eq!(scene.frame_plan(camera.position).instances.len(), 3);
+        assert_eq!(
+            scene.map_plan(camera.position).instances.len(),
+            3,
+            "from above"
+        );
     }
 
     /// A ragdoll that moves re-poses its own actor alone, its bones

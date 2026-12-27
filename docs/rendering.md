@@ -696,6 +696,27 @@ over the Whiterun plains went from 3.4 to 2.1 ms with trees on.
 Not done: large references (`uLargeRefLODGridSize`), fades between LOD and
 the loaded cells, and a run against real DynDOLOD output (#160).
 
+## What is drawn
+
+The frame holds only what the camera can see
+(`Scene::frame_plan_seen`, `view_cull.rs`): a shape whose box is wholly
+outside one side of the view, or behind the eye, gives no pixel and is left
+out before the draws are sorted, uploaded and recorded.
+
+- Placed, moving and hung shapes (weapons, helmets): the mesh's box under
+  the draw's own transform, so a swinging door or a dropped object is
+  tested where it is.
+- Actors' skinned shapes: each bone keeps the box of the vertices it
+  weighs on, and the shape's box is those boxes moved by the pose's
+  matrices, which holds it in any pose, a ragdoll's or a clip's. It is
+  padded for the moving faces.
+- Kept whole: the first person view model, what is held close up, the item
+  menus' item, effect art, particles, the sky, terrain and water cells.
+  Grass and LOD have their own culling. The local map is drawn whole.
+- There are no shadow maps yet (#516); one is culled by its own volume,
+  not by the view.
+- Interiors: the cells' room markers and portals are not used (#602).
+
 ## Materials
 
 Lit shapes (`BSLightingShaderProperty`) are drawn by one shader; the
