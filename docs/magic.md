@@ -550,6 +550,12 @@ any other. The player can recharge a weapon with a soul gem, and trap a soul
 with Soul Trap, including through the vanilla `magicSoulTrapFXScript` and the
 `TrapSoul` native. See [Crafting](crafting.md#enchanting).
 
+## The player's casting animation
+
+The player's graphs, in both views, are told the start of the spell's kind,
+its charge and its release as the fight holds them
+([actors](actors.md)). Rituals are not animated (issue #602).
+
 ## NPCs
 
 An NPC that casts starts its graph's right hand by the spell

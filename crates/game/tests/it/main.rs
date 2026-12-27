@@ -115,6 +115,7 @@ mod patrol_end_real;
 mod physics;
 mod physics_real;
 mod placement_real;
+mod player_casting_real;
 mod player_controls;
 mod player_drive;
 mod player_graph_real;
