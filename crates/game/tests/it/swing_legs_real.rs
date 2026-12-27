@@ -86,7 +86,10 @@ impl Legs {
 
 /// The file name of the heaviest clip the graph plays.
 fn heaviest(g: &PlayerGraph) -> String {
-    let clip = g.clips().iter().max_by(|a, b| a.weight.total_cmp(&b.weight));
+    let clip = g
+        .clips()
+        .iter()
+        .max_by(|a, b| a.weight.total_cmp(&b.weight));
     clip.and_then(|c| g.animator().project().animation_path(c.animation))
         .and_then(|p| p.rsplit('/').next().map(str::to_ascii_lowercase))
         .unwrap_or_default()
