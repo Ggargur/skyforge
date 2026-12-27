@@ -3501,6 +3501,7 @@ pub const PLAYER: u64 = 0;
 pub(crate) mod tests {
     use super::*;
     use crate::layers::LayerMask;
+    use crate::player::{MoveInput, Player, PlayerConfig};
     use crate::testutil::{Body, NifWriter, rigid_body};
 
     /// A model with a 2 m box (top at 1 m), a static-layer body.
@@ -3653,6 +3654,54 @@ pub(crate) mod tests {
         assert!(!meets(&mut w, Some(7)) && !meets(&mut w, None));
         w.set_door(9, false, true);
         assert!(meets(&mut w, Some(7)), "shut again");
+    }
+
+    /// An actor held by a shut door walks on once it opens, whether or
+    /// not its controller had gone to rest there.
+    #[test]
+    fn an_actor_held_by_a_door_walks_on_as_it_opens() {
+        let mut w = world();
+        w.add_reference(9, "meshes/door.nif", at(0.0, 0.0, 0.0));
+        let floor = SharedShape::cuboid(50.0, 50.0, 0.5);
+        w.insert_shape(floor, Vec3::new(0.0, 0.0, -to_game(0.5)));
+        assert!(w.settle(Duration::from_secs(5)));
+        let start = Vec3::new(0.0, -80.0, 4.0);
+        w.set_actor(7, start, 22.0, 128.0);
+        let mut p = Player::new(PlayerConfig::default(), start).with_capsule(7);
+        p.set_rests(true);
+        let walk = MoveInput {
+            wish: Vec2::Y,
+            facing: Vec2::Y,
+            ..Default::default()
+        };
+        let mut run = |p: &mut Player, w: &mut CollisionWorld| {
+            for _ in 0..120 {
+                w.step();
+                p.step(w, &walk, STEP);
+            }
+        };
+        run(&mut p, &mut w);
+        assert!(p.feet().y < 0.0, "stopped by it: {}", p.feet());
+        w.set_door(9, true, true);
+        run(&mut p, &mut w);
+        assert!(p.feet().y > 50.0, "{}", p.feet());
+    }
+
+    /// Poses that are no number or far away leave the leaf where it can be.
+    #[test]
+    fn a_hostile_pose_does_no_harm() {
+        let mut w = world();
+        w.add_reference(9, "meshes/door.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        w.set_actor(7, Vec3::ZERO, 22.0, 128.0);
+        for bad in [f32::NAN, f32::INFINITY, 1e30, -1e30, 0.0] {
+            w.set_node_poses(9, &[(1, at(bad, bad, bad))]);
+            w.set_door(9, true, true);
+            w.step();
+            w.set_node_poses(9, &[(1, Mat4::ZERO), (999, at(bad, 0.0, 0.0))]);
+            w.set_door(9, false, false);
+            w.step();
+        }
     }
 
     /// `SKY_HAV_MAT_STONE` and `SKY_HAV_MAT_WOOD` (nif.xml).
