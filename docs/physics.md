@@ -293,7 +293,8 @@ its way is moved aside, at most 12 units a frame.
   it loads. A cart that drives into another exterior cell is unloaded with
   that cell.
 - Its horse waits too: a horse that draws a cart does not walk while the
-  cell it stands in is not loaded, near the player or far. Otherwise, on a
+  cell it stands in is not loaded, near the player or far (one whose cart is
+  held, keyframed or fixed, or disabled does not wait). Otherwise, on a
   slow disk, the lead horse of the opening walked on alone, stayed at the
   height it had where it found no navmesh, passed over the trigger of stage
   20 and the ride stopped for good. TODO(unverified): what the original's
