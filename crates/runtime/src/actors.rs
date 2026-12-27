@@ -350,7 +350,7 @@ impl State {
 
     /// The factions the running quests' aliases holding `actor` give it
     /// (`ALFC`).
-    fn alias_factions(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+    pub(crate) fn alias_factions(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         let mut out = Vec::new();
         for slot in self.aliases_holding(actor) {
             let (quest, id) = (self.aliases[slot].quest, self.aliases[slot].id);

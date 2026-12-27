@@ -1151,8 +1151,17 @@ fn function(
         }
         365 => on_ref(q, &|q, s| b(q.is_child(s))),
         543 => b(form(p1).is_some_and(|quest| q.quest_completed(quest))),
-        560 | 562 => match form(p1) {
+        560 => match form(p1) {
             Some(k) => on_ref(q, &|q, s| b(q.has_keyword(s, k))),
+            None => 0.0,
+        },
+        // CK wiki "LocationHasKeyword": a reference's current location;
+        // a location (the candidate of a location alias) is tested itself.
+        562 => match form(p1) {
+            Some(k) => on_ref(q, &|q, s| {
+                let at = q.current_location(s).unwrap_or(s);
+                b(q.has_keyword(at, k))
+            }),
             None => 0.0,
         },
         561 => match form(p1) {
