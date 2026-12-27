@@ -1329,8 +1329,16 @@ impl App {
     /// callbacks then): the game goes on, assets still upload, and it
     /// counts toward `--max-frames`.
     fn tick_hidden(&mut self) -> bool {
-        // Frames without a picture are not in the report by part.
-        self.redrawn = None;
+        // A tick without a picture (a hidden window, or a frame so slow one
+        // comes between) is part of the frame under way in the report by
+        // part, and its work is not a wait for the display.
+        let work = Instant::now();
+        let quit = self.hidden_frame();
+        self.redrawn = self.redrawn.map(|done| done + work.elapsed());
+        quit
+    }
+
+    fn hidden_frame(&mut self) -> bool {
         self.prepare();
         if matches!(self.game, Game::Menu(_)) {
             let now = Instant::now();
