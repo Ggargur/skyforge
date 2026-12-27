@@ -100,6 +100,12 @@ fn stat(r: &Headless, name: &str) -> i32 {
     r.session.runtime().expect("runtime").query_stat(name)
 }
 
+/// Whether the scene shows a picked mushroom.
+fn picked(r: &Headless) -> bool {
+    let picked = harvested_key("meshes/plants/floramushroom01.nif", false);
+    r.scene.instances.iter().any(|i| i.model == picked)
+}
+
 /// Puts the player by `what`.
 fn go(r: &mut Headless, what: u32, (x, y, z): (i32, i32, i32)) {
     let said = r
@@ -177,6 +183,12 @@ fn plants_and_purses_are_harvested_saved_and_grow_back() {
     };
     let meshes = Meshes::new();
     meshes.check_harvested();
+    // A save from before, loaded over the harvest, has the plant whole.
+    r.quicksave();
+    assert_eq!(harvest(&mut r, &meshes, MUSHROOM, "Fly Amanita"), 1);
+    assert!(picked(&r), "the picked mesh");
+    r.quickload();
+    assert!(!harvested(&r, MUSHROOM) && !picked(&r), "whole again");
     let ingredients = stat(&r, "Ingredients Harvested");
     assert_eq!(harvest(&mut r, &meshes, MUSHROOM, "Fly Amanita"), 1);
     assert_eq!(stat(&r, "Ingredients Harvested"), ingredients + 1);
@@ -200,6 +212,12 @@ fn plants_and_purses_are_harvested_saved_and_grow_back() {
     for what in all {
         assert!(harvested(&r, what), "{what:08x} after the load");
     }
+
+    // Time alone, with the player there, grows nothing back.
+    go(&mut r, MUSHROOM, (-90, 0, 0));
+    r.session.pass_time(24.0 * 31.0);
+    r.wait(10);
+    assert!(harvested(&r, MUSHROOM) && picked(&r), "still picked");
 
     // Out in the open while the respawn time passes, and back. The
     // place left is kept a little while as it was, and no cell is
