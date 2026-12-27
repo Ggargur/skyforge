@@ -322,10 +322,26 @@ fn authored_inertia(mass: MassProperties, inertia: Option<glam::Mat3>) -> MassPr
     let Some(i) = inertia else {
         return mass;
     };
-    let authored = MassProperties::with_inertia_matrix(
+    // The axes are sought on a tensor of about 1 and the moments scaled
+    // back: the search's tolerances are absolute, and lose the axes of a
+    // small actor's.
+    let size = i
+        .to_cols_array()
+        .into_iter()
+        .fold(0.0f32, |a, b| a.max(b.abs()));
+    if !(size.is_finite() && size > 0.0) {
+        return mass;
+    }
+    let unit = MassProperties::with_inertia_matrix(
         mass.local_com,
         mass.mass(),
-        Matrix::from_cols_array(&i.to_cols_array()),
+        Matrix::from_cols_array(&i.to_cols_array().map(|v| v / size)),
+    );
+    let authored = MassProperties::with_principal_inertia_frame(
+        mass.local_com,
+        mass.mass(),
+        unit.principal_inertia() * size,
+        unit.principal_inertia_local_frame,
     );
     let least = mass.principal_inertia().max_element() * LEAST_INERTIA;
     let moments = authored.principal_inertia();
@@ -404,7 +420,7 @@ impl CollisionWorld {
             let rb = RigidBodyBuilder::dynamic()
                 .pose(pose)
                 .linvel(havok_point(velocity))
-                .linear_damping(b.params.linear_damping.max(0.1))
+                .linear_damping(b.params.linear_damping.max(0.0))
                 // The skeleton's: a floor of our own slowed every limb.
                 // A negative one would feed the spin.
                 .angular_damping(b.params.angular_damping.max(0.0))
@@ -1267,6 +1283,7 @@ pub fn placed_pose(model: &ModelCollision, xf: Mat4, placed: &[PlacedBone]) -> H
 mod tests {
     use super::*;
     use crate::world::tests::{floor, steps, world};
+    use glam::Mat3;
 
     /// A standing chain: pelvis, spine, head.
     fn chain() -> ModelCollision {
@@ -1433,6 +1450,31 @@ mod tests {
             .collect()
     }
 
+    /// A small actor's tensors are tiny, and no less exact for it.
+    #[test]
+    fn a_tiny_tensor_keeps_its_moments_and_axes() {
+        for size in [1.0f32, 1e-3, 1e-5, 1e-7] {
+            for k in 0..40 {
+                let k = k as f32;
+                let turn = Mat3::from_euler(glam::EulerRot::XYZ, k * 0.7, k * 0.31, k * 1.3);
+                let moments = Vec3::new(3.0, 2.9, 1.0) * size;
+                let tensor = turn * Mat3::from_diagonal(moments) * turn.transpose();
+                let mass = MassProperties::new(Vector::ZERO, 1.0, Vector::splat(size));
+                let got = authored_inertia(mass, Some(tensor));
+                let frame = Mat3::from_quat(quat_of(&got.principal_inertia_local_frame));
+                let m = got.principal_inertia();
+                let back = frame
+                    * Mat3::from_diagonal(Vec3::new(m.x, m.y, m.z))
+                    * frame.transpose();
+                let off = (back - tensor)
+                    .to_cols_array()
+                    .into_iter()
+                    .fold(0.0f32, |a, b| a.max(b.abs()));
+                assert!(off < 1e-3 * size, "{size} {k}: off by {off}");
+            }
+        }
+    }
+
     /// A limb turns by what its skeleton says, not by the capsule's shape
     /// nor with a damping of our own.
     #[test]
@@ -1443,10 +1485,15 @@ mod tests {
             for p in &mut model.parts {
                 p.inertia = inertia.map(glam::Mat3::from_diagonal);
                 p.body.angular_damping = damping;
+                p.body.linear_damping = damping;
             }
             let mut w = world();
             let xf = Mat4::from_scale(Vec3::splat(scale));
             assert_eq!(w.add_ragdoll(7, &model, xf, &|_| None, Vec3::ZERO), 3);
+            for &(_, h) in &w.ragdolls[&7].bodies {
+                let b = &w.physics.bodies[h];
+                assert_eq!(b.linear_damping(), b.angular_damping());
+            }
             turning(&w, 7)
         };
         let sorted = |v: Vec3| {
