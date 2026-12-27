@@ -1337,12 +1337,13 @@ impl UiLayer {
             || self.journal_open()
     }
 
-    /// Whether [`UiLayer::render`] draws the HUD: not while the
-    /// lockpicking or the book menu stands for it. While crafting it is
-    /// drawn in its crafting mode ([`Hud::mode`]) over the crafting menu,
-    /// so what crafting tells the player shows.
+    /// Whether [`UiLayer::render`] draws the HUD: not under a loading
+    /// screen, nor while the lockpicking or the book menu stands for it.
+    /// While crafting it is drawn in its crafting mode ([`Hud::mode`]) over
+    /// the crafting menu, so what crafting tells the player shows.
     pub fn hud_drawn(&self) -> bool {
         self.hud.is_some()
+            && !self.loading_open()
             && !self.lockpicking_open()
             && !self.book_open()
             && !self.stats_open()

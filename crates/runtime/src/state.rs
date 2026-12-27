@@ -55,10 +55,10 @@ pub enum Message {
         /// The record's owner quest, for the text's alias tags.
         quest: Option<GlobalFormId>,
     },
-    /// `Message.ShowAsHelpMessage`: the text of `message`, until the input
-    /// event `event` is performed.
     /// What the HUD announces of a quest.
     Quest(crate::notices::QuestNotice),
+    /// `Message.ShowAsHelpMessage`: the text of `message`, until the input
+    /// event `event` is performed.
     Help {
         message: GlobalFormId,
         event: String,

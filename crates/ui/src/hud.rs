@@ -552,14 +552,12 @@ impl Hud {
 
     /// The notification of a map marker found, at the top of the screen:
     /// `line` through the quest updates' method, as the skill
-    /// notification, with the plain type 0 and no level meter. (Its
-    /// status argument is not a text to show: the movie draws
-    /// "undefined" for one it does not know.)
+    /// notification, with the plain type 0, no status and no level meter.
+    /// Queued as [`Hud::announce`] does.
     ///
     /// TODO(unverified): that the game shows a discovery this way.
     pub fn discovered(&mut self, line: &str) {
         self.queue(Waiting::Line(notification(line, "", "", 0, 0.0, 0.0)));
-        self.pump();
     }
 
     /// The "Skill increased" notification at the top of the screen, as
@@ -567,14 +565,13 @@ impl Hud {
     /// the skill-level type (1), the player's `level` and the level
     /// meter moving from `start` to `end` (fractions of the level; past 1
     /// the movie shows "Level up" and the next level, and plays its
-    /// sound).
+    /// sound). Queued as [`Hud::announce`] does.
     pub fn skill_increased(&mut self, text: &str, level: u16, start: f32, end: f32) {
         let n = |v: f32| if v.is_finite() { f64::from(v) } else { 0.0 };
         let mut args = notification(text, "", "", 0, n(start), n(end));
         args[4] = Value::Number(SKILL_LEVEL_UPDATE);
         args[5] = Value::Number(f64::from(level));
         self.queue(Waiting::Line(args));
-        self.pump();
     }
 
     /// Queues a quest's news; [`Hud::pump`] shows it in its turn.

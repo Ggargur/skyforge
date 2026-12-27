@@ -107,3 +107,26 @@ fn what_waits_is_bounded_and_dropped_by_a_load() {
     let heard = run(&mut ui, 30);
     assert_eq!(heard, [], "no line of the game left slides in");
 }
+
+/// A loading screen is drawn alone: the news of the cell just entered
+/// waits for the HUD, whoever else has something to show meanwhile.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn nothing_is_announced_under_a_loading_screen() {
+    let mut ui = layer();
+    run(&mut ui, 1);
+    ui.loading().expect("loading screen").open();
+    ui.announce(started("First", "Do the first thing"));
+    assert_eq!(run(&mut ui, 5), [], "seen and heard by nobody");
+    ui.discovered("Riverwood discovered");
+    ui.skill_increased("Sneak increased to 16", 1, 0.1, 0.2);
+    assert_eq!(run(&mut ui, 5), []);
+    assert_eq!(ui.hud().expect("hud").waiting(), 3);
+    ui.loading().expect("loading screen").close();
+    let heard = run(&mut ui, 30);
+    assert_eq!(
+        heard.first(),
+        Some(&("UIQuestNew".into(), "STARTED: FIRST".into()))
+    );
+    assert_eq!(ui.hud().expect("hud").waiting(), 0);
+}

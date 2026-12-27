@@ -136,7 +136,8 @@ why). Only quests the journal can list are: miscellaneous ones have their
 objectives told and no banner. The HUD movie shows one announcement at a
 time, the next when `CanShowNotification` says so (skill increases and
 discoveries wait in the same line, 32 at most), and asks for the sounds;
-none is sent while the HUD is not drawn, and a load drops what waits.
+none is sent while the HUD is not drawn (a loading screen, the journal), and
+a load drops what waits.
 
 The first quest to show an objective while no other is active becomes the
 active one.

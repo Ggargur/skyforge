@@ -151,6 +151,7 @@ fn the_skills_menu_shows_the_ring_and_a_tree() {
 fn the_hud_shows_a_skill_increase_with_the_level_meter() {
     let mut hud = Hud::new(load("interface/hudmenu.swf"));
     hud.skill_increased("One-Handed increased to 16", 1, 0.9, 1.05);
+    hud.pump();
     // The meter fills past the end of the level: once the animation is
     // done the movie shows the next level on it.
     let level = "_root.HUDMovieBaseInstance.QuestUpdateBaseInstance.LevelMeterBaseInstance.LevelTextBaseInstance.levelValue.text";
