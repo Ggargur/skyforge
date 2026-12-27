@@ -401,6 +401,11 @@ impl Queries for StateQueries<'_> {
     fn is_dead(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_dead(actor).unwrap_or(false)
     }
+    /// TODO(unverified): the CK wiki's "IsInScene" page says nothing;
+    /// read as having a part in a playing scene, a paused one too.
+    fn in_scene(&mut self, actor: GlobalFormId) -> bool {
+        !self.st.parts_of(actor).is_empty()
+    }
     fn dead_count(&mut self, base: GlobalFormId) -> Option<i32> {
         Some(i32::try_from(self.st.dead_count(base)).unwrap_or(i32::MAX))
     }

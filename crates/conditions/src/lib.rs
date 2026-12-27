@@ -65,7 +65,8 @@
 //! - `GetDaysInJail` is the days of the sentence being served (the host
 //!   says, [`Queries::days_in_jail`]).
 //! - `GetPlayerTeammate` and `GetPlayerTeammateCount` are the host's
-//!   (none by default). `GetCrimeGold`, `IsInScene` and
+//!   (none by default). `IsInScene` is the host's
+//!   ([`Queries::in_scene`]; no by default). `GetCrimeGold` and
 //!   `IsCommandedActor` are 0.
 //! - `GetIsVoiceType` and `IsInList` take the form itself or a form list
 //!   holding it; `IsInList` also matches the subject's base object.
