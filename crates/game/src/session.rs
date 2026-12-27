@@ -34,6 +34,7 @@ mod audio;
 mod books;
 mod carts;
 mod console;
+mod console_acts;
 mod controls;
 mod crafting;
 mod fast_travel;

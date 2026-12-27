@@ -164,8 +164,13 @@ the commands.
 | `prid <ref>` | picks the reference |
 | `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
+| `additem <item> <count>`, `equipitem <item>`, `addspell <spell>` | as a script's `AddItem`; as `--equip` (an NPC's drawn look does not follow, as with a script's `EquipItem`); as `AddSpell` |
+| `setstage <quest> <stage>` | as `SetStage` |
+| `setav <name> <value>`, `kill`, `resurrect`, `unlock` | the actor value's base; as `Kill` with no killer; as `Resurrect` (refused once the player's death is under way); unlocks |
+| `coc <cell>`, `player.moveto <ref> [x y z]` | one trip, as a load door's; refused while fast travel could not start. `coc` arrives at the `COCMarkerHeading`, else the newest `XMarkerHeading` or `XMarker` (CK wiki "CenterOnCell") |
+| `fw <weather> [1]` | as `ForceActive`; `1` keeps the place from replacing it |
 
-A known command not done answers "not done yet".
+A known command not done (`tgm`, `tcl`, `set`, ...) answers "not done yet".
 The replies' wording is ours (TODO(unverified): the original's).
 
 ## Conventions

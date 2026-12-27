@@ -158,6 +158,21 @@ pub fn equip(
     Ok(off)
 }
 
+/// Equips `item` on `holder` as `--equip` and the console's `equipitem`
+/// do: one it does not have is given first (UESP "Skyrim:Console",
+/// EquipItem). Returns what that took off.
+pub fn equip_given(
+    db: &impl ActorRecords,
+    rt: &mut Runtime,
+    holder: GlobalFormId,
+    item: GlobalFormId,
+) -> Result<Vec<GlobalFormId>, EquipError> {
+    if rt.item_count(holder, item) == 0 {
+        rt.add_item(holder, item, 1);
+    }
+    equip(db, rt, holder, item)
+}
+
 /// The weakest ammunition carried that `weapon` shoots: the least damage,
 /// then the lowest form. Non-playable ammunition (an NPC's, got off an
 /// arrow) is no menu's and is passed over. None for a melee weapon or with none that fits.

@@ -55,36 +55,50 @@ fn add_item(st: &mut State, c: &NativeCall<'_>) -> Res {
     let Some(form) = form_arg(c, 0) else {
         return Ok(Value::None);
     };
-    let count = count_arg(c, 1);
-    let silent = boolean(c, 2, false);
-    st.fill_inventory(holder);
-    let player = st.player;
-    // A reference: that very reference goes in.
-    if st.form_type(form) == "ObjectReference" || st.reference(form).is_some() {
-        if let Some(p) = st.move_reference(form, holder)
-            && holder == player
-            && !silent
-        {
-            st.note_item(p.form, p.count, true);
+    st.script_add_item(holder, form, count_arg(c, 1), boolean(c, 2, false));
+    Ok(Value::None)
+}
+
+impl State {
+    /// `AddItem`'s rule, the console's `additem` too: `holder` gets
+    /// `count` of `form` (a reference goes in itself, a form list gives
+    /// each of its forms, a leveled list is rolled), and the player is
+    /// told unless `silent`.
+    pub(crate) fn script_add_item(
+        &mut self,
+        holder: GlobalFormId,
+        form: GlobalFormId,
+        count: u32,
+        silent: bool,
+    ) {
+        self.fill_inventory(holder);
+        let player = self.player;
+        // A reference: that very reference goes in.
+        if self.form_type(form) == "ObjectReference" || self.reference(form).is_some() {
+            if let Some(p) = self.move_reference(form, holder)
+                && holder == player
+                && !silent
+            {
+                self.note_item(p.form, p.count, true);
+            }
+            return;
         }
-        return Ok(Value::None);
-    }
-    for item in items_of(st, form) {
-        let given = if st.form_type(item) == "LeveledItem" {
-            let seed = st.next_random();
-            let level = st.player_level();
-            st.roll_items(&[(item, count.min(i32::MAX as u32) as i32)], level, seed)
-        } else {
-            vec![(item, count)]
-        };
-        for (f, n) in given {
-            let added = st.give(holder, f, n, Move::default());
-            if holder == player && !silent {
-                st.note_item(f, added, true);
+        for item in items_of(self, form) {
+            let given = if self.form_type(item) == "LeveledItem" {
+                let seed = self.next_random();
+                let level = self.player_level();
+                self.roll_items(&[(item, count.min(i32::MAX as u32) as i32)], level, seed)
+            } else {
+                vec![(item, count)]
+            };
+            for (f, n) in given {
+                let added = self.give(holder, f, n, Move::default());
+                if holder == player && !silent {
+                    self.note_item(f, added, true);
+                }
             }
         }
     }
-    Ok(Value::None)
 }
 
 /// `RemoveItem(akItemToRemove, aiCount = 1, abSilent = false,

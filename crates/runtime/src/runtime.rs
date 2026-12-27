@@ -2612,6 +2612,12 @@ impl Runtime {
         lock(&self.shared).add_item(holder, form, count)
     }
 
+    /// What a script's `AddItem` does (form lists, leveled lists, the
+    /// player's notice): the console's `additem`.
+    pub fn script_add_item(&mut self, holder: GlobalFormId, form: GlobalFormId, count: u32) {
+        lock(&self.shared).script_add_item(holder, form, count, false);
+    }
+
     /// Takes up to `count` of `form` from `holder`; returns how many.
     pub fn remove_item(&mut self, holder: GlobalFormId, form: GlobalFormId, count: u32) -> u32 {
         lock(&self.shared).remove_item(holder, form, count)
@@ -2847,6 +2853,17 @@ impl Runtime {
     /// protected and not killed by the player) or was dead already.
     pub fn kill(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
         lock(&self.shared).kill(actor, killer)
+    }
+
+    /// What a script's `Kill` does with no killer (one that survives it
+    /// goes down): the console's `kill`.
+    pub fn script_kill(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).script_kill(actor, None);
+    }
+
+    /// What a script's `Resurrect` does: the console's `resurrect`.
+    pub fn resurrect(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).resurrect(actor);
     }
 
     /// Kills `actor` even when essential or protected (a beheaded one);

@@ -435,11 +435,18 @@ fn trap_soul(st: &mut State, c: &NativeCall<'_>) -> Res {
 /// modelled), not the script events, which go out as for `Kill`.
 fn kill(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
-    let killer = form_arg(c, 0);
-    if !st.kill(id, killer) && !st.is_dead(id).unwrap_or(false) {
-        st.go_down(id);
-    }
+    st.script_kill(id, form_arg(c, 0));
     Ok(Value::None)
+}
+
+impl State {
+    /// `Kill`'s rule, the console's `kill` too: one that survives it goes
+    /// down instead.
+    pub(crate) fn script_kill(&mut self, id: GlobalFormId, killer: Option<GlobalFormId>) {
+        if !self.kill(id, killer) && !self.is_dead(id).unwrap_or(false) {
+            self.go_down(id);
+        }
+    }
 }
 
 /// The `NPC_` base an `ActorBase` call is on.
@@ -657,16 +664,23 @@ fn actor_is_essential(st: &mut State, c: &NativeCall<'_>) -> Res {
 /// `Resurrect`: alive again, with full health.
 fn resurrect(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
-    st.set_dead(id, false);
-    if let Some(v) = st.actor_values(id) {
-        v.bleeding_out = false;
-        if let Some(s) = v.entry(crate::actor_values::HEALTH) {
-            s.damage = 0.0;
-        }
-    }
-    st.abilities_after_resurrect(id);
-    st.controls.restrained.remove(&id);
+    st.resurrect(id);
     Ok(Value::None)
+}
+
+impl State {
+    /// `Resurrect`'s rule, the console's `resurrect` too.
+    pub(crate) fn resurrect(&mut self, id: GlobalFormId) {
+        self.set_dead(id, false);
+        if let Some(v) = self.actor_values(id) {
+            v.bleeding_out = false;
+            if let Some(s) = v.entry(crate::actor_values::HEALTH) {
+                s.damage = 0.0;
+            }
+        }
+        self.abilities_after_resurrect(id);
+        self.controls.restrained.remove(&id);
+    }
 }
 
 fn is_ghost(st: &mut State, c: &NativeCall<'_>) -> Res {
