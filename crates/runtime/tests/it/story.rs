@@ -1185,3 +1185,31 @@ fn a_stopping_quest_takes_back_what_nobody_can_have_seen() {
     rt.stop_quest(own(Q_LETTER));
     assert!(rt.snapshot().refs.iter().any(|r| r.id == letter));
 }
+
+#[test]
+fn what_a_change_of_location_started_loads_as_it_was() {
+    let tree = arrive(0, &[(Q_ARRIVE, 0.0)]);
+    let mut rt = fresh(&tree);
+    enter(&mut rt, AT_LOC_B);
+    enter(&mut rt, AT_LOC);
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let letter = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let save = rt.snapshot();
+    let mut loaded = fresh(&tree);
+    loaded.restore(&save);
+    enter(&mut loaded, AT_LOC);
+    assert!(running(&loaded, Q_ARRIVE));
+    assert_eq!(
+        loaded.quest_story_event(own(Q_ARRIVE)),
+        rt.quest_story_event(own(Q_ARRIVE))
+    );
+    let told = loaded.take_messages();
+    assert!(
+        !told
+            .iter()
+            .any(|m| matches!(m, sky_runtime::Message::Trace { .. })),
+        "not told again: {told:?}"
+    );
+    loaded.stop_quest(own(Q_LETTER));
+    assert!(!loaded.snapshot().refs.iter().any(|r| r.id == letter));
+}
