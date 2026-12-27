@@ -205,6 +205,12 @@ impl Runtime {
         lock(&self.shared).stolen_from(r, taker)
     }
 
+    /// Whether `actor` may take what `r` is for its own use: no one owns
+    /// it, or the actor or a faction of its does.
+    pub fn may_use(&self, actor: GlobalFormId, r: GlobalFormId) -> bool {
+        lock(&self.shared).may_use(actor, r)
+    }
+
     /// Gives the reference `r` to `owner` (an `NPC_` or a `FACT`; none:
     /// no one), as `SetActorOwner` and `SetFactionOwner` do.
     pub fn give_reference(&mut self, r: GlobalFormId, owner: Option<GlobalFormId>) {

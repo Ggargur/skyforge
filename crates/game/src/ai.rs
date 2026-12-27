@@ -356,10 +356,7 @@ fn allow_of(
             allow.ride = value;
             continue;
         }
-        // Only as spelled with spaces: ours sleeps at any hour, the
-        // game at night (CK wiki "Sandbox (Procedure)"), so more
-        // sleepers would be wrong (#514).
-        if name.starts_with("allow sleeping") {
+        if joined.starts_with("allowsleeping") {
             allow.sleeping = value;
         } else if joined.starts_with("allowidlemarkers") {
             allow.idle_markers = value;
@@ -1514,6 +1511,10 @@ impl GameHost<'_, '_> {
 }
 
 impl AiHost for GameHost<'_, '_> {
+    fn may_use(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> bool {
+        self.runtime.is_none_or(|rt| rt.may_use(actor, reference))
+    }
+
     fn has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
         self.runtime
             .is_some_and(|rt| rt.actor_has_keyword(actor, keyword))
@@ -3539,6 +3540,25 @@ fn is_child(rt: &Runtime, actor: GlobalFormId) -> bool {
     rt.conditions_pass(actor, &[cond])
 }
 
+/// The load order's `iSandboxSleep*` settings, the CK wiki's defaults
+/// where it sets none (the masters set none).
+pub fn sleep_hours(world: &World<'_>) -> sky_ai::SleepHours {
+    let get = |name: &str, or: f32| {
+        crate::physics::game_setting_i32(world, name).map_or(or, |v| v as f32)
+    };
+    let d = sky_ai::SleepHours::default();
+    sky_ai::SleepHours {
+        start: (
+            get("iSandboxSleepStartMin", d.start.0),
+            get("iSandboxSleepStartMax", d.start.1),
+        ),
+        duration: (
+            get("iSandboxSleepDurationMin", d.duration.0),
+            get("iSandboxSleepDurationMax", d.duration.1),
+        ),
+    }
+}
+
 /// The stance an actor takes when the game says whether it sneaks: a
 /// swimming one keeps swimming (nothing else sets it, and sneaking does
 /// not take the swimming movement type away).
@@ -3571,8 +3591,7 @@ mod tests {
         v
     }
 
-    /// The templates spell the same input with and without spaces;
-    /// "AllowSleeping" is left unread on purpose ([`allow_of`]).
+    /// The templates spell the same input with and without spaces.
     #[test]
     fn a_sandboxs_inputs_are_read_as_both_templates_spell_them() {
         let names = [
@@ -3593,7 +3612,7 @@ mod tests {
                 allow.idle_markers,
                 allow.sleeping
             ),
-            (false, false, false, false)
+            (false, false, false, true)
         );
     }
 

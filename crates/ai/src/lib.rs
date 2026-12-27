@@ -66,4 +66,4 @@ pub use navmesh::{Edge, NavMeshData, NavTri, NavWorld, Path, PathError, PathLimi
 pub use package::{Location, Package, PackageLocation, ProcedureKind, Target, select};
 pub use procedure::{ACTIVATE_REACH, Activity, MoveStatus, Order, Procedure};
 pub use rng::Rng;
-pub use time::{GameTime, schedule_allows};
+pub use time::{GameTime, SleepHours, schedule_allows};

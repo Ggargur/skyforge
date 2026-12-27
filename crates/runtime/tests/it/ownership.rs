@@ -69,6 +69,27 @@ fn owner_of(v: Value) -> Option<GlobalFormId> {
 }
 
 #[test]
+fn an_actor_may_use_what_no_one_owns_or_it_and_its_factions_do() {
+    let mut rt = booted();
+    let npc = iid(ROOM_NPC);
+    let potion = iid(ROOM_POTION);
+    let me = rt.player();
+    assert!(rt.may_use(npc, potion), "no one's");
+    // The room's sword is an NPC's: that one's, by its base.
+    let sword = iid(ROOM_SWORD);
+    assert!(!rt.may_use(me, sword));
+    let base = rt.base_of(npc).expect("base");
+    rt.give_reference(potion, Some(base));
+    assert!(rt.may_use(npc, potion));
+    assert!(!rt.may_use(me, potion));
+    rt.give_reference(potion, Some(crime_faction()));
+    assert!(!rt.may_use(npc, potion), "no member yet");
+    assert!(rt.add_to_faction(npc, crime_faction()));
+    assert!(rt.may_use(npc, potion), "a member");
+    assert!(!rt.may_use(me, potion), "no member");
+}
+
+#[test]
 fn a_script_gives_a_reference_to_someone_and_takes_it_back() {
     let mut rt = booted();
     let me = rt.player();

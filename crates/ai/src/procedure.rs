@@ -11,9 +11,11 @@
 //!   idle ([`SANDBOX_IDLE`] seconds) and do something: sometimes
 //!   ([`SANDBOX_USE_CHANCE`]) use a free marker within the radius that
 //!   the package allows (furniture: sit and lean markers; idle markers;
-//!   beds only when it allows sleeping) for [`SANDBOX_USE`] seconds (an
-//!   idle marker: its own idle time when it has one), else walk to a
-//!   random navmesh point within the radius.
+//!   not beds) for [`SANDBOX_USE`] seconds (an idle marker: its own
+//!   idle time when it has one), else walk to a random navmesh point
+//!   within the radius. One that allows sleeping goes to a free bed at
+//!   its actor's night ([`crate::time::SleepHours`]) and lies there until
+//!   the night is over.
 //! - Eat: sit on a free seat near the centre (the eat template's `Sit`),
 //!   else sandbox. Eating idles are not played.
 //! - Travel: go to the centre (within its radius, at least
@@ -229,6 +231,8 @@ pub struct Allow {
     /// [`FURNITURE_SPECIAL`] (CK wiki "Sandbox (Procedure)").
     pub special: bool,
     pub idle_markers: bool,
+    /// A sandbox's "Allow Sleeping". As a procedure is given it: and it
+    /// is its actor's night ([`crate::time::SleepHours`]).
     pub sleeping: bool,
     /// A patrol walks back along a chain that does not loop.
     pub repeat: bool,
@@ -292,6 +296,12 @@ pub trait Links {
     fn has_keyword(&mut self, keyword: GlobalFormId) -> bool {
         let _ = keyword;
         false
+    }
+    /// Whether the actor may take the furniture `reference`: no one owns
+    /// it, or it or a faction of its does. By default it may.
+    fn may_use(&mut self, reference: GlobalFormId) -> bool {
+        let _ = reference;
+        true
     }
 }
 
@@ -781,6 +791,15 @@ impl Procedure {
     ) -> Option<Order> {
         let mut free = i.furniture.free(i.actor, centre, radius, i.at, only, want);
         free.retain(|&(_, s)| i.furniture.suits(s, |k| i.links.has_keyword(k)));
+        // A sandbox chooses no other's bed (CK wiki "Sandbox
+        // (Procedure)", which says so of all furniture: chairs and idle
+        // markers are not asked yet, #514). One told of passes.
+        if only.is_none() && self.kind == ProcedureKind::Sandbox {
+            free.retain(|&(_, s)| {
+                i.furniture.marker(s).map(|m| m.kind) != Some(MarkerUse::Sleep)
+                    || i.links.may_use(s.furniture)
+            });
+        }
         let seat = if hold.is_some() {
             // A sandboxing actor: any but the one it just left.
             let others: Vec<Seat> = free
@@ -860,6 +879,17 @@ impl Procedure {
         if let Some(o) = self.going(i) {
             return o;
         }
+        // Its night is over: up from the bed it went to.
+        if let Phase::Using {
+            kind: MarkerUse::Sleep,
+            left: None,
+            ..
+        } = self.phase
+            && !i.allow.sleeping
+        {
+            i.furniture.release(i.actor);
+            self.phase = Phase::Start;
+        }
         if let Some(o) = self.using(i) {
             return o;
         }
@@ -868,6 +898,14 @@ impl Procedure {
         }
         let centre = i.centre.unwrap_or(i.at);
         let radius = i.radius.max(MIN_RADIUS);
+        // Its night: a bed before anything else.
+        let waiting = matches!(self.phase, Phase::Idle { left } if left > i.dt);
+        if i.allow.sleeping
+            && !waiting
+            && let Some(o) = self.go_to_bed(i, centre, radius)
+        {
+            return o;
+        }
         match self.phase {
             Phase::Start => {
                 if i.at.truncate().distance(centre.truncate()) > radius {
@@ -894,7 +932,8 @@ impl Procedure {
                             _ if special && !allow.special => false,
                             MarkerUse::Sit | MarkerUse::Lean => special || allow.furniture,
                             MarkerUse::Stand => allow.idle_markers,
-                            MarkerUse::Sleep => allow.sleeping,
+                            // Only for the night, above.
+                            MarkerUse::Sleep => false,
                         }
                     };
                     if let Some(o) = self.take_seat(i, centre, radius, None, hold, want) {
@@ -907,6 +946,27 @@ impl Procedure {
                 }
             }
         }
+    }
+
+    /// A sandbox's way to a bed within its radius, to lie there until
+    /// its night is over (CK wiki "Sandbox (Procedure)"): the nearest
+    /// free one, after a walk that failed any. None when there is none.
+    fn go_to_bed(&mut self, i: &mut ProcInput<'_>, centre: Vec3, radius: f32) -> Option<Order> {
+        let special = i.allow.special;
+        // `take_seat` picks at random for a timed use; the time goes.
+        let any = (self.tries > 0).then_some(SANDBOX_USE.0);
+        let order = self.take_seat(i, centre, radius, None, any, |f, m| {
+            m.kind == MarkerUse::Sleep && (special || !f.keywords.contains(&FURNITURE_SPECIAL))
+        })?;
+        match &mut self.phase {
+            Phase::Using { left, .. } => *left = None,
+            Phase::Going {
+                then: Then::Use { hold, .. },
+                ..
+            } => *hold = None,
+            _ => {}
+        }
+        Some(order)
     }
 
     fn eat(&mut self, i: &mut ProcInput<'_>) -> Order {
@@ -1334,7 +1394,11 @@ mod tests {
 
     /// Patrol markers: reference → (position, next).
     #[derive(Default)]
-    struct Chain(HashMap<GlobalFormId, (Vec3, Option<GlobalFormId>)>);
+    struct Chain(
+        HashMap<GlobalFormId, (Vec3, Option<GlobalFormId>)>,
+        /// Furniture of others.
+        Vec<GlobalFormId>,
+    );
 
     impl Links for Chain {
         fn next(&mut self, r: GlobalFormId) -> Option<GlobalFormId> {
@@ -1342,6 +1406,9 @@ mod tests {
         }
         fn position(&mut self, r: GlobalFormId) -> Option<Vec3> {
             Some(self.0.get(&r)?.0)
+        }
+        fn may_use(&mut self, r: GlobalFormId) -> bool {
+            !self.1.contains(&r)
         }
     }
 
@@ -1490,6 +1557,81 @@ mod tests {
             walks > 100 && idle_ticks > 1000,
             "walks {walks} idles {idle_ticks}"
         );
+    }
+
+    /// Ticks a sandbox until it lies on a bed, for at most `n` ticks.
+    fn to_bed(sim: &mut Sim, p: &mut Procedure, n: usize) -> bool {
+        (0..n).any(|_| {
+            sim.tick(p, Some(Vec3::ZERO), 400.0, None);
+            p.activity() == Activity::Using(MarkerUse::Sleep)
+        })
+    }
+
+    #[test]
+    fn a_sandbox_at_its_night_goes_to_bed_and_stays_until_it_is_over() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(1, Vec3::new(100.0, 0.0, 0.0), MarkerUse::Sit),
+                chair(3, Vec3::new(0.0, 300.0, 0.0), MarkerUse::Sleep),
+            ],
+        );
+        let mut p = Procedure::new(ProcedureKind::Sandbox);
+        sim.allow.sleeping = true;
+        // Straight to it: no idling first, no chair on the way.
+        assert!(to_bed(&mut sim, &mut p, 100), "{:?}", p.phase);
+        for _ in 0..5_000 {
+            sim.tick(&mut p, Some(Vec3::ZERO), 400.0, None);
+            assert_eq!(p.activity(), Activity::Using(MarkerUse::Sleep));
+        }
+        sim.allow.sleeping = false;
+        sim.tick(&mut p, Some(Vec3::ZERO), 400.0, None);
+        assert_ne!(p.activity(), Activity::Using(MarkerUse::Sleep));
+        let bed = Seat {
+            furniture: gid(3),
+            marker: 0,
+        };
+        assert_eq!(sim.furniture.user(bed), None, "the bed is let go");
+        assert!(!to_bed(&mut sim, &mut p, 5_000), "no bed by day");
+    }
+
+    #[test]
+    fn a_sandbox_goes_to_no_others_bed() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(2, Vec3::new(100.0, 0.0, 0.0), MarkerUse::Sleep),
+                chair(3, Vec3::new(0.0, 300.0, 0.0), MarkerUse::Sleep),
+            ],
+        );
+        sim.links.1 = vec![gid(2)];
+        sim.allow.sleeping = true;
+        let mut p = Procedure::new(ProcedureKind::Sandbox);
+        assert!(to_bed(&mut sim, &mut p, 100), "{:?}", p.phase);
+        assert_eq!(p.seat().map(|s| s.furniture), Some(gid(3)));
+    }
+
+    /// One whose bed cannot be walked to takes another.
+    #[test]
+    fn a_sandbox_that_cannot_reach_a_bed_tries_another() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![
+                chair(2, Vec3::new(100.0, 0.0, 0.0), MarkerUse::Sleep),
+                chair(3, Vec3::new(0.0, 300.0, 0.0), MarkerUse::Sleep),
+            ],
+        );
+        sim.allow.sleeping = true;
+        sim.fail_every = 1;
+        let mut p = Procedure::new(ProcedureKind::Sandbox);
+        for _ in 0..50 {
+            sim.tick(&mut p, Some(Vec3::ZERO), 400.0, None);
+        }
+        sim.fail_every = 0;
+        assert!(to_bed(&mut sim, &mut p, 2_000), "{:?}", p.phase);
     }
 
     #[test]
@@ -2117,7 +2259,7 @@ mod tests {
 
         // Not repeatable: stands at the end.
         let mut sim2 = Sim::new(Vec3::ZERO);
-        sim2.links = Chain(sim.links.0.clone());
+        sim2.links = Chain(sim.links.0.clone(), Vec::new());
         sim2.place_ref = Some(gid(10));
         sim2.allow.repeat = false;
         let mut p = Procedure::new(ProcedureKind::Patrol);
@@ -2129,7 +2271,7 @@ mod tests {
 
         // A loop goes round: 10 → 11 → 12 → 10.
         let mut sim3 = Sim::new(Vec3::ZERO);
-        sim3.links = Chain(sim.links.0.clone());
+        sim3.links = Chain(sim.links.0.clone(), Vec::new());
         sim3.links.0.insert(gid(12), (pts[2], Some(gid(10))));
         sim3.place_ref = Some(gid(10));
         let mut p = Procedure::new(ProcedureKind::Patrol);

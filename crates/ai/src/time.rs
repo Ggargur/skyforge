@@ -26,7 +26,10 @@
 //!   and month it started on, so a Loredas 22:00 window still runs at
 //!   02:00 on Sundas.
 
+use sky_loadorder::GlobalFormId;
 use sky_records::package::PackageSchedule;
+
+use crate::rng::Rng;
 
 /// Days in each month.
 pub const MONTH_DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -104,6 +107,62 @@ impl GameTime {
     }
 }
 
+/// When a sandbox that lets sleep has its actor sleep: the start of the
+/// night is drawn between the two `start` hours (the game settings
+/// `iSandboxSleepStartMin` and `Max`; a second before the first is past
+/// midnight) and lasts between the two `duration` hours
+/// (`iSandboxSleepDurationMin` and `Max`). The values are the CK wiki's
+/// defaults ("Sandbox (Procedure)"); the masters set none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SleepHours {
+    pub start: (f32, f32),
+    pub duration: (f32, f32),
+}
+
+impl Default for SleepHours {
+    fn default() -> Self {
+        SleepHours {
+            start: (19.0, 1.0),
+            duration: (6.0, 10.0),
+        }
+    }
+}
+
+impl SleepHours {
+    /// Whether `actor` is in its night at `time`. Each actor draws once a
+    /// night, from who it is and the date its evening has: nothing is
+    /// kept, and a load in the night draws the same.
+    ///
+    /// TODO(unverified): the original's draw (its distribution, whether
+    /// hours are whole, what a load does).
+    pub fn asleep(&self, actor: GlobalFormId, time: &GameTime) -> bool {
+        // A night begun yesterday may run into today.
+        [(*time, 0.0), (time.previous_day(), 24.0)]
+            .iter()
+            .any(|(evening, add)| {
+                let (start, length) = self.night(actor, evening);
+                (0.0..length).contains(&(time.hour + add - start))
+            })
+    }
+
+    /// The hour the night of `evening`'s date starts (past 24: after its
+    /// midnight) and how long it lasts.
+    pub fn night(&self, actor: GlobalFormId, evening: &GameTime) -> (f32, f32) {
+        let hour = |v: f32, or: f32| if (0.0..=24.0).contains(&v) { v } else { or };
+        let d = SleepHours::default();
+        let first = hour(self.start.0, d.start.0);
+        let mut last = hour(self.start.1, d.start.1);
+        if last < first {
+            last += 24.0;
+        }
+        let short = hour(self.duration.0, d.duration.0);
+        let long = hour(self.duration.1, d.duration.1).max(short);
+        let date = u64::from(evening.month * 32 + evening.date);
+        let mut rng = Rng::new(actor.0.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ date);
+        (rng.range(first, last), rng.range(short, long))
+    }
+}
+
 /// The months (0..12) of a `PSDT` season, 12..=15 (see the module docs).
 fn season_months(season: i8) -> Option<[u32; 3]> {
     match season {
@@ -174,6 +233,61 @@ mod tests {
             weekday: 0,
             hour,
         }
+    }
+
+    /// CK wiki "Sandbox (Procedure)": bed from between 19:00 and 1:00,
+    /// for 6 to 10 hours.
+    #[test]
+    fn a_night_starts_in_the_evening_and_lasts_hours() {
+        let s = SleepHours::default();
+        for actor in 1..500_u64 {
+            let actor = GlobalFormId(actor);
+            let (start, length) = s.night(actor, &at(20.0));
+            assert!((19.0..=25.0).contains(&start), "{start}");
+            assert!((6.0..=10.0).contains(&length), "{length}");
+            assert!(!s.asleep(actor, &at(12.0)), "noon");
+            assert!(!s.asleep(actor, &at(18.9)), "evening");
+            // From 1:00 to 1:00 + 6 h minus the latest start: everyone.
+            let next = GameTime {
+                date: 18,
+                ..at(1.01)
+            };
+            assert!(s.asleep(actor, &next), "{start} {length}");
+            // The same night on both sides of midnight and of a load.
+            let before = GameTime {
+                date: 17,
+                ..at((start + 0.1).min(23.99))
+            };
+            if start < 23.8 {
+                assert!(s.asleep(actor, &before));
+            }
+            let woken = start + length - 24.0;
+            let mut t = GameTime {
+                date: 18,
+                ..at(woken - 0.05)
+            };
+            assert!(s.asleep(actor, &t));
+            t.hour = woken + 0.05;
+            assert!(!s.asleep(actor, &t));
+        }
+    }
+
+    #[test]
+    fn nonsense_hours_are_the_defaults() {
+        let bad = SleepHours {
+            start: (f32::NAN, 1e30),
+            duration: (-1.0, f32::INFINITY),
+        };
+        let actor = GlobalFormId(5);
+        assert_eq!(
+            bad.night(actor, &at(20.0)),
+            SleepHours::default().night(actor, &at(20.0))
+        );
+        let none = SleepHours {
+            start: (0.0, 0.0),
+            duration: (0.0, 0.0),
+        };
+        assert!(!none.asleep(actor, &at(0.0)));
     }
 
     #[test]

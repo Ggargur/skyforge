@@ -227,6 +227,17 @@ fn movement_type(
 
 /// A float game setting by editor ID.
 pub fn game_setting_f32(world: &World<'_>, edid: &str) -> Option<f32> {
+    f32_at(&game_setting(world, edid)?, 0)
+}
+
+/// A whole-number game setting (`i...`) by editor ID.
+pub fn game_setting_i32(world: &World<'_>, edid: &str) -> Option<i32> {
+    let data = game_setting(world, edid)?;
+    Some(i32::from_le_bytes(data.get(..4)?.try_into().ok()?))
+}
+
+/// The `DATA` of a game setting by editor ID.
+fn game_setting(world: &World<'_>, edid: &str) -> Option<Vec<u8>> {
     for id in world.ids_with_signature(*b"GMST") {
         let subs = subrecords(world, id);
         let Some(name) = subs.iter().find(|(s, _)| s == b"EDID") else {
@@ -236,7 +247,7 @@ pub fn game_setting_f32(world: &World<'_>, edid: &str) -> Option<f32> {
             return subs
                 .iter()
                 .find(|(s, _)| s == b"DATA")
-                .and_then(|(_, d)| f32_at(d, 0));
+                .map(|(_, d)| d.to_vec());
         }
     }
     None

@@ -245,6 +245,10 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         let cfg = LiveConfig {
+            ai: sky_ai::AiConfig {
+                sleep: crate::ai::sleep_hours(&self.world),
+                ..sky_ai::AiConfig::default()
+            },
             capsule: physics.player(),
             ..LiveConfig::default()
         };

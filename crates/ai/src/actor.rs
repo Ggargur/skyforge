@@ -81,7 +81,7 @@ use crate::procedure::{
     arrival_tolerance,
 };
 use crate::rng::Rng;
-use crate::time::GameTime;
+use crate::time::{GameTime, SleepHours};
 use sky_records::package::PackageSchedule;
 
 /// A capsule this far (game units) below the navmesh is put back on it.
@@ -115,6 +115,8 @@ pub struct AiConfig {
     pub path_nodes_per_tick: usize,
     pub path_limits: PathLimits,
     pub budget: Duration,
+    /// When a sandbox that lets sleep has its actor sleep.
+    pub sleep: SleepHours,
 }
 
 impl Default for AiConfig {
@@ -127,6 +129,7 @@ impl Default for AiConfig {
             path_nodes_per_tick: 4096,
             path_limits: PathLimits::default(),
             budget: Duration::from_millis(2),
+            sleep: SleepHours::default(),
         }
     }
 }
@@ -166,6 +169,12 @@ pub trait AiHost {
     fn cell_here(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> bool {
         self.way_into(actor, cell).is_none()
     }
+    /// Whether `actor` may take the furniture `reference`
+    /// ([`crate::procedure::Links::may_use`]). By default it may.
+    fn may_use(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> bool {
+        let _ = (actor, reference);
+        true
+    }
     /// Whether the actor (or its base or race) has `keyword`, for the
     /// furniture markers that ask one. By default it has none.
     fn has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
@@ -200,6 +209,9 @@ impl Links for HostLinks<'_> {
     }
     fn here(&mut self, reference: GlobalFormId) -> bool {
         is_here(self.host, self.actor, reference)
+    }
+    fn may_use(&mut self, reference: GlobalFormId) -> bool {
+        self.host.may_use(self.actor, reference)
     }
     fn has_keyword(&mut self, keyword: GlobalFormId) -> bool {
         self.host.has_keyword(self.actor, keyword)
@@ -2408,10 +2420,12 @@ fn arrive(a: &mut AiActor) {
 /// orders now.
 fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -> (Order, How) {
     // Follow targets move: keep them current.
-    let (radius, gait, allow) = match (a.choice.as_ref(), a.package()) {
+    let (radius, gait, mut allow) = match (a.choice.as_ref(), a.package()) {
         (Some(c), Some(p)) => (c.location.map_or(0.0, |l| l.radius), p.gait, c.allow),
         _ => (0.0, sky_physics::Gait::Walk, Allow::default()),
     };
+    // A sandbox that lets sleep does so at its actor's night only.
+    allow.sleeping = allow.sleeping && t.cfg.sleep.asleep(a.reference, &t.f.time);
     // One with an act looks at what it is aimed at.
     let act = a.act_pending().map(|(_, act)| act.target);
     let target = act.or_else(|| a.choice.as_ref().and_then(|c| c.target));

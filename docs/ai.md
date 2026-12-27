@@ -268,8 +268,22 @@ Markers" the idle markers, "Allow Sleeping" the beds, and "Allow Special
 Furniture" everything with the keyword `FurnitureSpecial` (168 of the
 masters' 515 `FURN` records: forges, grindstones, thrones, levers), which
 590 of their 2889 packages with a sandbox turn off. The templates spell
-the names with and without spaces; both are read, except "AllowSleeping",
-left unread until a sandbox sleeps at night only (#514).
+the names with and without spaces; both are read.
+
+A sandbox that allows sleeping sleeps at night (1213 of those 2889 do:
+738 as "Allow Sleeping", 25 as "Allow Sleeping*", 450 as "AllowSleeping").
+The night starts between 19:00 and 1:00 and lasts 6 to 10 hours (the game
+settings `iSandboxSleepStartMin`, `StartMax`, `DurationMin` and
+`DurationMax`: the CK wiki's defaults, as the masters set none; a load
+order's `GMST` replaces them). Each actor draws it from its own id and the
+date of the evening, so nothing is saved and a load in the night wakes
+nobody. In it the actor goes to the nearest free bed of its sandbox that
+is no one's, its own or its faction's (CK wiki "Sandbox (Procedure)",
+"They check ownership"), lies there until the night is over and gets up.
+With no such bed it goes on as by day. A `Sleep` procedure (a package
+with hours of its own) is as before. TODO(unverified): the original's
+draw, and what it does with no bed; chairs and idle markers do not ask
+who owns them yet.
 
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree
 the 58 whose main procedure it is, the others run a later one) walks the actor to
