@@ -302,6 +302,8 @@ pub(crate) struct Follower {
     round: Vec<glam::Vec3>,
     /// It has walked off the trail by [`Follower::head`].
     headed: bool,
+    /// Where [`Follower::go_to`] walks to by `round`, and its frames so far.
+    bound: Option<(glam::Vec2, u32)>,
 }
 
 impl Follower {
@@ -327,6 +329,7 @@ impl Follower {
     /// of the trail nearest to it.
     pub(crate) fn moved(&mut self) {
         self.headed = true;
+        self.bound = None;
     }
 
     /// Lets go of the keys.
@@ -373,17 +376,11 @@ impl Follower {
         let me = r.session.runtime().expect("scripts").player();
         let here = position(r, me);
         self.watch(r);
-        if self.back > 0 {
-            self.back -= 1;
-            let mut input = Input::default();
-            if self.forward {
-                self.forward = false;
-                input.keys.push(Self::key(KeyCode::KeyW, false));
-            }
-            input.keys.push(Self::key(KeyCode::KeyS, self.back > 0));
-            step(r, &input);
+        if self.backs_off(r) {
             return;
         }
+        // What `go_to` walked by is over.
+        self.bound = None;
         // Sent straight past points of the trail: it goes on from the
         // nearest one, not back to the one it left.
         if std::mem::take(&mut self.headed) && !self.trail.is_empty() {
@@ -480,6 +477,22 @@ impl Follower {
         }
     }
 
+    /// A frame of the steps back, when some are left.
+    fn backs_off(&mut self, r: &mut Headless) -> bool {
+        if self.back == 0 {
+            return false;
+        }
+        self.back -= 1;
+        let mut input = Input::default();
+        if self.forward {
+            self.forward = false;
+            input.keys.push(Self::key(KeyCode::KeyW, false));
+        }
+        input.keys.push(Self::key(KeyCode::KeyS, self.back > 0));
+        step(r, &input);
+        true
+    }
+
     /// Walks straight at `to`, jumping all the way when `jump`.
     pub(crate) fn head(&mut self, r: &mut Headless, to: glam::Vec3, jump: bool) {
         use std::f32::consts::{PI, TAU};
@@ -506,9 +519,35 @@ impl Follower {
     }
 
     /// Walks on to `to` by the navmesh's way, straight where it knows
-    /// none.
+    /// none. Caught on something, it looks for the way again and jumps,
+    /// and every second time steps back first.
     pub(crate) fn go_to(&mut self, r: &mut Headless, to: glam::Vec3) {
+        if self.backs_off(r) {
+            return;
+        }
         let here = position(r, r.session.runtime().expect("scripts").player());
+        // A way to somewhere else does not lead there.
+        let frames = match self.bound {
+            Some((at, n)) if at == to.truncate() => n + 1,
+            _ => {
+                self.round.clear();
+                self.caught = 0;
+                0
+            }
+        };
+        self.bound = Some((to.truncate(), frames));
+        if frames.is_multiple_of(30) {
+            if frames > 0 && here.distance(self.was_at) < 40.0 {
+                self.caught += 1;
+                self.round.clear();
+                if self.caught.is_multiple_of(2) {
+                    self.back = 8;
+                }
+            } else {
+                self.caught = 0;
+            }
+            self.was_at = here;
+        }
         if self.round.is_empty() {
             self.round = way_round(r, here, to);
         }
@@ -516,7 +555,7 @@ impl Follower {
             self.round.pop();
         }
         let next = self.round.last().copied().unwrap_or(to);
-        self.head(r, next, false);
+        self.head(r, next, self.caught > 0);
     }
 
     /// Follows until `MQ101DragonAttack` has done `stage`.

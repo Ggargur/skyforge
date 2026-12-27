@@ -571,12 +571,18 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     let guide = alias(r, side.guide());
     let mut frames = 0;
     while in_keep(r, player(r)) || in_keep(r, guide) {
-        assert!(frames < 3000, "not out: {}", position(r, player(r)));
+        assert!(
+            frames < 3000,
+            "not out: me {} Hadvar {} (in the keep: {})",
+            position(r, player(r)),
+            position(r, guide),
+            in_keep(r, guide)
+        );
         if in_keep(r, guide) {
             follower.frame(r);
         } else {
             let door = position(r, WAY_OUT);
-            follower.head(r, door, false);
+            follower.go_to(r, door);
         }
         frames += 1;
     }

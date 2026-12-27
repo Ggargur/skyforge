@@ -48,7 +48,7 @@ pub const BLEND_TIME: f32 = 0.25;
 
 /// Whether feet at `at` are within `tolerance` of `goal`: that far in
 /// plan view, on its floor.
-pub(crate) fn within(at: Vec3, goal: Vec3, tolerance: f32) -> bool {
+pub fn within(at: Vec3, goal: Vec3, tolerance: f32) -> bool {
     goal.truncate().distance(at.truncate()) <= tolerance && (goal.z - at.z).abs() < 128.0
 }
 
