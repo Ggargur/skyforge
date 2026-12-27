@@ -103,8 +103,12 @@ impl State {
     /// Whether an objective was displayed in this run (a save from before
     /// `shown` was kept has the displayed ones).
     fn has_shown(&mut self, quest: GlobalFormId) -> bool {
+        let def = self.quest_def(quest);
         let objectives = &self.quest_state(quest).objectives;
-        objectives.values().any(|o| o.shown || o.displayed)
+        // One the record does not define was never on screen.
+        objectives.iter().any(|(i, o)| {
+            (o.shown || o.displayed) && def.as_ref().is_none_or(|d| d.objectives.contains(i))
+        })
     }
 
     /// Makes `quest` the active one when no running, unfinished quest is.

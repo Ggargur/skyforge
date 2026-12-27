@@ -59,6 +59,10 @@ fn the_first_objective_starts_the_quest_and_the_end_is_told_once() {
     assert_eq!(notices(&mut rt), []);
     assert!(!followed(&rt));
 
+    // Nor does one the record lacks start the quest.
+    native(&mut rt, "SetObjectiveDisplayed", vec![Value::Int(99)]);
+    assert_eq!(notices(&mut rt), []);
+
     objective(&mut rt, "SetObjectiveDisplayed", true);
     assert_eq!(
         notices(&mut rt),
