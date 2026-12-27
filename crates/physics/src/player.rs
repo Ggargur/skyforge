@@ -9,7 +9,9 @@
 use std::f32::consts::FRAC_PI_2;
 
 use glam::{Vec2, Vec3};
-use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use rapier3d::control::{
+    CharacterAutostep, CharacterLength, EffectiveCharacterMovement, KinematicCharacterController,
+};
 use rapier3d::math::{Pose, Vector};
 use rapier3d::prelude::{ColliderHandle, SharedShape};
 
@@ -221,6 +223,10 @@ const CLIMB_OUT: f32 = 24.0;
 /// blocked.
 const BLOCKED: f32 = 0.25;
 
+/// A move that got less than this share of its wish may be wedged: a
+/// wedge gives nothing at all, a slow slide along a wall gives more.
+const STUCK: f32 = 0.02;
+
 /// Steps a character counts as shaking after a blocked move that went back
 /// on the one before.
 const SHAKE_STEPS: u8 = 6;
@@ -254,8 +260,14 @@ struct Shake {
 }
 
 mod dash;
+mod unwedge;
 
 pub use dash::{MAX_DASH, MAX_DASH_TIME};
+
+/// Steps a blocked move is left alone after `unwedge` could do nothing
+/// for it: a character pushing into a wall pays for it four times a second,
+/// not every step.
+const GIVE_UP: u8 = 15;
 
 /// The player character. See the module docs.
 pub struct Player {
@@ -288,6 +300,9 @@ pub struct Player {
     fall: Fall,
     /// [`Player::dash`].
     dash: Option<dash::Dash>,
+    /// The wish `unwedge` could do nothing for, and the steps it waits
+    /// before it tries for it again.
+    gave_up: (Vec2, u8),
 }
 
 /// How fast a pushed character's slide slows on the ground (game units
@@ -339,6 +354,7 @@ impl Player {
             swimming: false,
             fall: Fall::default(),
             dash: None,
+            gave_up: (Vec2::ZERO, 0),
         }
     }
 
@@ -472,6 +488,7 @@ impl Player {
         self.swimming = false;
         self.fall = Fall::default();
         self.dash = None;
+        self.gave_up = (Vec2::ZERO, 0);
     }
 
     /// Forgets the fall under way: it has fallen nothing before it next
@@ -698,18 +715,53 @@ impl Player {
         }
         let desired = Vector::new(wish.x * dt, wish.y * dt, dz);
         let mut touched: Vec<(ColliderHandle, Vector, Vector)> = Vec::new();
+        let waits = self.gave_up.0 == wish && self.gave_up.1 > 0;
+        self.gave_up.1 = self.gave_up.1.saturating_sub(1);
+        let mut gives_up = false;
         let mv = {
             let queries = if self.squeeze {
                 world.squeeze_queries()
             } else {
                 world.character_queries(self.capsule_key)
             };
-            let pos = self.centre_at(from);
-            kcc.move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
-                // Pointing from the obstacle toward the character.
-                touched.push((c.handle, c.hit.normal1, c.hit.witness1));
-            })
+            let go = |from: Vec3, touched: &mut Vec<_>| {
+                let pos = self.centre_at(from);
+                kcc.move_shape(dt, &queries, &*self.shape, &pos, desired, |c| {
+                    // Pointing from the obstacle toward the character.
+                    touched.push((c.handle, c.hit.normal1, c.hit.witness1));
+                })
+            };
+            let mut mv = go(from, &mut touched);
+            // A move that got nowhere, walking or falling: see `unwedge`.
+            let walks = wish != Vec2::ZERO;
+            let falls = !mv.grounded && desired.z < 0.0;
+            // Gained, of the step: along the wish, or down in a fall.
+            let got = |by: Vector, share: f32| {
+                let along = Vec2::new(by.x, by.y).dot(wish.normalize_or_zero());
+                (walks && along > share * wish.length() * dt) || (falls && by.z < share * desired.z)
+            };
+            if (walks || falls)
+                && !waits
+                && !got(mv.translation, STUCK)
+                && let Some(out) = self.unwedge(&queries, from)
+            {
+                let mut again = Vec::new();
+                let tried = go(out.feet, &mut again);
+                let by = out.by + tried.translation;
+                gives_up = !got(by, BLOCKED);
+                if !gives_up {
+                    touched = again;
+                    mv = EffectiveCharacterMovement {
+                        translation: by,
+                        ..tried
+                    };
+                }
+            }
+            mv
         };
+        if gives_up {
+            self.gave_up = (wish, GIVE_UP);
+        }
         let to = game_point(havok_point(from) + mv.translation);
         if walking {
             let across = Vec2::new(mv.translation.x, mv.translation.y);

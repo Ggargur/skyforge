@@ -111,10 +111,11 @@ impl LiveAi {
         }
     }
 
-    /// Where the runtime has `id`, just read, away. One an alias or a scene
-    /// gives a package may have been on his way when the game was saved (a
-    /// [`super::Trip`] is not): short of his package's place he sets out
-    /// again, his package not chosen yet.
+    /// Where the runtime has `id`, just read or just moved, away. One an
+    /// alias or a scene gives a package may have been on his way when the
+    /// game was saved (a [`super::Trip`] is not), or moved by a script:
+    /// short of his package's place he sets out again, his package not
+    /// chosen yet.
     pub(super) fn found_away(
         &self,
         rt: &Runtime,
