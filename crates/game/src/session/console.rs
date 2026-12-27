@@ -1,5 +1,6 @@
-//! What the console's commands ([`crate::console`]) read of the session.
-//! None changes the game: `prid`'s pick is the console's own, not saved.
+//! What the console's commands ([`crate::console`]) read of the session;
+//! the ones that change the game are in `session/console_acts.rs`.
+//! `prid`'s pick is the console's own, not saved.
 
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
@@ -53,6 +54,9 @@ impl<A: AudioOut> Session<A> {
         };
         match name {
             "state" => Ok(self.console_state()),
+            "setstage" => self.console_set_stage(arg(0)?, arg(1)?),
+            "coc" => self.console_coc(arg(0)?),
+            "fw" => self.console_weather(arg(0)?, line.args.get(1).map(String::as_str)),
             "prid" => {
                 let r = self.console_ref(arg(0)?)?;
                 self.play.console_selected = Some(r);
@@ -120,29 +124,29 @@ impl<A: AudioOut> Session<A> {
                 Ok(format!("{av} >> {now:.2}"))
             }
             "showinventory" => self.console_inventory(r),
-            _ => Err("not done yet".into()),
+            _ => self.console_act(r, name, line),
         }
     }
 
-    fn rt(&mut self) -> Result<&mut Runtime, String> {
+    pub(super) fn rt(&mut self) -> Result<&mut Runtime, String> {
         self.runtime_mut()
             .ok_or_else(|| "the scripts are not running yet".into())
     }
 
     /// The form a typed id stands for, through the load order.
-    fn id_form(&mut self, raw: u32) -> Option<GlobalFormId> {
+    pub(super) fn id_form(&mut self, raw: u32) -> Option<GlobalFormId> {
         if raw >> 24 == 0xFF {
             return Some(GlobalFormId::new(CREATED_PLUGIN, raw & 0x00FF_FFFF));
         }
         self.runtime_mut()?.form_by_legacy_id(raw)
     }
 
-    fn signature(&self, id: GlobalFormId) -> Option<[u8; 4]> {
+    pub(super) fn signature(&self, id: GlobalFormId) -> Option<[u8; 4]> {
         Some(self.world.record(id)?.ok()?.signature().0)
     }
 
     /// A quest, by form id or editor id.
-    fn console_quest(&mut self, word: &str) -> Result<GlobalFormId, String> {
+    pub(super) fn console_quest(&mut self, word: &str) -> Result<GlobalFormId, String> {
         let by_id = console::form_number(word).and_then(|raw| self.id_form(raw));
         if let Some(id) = by_id.filter(|&id| self.signature(id) == Some(*b"QUST")) {
             return Ok(id);
@@ -158,7 +162,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// The reference a word names: `player` or a placed reference's id.
-    fn console_ref(&mut self, word: &str) -> Result<GlobalFormId, String> {
+    pub(super) fn console_ref(&mut self, word: &str) -> Result<GlobalFormId, String> {
         if word.eq_ignore_ascii_case("player") {
             return Ok(self.rt()?.player());
         }
@@ -172,7 +176,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Refuses what holds no items.
-    fn holder(&mut self, r: GlobalFormId) -> Result<(), String> {
+    pub(super) fn holder(&mut self, r: GlobalFormId) -> Result<(), String> {
         let rt = self.rt()?;
         let base = rt.base_of(r);
         let holds = rt.actor_value(r, "health").is_some()
@@ -184,7 +188,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// `Name (0001A2B3)`: the name the game shows, or else the editor id.
-    fn describe(&self, id: GlobalFormId) -> String {
+    pub(super) fn describe(&self, id: GlobalFormId) -> String {
         let base = self.runtime().and_then(|rt| rt.base_of(id)).unwrap_or(id);
         let name = (self.names.as_ref())
             .and_then(|n| n.full(&self.world, base))

@@ -69,6 +69,154 @@ fn the_readers_say_where_things_stand() {
     has(&mut r, "getav health", "not an actor");
 }
 
+/// The commands that change the game, on what the synthetic cell has.
+#[test]
+fn the_commands_change_the_game_and_refuse_the_rest() {
+    let mut r = ready();
+    let cellar = format!("{:X}", fx::INN_CELLAR_DOOR);
+    has(&mut r, &format!("{cellar}.unlock"), "unlocked");
+    has(&mut r, &format!("{cellar}.unlock"), "not locked");
+    has(&mut r, "player.setav carryweight 1e39", "not a number");
+    has(&mut r, "player.setav carryweight NaN", "not a number");
+    has(&mut r, "player.setav nonsense 1", "no actor value");
+    has(
+        &mut r,
+        "player.setav carryweight 1234",
+        "carryweight set to 1234",
+    );
+    has(&mut r, "player.getav carryweight", "carryweight >> 1234");
+    has(&mut r, "player.kill", "killed");
+    has(&mut r, "player.kill", "dead already");
+    // Before the death is seen, the player can be brought back.
+    has(&mut r, "player.resurrect", "resurrected");
+    has(&mut r, "player.getav health", "health >> ");
+    // The player stands by a reference of the cell.
+    let bottle = format!("{:X}", fx::INN_BOTTLE);
+    has(
+        &mut r,
+        &format!("player.moveto {bottle} 1e30 0 0"),
+        "no place",
+    );
+    has(&mut r, &format!("player.moveto {bottle} 0 0"), "x y z");
+    has(
+        &mut r,
+        &format!("player.moveto {bottle} 0 -30 0"),
+        "moving to",
+    );
+    has(&mut r, &format!("player.moveto {bottle}"), "not now");
+    r.wait(3);
+    has(&mut r, "player.getpos x", "GetPos >> 60.00");
+    has(&mut r, "player.getpos y", "GetPos >> -30.00");
+    for line in [
+        "coc Inn",
+        "coc nowhere",
+        "coc",
+        "fw nothing",
+        "fw nothing 2",
+        "setstage nothing 1",
+        "player.additem gold 1",
+        "player.addspell flames",
+        "player.equipitem F",
+    ] {
+        let reply = r.session.console(line);
+        assert!(reply.contains(": "), "{line}: {reply}");
+    }
+    let chest = format!("{:X}", fx::INN_CHEST);
+    for command in [
+        "equipitem F",
+        "addspell F",
+        "kill",
+        "resurrect",
+        "setav health 1",
+    ] {
+        has(&mut r, &format!("{chest}.{command}"), "not an actor");
+    }
+    has(
+        &mut r,
+        &format!("{chest}.moveto player"),
+        "only player.moveto",
+    );
+    has(&mut r, "player.kill", "killed");
+    r.wait(2);
+    has(&mut r, "player.resurrect", "the last save loads");
+    has(&mut r, "coc Inn", "coc: ");
+}
+
+/// Over the game's data: the items, spells, stages, weather and trips the
+/// commands give, which a quicksave and quickload keep.
+#[test]
+#[ignore = "needs the game's data"]
+fn the_commands_change_the_game_over_the_games_data() {
+    let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    has(&mut r, "player.additem F 100", "added 100 of Gold");
+    has(&mut r, "player.additem gold001 -1", "above 0");
+    has(&mut r, "player.additem 13480 1", "no item");
+    // A leveled list is rolled, as `AddItem` does.
+    has(&mut r, "player.additem LItemFoodInnCommon 3", "added 3 of");
+    has(&mut r, "player.equipitem IronSword", "equipped Iron Sword");
+    has(&mut r, "player.equipitem F", "no item to wear");
+    has(&mut r, "player.addspell 43324", "added Candlelight");
+    has(&mut r, "player.addspell Candlelight", "already");
+    has(&mut r, "player.setav onehanded 55", "set to 55");
+    has(&mut r, "setstage MQ103 10", "stage 10 set");
+    has(&mut r, "setstage MQ103 10", "done already");
+    has(&mut r, "setstage MQ103 11", "not there");
+    has(&mut r, "13486.kill", "killed");
+    has(&mut r, "13486.resurrect", "resurrected");
+    has(&mut r, "13486.equipitem ArmorIronCuirass", "equipped");
+    has(&mut r, "fw SkyrimStormRain 1", "weather");
+    // A chest nobody opened keeps what its record gives it.
+    has(
+        &mut r,
+        "78C0F.additem F 4294967295",
+        "added 1000000 of Gold",
+    );
+    has(&mut r, "78C0F.inv", "(00034CDF)");
+    // Delphine is essential: she goes down instead.
+    has(&mut r, "13485.kill", "goes down");
+    let check = |r: &mut Headless| {
+        has(r, "player.showinventory", "100 - Gold");
+        has(r, "player.showinventory", "Iron Sword (00012EB7), equipped");
+        has(r, "getstage MQ103", "GetStage >> 10");
+        has(r, "player.getav onehanded", "onehanded >> 55");
+        has(r, "13486.getav health", "health >> ");
+        has(r, "13486.kill", "killed");
+        has(r, "13486.resurrect", "resurrected");
+        let rt = r.session.runtime_mut().expect("runtime");
+        let me = rt.player();
+        assert_eq!(rt.has_spell(me, GlobalFormId::new(0, 0x43324)), Some(true));
+        let weather = rt.weather_state();
+        assert!(weather.overridden);
+    };
+    check(&mut r);
+    r.quicksave();
+    r.quickload();
+    check(&mut r);
+    // To an exterior cell by its editor id, then into a dungeon.
+    has(&mut r, "coc Riverwood", "to Riverwood");
+    r.until("the trip outdoors", 1800, |s, _| {
+        s.console("state").contains("worldspace Tamriel")
+    });
+    r.wait(2);
+    has(&mut r, "coc BleakFallsBarrow01", "to BleakFallsBarrow01");
+    r.until("the trip into the barrow", 1800, |s, _| {
+        s.console("state").contains("interior BleakFallsBarrow01")
+    });
+    r.wait(2);
+    // To himself is where he is.
+    has(&mut r, "player.moveto player", "moving to");
+    r.wait(3);
+    has(&mut r, "state", "interior BleakFallsBarrow01");
+    // Back beside Orgnar, in the inn.
+    has(&mut r, "player.moveto 13486", "moving to");
+    r.until("the trip to the inn", 1800, |s, _| {
+        s.console("state")
+            .contains("interior RiverwoodSleepingGiantInn")
+    });
+}
+
 /// Over the game's data: a real quest, the player's gear and a reference
 /// picked, which a load forgets.
 #[test]

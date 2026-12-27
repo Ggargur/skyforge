@@ -144,7 +144,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Nothing else is under way.
-    fn may_start(&self) -> Result<(), String> {
+    pub(super) fn may_start(&self) -> Result<(), String> {
         let busy = self.travel.is_waiting()
             || self.play.teleport.is_some()
             || self.saves.flow.is_loading()
