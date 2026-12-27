@@ -16,6 +16,16 @@ fn at(cell: &str, start: Vec3, yaw: f32) -> Option<Walker> {
     Walker::cell(cell, start, yaw, 60, Difficulty::Adept)
 }
 
+/// A player of Mistwatch's bear traps, with [`BANDITS`] taken out.
+fn among_the_traps(start: Vec3) -> Option<Walker> {
+    let mut w = at("Mistwatch01", start, 270.0)?;
+    let rt = w.r.session.runtime_mut().expect("scripts");
+    for bandit in BANDITS {
+        assert!(rt.set_disabled(bandit, true));
+    }
+    Some(w)
+}
+
 /// Every hit took `damage`, and there were `count` of them.
 fn took(hits: &[f32], count: usize, damage: f32) {
     eprintln!("{hits:?}");
@@ -25,8 +35,8 @@ fn took(hits: &[f32], count: usize, damage: f32) {
 
 /// A bear trap of Mistwatch, placed open.
 const OPEN_TRAP: Vec3 = Vec3::new(452.0, -735.0, 576.0);
-/// The two bandits who can see the player from there: on the sprung trap's
-/// longer stay they come for it, and their blows are not the trap's.
+/// The two bandits of the room: they may see the player and come for it,
+/// and their blows are not the trap's.
 const BANDITS: [GlobalFormId; 2] = [GlobalFormId(0x0004_5ab9), GlobalFormId(0x0004_5b51)];
 /// Another placed sprung (`StartOpen` false).
 const SPRUNG_TRAP: Vec3 = Vec3::new(157.0, -383.0, 575.0);
@@ -36,7 +46,7 @@ const SPRUNG: GlobalFormId = GlobalFormId(0x0010_54a9);
 #[ignore = "needs SKYRIM_DATA"]
 fn a_bear_trap_snaps_on_who_steps_in_it_and_only_once() {
     let start = OPEN_TRAP + Vec3::new(0.0, 120.0, 10.0);
-    let Some(mut w) = at("Mistwatch01", start, 270.0) else {
+    let Some(mut w) = among_the_traps(start) else {
         return;
     };
     assert!(w.run(2.0).is_empty(), "loading sets nothing off");
@@ -54,13 +64,9 @@ fn a_bear_trap_snaps_on_who_steps_in_it_and_only_once() {
 #[ignore = "needs SKYRIM_DATA"]
 fn a_sprung_bear_trap_is_harmless_until_it_is_set_again() {
     let start = SPRUNG_TRAP + Vec3::new(0.0, 120.0, 10.0);
-    let Some(mut w) = at("Mistwatch01", start, 270.0) else {
+    let Some(mut w) = among_the_traps(start) else {
         return;
     };
-    let rt = w.r.session.runtime_mut().expect("scripts");
-    for bandit in BANDITS {
-        assert!(rt.set_disabled(bandit, true));
-    }
     w.run(2.0);
     let mut hits = w.walk(0.8);
     hits.extend(w.run(2.0));
