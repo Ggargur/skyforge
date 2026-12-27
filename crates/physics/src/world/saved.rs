@@ -312,7 +312,9 @@ impl CollisionWorld {
     /// ([`CollisionWorld::take_restored_heads`]).
     pub fn restore_ragdolls(&mut self, states: Vec<RagdollState>) {
         self.restored_ragdolls.clear();
-        // No fall under way goes over into the loaded game.
+        // No blow still waiting, and no fall under way, goes over into
+        // the loaded game.
+        self.pending_pushes.clear();
         self.ragdoll_falls.clear();
         for r in self.ragdolls.values_mut() {
             r.tumble = None;

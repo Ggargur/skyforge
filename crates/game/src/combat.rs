@@ -1270,6 +1270,8 @@ pub struct Blow {
     /// What took a blocked hit: the raised shield (`ARMO`) or the
     /// blocking weapon (`WEAP`); `None` when not blocked or blocked bare.
     pub blocked_with: Option<GlobalFormId>,
+    /// Where it landed, when known (an arrow's).
+    pub at: Option<Vec3>,
 }
 
 /// A spell that reached an actor (shown with its effects' hit shaders
@@ -4169,6 +4171,7 @@ impl Combat {
                         continue;
                     }
                     let blocking = self.blocks(ai, scales, player, target, from);
+                    let next = self.blows.len();
                     let blow = self.apply(
                         rt,
                         Strike {
@@ -4183,6 +4186,9 @@ impl Combat {
                             quiet: false,
                         },
                     );
+                    if let Some(b) = self.blows.get_mut(next) {
+                        b.at = Some(from + seg * t);
+                    }
                     // Now and then the arrow can be taken back from it.
                     if blow.outcome != HitOutcome::Ignored
                         && self.rng.range(0.0, 1.0) < self.config.arrow_recovery
@@ -4993,6 +4999,7 @@ impl Combat {
                 sneak: 1.0,
                 source: None,
                 blocked_with: None,
+                at: None,
             });
         }
     }
@@ -5138,6 +5145,7 @@ impl Combat {
                 sneak: 1.0,
                 source: s.source,
                 blocked_with: None,
+                at: None,
             };
         }
         // The perks of the one who hits, then of the one hit.
@@ -5262,6 +5270,7 @@ impl Combat {
             } else {
                 None
             },
+            at: None,
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);

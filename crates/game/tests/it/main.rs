@@ -154,6 +154,7 @@ mod spell_ready_real;
 mod stealth;
 mod stuck_real;
 mod survival_text_real;
+mod swing_legs_real;
 mod swings_real;
 mod talk_real;
 mod test_layout;
