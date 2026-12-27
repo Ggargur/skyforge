@@ -134,3 +134,27 @@ fn a_save_on_the_way_to_bed_keeps_the_night() {
     tick_at(&mut loaded, &nav, centre, 2.0, 60 * 120);
     assert!(abed(&loaded));
 }
+
+/// One saved on the furniture it activated sits there again after the
+/// load: the same sitting, whose activation is behind it.
+#[test]
+fn a_load_of_one_seated_as_told_hears_no_second_activation() {
+    let nav = floor_nav();
+    let centre = Vec3::new(500.0, 500.0, 0.0);
+    let (mut ai, s) = sleeper();
+    let actor = s.reference;
+    ai.add(s);
+    tick_at(&mut ai, &nav, centre, 2.0, 90);
+    assert!(ai.use_furniture(actor, gid(BED)));
+    tick_at(&mut ai, &nav, centre, 2.0, 60 * 30);
+    assert!(abed(&ai));
+    assert!(ai.sat_as_ordered(actor, gid(BED)));
+    let (mut loaded, mut s) = sleeper();
+    s.feet = ai.actors()[0].feet();
+    loaded.restore(ai.memories());
+    loaded.add(s);
+    tick_at(&mut loaded, &nav, centre, 2.0, 60);
+    assert!(abed(&loaded));
+    assert!(loaded.sat_as_ordered(actor, gid(BED)));
+    assert!(!loaded.sat_as_ordered(actor, gid(BED)), "once");
+}

@@ -280,7 +280,8 @@ date of the evening, so nothing is saved and a load in the night wakes
 nobody. In it the actor goes to the nearest free bed of its sandbox that
 is no one's, its own or its faction's (CK wiki "Sandbox (Procedure)",
 "They check ownership"), lies there until the night is over and gets up.
-With no such bed it goes on as by day. A sandbox
+With no such bed it goes on as by day; after three failed walks to one it
+does one other thing before it tries again. A sandbox
 "in cell" says no radius: its bed is looked for in the whole cell (its
 chairs and idle markers still within 128 units, #514). A `Sleep` procedure (a package
 with hours of its own) is as before. TODO(unverified): the original's

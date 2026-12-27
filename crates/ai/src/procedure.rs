@@ -921,13 +921,15 @@ impl Procedure {
         }
         let centre = i.centre.unwrap_or(i.at);
         let radius = i.radius.max(MIN_RADIUS);
-        // Its night: a bed before anything else.
+        // Its night: a bed before anything else. After a few walks that
+        // failed it does one other thing first.
         let waiting = matches!(self.phase, Phase::Idle { left } if left > i.dt);
-        if i.allow.sleeping
-            && !waiting
-            && let Some(o) = self.go_to_bed(i, centre)
-        {
-            return o;
+        if i.allow.sleeping && !waiting {
+            if self.tries >= SEAT_TRIES {
+                self.tries = 0;
+            } else if let Some(o) = self.go_to_bed(i, centre) {
+                return o;
+            }
         }
         match self.phase {
             Phase::Start => {
@@ -1682,6 +1684,31 @@ mod tests {
         }
         sim.fail_every = 0;
         assert!(to_bed(&mut sim, &mut p, 2_000), "{:?}", p.phase);
+    }
+
+    /// One that can walk to no bed does other things between its tries,
+    /// as one with no bed does.
+    #[test]
+    fn a_sandbox_that_reaches_no_bed_goes_on_as_by_day_between_tries() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let bed = chair(2, Vec3::new(0.0, 300.0, 0.0), MarkerUse::Sleep);
+        sim.furniture.set_cell(gid(0x100), vec![bed]);
+        sim.allow.sleeping = true;
+        let mut p = Procedure::new(ProcedureKind::Sandbox);
+        let (mut to_bed, mut wanders) = (0, 0);
+        for _ in 0..6_000 {
+            // No walk to the bed succeeds; every other does.
+            let (walks, at) = (sim.walks, sim.at);
+            sim.tick(&mut p, Some(Vec3::ZERO), 800.0, None);
+            if p.seat().is_some() {
+                (sim.at, sim.status) = (at, MoveStatus::Failed);
+                to_bed += sim.walks - walks;
+            } else {
+                wanders += sim.walks - walks;
+            }
+        }
+        assert!(wanders > 5, "{wanders} walks, {to_bed} to the bed");
+        assert!(to_bed > 5, "{to_bed}: it goes on trying");
     }
 
     #[test]

@@ -2196,8 +2196,15 @@ fn evaluate_package(
                 };
                 let turned = ran.is_some_and(|ran| turns(&ran, &choice));
                 a.procedure = Some(match memory {
-                    Some(m) if m.procedure.kind == choice.procedure && !turned => {
+                    Some(mut m) if m.procedure.kind == choice.procedure && !turned => {
                         resume(a, &m, furniture);
+                        // It sits down again on what it sat on in the
+                        // save: the same sitting, already activated.
+                        if let (Phase::Using { .. }, Some(o)) =
+                            (m.procedure.phase, m.procedure.ordered.as_mut())
+                        {
+                            o.sat = false;
+                        }
                         m.procedure
                     }
                     _ => Procedure {
