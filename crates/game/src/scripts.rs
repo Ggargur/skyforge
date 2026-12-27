@@ -68,11 +68,11 @@
 //!
 //! Every reference goes to the scene under its id, so the collision world
 //! can follow it. A door's collision follows its open state: scripts and
-//! activations change it ([`Runtime::take_open_changes`]), and the host
-//! turns the door's collision off while it is open
-//! ([`SceneSink::set_collision_enabled`]; the closed collision is removed,
-//! and back once the model's `Close` sequence has run out: see
-//! [`SceneSink::set_door`]). Simulated clutter moves on its own:
+//! activations change it ([`Runtime::take_open_changes`]), the model
+//! swings ([`SceneSink::set_door`]) and the collision goes with it
+//! ([`SceneSink::door_collision`]): leaves follow their pose, and a model
+//! whose collision no sequence moves is off from the start of `Open`
+//! until `Close` has run out. Simulated clutter moves on its own:
 //! [`ScriptHost::bodies_moved`] takes the poses the physics found, tells
 //! the runtime (`GetPosition` follows) and keeps the crosshair on the body.
 //! [`ScriptHost::trigger_events`] sends `OnTriggerEnter` and
@@ -254,6 +254,15 @@ pub struct CrosshairPrompt {
     pub owned: bool,
 }
 
+/// A door whose collision still follows: it swings, or its leaves are not
+/// known yet.
+#[derive(Debug, Clone, Copy)]
+struct Swing {
+    open: bool,
+    /// Seconds until a door swinging shut is back in its frame.
+    left: f32,
+}
+
 /// A door told it is open or shut.
 struct DoorCall {
     id: GlobalFormId,
@@ -407,7 +416,7 @@ struct Table {
     door_calls: Vec<DoorCall>,
     /// Doors swinging shut: seconds until the leaf is back in its frame
     /// and the collision with it.
-    closing: HashMap<GlobalFormId, f32>,
+    swinging: HashMap<GlobalFormId, Swing>,
     /// References with a door link (`XTEL`).
     doors: HashSet<GlobalFormId>,
     /// References the game took out of the cell their record places them
@@ -742,7 +751,7 @@ impl Table {
             self.lights_dirty |= e.lit.is_some();
             self.doors.remove(&id);
             self.open_doors.remove(&id);
-            self.closing.remove(&id);
+            self.swinging.remove(&id);
             self.held.remove(&id);
             if e.shown.is_some() && e.teleport.is_some() {
                 self.doors_version += 1;
@@ -846,42 +855,56 @@ impl Table {
         self.tell_posed(scene);
     }
 
-    /// Gives a door's model its state and its collision its due: gone
-    /// as the door opens, back once the swing shut has run (at once for
-    /// a door that does not swing).
+    /// Gives a door's model its state and its collision its due: it
+    /// follows the swing ([`SceneSink::door_collision`]), and a door
+    /// swinging shut can be gone through until its `Close` has run out.
     fn tell_door(&mut self, scene: &mut dyn SceneSink, call: DoorCall) {
         let DoorCall { id, open, swing } = call;
         let lasts = self.entries.get(&id).and_then(|e| {
             let model = &e.draw.as_ref()?.model;
             scene.set_door(model, e.shown.as_ref()?, open, swing)
         });
-        match lasts.filter(|_| !open) {
-            Some(seconds) => {
-                self.closing.insert(id, seconds.clamp(0.0, MAX_DOOR_SWING));
+        let left = lasts.filter(|_| !open);
+        let left = left.map_or(0.0, |s| s.clamp(0.0, MAX_DOOR_SWING));
+        let told = Swing { open, left };
+        if self.door_collision(scene, id, told) {
+            self.swinging.remove(&id);
+        } else {
+            self.swinging.insert(id, told);
+        }
+    }
+
+    /// Has the collision of the door `id` stand as `door` does; whether
+    /// there is nothing left to follow.
+    fn door_collision(&self, scene: &mut dyn SceneSink, id: GlobalFormId, door: Swing) -> bool {
+        let shown = self.entries.get(&id).and_then(|e| {
+            let model = &e.draw.as_ref()?.model;
+            Some((model, e.shown.as_ref()?))
+        });
+        let passable = door.open || door.left > 0.0;
+        match shown {
+            Some((model, xf)) => {
+                scene.door_collision(id.0, model, xf, passable) && door.left <= 0.0
             }
+            // Not in the scene: told again when it is added.
             None => {
-                self.closing.remove(&id);
-                scene.set_collision_enabled(id.0, !open);
+                scene.set_collision_enabled(id.0, !passable);
+                door.left <= 0.0
             }
         }
     }
 
-    /// Puts the collision back on the doors whose swing shut is over.
+    /// Follows the doors that swing: only they cost anything a frame.
     fn step_doors(&mut self, scene: &mut dyn SceneSink, dt: f32) {
-        if self.closing.is_empty() {
+        if self.swinging.is_empty() {
             return;
         }
-        let mut done = Vec::new();
-        for (id, left) in &mut self.closing {
-            *left -= dt;
-            if *left <= 0.0 {
-                done.push(*id);
-            }
-        }
-        for id in done {
-            self.closing.remove(&id);
-            scene.set_collision_enabled(id.0, true);
-        }
+        let mut swinging = std::mem::take(&mut self.swinging);
+        swinging.retain(|&id, door| {
+            door.left = (door.left - dt).max(0.0);
+            !self.door_collision(scene, id, *door)
+        });
+        self.swinging = swinging;
     }
 }
 
@@ -1134,7 +1157,7 @@ impl ScriptHost {
             release: _,
             looks: _,
             door_calls: _,
-            closing: _,
+            swinging: _,
             doors: _,
             doors_version: _,
             // The old game's graphs: started again as each is reshown, and
@@ -1226,7 +1249,7 @@ impl ScriptHost {
                 .is_some_and(|i| matches!(i.open_state, 1 | 2));
             // A door still swinging shut when a load comes is told again
             // (without a swing): its timer and collision are the old game's.
-            let swinging = self.table.closing.contains_key(&id);
+            let swinging = self.table.swinging.contains_key(&id);
             if open != self.table.open_doors.contains(&id) || swinging {
                 if open {
                     self.table.open_doors.insert(id);
@@ -1466,7 +1489,7 @@ impl ScriptHost {
         self.table.lights_dirty |= e.lit.is_some();
         self.table.doors.remove(&id);
         self.table.open_doors.remove(&id);
-        self.table.closing.remove(&id);
+        self.table.swinging.remove(&id);
         self.table.held.remove(&id);
         if e.shown.is_some() && e.teleport.is_some() {
             self.table.doors_version += 1;

@@ -55,6 +55,7 @@ pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh, ray_box};
 pub use model::{InvMarker, Model, ModelOptions, SkyKind, SkyShape};
 pub use pick::PickMesh;
 pub use precipitation::PrecipitationFrame;
+pub use scene::LeafPose;
 pub use scene::SkinAddons;
 pub use screen_blood::{MAX_SCREEN_SPLATS, ScreenBloodFrame, ScreenSplat};
 pub use skin_particles::SkinParticles;

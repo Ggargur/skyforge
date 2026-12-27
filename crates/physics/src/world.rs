@@ -1411,7 +1411,11 @@ impl CollisionWorld {
             let swings = e.leaves.contains(&h);
             let mut on = if swings { leaf } else { frame };
             if swings && on {
-                let off = self.physics.colliders.get(h).is_some_and(|c| !c.is_enabled());
+                let off = self
+                    .physics
+                    .colliders
+                    .get(h)
+                    .is_some_and(|c| !c.is_enabled());
                 if (off || door.watch > 0) && self.meets_character(h, off) {
                     on = false;
                     held = true;
@@ -1479,7 +1483,6 @@ impl CollisionWorld {
         }
         self.place_keyed(i);
     }
-
 
     fn place_keyed(&mut self, i: usize) {
         let Some(e) = self.entries.get_mut(i) else {
@@ -3567,7 +3570,10 @@ pub(crate) mod tests {
             w.step();
             w.character_queries(Some(7))
                 .cast_ray(
-                    &Ray::new(havok_point(stands + Vec3::new(-300.0, 0.0, 60.0)), Vector::X),
+                    &Ray::new(
+                        havok_point(stands + Vec3::new(-300.0, 0.0, 60.0)),
+                        Vector::X,
+                    ),
                     to_havok(600.0),
                     true,
                 )

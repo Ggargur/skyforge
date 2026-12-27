@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
+use sky_render::LeafPose;
 use sky_render::terrain::TerrainMesh;
 use sky_render::{
     Aabb, BonePose, ClipMix, CloseUp, FaceExpression, GrassMesh, HeadLook, Instance, Model,
@@ -271,6 +272,22 @@ pub trait SceneSink {
     /// follows its open state). Nothing by default.
     fn set_collision_enabled(&mut self, _key: u64, _enabled: bool) {}
 
+    /// Has the collision of the placed door `model` at `transform`,
+    /// reference `key`, stand as the door does now: `passable` while it is
+    /// open or swinging shut, its leaves where they are drawn. False while
+    /// they move or are not known yet: ask again next frame. By default
+    /// all of it is off while `passable`.
+    fn door_collision(&mut self, key: u64, _model: &str, _xf: &Mat4, passable: bool) -> bool {
+        self.set_collision_enabled(key, !passable);
+        true
+    }
+
+    /// Where the leaves of the placed door `model` at `transform` are
+    /// (`Scene::door_pose`); None when that is not known. None by default.
+    fn door_pose(&self, _model: &str, _transform: &Mat4) -> Option<LeafPose> {
+        None
+    }
+
     /// Moves the nodes of the object `model` at `transform`, reference
     /// `key`, as its behavior graph has them: what is drawn
     /// (`Scene::set_posed`) and what collides
@@ -517,6 +534,10 @@ impl SceneSink for Scene {
 
     fn set_door(&mut self, model: &str, transform: &Mat4, open: bool, swing: bool) -> Option<f32> {
         Scene::set_door(self, model, transform, open, swing)
+    }
+
+    fn door_pose(&self, model: &str, transform: &Mat4) -> Option<LeafPose> {
+        Scene::door_pose(self, model, transform)
     }
 
     fn retain_instances(&mut self, keep: &mut dyn FnMut(&str, &Mat4) -> bool) {
