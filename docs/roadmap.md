@@ -75,6 +75,7 @@ Done:
 - Main quest mechanics: walk-through doors, force-greets, packages that shout, cast or use weapons, things that break
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
 - The story manager's change of location, sent for the player (#514)
+- A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - In the keep, Hadvar's side plays to the way out and `MQ102`, Ralof's to the torture room
 
@@ -82,6 +83,7 @@ Open:
 - The rest of the keep and the opening (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Talking objects, quest item and script rules, story manager events, alias filling (#516)
+- `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)
 
