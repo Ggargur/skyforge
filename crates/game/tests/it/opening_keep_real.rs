@@ -416,6 +416,10 @@ fn hadvars_first_fight(r: &mut Headless, turns: f32) {
     }
 }
 
+/// The middle of the trigger that sets stage 360 (REFR `0005CEE3`), at
+/// floor height.
+const AROUND_THE_CORNER: Vec3 = Vec3::new(1290.0, 2698.0, -116.0);
+
 /// On after Ralof down the stairs, through the store room (310 to 340) to
 /// the torture room (368), where the torturer dies (380). The player
 /// only follows him: the fights are his and the others'.
@@ -427,10 +431,21 @@ fn ralofs_way_down(r: &mut Headless, turns: f32) {
         while !done(&r.session, stage) {
             assert!(
                 frames < 12_000,
-                "no {stage}: Ralof {}",
-                position(r, alias(r, Side::Ralof.guide()))
+                "no {stage}: Ralof {} me {} stages {:?}",
+                position(r, alias(r, Side::Ralof.guide())),
+                position(r, player(r)),
+                r.session.runtime().and_then(|rt| rt.quest(OPENING_QUEST)).map(|q| q.stages_done)
             );
-            follower.frame(r);
+            // Ralof waits round the corner for the player to come up to
+            // him (stage 360, the trigger's box): once at his heels, on
+            // into the box.
+            let lead = position(r, alias(r, Side::Ralof.guide()));
+            let near = position(r, player(r)).distance(lead) < 300.0;
+            if near && done(&r.session, 340) && !done(&r.session, 360) {
+                follower.head(r, AROUND_THE_CORNER, false);
+            } else {
+                follower.frame(r);
+            }
             frames += 1;
         }
         follower.stop(r);
