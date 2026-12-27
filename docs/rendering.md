@@ -623,15 +623,24 @@ The `.lst` and `.btt` layouts are in `sky_render::lod_trees`. In vanilla
 Tamriel the trees of the 329 `.btt` files (40 839 trees) are the cells' tree
 references at the same position and scale.
 
-**Level selection.** A quadtree over the LOD grid with the default ini
-distances:
+**Level selection.** A quadtree over the LOD grid with the distances of
+`[TerrainManager]`:
 
-| Level | Up to |
-|---|---|
-| 4 | 35 000 units (raised to cover the loaded grid) |
-| 8 | 70 000 |
-| 16 | 250 000 |
-| 32 | beyond |
+| Level | Up to | Setting (High preset) |
+|---|---|---|
+| 4 | 35 000 units (raised to cover the loaded grid) | `fBlockLevel0Distance` |
+| 8 | 70 000 | `fBlockLevel1Distance` |
+| 16 | 250 000 | `fBlockMaximumDistance` |
+| 32 | beyond | |
+
+These, `fTreeLoadDistance` (75 000) and `[Grass] fGrassStartFadeDistance`
+(7000; `--grass-fade-distance` goes over it) are read from the ini the game
+is started with (`--ini`, or the instance's `Skyrim.ini`) and the
+`SkyrimPrefs.ini` beside it, which wins; without them the High preset's
+hold (the values of the game's `High.ini`; `Ultra.ini` has 60 000 and 90 000
+for the first two). They are clamped, by bounds of our own. A run with
+`--data` alone reads no ini. TODO(unverified): what `fSplitDistanceMult`
+multiplies; it is not read.
 
 **Streaming.** Blocks load on two worker threads, nearest first, with up to 8
 loads in flight and 48 blocks kept in an LRU cache. Overlapping blocks are
@@ -644,8 +653,12 @@ worldspace) does not wait for loads in progress.
 patterns, so a level change never draws both levels on one pixel and never
 leaves a pixel empty.
 
-**Trees.** Like the original, tree LOD exists only at level 4, so trees show
-as far as level 4 does. Each tree is a quad standing on its position,
+**Trees.** Tree LOD files exist only for level-4 blocks, and the game
+draws them to `fTreeLoadDistance` whatever the ground's level there
+([dyndolod.info, Tree LOD](https://dyndolod.info/Help/Tree-LOD)). Ours are a
+second stream: level 4 within that distance (with its siblings, as the
+ground's levels are picked), nothing coarser; the world map draws none.
+Each tree is a quad standing on its position,
 `width × scale` by `height × scale`, turned about z to face the camera and
 cut out of the atlas with an alpha test. The alpha is raised with the mip
 level so distant trees keep their outline. A level-4 block's trees are one
@@ -662,7 +675,10 @@ drawn. `Renderer::lod_stats` reports what the last frame drew.
 
 **Meeting the loaded cells.** LOD hides under the cells drawn at full detail:
 objects and water per cell, terrain per pixel through a 32×32 cell mask,
-trees per tree. Terrain LOD vertices on loaded cells drop 1000 units so the
+trees per tree. Terrain and water go as soon as the cell's landscape is in;
+objects and trees only once every model of the cell's statics has arrived
+or failed, so that nothing is gone meanwhile (a cell complete once stays
+so, whatever is enabled in it later). Terrain LOD vertices on loaded cells drop 1000 units so the
 LOD slopes under the loaded land's edge. Object shapes without one segment
 per cell (vanilla's above level 4, and generated LOD may write any so) have
 their triangles regrouped by the cell under their centre when they load, so
