@@ -253,6 +253,7 @@ impl Walk<'_, '_> {
                     for i in 0..n {
                         self.byte("trigger.relativeToEndOfClip", start, 32 * i + 24);
                         self.plain(start, &[32 * i, 32 * i + 8]);
+                        self.payload("trigger.payload", start, 32 * i + 16);
                     }
                 }
             }
@@ -357,12 +358,22 @@ impl Walk<'_, '_> {
             ] {
                 if let Some(events) = self.object(name, s, offset, is_events) {
                     let (start, n) = self.array("events.events", events, 16);
-                    (0..n).for_each(|i| self.plain(start, &[16 * i]));
+                    for i in 0..n {
+                        self.plain(start, &[16 * i]);
+                        self.payload("events.payload", start, 16 * i + 8);
+                    }
                 }
             }
         }
         let wildcard = self.object("machine.wildcardTransitions", at, 160, is_transitions);
         self.transitions(wildcard);
+    }
+
+    /// An event's text, where it has one.
+    fn payload(&mut self, name: &'static str, at: u32, field: u32) {
+        if let Some(p) = self.object(name, at, field, |c| c == "hkbStringEventPayload") {
+            self.string("payload.data", p, 16);
+        }
     }
 
     fn transitions(&mut self, at: Option<u32>) {
@@ -560,7 +571,7 @@ fn every_pointer_member_lands_and_the_numbers_stay_in_range() {
 }
 
 /// The pointer members named above.
-const MEMBERS: usize = 60;
+const MEMBERS: usize = 63;
 
 /// The values the vanilla files hold.
 fn values_are_the_files(n: &Numbers) {

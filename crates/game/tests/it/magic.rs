@@ -2525,6 +2525,8 @@ fn voice_graph(exhales: bool, raises: &[&str]) -> PlayerGraph {
         transitions,
         enter_events: enter.iter().map(|n| index(n)).collect(),
         exit_events: Vec::new(),
+        enter_payloads: Vec::new(),
+        exit_payloads: Vec::new(),
         probability: 1.0,
         enable: true,
     };

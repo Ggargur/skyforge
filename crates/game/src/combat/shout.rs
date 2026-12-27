@@ -573,6 +573,8 @@ mod tests {
             transitions,
             enter_events: Vec::new(),
             exit_events: Vec::new(),
+            enter_payloads: Vec::new(),
+            exit_payloads: Vec::new(),
             probability: 1.0,
             enable: true,
         };

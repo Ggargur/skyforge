@@ -65,6 +65,7 @@ fn clip(animation: &str, mode: ClipMode, triggers: Vec<ClipTrigger>) -> Node {
             time_fraction: 0.0,
             flags: 0,
             triggers,
+            payloads: Vec::new(),
         }),
     }
 }
@@ -94,6 +95,8 @@ fn state(id: i32, generator: u32, transitions: Vec<Transition>) -> State {
         transitions,
         enter_events: Vec::new(),
         exit_events: Vec::new(),
+        enter_payloads: Vec::new(),
+        exit_payloads: Vec::new(),
         probability: 1.0,
         enable: true,
     }

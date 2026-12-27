@@ -744,6 +744,7 @@ pub(crate) mod tests {
                 time_fraction: 0.0,
                 flags: 0,
                 triggers: Vec::new(),
+                payloads: Vec::new(),
             }),
         };
         // A selector on i1stPerson: first person (1, its initial value)
