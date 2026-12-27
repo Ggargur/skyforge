@@ -441,7 +441,9 @@ impl<A: AudioOut> Session<A> {
         let drawn_hand = self.turn.drawn().then_some(u8::from(ranged));
         // Third person: the body where the player stands. On furniture
         // the body is shown whatever the view.
-        let third = self.view.third_person || self.furniture.busy() || creating;
+        // The free camera sees the body too.
+        let free = self.play.free_camera.is_some();
+        let third = self.view.third_person || self.furniture.busy() || creating || free;
         let show = third && walking && ai.driver.player_graph().is_some();
         // TODO(unverified): the original shows the body from a seat in first
         // person too; its head would fill the view here.
@@ -617,7 +619,8 @@ impl<A: AudioOut> Session<A> {
                 || held
                 || creating
                 || swimming,
-            sprinting: self.input.fast && !swimming,
+            // Under a free camera the key hurries the camera, not him.
+            sprinting: self.input.fast && !swimming && self.play.free_camera.is_none(),
             swimming,
             sneaking: self.sneaking,
             drawn: self.turn.drawn().then(|| hands(gear, ranged, spells)),

@@ -1950,9 +1950,18 @@ impl ScriptHost {
         self.clock.elapsed_hours += set - days;
     }
 
-    /// Moves the days passed to `days`.
+    /// Moves the days passed to `days`. Forward, the runtime's game-time
+    /// clock moves as far (cell resets, vendors, update registrations);
+    /// back, only the date does: that clock never runs back.
     pub fn set_game_days(&mut self, days: f64) {
+        let before = self.clock.elapsed_hours;
         self.clock.elapsed_hours = days * 24.0 - f64::from(self.clock.start_hour);
+        let forward = self.clock.elapsed_hours - before;
+        if forward > 0.0
+            && let Some(rt) = self.runtime.as_mut()
+        {
+            rt.advance_time(Duration::ZERO, self.menu_mode, forward);
+        }
     }
 
     /// Where the reference is drawn: its placement, or where physics or
