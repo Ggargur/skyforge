@@ -152,7 +152,7 @@ fn plugin_bytes() -> Vec<u8> {
 fn fresh() -> Runtime {
     let world = world_of(vec![("Test.esm", plugin()), ("Talk.esp", plugin_bytes())]);
     let (mut rt, _) = runtime_over(world);
-    rt.start_new_game();
+    rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
     rt
 }
