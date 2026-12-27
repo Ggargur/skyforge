@@ -33,6 +33,8 @@ mod combat_real;
 mod comer_real;
 mod common;
 mod console;
+#[cfg(unix)]
+mod console_socket;
 mod constellation_real;
 mod controls;
 mod controls_real;
