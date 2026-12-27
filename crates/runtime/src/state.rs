@@ -879,7 +879,10 @@ impl State {
                 continue;
             };
             let state = self.quest_state(quest);
-            let mut done = def.stages.iter().filter(|s| state.stages_done.contains(&s.index));
+            let mut done = def
+                .stages
+                .iter()
+                .filter(|s| state.stages_done.contains(&s.index));
             if state.running && done.any(crate::quest::is_shut_down) {
                 self.stopping.insert(quest);
             }

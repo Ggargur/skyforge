@@ -101,7 +101,10 @@ fn a_stop_runs_the_shut_down_stage_while_the_aliases_hold() {
     // Nor is it reset: the stage would run a second time.
     ask(&mut rt, "Reset");
     assert_eq!(rt.quest(gid(QUEST)).expect("quest").stages_done, [200]);
-    assert!(rt.set_stage(gid(QUEST), 10), "it takes the run's stages still");
+    assert!(
+        rt.set_stage(gid(QUEST), 10),
+        "it takes the run's stages still"
+    );
     assert_eq!(wait(&mut rt), ["shut over"]);
     assert!(!running(&rt) && !held(&mut rt));
     assert!(ask(&mut rt, "IsStopped") && !ask(&mut rt, "IsStopping"));
@@ -163,7 +166,12 @@ fn the_updates_of_a_quest_and_its_aliases_end_with_it() {
     let alias = ObjRef::new(alias_handle(0), "Alias");
     for obj in [other, quest] {
         call(&mut rt, obj.clone(), "RegisterForUpdate", vec![9.0.into()]);
-        call(&mut rt, obj, "RegisterForSingleUpdateGameTime", vec![9.0.into()]);
+        call(
+            &mut rt,
+            obj,
+            "RegisterForSingleUpdateGameTime",
+            vec![9.0.into()],
+        );
     }
     call(&mut rt, alias, "RegisterForSingleUpdate", vec![9.0.into()]);
     assert_eq!(rt.snapshot().timers.len(), 5);

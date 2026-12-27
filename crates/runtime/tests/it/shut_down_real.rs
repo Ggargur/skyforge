@@ -10,7 +10,16 @@ use crate::stage_items_real::{MQ104, frames, game};
 
 /// Random encounter triggers of Whiterun hold.
 const WE_TRIGGERS: [u32; 10] = [
-    0x0007_8BAB, 0x0007_8BB1, 0x0007_8BB7, 0x0007_8BBD, 0x0007_8C59, 0x0007_8C63, 0x0007_8E2E, 0x0008_F4A2, 0x0008_FB8B, 0x0008_FBAF,
+    0x0007_8BAB,
+    0x0007_8BB1,
+    0x0007_8BB7,
+    0x0007_8BBD,
+    0x0007_8C59,
+    0x0007_8C63,
+    0x0007_8E2E,
+    0x0008_F4A2,
+    0x0008_FB8B,
+    0x0008_FBAF,
 ];
 const WI_COURIER: GlobalFormId = GlobalFormId(0x0003_9F82);
 const DG_INTIMIDATE: GlobalFormId = GlobalFormId(0x0004_7AE6);
