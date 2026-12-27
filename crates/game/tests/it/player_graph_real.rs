@@ -14,7 +14,7 @@ use sky_esp::Subrecords;
 use sky_game::ai::AiDriver;
 use sky_game::animation::{Animator, vfs_projects};
 use sky_game::combat::Swing;
-use sky_game::player_graph::{Hands, PlayerAct, PlayerFrame, PlayerGraph};
+use sky_game::player_graph::{CastPose, Hands, PlayerAct, PlayerFrame, PlayerGraph};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{MemoryLog, ScriptSource};
 use sky_runtime::{AnimationGraph, Message, Runtime};
@@ -861,16 +861,21 @@ fn acts_show_while_sneaking_and_sprinting_in_both_views() {
                         g.send_event("staggerStart");
                     }
                 }
-                // A charged spell starts, as the caster tells it: on the
-                // move, first person charges in its walking arms.
+                // The fight holds the spell; on the move, first person
+                // charges in its walking arms.
                 if clip == "mrh_" {
-                    go(&mut g, &mut f, speed, 0.5);
-                    g.send_event("MRh_SpellAimedStart");
+                    f.casting[1] = Some(CastPose {
+                        start: "MRh_SpellAimedStart",
+                        dual: false,
+                        stream: false,
+                        charged: false,
+                    });
                 }
                 let shown = heaviest(&mut g, &mut f, speed, 1.5, clip);
                 let during = playing(&g);
                 if let Some(e) = end {
                     g.act(e);
+                    f.casting = Default::default();
                 }
                 go(&mut g, &mut f, speed, 3.0);
                 let what = format!("{view} person {stance} {speed} {right}/{left} {act:?}");

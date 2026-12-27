@@ -117,6 +117,7 @@ mod physics_real;
 mod placement_real;
 mod player_controls;
 mod player_drive;
+mod player_casting_real;
 mod player_graph_real;
 mod player_turn;
 mod quest_targets_real;

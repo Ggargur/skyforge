@@ -72,6 +72,7 @@ use sky_runtime::magic::{
 };
 
 use super::*;
+use crate::player_graph::CastPose;
 
 /// Units a touch spell reaches, before the target's radius.
 pub const TOUCH_REACH: f32 = 160.0;
@@ -615,6 +616,18 @@ pub fn cast_start_event(item: &MagicItem, left: bool) -> &'static str {
     }
 }
 
+/// The event that starts casting `item` with both hands as one.
+pub fn dual_start_event(item: &MagicItem) -> &'static str {
+    let me = item.delivery == delivery::SELF;
+    match (item.ward(), item.concentration(), me) {
+        (true, _, _) => "DualMagic_WardStart",
+        (_, true, true) => "DualMagic_SpellSelfConcentrationStart",
+        (_, true, false) => "DualMagic_SpellAimedConcentrationStart",
+        (_, false, true) => "DualMagic_SpellSelfStart",
+        (_, false, false) => "DualMagic_SpellAimedStart",
+    }
+}
+
 /// How far a spell reaches along the caster's aim.
 pub(super) fn reach_of_spell(rt: &Runtime, item: &MagicItem) -> f32 {
     let proj = item.projectile().and_then(|p| rt.spell_projectile(p));
@@ -686,6 +699,12 @@ impl Combat {
         self.spells.player_shout = None;
         self.spells.player_dash = None;
         self.break_player_power();
+    }
+
+    /// The hands let go of their spells, nothing cast; a shout goes on.
+    pub(crate) fn drop_hand_casts(&mut self, player: GlobalFormId) {
+        self.end_player_cast(player, HAND_LEFT);
+        self.end_player_cast(player, HAND_RIGHT);
     }
 
     /// The creatures summon effects brought since the last take, for the
@@ -1016,6 +1035,31 @@ impl Combat {
                 },
             );
         }
+    }
+
+    /// What `player`'s hands (left, right) cast, for its graph.
+    pub(crate) fn player_cast_poses(&self, player: GlobalFormId) -> [Option<CastPose>; 2] {
+        let casts = &self.spells.player;
+        let dual = self.spells.dual_on.contains(&player) && casts.iter().all(Option::is_some);
+        [HAND_LEFT, HAND_RIGHT].map(|hand| {
+            let c = casts[hand].as_ref()?;
+            // The dual spell starts when both hands have charged.
+            let held = if dual {
+                casts.iter().flatten().map(|c| c.held).fold(c.held, f32::min)
+            } else {
+                c.held
+            };
+            Some(CastPose {
+                start: if dual {
+                    dual_start_event(&c.item)
+                } else {
+                    cast_start_event(&c.item, hand == HAND_LEFT)
+                },
+                dual,
+                stream: c.item.concentration() || c.item.ward(),
+                charged: held >= c.item.charge_time,
+            })
+        })
     }
 
     /// The player's cast in `hand` ends without its key: its graph is

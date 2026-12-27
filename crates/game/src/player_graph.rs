@@ -29,9 +29,9 @@
 //!   block `iWantBlock` with `blockStart` / `blockStop`; the bow
 //!   `bowAttackStart` (`crossbowAttackStart`) and `attackRelease`
 //!   (`attackStop` for a draw called off);
-//! * casting: `bWantCastRight` with `BeginCastRight`, then
-//!   `MRh_SpellRelease_Event` (the left hand's `bWantCastLeft`,
-//!   `BeginCastLeft`, `MLh_SpellRelease_Event`); with no hand casting,
+//! * casting: `bWantCastRight` with `BeginCastRight` (the left hand's
+//!   `bWantCastLeft`, `BeginCastLeft`), then the events of the spell's
+//!   start, charge and release ([`cast`]); with no hand casting,
 //!   `CastStop`, which the CK wiki's "Animation Events"
 //!   (<https://ck.uesp.net/wiki/Animation_Events>) lists as what a stopped
 //!   cast raises.
@@ -59,14 +59,16 @@
 //! ([`PlayerGraph::raised_events`]). An attack's clips move the player by
 //! their root motion ([`PlayerGraph::take_root_motion`]).
 //!
-//! Unverified: the cast release event (the graph raises
-//! `MRh_SpellFire_Event` itself); sending `WeapEquip` again when a weapon
+//! Unverified: that the spell leaves when the key is let go (the release
+//! clip raises `MRh_SpellFire_Event` a moment later); sending `WeapEquip` again when a weapon
 //! changes while drawn, and which force equip when a spell does
 //! (chosen by `equip_event`); `JumpFall` for a fall without a jump, after
 //! [`AIRBORNE_LAND`] in the air (a step down stays on the ground); telling
 //! the stance again for [`LAND_SETTLE`] after a landing. TODO(unverified):
 //! how the engine gets a moving player out of a standing state is not known;
 //! telling `moveStart` again is this port's way.
+
+mod cast;
 
 use std::sync::Arc;
 
@@ -79,6 +81,7 @@ use crate::animation::{Animator, Pose, START_SPEED};
 use crate::combat::Swing;
 use crate::physics::StateSpeeds;
 use crate::root_motion::Offset;
+pub use cast::CastPose;
 
 /// The graph's hand type of a staff, of a spell, and of a shield in the
 /// left hand.
@@ -146,6 +149,9 @@ pub struct PlayerFrame {
     pub drawn: Option<Hands>,
     /// The furniture pose it holds.
     pub pose: Option<Pose>,
+    /// What each hand (left, right) casts; [`crate::ai::AiDriver`] fills
+    /// it from the fight.
+    pub casting: [Option<CastPose>; 2],
 }
 
 /// One thing the player does (from its keys).
@@ -170,6 +176,10 @@ pub enum PlayerAct {
     Cast {
         right: bool,
         on: bool,
+    },
+    /// The spell charged in the hand went: its release plays.
+    CastFire {
+        right: bool,
     },
 }
 
@@ -388,16 +398,17 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
         // As an NPC's draw is called off.
         PlayerAct::BowCancel => vec![Cmd::Event("attackStop")],
         PlayerAct::Cast { right, on } => {
-            let (want, begin, release) = if right {
-                ("bWantCastRight", "BeginCastRight", "MRh_SpellRelease_Event")
+            let (want, begin) = if right {
+                ("bWantCastRight", "BeginCastRight")
             } else {
-                ("bWantCastLeft", "BeginCastLeft", "MLh_SpellRelease_Event")
+                ("bWantCastLeft", "BeginCastLeft")
             };
-            vec![
-                Cmd::Var(want, f32::from(u8::from(on))),
-                Cmd::Event(if on { begin } else { release }),
-            ]
+            let mut out = vec![Cmd::Var(want, f32::from(u8::from(on)))];
+            out.extend(on.then_some(Cmd::Event(begin)));
+            out
         }
+        // Told by the graph itself, once it is ready for it ([`cast`]).
+        PlayerAct::CastFire { .. } => Vec::new(),
     }
 }
 
@@ -451,6 +462,8 @@ pub struct PlayerGraph {
     hands_owed: Option<Owed>,
     /// `CastStop` after the last cast was let go, until one takes it.
     stop_owed: Option<Owed>,
+    /// Where each hand's cast is in the graph.
+    casts: cast::CastHands,
     last_feet: Option<Vec3>,
     /// What each state of the graph moves at ([`PlayerGraph::gait_speeds`]).
     speeds: StateSpeeds,
@@ -470,6 +483,7 @@ impl PlayerGraph {
             swim_unsent: None,
             hands_owed: None,
             stop_owed: None,
+            casts: cast::CastHands::default(),
             last_feet: None,
             speeds: StateSpeeds::new(),
         }
@@ -520,22 +534,38 @@ impl PlayerGraph {
         for c in act_commands(act, &self.stance) {
             self.apply(c);
         }
-        // With no hand casting, the graph leaves its casting states
-        // (and the casting walk and run with them).
-        if let PlayerAct::Cast { on, .. } = act {
-            let casting = ["bWantCastRight", "bWantCastLeft"]
-                .iter()
-                .any(|v| self.animator.variable(v) == Some(1.0));
-            if on {
-                self.stop_owed = None;
-            } else if !casting {
-                self.stop_owed = Some(Owed {
-                    event: "CastStop",
-                    elapsed: 0.0,
-                });
-                self.apply(Cmd::Event("CastStop"));
+        match act {
+            PlayerAct::Cast { on: true, .. } => self.stop_owed = None,
+            PlayerAct::CastFire { right } => self.casts.fire(usize::from(right)),
+            // A cast let go before the graph ever saw it in a frame.
+            PlayerAct::Cast { on: false, .. } if self.casts.idle() => {
+                let want = ["bWantCastRight", "bWantCastLeft"];
+                if !want.iter().any(|v| self.animator.variable(v) == Some(1.0)) {
+                    self.stop_casting();
+                }
             }
+            _ => {}
         }
+    }
+
+    /// Whatever the hands cast or let go is gone: a load, or hands put
+    /// away.
+    pub(crate) fn drop_cast(&mut self) {
+        if !self.casts.idle() {
+            self.casts = cast::CastHands::default();
+            for want in ["bWantCastRight", "bWantCastLeft"] {
+                self.apply(Cmd::Var(want, 0.0));
+            }
+            self.stop_casting();
+        }
+    }
+
+    fn stop_casting(&mut self) {
+        self.stop_owed = Some(Owed {
+            event: "CastStop",
+            elapsed: 0.0,
+        });
+        self.apply(Cmd::Event("CastStop"));
     }
 
     fn apply(&mut self, c: Cmd) {
@@ -703,7 +733,23 @@ impl PlayerGraph {
             }
             self.apply(Cmd::Event("SprintStop"));
         }
+        // Hands put away cast nothing.
+        if f.drawn.is_none() {
+            self.drop_cast();
+        }
+        let casting = f.casting.map(|c| c.filter(|_| f.drawn.is_some()));
+        if casting.iter().any(Option::is_some) {
+            self.stop_owed = None;
+        }
+        if self.casts.tell(casting, &mut self.animator, dt) {
+            self.stop_casting();
+        }
         self.animator.update(f.feet, f.yaw, f.speed, f.pose, dt);
+        if let Some(ended) = self.casts.heard(&self.animator)
+            && self.casts.end(ended, &mut self.animator)
+        {
+            self.stop_casting();
+        }
         if let Some(l) = &mut self.landing
             && l.unsent.is_some_and(|e| self.animator.took(e))
         {
@@ -1197,11 +1243,9 @@ mod tests {
                 right: true,
                 on: false
             }),
-            [
-                Cmd::Var("bWantCastRight", 0.0),
-                Cmd::Event("MRh_SpellRelease_Event")
-            ]
+            [Cmd::Var("bWantCastRight", 0.0)]
         );
+        assert!(ev(PlayerAct::CastFire { right: true }).is_empty());
     }
 
     #[test]
