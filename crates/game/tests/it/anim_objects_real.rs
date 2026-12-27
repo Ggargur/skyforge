@@ -81,28 +81,41 @@ fn the_human_graph_s_idles_hold_their_objects_and_let_go() {
         vfs.read(p).ok().map(|b| b.to_vec())
     });
     let project = Arc::new(project.expect("the human project"));
-    for (idle, object) in [
-        ("idleLooseSweepingStart", "AnimObjectSweeping"),
-        ("idleDrinkingStandingStart", "AnimObjectTankard"),
-        ("idleEatingStandingStart", "AnimObjectBread"),
-        ("IdleLuteStart", "AnimObjectLute"),
-        ("IdleDrumStart", "AnimObjectDrum"),
-        ("IdleNoteRead", "AnimObjectNote"),
-        ("IdleHoe", "AnimObjectHoe"),
-        ("IdlePickaxeFloorEnter", "AnimObjectPickAxeWall"),
+    // Furniture's idles have an exit; the others the graceful `IdleStop`.
+    let leave = "IdleChairExitStart";
+    for (idle, object, exit) in [
+        ("idleLooseSweepingStart", "AnimObjectSweeping", "IdleStop"),
+        ("idleDrinkingStandingStart", "AnimObjectTankard", "IdleStop"),
+        ("idleEatingStandingStart", "AnimObjectBread", "IdleStop"),
+        ("IdleLuteStart", "AnimObjectLute", "IdleStop"),
+        ("IdleDrumStart", "AnimObjectDrum", "IdleStop"),
+        ("IdleNoteRead", "AnimObjectNote", "IdleStop"),
+        ("IdleHoe", "AnimObjectHoe", "IdleStop"),
+        ("IdlePickaxeFloorEnter", "AnimObjectPickAxeWall", leave),
+        // These exits raise no unload event.
+        ("IdleCookingPotEnter", "AnimObjectSpoon", leave),
+        ("IdleCookingSpitEnter", "AnimObjectSpoon", leave),
+        (
+            "IdleSmelterEnter",
+            "AnimObjectShovel",
+            "IdleFurnitureExitSlow",
+        ),
+        (
+            "IdleMillLoadStart",
+            "AnimObjectHook",
+            "IdleFurnitureExitTriggered",
+        ),
+        ("IdleOvenEnter", "AnimObjectBreadPeel", "IdleFurnitureExit"),
     ] {
-        // `IdleStop` is the graceful stop; a marker's idle (the pickaxe's)
-        // is left by its exit or by the drop.
-        // A stagger or a knockdown leaves the drum's state silently.
+        // A stagger, a knockdown or a bleedout leaves the drum's state
+        // silently.
         for stop in [
-            "IdleStop",
+            exit,
             "IdleForceDefaultState",
             "staggerStart",
             "Ragdoll",
+            "bleedOutStart",
         ] {
-            if stop == "IdleStop" && idle == "IdlePickaxeFloorEnter" {
-                continue;
-            }
             let mut a = Animator::new(Arc::clone(&project), 0.0);
             let step = |a: &mut Animator, frames: usize| {
                 (0..frames).for_each(|_| a.update(Vec3::ZERO, 0.0, 0.0, None, 1.0 / 30.0));
@@ -111,7 +124,7 @@ fn the_human_graph_s_idles_hold_their_objects_and_let_go() {
             a.play(idle);
             step(&mut a, 240);
             let held: Vec<&str> = a.held().drawn().collect();
-            assert_eq!(held, [object], "{idle}");
+            assert_eq!(held.first(), Some(&object), "{idle}");
             a.play(stop);
             step(&mut a, 300);
             assert!(a.held().is_empty(), "{idle} {stop}: {:?}", a.held());

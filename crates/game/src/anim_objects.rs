@@ -10,6 +10,13 @@
 //! `AnimObjUnequip`, and `AnimObjectLog`, which names none). The mesh
 //! hangs from the node its `Prn` string names, as a shield does.
 //!
+//! The vanilla human graph leaves some furniture without an unload event
+//! (the cooking pot and spit, the smelter, the oven, the sawmill, the
+//! standing writing table, Solstheim's chisels), and would keep the spoon
+//! or the shovel for good: standing up from furniture
+//! ([`crate::animation::GRAPH_UP`]) takes everything away too.
+//! TODO(unverified): what the original lets go on there.
+//!
 //! What is held comes from the graph alone and is not saved: a graph
 //! started over (a load, a restart) enters its states again and they ask
 //! again.

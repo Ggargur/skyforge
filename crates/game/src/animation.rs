@@ -781,7 +781,8 @@ impl Animator {
         self.instance.send_named(p, name);
         // These can take the graph out of an idle with no unload event:
         // seen with the woodchopper's on `IdleForceDefaultState` and the
-        // drummer's on `staggerStart` and `Ragdoll`. A script may send the
+        // drummer's on `staggerStart`, `Ragdoll` and `bleedOutStart` (an
+        // essential actor struck down at work). A script may send the
         // unload event itself.
         let ends = [
             DROP_POSE,
@@ -791,6 +792,7 @@ impl Animator {
             "AnimObjectUnequip",
             "staggerStart",
             "Ragdoll",
+            "bleedOutStart",
         ];
         if ends.iter().any(|e| name.eq_ignore_ascii_case(e)) {
             self.held.clear();
@@ -1293,6 +1295,11 @@ impl Animator {
             }
         }
         crate::combat::shout::after_update(self);
+        // Up from furniture, whose exit may say nothing of what it held;
+        // first, as an unload goes before what is asked for next.
+        if self.stood_up() {
+            self.held.clear();
+        }
         let events = &self.project.events;
         let name = |e: u16| events.get(usize::from(e)).map(String::as_str);
         let texts = self.instance.payloads().iter();
