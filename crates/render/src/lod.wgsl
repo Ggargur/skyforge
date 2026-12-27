@@ -26,6 +26,8 @@ struct LodShape {
 struct LodMask {
     origin: vec4<i32>,
     bits: array<vec4<u32>, 8>,
+    // Those of them whose models are still loading.
+    waiting: array<vec4<u32>, 8>,
 };
 @group(2) @binding(0) var<uniform> mask: LodMask;
 // Landscape noise (`textures/terrain/noise.dds`), when `mask.origin.z` is 1.
@@ -80,6 +82,18 @@ fn cell_loaded(p: vec2<f32>) -> bool {
     let bit = u32(c.y * LOD_MASK_SIZE + c.x);
     let word = mask.bits[bit / 128u][(bit / 32u) % 4u];
     return ((word >> (bit % 32u)) & 1u) != 0u;
+}
+
+// Whether the trees under `p` are drawn by their cell: it is loaded and
+// its models are in.
+fn trees_hidden(p: vec2<f32>) -> bool {
+    if !cell_loaded(p) {
+        return false;
+    }
+    let c = vec2<i32>(floor(p / 4096.0)) - mask.origin.xy;
+    let bit = u32(c.y * LOD_MASK_SIZE + c.x);
+    let word = mask.waiting[bit / 128u][(bit / 32u) % 4u];
+    return ((word >> (bit % 32u)) & 1u) == 0u;
 }
 
 // Whether a vertex at `p` touches a loaded cell (on a border, any of the
@@ -190,7 +204,7 @@ struct TreeOut {
 fn vs_tree(@builtin(vertex_index) vi: u32, t: TreeIn) -> TreeOut {
     var o: TreeOut;
     // Trees of cells drawn at full detail are drawn by those cells.
-    if cell_loaded(t.position.xy) {
+    if trees_hidden(t.position.xy) {
         o.clip = vec4<f32>(0.0, 0.0, -2.0, 1.0);
         return o;
     }

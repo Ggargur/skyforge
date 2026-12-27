@@ -324,6 +324,13 @@ impl<A: AudioOut> Session<A> {
             .filter(|_| map.is_none())
             .map(|e| e.lod_hidden_cells())
             .unwrap_or_default();
+        let waiting = self
+            .travel
+            .exterior_mut()
+            .filter(|_| map.is_none())
+            .map(|e| e.lod_waiting_cells(scene))
+            .unwrap_or_default();
+        scene.set_lod_waiting(&waiting);
         let eye = map.map_or(self.camera.position, |(_, focus)| focus.extend(0.0));
         let before = Instant::now();
         stream.update(&mut LodVia(&mut *scene), eye, &hidden);

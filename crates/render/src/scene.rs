@@ -1057,6 +1057,17 @@ impl Scene {
         ready
     }
 
+    /// Whether `model` is neither resident nor failed yet; asks for it
+    /// when nothing has.
+    pub fn model_coming(&mut self, model: &str) -> bool {
+        let key = normalize_path(model);
+        !self.resident.contains_key(&key)
+            && matches!(
+                self.models.request(&key),
+                AssetState::Pending | AssetState::Ready(_)
+            )
+    }
+
     /// Places instances and queues their models.
     pub fn add_instances(&mut self, instances: impl IntoIterator<Item = Instance>) {
         for inst in instances {

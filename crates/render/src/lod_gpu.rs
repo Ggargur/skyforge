@@ -104,6 +104,9 @@ pub struct LodMaskUniform {
     pub origin: [i32; 4],
     /// One bit per cell, row-major from the south-west.
     pub bits: [u32; 32],
+    /// The same, for the cells whose models are still loading: their LOD
+    /// trees are drawn.
+    pub waiting: [u32; 32],
 }
 
 impl LodMaskUniform {
@@ -111,18 +114,28 @@ impl LodMaskUniform {
     /// outside the window are dropped (they cannot be loaded that far out).
     pub fn new(centre: Grid, cells: impl IntoIterator<Item = Grid>) -> LodMaskUniform {
         let origin = (centre.0 - MASK_SIZE / 2, centre.1 - MASK_SIZE / 2);
-        let mut bits = [0u32; 32];
-        for (x, y) in cells {
-            let (dx, dy) = (x - origin.0, y - origin.1);
-            if (0..MASK_SIZE).contains(&dx) && (0..MASK_SIZE).contains(&dy) {
-                let bit = (dy * MASK_SIZE + dx) as usize;
-                bits[bit / 32] |= 1 << (bit % 32);
-            }
-        }
+        let origin = [origin.0, origin.1, 0, 0];
         LodMaskUniform {
-            origin: [origin.0, origin.1, 0, 0],
-            bits,
+            origin,
+            bits: mask_bits(origin, cells),
+            waiting: [0; 32],
         }
+    }
+
+    /// Marks `cells` as still waiting for their models.
+    pub fn waiting(mut self, cells: impl IntoIterator<Item = Grid>) -> LodMaskUniform {
+        self.waiting = mask_bits(self.origin, cells);
+        self
+    }
+
+    /// Whether the mask hides the LOD trees of `cell` (the shader's
+    /// `trees_hidden`).
+    pub fn hides_trees(&self, cell: Grid) -> bool {
+        let waiting = LodMaskUniform {
+            bits: self.waiting,
+            ..*self
+        };
+        self.hides(cell) && !waiting.hides(cell)
     }
 
     /// Whether the mask hides `cell` (the shader's `cell_loaded`).
@@ -134,6 +147,19 @@ impl LodMaskUniform {
         let bit = (dy * MASK_SIZE + dx) as usize;
         self.bits[bit / 32] & (1 << (bit % 32)) != 0
     }
+}
+
+/// One bit per cell of the window at `origin`.
+fn mask_bits(origin: [i32; 4], cells: impl IntoIterator<Item = Grid>) -> [u32; 32] {
+    let mut bits = [0u32; 32];
+    for (x, y) in cells {
+        let (dx, dy) = (x - origin[0], y - origin[1]);
+        if (0..MASK_SIZE).contains(&dx) && (0..MASK_SIZE).contains(&dy) {
+            let bit = (dy * MASK_SIZE + dx) as usize;
+            bits[bit / 32] |= 1 << (bit % 32);
+        }
+    }
+    bits
 }
 
 struct GpuLod {
@@ -809,6 +835,15 @@ mod tests {
             struct_size("Frame"),
             Some(size_of::<crate::lights::FrameUniform>())
         );
+    }
+
+    #[test]
+    fn a_waiting_cell_keeps_its_trees() {
+        let mask = LodMaskUniform::new((0, 0), [(0, 0), (1, 0)]).waiting([(1, 0)]);
+        assert!(mask.hides((1, 0)), "its terrain LOD goes");
+        assert!(mask.hides_trees((0, 0)));
+        assert!(!mask.hides_trees((1, 0)));
+        assert!(!mask.hides_trees((2, 0)));
     }
 
     #[test]
