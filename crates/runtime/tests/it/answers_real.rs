@@ -181,3 +181,40 @@ fn edid(world: &World<'_>, id: GlobalFormId) -> String {
         .flatten()
         .unwrap_or_default()
 }
+
+/// `FavorDialogueScript.Bribe` asks `GetGoldAmount` before it pays.
+#[test]
+#[ignore]
+fn a_bribe_is_paid_by_a_player_with_the_gold() {
+    let Some((_, mut rt, _)) = game() else {
+        return;
+    };
+    // Adrianne Avenicci, the smith of Whiterun.
+    let who = GlobalFormId(0x0001_A67C);
+    let script = "FavorDialogueScript";
+    let favors = GlobalFormId(0x0005_A6DC);
+    rt.attach_form(favors);
+    let player = rt.player();
+    let cost = rt.bribe_amount(who);
+    assert!(cost > 0);
+    // What her record gives her is in her pockets before the bribe is.
+    rt.fill_inventory(who);
+    let had = rt.item_count(who, GOLD);
+    let bribe = |rt: &mut Runtime| {
+        let farmer = ObjRef::new(form_handle(who), "Actor");
+        let quest = ObjRef::new(form_handle(favors), script);
+        rt.vm_mut()
+            .call_method(quest, "Bribe", vec![Value::Object(farmer)]);
+        frames(rt);
+    };
+    rt.remove_item(player, GOLD, u32::MAX);
+    rt.add_item(player, GOLD, cost - 1);
+    bribe(&mut rt);
+    assert_eq!(rt.item_count(player, GOLD), cost - 1);
+    assert!(!rt.is_bribed(who));
+    rt.add_item(player, GOLD, 11);
+    bribe(&mut rt);
+    assert_eq!(rt.item_count(player, GOLD), 10);
+    assert_eq!(rt.item_count(who, GOLD), had + cost);
+    assert!(rt.is_bribed(who));
+}

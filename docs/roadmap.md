@@ -97,6 +97,7 @@ Open:
 
 Done:
 - Static collision, player, swimming and drowning, clutter, joints, triggers, ragdolls, dropped items, creature hulls, falling damage
+- A character the controller holds for good gets out; a person sent elsewhere offstage goes back
 
 Open:
 - Skinned constraints and motors (#95); ragdoll weights look wrong (#602); killmove and ragdoll leftovers (#190)
@@ -133,7 +134,6 @@ Done:
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); stamina for sprinting and blocking, critical hits (#516); detection rules (#131, #493)
-- Guards do not attack when an arrest talk is left unanswered (#602)
 
 ### Items
 
@@ -171,13 +171,14 @@ Open:
 ### Dialogue
 
 Done:
-- Topics, voice lines, lip sync, emotion, subtitles, services, persuade and intimidate
+- Topics, voice lines, lip sync, emotion, subtitles, services, persuade, bribes and intimidate
 - Lines heard and read around their speaker, at the reach of their output model
+- Backing out of a conversation says its walk-away topic: an arrest left unanswered is resisted
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
-- Which line is said, bribes cannot be paid (#516)
+- Which line is said (#516)
 
 ### Survival Mode
 

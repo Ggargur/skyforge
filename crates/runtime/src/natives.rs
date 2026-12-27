@@ -875,6 +875,7 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "RemoveAllItems"),
     ("ObjectReference", "DropObject"),
     ("ObjectReference", "PlaceAtMe"),
+    ("Actor", "GetGoldAmount"),
     ("Actor", "EquipItem"),
     ("Actor", "UnequipItem"),
     ("Actor", "IsEquipped"),

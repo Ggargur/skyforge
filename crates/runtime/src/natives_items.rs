@@ -174,6 +174,14 @@ fn get_item_count(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Int(n.min(i32::MAX as u64) as i32))
 }
 
+/// `Actor.GetGoldAmount()`: the `Gold001` it carries.
+fn get_gold_amount(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let holder = this_ref(st, c)?;
+    let gold = st.gold_form();
+    let n = st.count_in(holder, gold);
+    Ok(Value::Int(n.min(i32::MAX as u64) as i32))
+}
+
 /// `RemoveAllItems(akTransferTo = None, abKeepOwnership = false,
 /// abRemoveQuestItems = false)`.
 fn remove_all_items(st: &mut State, c: &NativeCall<'_>) -> Res {
@@ -383,6 +391,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("ObjectReference", "RemoveAllItems") => remove_all_items,
         ("ObjectReference", "DropObject") => drop_object,
         ("ObjectReference", "PlaceAtMe") => place_at_me,
+        ("Actor", "GetGoldAmount") => get_gold_amount,
         ("Actor", "EquipItem") => equip_item,
         ("Actor", "UnequipItem") => unequip_item,
         ("Actor", "IsEquipped") => is_equipped,
