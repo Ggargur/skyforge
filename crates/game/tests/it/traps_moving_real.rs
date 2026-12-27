@@ -25,6 +25,9 @@ fn took(hits: &[f32], count: usize, damage: f32) {
 
 /// A bear trap of Mistwatch, placed open.
 const OPEN_TRAP: Vec3 = Vec3::new(452.0, -735.0, 576.0);
+/// The two bandits who can see the player from there: on the sprung trap's
+/// longer stay they come for it, and their blows are not the trap's.
+const BANDITS: [GlobalFormId; 2] = [GlobalFormId(0x0004_5ab9), GlobalFormId(0x0004_5b51)];
 /// Another placed sprung (`StartOpen` false).
 const SPRUNG_TRAP: Vec3 = Vec3::new(157.0, -383.0, 575.0);
 const SPRUNG: GlobalFormId = GlobalFormId(0x0010_54a9);
@@ -54,6 +57,10 @@ fn a_sprung_bear_trap_is_harmless_until_it_is_set_again() {
     let Some(mut w) = at("Mistwatch01", start, 270.0) else {
         return;
     };
+    let rt = w.r.session.runtime_mut().expect("scripts");
+    for bandit in BANDITS {
+        assert!(rt.set_disabled(bandit, true));
+    }
     w.run(2.0);
     let mut hits = w.walk(0.8);
     hits.extend(w.run(2.0));
