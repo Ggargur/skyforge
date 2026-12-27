@@ -277,6 +277,19 @@ mod tests {
     }
 
     #[test]
+    fn places_and_pushes_that_are_no_number_are_stepped_without_harm() {
+        for bad in [f32::NAN, f32::INFINITY, 1e30] {
+            let (mut w, _, mut p) = standing();
+            p.teleport(Vec3::new(bad, 0.0, 0.0));
+            run(&mut p, &mut w, MoveInput::default(), 5);
+            run(&mut p, &mut w, walk(), 5);
+            let (mut w, _, mut p) = standing();
+            p.knock(Vec3::X * bad);
+            run(&mut p, &mut w, MoveInput::default(), 5);
+        }
+    }
+
+    #[test]
     fn without_being_let_it_never_rests() {
         let (mut w, _, mut p) = standing();
         p.set_rests(false);
