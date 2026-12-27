@@ -584,7 +584,7 @@ fn tree_lod_loads_from_loose_files() {
             .is_empty()
     );
 
-    // The stream reads the list once and shows the trees with the block.
+    // The tree stream reads the list once and shows the trees.
     let vfs = Arc::new(vfs);
     let settings = LodSettings {
         south_west: (0, 0),
@@ -592,7 +592,7 @@ fn tree_lod_loads_from_loose_files() {
         min_level: 4,
         max_level: 8,
     };
-    let mut s = LodStream::new(vfs, "Test", settings, None, LodConfig::default(), 1);
+    let mut s = LodStream::trees(vfs, "Test", settings, 75000.0, 1).expect("tree list");
     let mut sink = FakeSink::default();
     settle(
         &mut s,
@@ -633,4 +633,23 @@ fn dropping_the_stream_does_not_wait_for_loads() {
     drop(s);
     assert!(!waited_out.load(Ordering::SeqCst), "drop waited for a load");
     drop(release_tx);
+}
+
+#[test]
+fn trees_reach_past_the_ground_drawn_at_their_level() {
+    let settings = LodSettings::DEFAULT;
+    let eye = Vec2::new(2048.0, 2048.0);
+    let ground = select(&settings, eye, &LodDistances::default());
+    let trees = select(&settings, eye, &LodDistances::trees(75000.0));
+    let finest = |set: &BTreeSet<LodBlock>| -> BTreeSet<LodBlock> {
+        set.iter().copied().filter(|b| b.level == 4).collect()
+    };
+    let (ground, trees) = (finest(&ground), finest(&trees));
+    assert!(ground.is_subset(&trees));
+    // Every level-4 block within the distance has its trees.
+    let far = LodBlock::new(4, 16, 0);
+    assert!(far.distance(eye) < 75000.0 && far.distance(eye) > 60000.0);
+    assert!(trees.contains(&far) && !ground.contains(&far));
+    // None at no distance.
+    assert!(finest(&select(&settings, eye, &LodDistances::trees(0.0))).is_empty());
 }
