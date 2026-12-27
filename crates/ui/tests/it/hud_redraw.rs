@@ -48,7 +48,7 @@ fn the_hud_is_drawn_again_only_when_something_in_it_changed() {
     assert_eq!(drawn(&mut ui), still, "nothing changed");
 
     type Change = fn(&mut UiLayer, &mut HudState);
-    let steps: [(&str, Change); 7] = [
+    let steps: [(&str, Change); 8] = [
         ("health", |_, s| s.health = 0.5),
         ("heading", |_, s| s.heading = 90.0),
         ("crosshair", |_, s| {
@@ -66,6 +66,12 @@ fn the_hud_is_drawn_again_only_when_something_in_it_changed() {
         }),
         ("subtitle", |ui, _| ui.subtitle(Some("Vex: Whatever."))),
         ("notification", |ui, _| ui.notify("Gold added")),
+        ("quest update", |ui, _| {
+            ui.announce(sky_ui::QuestUpdate {
+                title: "Bleak Falls Barrow".into(),
+                ..Default::default()
+            });
+        }),
         ("window size", |ui, _| ui.resize(1920, 1080)),
     ];
     for (what, change) in steps {

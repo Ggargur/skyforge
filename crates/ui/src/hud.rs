@@ -23,6 +23,14 @@
 //! - `SetCrosshairTarget(activate, name, showButton, textOnly, favorMode,
 //!   showCrosshair, weight, cost, fieldValue, fieldText)`.
 //! - `SetCrosshairEnabled(flag)`, `ShowMessage(text)` (notifications).
+//! - `QuestUpdateBaseInstance`: the quest updates at the top of the screen
+//!   (read from its ActionScript). `ShowNotification(text, status, sound,
+//!   objectives, type, level, start, end, dragon text)` types `status: text`
+//!   in capitals (type 0, quests), then slides in the objective lines of
+//!   the array `ObjectivesA` (a text and a status each, three at a time).
+//!   It asks the engine for the sounds (`PlaySound`: the one given, and
+//!   the objectives' own). `CanShowNotification()` is false until its
+//!   letters are done: the next one waits for it.
 //! - `ShowTutorialHintText(text, show)`: the help message, in the movie's
 //!   own place (read from its ActionScript; an `[event]` in the text would
 //!   ask the engine for button art, so the game puts key names instead).
@@ -58,6 +66,7 @@
 //! the parts of the sneaking eye, its compiled ActionScript. It was compared with this module (docs/clean-room.md,
 //! "The interface movies"); nothing of the movie's code is here.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -70,6 +79,29 @@ const SKILL_LEVEL_UPDATE: f64 = 1.0;
 
 /// How long the movie's opening animation runs.
 const STARTUP: Duration = Duration::from_millis(2500);
+
+/// Announcements waiting for the movie at most; the oldest go first.
+pub const MAX_WAITING: usize = 32;
+
+/// A quest's news ([`Hud::announce`]): a banner (`status: title`), its
+/// objectives, or both.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestUpdate {
+    /// The quest's name; empty for objectives alone.
+    pub title: String,
+    pub status: String,
+    /// The banner's sound, by its descriptor's editor id; empty for none.
+    pub sound: &'static str,
+    /// Each objective's text and status (empty for a new one).
+    pub objectives: Vec<(String, String)>,
+}
+
+/// What waits for the quest updates' clip.
+enum Waiting {
+    Quest(QuestUpdate),
+    /// The arguments of a `ShowNotification` without objectives.
+    Line(Vec<Value>),
+}
 
 /// What the crosshair is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -249,6 +281,8 @@ pub struct Hud {
     /// The Survival Mode parts as last sent; None while hidden. Kept apart
     /// from `sent`, so that the parts of a mode gone are always taken down.
     survival: Option<SurvivalHud>,
+    /// The announcements not yet shown, in order.
+    waiting: VecDeque<Waiting>,
 }
 
 impl Hud {
@@ -280,6 +314,7 @@ impl Hud {
             shown: (true, 1.0),
             hint: String::new(),
             survival: None,
+            waiting: VecDeque::new(),
         }
     }
 
@@ -523,20 +558,8 @@ impl Hud {
     ///
     /// TODO(unverified): that the game shows a discovery this way.
     pub fn discovered(&mut self, line: &str) {
-        self.call(
-            "QuestUpdateBaseInstance.ShowNotification",
-            &[
-                Value::String(line.to_string()),
-                Value::String(String::new()),
-                Value::String(String::new()),
-                Value::Number(0.0),
-                Value::Number(0.0),
-                Value::Number(0.0),
-                Value::Number(0.0),
-                Value::Number(0.0),
-                Value::String(String::new()),
-            ],
-        );
+        self.queue(Waiting::Line(notification(line, "", "", 0, 0.0, 0.0)));
+        self.pump();
     }
 
     /// The "Skill increased" notification at the top of the screen, as
@@ -546,22 +569,110 @@ impl Hud {
     /// the movie shows "Level up" and the next level, and plays its
     /// sound).
     pub fn skill_increased(&mut self, text: &str, level: u16, start: f32, end: f32) {
-        let n = |v: f32| Value::Number(if v.is_finite() { f64::from(v) } else { 0.0 });
-        self.call(
-            "QuestUpdateBaseInstance.ShowNotification",
-            &[
-                Value::String(text.to_string()),
-                Value::String(String::new()),
-                Value::String(String::new()),
-                Value::Number(0.0),
-                Value::Number(SKILL_LEVEL_UPDATE),
-                Value::Number(f64::from(level)),
-                n(start),
-                n(end),
-                Value::String(String::new()),
-            ],
-        );
+        let n = |v: f32| if v.is_finite() { f64::from(v) } else { 0.0 };
+        let mut args = notification(text, "", "", 0, n(start), n(end));
+        args[4] = Value::Number(SKILL_LEVEL_UPDATE);
+        args[5] = Value::Number(f64::from(level));
+        self.queue(Waiting::Line(args));
+        self.pump();
     }
+
+    /// Queues a quest's news; [`Hud::pump`] shows it in its turn.
+    pub fn announce(&mut self, update: QuestUpdate) {
+        self.queue(Waiting::Quest(update));
+    }
+
+    fn queue(&mut self, what: Waiting) {
+        if self.waiting.len() >= MAX_WAITING {
+            self.waiting.pop_front();
+        }
+        self.waiting.push_back(what);
+    }
+
+    /// Announcements not yet given to the movie.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    /// Gives the movie the next announcement, if it is free to show one.
+    /// Not to be called while the HUD is not drawn: it would pass unseen.
+    pub fn pump(&mut self) {
+        // A movie without the method (a mod's) takes what comes.
+        if self.waiting.is_empty()
+            || self.call("QuestUpdateBaseInstance.CanShowNotification", &[]) == Value::Bool(false)
+        {
+            return;
+        }
+        let args = match self.waiting.pop_front() {
+            Some(Waiting::Quest(q)) => {
+                let lines = q
+                    .objectives
+                    .iter()
+                    .flat_map(|(text, status)| [text, status])
+                    .map(|t| Value::String(t.clone()))
+                    .collect();
+                self.set_objective_lines(lines);
+                let count = q.objectives.len();
+                notification(&q.title, &q.status, q.sound, count, 0.0, 0.0)
+            }
+            Some(Waiting::Line(args)) => args,
+            None => return,
+        };
+        self.call("QuestUpdateBaseInstance.ShowNotification", &args);
+    }
+
+    fn set_objective_lines(&mut self, lines: Vec<Value>) {
+        let path = format!("{ROOT}.QuestUpdateBaseInstance.ObjectivesA");
+        self.menu.set(&path, Value::List(lines));
+    }
+
+    /// Drops what waits, and the objective lines still to slide in: a load
+    /// announces nothing of the game left.
+    pub fn clear_announcements(&mut self) {
+        self.waiting.clear();
+        self.set_objective_lines(Vec::new());
+        self.menu.take_calls();
+    }
+
+    /// The sounds the movie asked for since the last take, by their
+    /// descriptors' editor ids.
+    pub fn take_sounds(&mut self) -> Vec<String> {
+        self.menu
+            .take_calls()
+            .into_iter()
+            .filter(|c| c.name == "PlaySound")
+            // Its `GameDelegate` numbers each call ahead of the name.
+            .filter_map(|c| {
+                c.args.into_iter().find_map(|a| match a {
+                    Value::String(name) => Some(name),
+                    _ => None,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The arguments of `ShowNotification` for a plain line or a quest's
+/// banner (type 0).
+fn notification(
+    text: &str,
+    status: &str,
+    sound: &str,
+    objectives: usize,
+    start: f64,
+    end: f64,
+) -> Vec<Value> {
+    vec![
+        Value::String(text.to_string()),
+        Value::String(status.to_string()),
+        Value::String(sound.to_string()),
+        Value::Number(objectives as f64),
+        Value::Number(0.0),
+        Value::Number(0.0),
+        Value::Number(start),
+        Value::Number(end),
+        Value::String(String::new()),
+    ]
 }
 
 #[cfg(test)]
