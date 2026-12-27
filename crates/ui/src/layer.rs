@@ -66,7 +66,7 @@ const MAP: &str = crate::map_menu::PATH;
 const MAIN_MENU: &str = crate::main_menu::PATH;
 const LOADING: &str = crate::loading_menu::PATH;
 /// The menus [`UiLayer::load_next`] loads.
-const GAME_MENUS: usize = 18;
+const GAME_MENUS: usize = 17;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The HUD's mode under the inventory.
@@ -538,7 +538,8 @@ impl UiLayer {
         layer
     }
 
-    /// [`UiLayer::new`] with only the loading screen loaded: the other
+    /// [`UiLayer::new`] with only the loading screen and the console
+    /// loaded: the other
     /// menus load one at a time ([`UiLayer::load_next`]), so that the
     /// screen goes on between them.
     pub fn stepped(
@@ -555,6 +556,8 @@ impl UiLayer {
             warned: false,
             reloaded: false,
         });
+        // Small, and the console may be wanted while the rest load.
+        layer.load_console();
         layer
     }
 
@@ -783,7 +786,6 @@ impl UiLayer {
                     reloaded: false,
                 })
             }
-            17 => layer.load_console(),
             _ => return true,
         }
         layer.loaded += 1;
