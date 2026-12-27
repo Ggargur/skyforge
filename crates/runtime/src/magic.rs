@@ -396,6 +396,20 @@ pub struct ItemEffect {
 }
 
 impl ItemEffect {
+    /// An effect with an area never affects the one who casts it, even
+    /// on himself: it is centred on him and reaches the others (CK wiki
+    /// "Spell", <https://ck.uesp.net/wiki/Spell>, and "Effect Item").
+    /// What makes something in the world, a summon (the werewolf's howl
+    /// has an area) or a hazard (Blizzard's, whose script places it),
+    /// is still made: TODO(unverified), no source says who it is put on.
+    pub fn spares_the_caster(&self) -> bool {
+        self.area > 0
+            && !matches!(
+                self.def.archetype,
+                archetype::SUMMON_CREATURE | archetype::SPAWN_HAZARD
+            )
+    }
+
     /// Its part of an auto-calculated cost; a concentration spell's
     /// effects count without their duration.
     pub fn cost(&self, concentration: bool) -> f32 {
@@ -557,6 +571,11 @@ impl MagicItem {
     }
 
     /// The largest area of its effects, in feet.
+    /// A spell, a scroll or a staff's: what somebody casts.
+    pub fn cast_by_hand(&self) -> bool {
+        matches!(self.kind, MagicKind::Spell | MagicKind::Scroll) || self.staff
+    }
+
     pub fn area(&self) -> u32 {
         self.effects.iter().map(|e| e.area).max().unwrap_or(0)
     }
@@ -2122,8 +2141,9 @@ impl State {
         }
         let mut hit_sent = false;
         let mut changed = false;
+        let own = !ability && c.caster == Some(c.target) && c.item.cast_by_hand();
         for (index, e) in c.item.effects.iter().enumerate() {
-            if c.splash && e.area == 0 {
+            if c.splash && e.area == 0 || own && e.spares_the_caster() {
                 continue;
             }
             let def = &e.def;

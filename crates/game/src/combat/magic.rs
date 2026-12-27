@@ -19,7 +19,9 @@
 //! - **Target location**: where the aim meets the world.
 //!
 //! Where a spell lands, the effects that have an **area** also reach
-//! everyone within it (feet, [`FEET`] units each) but the caster.
+//! everyone within it (feet, [`FEET`] units each) but the caster, who
+//! gets none of them even from a spell on himself
+//! ([`ItemEffect::spares_the_caster`]).
 //!
 //! A fire-and-forget spell is charged for its `SPIT` charge time and
 //! goes when let go; its magicka is taken then. A concentration spell
@@ -68,7 +70,7 @@ use std::sync::Arc;
 
 use sky_records::magic::{casting, delivery, sound_type, spell_type};
 use sky_runtime::magic::{
-    Applied, Cast, FEET, HAND_LEFT, HAND_RIGHT, MagicEvent, MagicItem, MagicKind,
+    Applied, Cast, FEET, HAND_LEFT, HAND_RIGHT, ItemEffect, MagicEvent, MagicItem, MagicKind,
 };
 
 use super::*;
@@ -1779,8 +1781,17 @@ impl Combat {
         direct: Option<GlobalFormId>,
         at: Vec3,
     ) {
+        // A spell on oneself that is all area ([`ItemEffect::spares_the_caster`])
+        // puts nothing on its caster: the first it reaches is who it was
+        // cast on, for the school's experience.
+        let mut teaches = false;
         if let Some(t) = direct {
-            self.touch_shown(rt, d.caster, t, d.item, d.seconds, false);
+            let a = self.touch(rt, d.caster, t, d.item, d.seconds, false);
+            teaches = t == d.caster && a.effects == 0;
+            teaches &= d.item.effects.iter().all(ItemEffect::spares_the_caster);
+            if t != d.caster || a.effects > 0 {
+                self.show_hit(t, d.item, d.seconds.is_some());
+            }
         }
         if d.seconds.is_none() && self.impacts.len() < super::MAX_SPELL_EVENTS {
             self.impacts.push(super::SpellImpact {
@@ -1806,7 +1817,10 @@ impl Combat {
                 continue;
             }
             if distance_to_body(at, feet, height) <= reach + radius {
-                self.touch_shown(rt, d.caster, id, d.item, d.seconds, true);
+                let splash = !teaches;
+                let a = self.touch_in(rt, d.caster, id, d.item, d.seconds, splash, true);
+                teaches &= a.effects == 0;
+                self.show_hit(id, d.item, d.seconds.is_some());
             }
         }
     }

@@ -202,3 +202,41 @@ fn vanilla_spells_cost_and_do_what_the_game_says() {
     let calm = spell(&rt, "Calm");
     eprintln!("calm magnitude {}", calm.effects[0].magnitude);
 }
+
+/// What a spell's area reaches is never its caster (CK wiki "Spell"),
+/// even cast on oneself: what has no area still is his, once, and what
+/// is made in the world (a summon, a hazard) is still made.
+#[test]
+#[ignore]
+fn a_vanilla_area_spell_on_oneself_spares_the_caster() {
+    let Some(mut rt) = runtime() else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    rt.start_new_game().expect("startup");
+    let player = rt.player();
+    rt.set_actor_value(player, "Health", 500.0);
+    let health = |rt: &Runtime| rt.actor_value(player, "Health").expect("health");
+    let apply = |rt: &mut Runtime, edid: &str, splash: bool| {
+        let item = spell(rt, edid);
+        rt.apply_magic(Cast {
+            item: &item,
+            target: player,
+            caster: Some(player),
+            seconds: None,
+            splash,
+        })
+    };
+    let full = health(&rt);
+    let burnt = apply(&mut rt, "FireStorm", false);
+    assert_eq!((burnt.effects, health(&rt)), (0, full));
+    assert_eq!(apply(&mut rt, "MassParalysis", false).effects, 0);
+    // Grand Healing's area part is for the others, its other part for him.
+    rt.damage_actor_value(player, "Health", 450.0);
+    let hurt = health(&rt);
+    assert_eq!(apply(&mut rt, "GrandHealing", false).effects, 1);
+    assert_eq!(health(&rt), hurt + 200.0);
+    // Blizzard's hazard and the howl's wolves are made all the same.
+    assert_eq!(apply(&mut rt, "Blizzard", false).effects, 1);
+    assert!(apply(&mut rt, "HowlWerewolfSummonWolves1", false).effects > 0);
+}

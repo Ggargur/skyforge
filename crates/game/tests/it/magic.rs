@@ -179,6 +179,17 @@ fn plugin() -> Vec<u8> {
                 mx::FIREBOLT_EFFECT,
             ),
             equip_spell(POWER, "Power", 3, (1, 0), 0, mx::HEAL_EFFECT),
+            // Cast on oneself: 30 fire damage within 10 feet.
+            mx::spel(
+                STORM,
+                "Storm",
+                mx::Spit {
+                    casting: 1,
+                    delivery: 0,
+                    ..Default::default()
+                },
+                &[mx::effect(mx::FIREBOLT_EFFECT, 30.0, 10, 0, &[])],
+            ),
         ]
         .concat(),
     ));
@@ -240,6 +251,7 @@ const ALLIES: u32 = 0x1b03;
 const FRIENDS: u32 = 0x1b04;
 const BLIZZARD: u32 = 0x1901;
 const POWER: u32 = 0x1902;
+const STORM: u32 = 0x1903;
 
 /// A spell of `kind` (`SPIT`) cast and delivered as `how`, in the `EQUP`
 /// `slot` (0 none).
@@ -713,6 +725,29 @@ fn an_area_reaches_those_near_where_the_spell_lands_but_not_its_caster() {
         )
         .expect("goes");
     assert_eq!(a.av(player, "Health"), 10_000.0);
+}
+
+#[test]
+fn an_area_spell_on_oneself_burns_the_others_and_teaches_for_them() {
+    let mut a = arena(bare, Vec3::new(8.0 * FEET, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, STORM);
+    for (health, learns) in [(470.0, true), (470.0, false)] {
+        let before = a.rt.skill_xp("destruction");
+        a.driver
+            .combat
+            .player_cast(&a.rt, HAND_RIGHT)
+            .expect("cast");
+        a.tick();
+        a.release(HAND_RIGHT).expect("goes");
+        assert_eq!(a.av(player, "Health"), 10_000.0);
+        close(a.av(a.npc, "Health"), health);
+        assert_eq!(a.rt.skill_xp("destruction") > before, learns);
+        // Nobody near: nothing lands, nothing is learnt.
+        a.player = Vec3::new(-2000.0, 0.0, 0.0);
+        a.tick();
+    }
 }
 
 #[test]
