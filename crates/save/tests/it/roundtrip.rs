@@ -36,6 +36,13 @@ fn quest_game() -> Runtime {
         "SetObjectiveCompleted",
         vec![Value::Int(10), Value::Bool(true)],
     );
+    // Hidden again: that it was shown is kept.
+    call(
+        &mut rt,
+        quest.clone(),
+        "SetObjectiveDisplayed",
+        vec![Value::Int(10), Value::Bool(false)],
+    );
     call(&mut rt, quest, "SetActive", vec![Value::Bool(true)]);
     call(
         &mut rt,
@@ -561,6 +568,7 @@ fn forms_follow_their_plugin_to_a_new_load_order_position() {
     );
     let q = copy.quest(at(START_QUEST)).expect("quest");
     assert!(q.running && q.stage == 10 && q.objectives[&10].completed);
+    assert!(q.objectives[&10].shown && !q.objectives[&10].displayed);
     assert_eq!(copy.global(at(GLOB)), Some(7.5));
     assert_eq!(copy.position(at(LEVER)), Some([1.0, 2.0, 3.0]));
     assert!(copy.is_disabled(at(BARE_LEVER)));
