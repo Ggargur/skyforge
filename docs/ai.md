@@ -960,7 +960,13 @@ Headless runs over the real data, time scale 240, 60 ticks per second:
 | Bannered Mare, 08:00–24:00, capsules | 6 | 109 µs / 0.40 ms / 0.96 ms | 145 (4.5 µs) |
 | Whiterun exterior (7×7 cells), 06:00–18:00 | 32 | 6.6 µs / 7.6 µs / 0.27 ms | 44 (35 µs) |
 
-In the viewer the AI costs 0.1 to 0.3 ms a frame.
+In the viewer (release build, `--no-vsync`, the machine busy with builds, load
+6 to 17 on 12 threads) the AI's median outside Whiterun, at its market and in
+Riverwood is under 2 ms a frame, walking and the rest together. NPCs that get
+nowhere cost no sweep ([Physics](physics.md#the-player)); before that, the
+spot outside Whiterun took 15 to 23 ms a frame for walking alone, nearly all
+of it one NPC held in a bad contact. How to time it:
+[Getting started](getting-started.md#where-a-frame-goes).
 
 ## Not done
 
