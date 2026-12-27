@@ -11,7 +11,7 @@ use super::{CLEAR, EXTERIOR_CLEAR, Session, TripLog};
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::exterior::ExteriorStream;
-use crate::lod::{DEFAULT_TREE_DISTANCE, LodConfig, LodDistances, LodStream};
+use crate::lod::{LodConfig, LodDistances, LodStream};
 use crate::physics::{Mode, PhysicsSink};
 use crate::saves;
 use crate::sink::{LodVia, SceneSink};
@@ -282,9 +282,8 @@ impl<A: AudioOut> Session<A> {
             (None, SpaceKey::Exterior(ws)) => Some(ws),
             _ => None,
         };
-        let normal = LodConfig::default()
-            .distances
-            .covering(self.stream_config.unload_distance);
+        let view = self.settings.view;
+        let normal = view.lod.covering(self.stream_config.unload_distance);
         if here != lod.space {
             lod.space = here;
             // The same LOD (a child worldspace inheriting its parent's)
@@ -315,7 +314,7 @@ impl<A: AudioOut> Session<A> {
                         Arc::clone(vfs),
                         &s.world,
                         s.settings,
-                        DEFAULT_TREE_DISTANCE,
+                        view.trees,
                         1,
                     );
                     lod.streams.extend(trees);
@@ -345,7 +344,7 @@ impl<A: AudioOut> Session<A> {
             stream.set_distances(match (map.is_some(), i) {
                 (true, _) => LodDistances::MAP,
                 (false, 0) => normal,
-                (false, _) => LodDistances::trees(DEFAULT_TREE_DISTANCE),
+                (false, _) => LodDistances::trees(view.trees),
             });
             stream.update(&mut LodVia(&mut *scene), eye, &hidden);
             let logged = &mut lod.failures_logged[i.min(1)];

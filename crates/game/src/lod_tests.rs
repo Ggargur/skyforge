@@ -653,3 +653,32 @@ fn trees_reach_past_the_ground_drawn_at_their_level() {
     // None at no distance.
     assert!(finest(&select(&settings, eye, &LodDistances::trees(0.0))).is_empty());
 }
+
+#[test]
+fn view_distances_come_from_the_inis() {
+    let d = ViewDistances::default();
+    assert_eq!(ViewDistances::from_ini(""), d);
+    let v = ViewDistances::from_ini(
+        "[TerrainManager]\r\nfBlockLevel0Distance=60000\r\nfBlockLevel1Distance=nan\r\n\
+         fBlockMaximumDistance=1e30\r\nfTreeLoadDistance=-5\r\n\
+         [Grass]\r\nfGrassStartFadeDistance=abc\r\n",
+    );
+    assert_eq!(v.lod.level0, 60000.0);
+    assert_eq!(v.lod.level1, d.lod.level1);
+    assert_eq!(v.lod.maximum, 1_000_000.0);
+    assert_eq!((v.trees, v.grass_fade), (0.0, d.grass_fade));
+    // The prefs beside the ini go over it; neither is needed.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ini = dir.path().join("Skyrim.ini");
+    assert_eq!(ViewDistances::read(Some(&ini)), d);
+    std::fs::write(&ini, "[Grass]\nfGrassStartFadeDistance=1000\n[TerrainManager]\n").expect("ini");
+    assert_eq!(ViewDistances::read(Some(&ini)).grass_fade, 1000.0);
+    std::fs::write(
+        dir.path().join("SkyrimPrefs.ini"),
+        "[Grass]\nfGrassStartFadeDistance=2300\n[TerrainManager]\nfTreeLoadDistance=12500\n",
+    )
+    .expect("prefs");
+    let v = ViewDistances::read(Some(&ini));
+    assert_eq!((v.grass_fade, v.trees), (2300.0, 12500.0));
+    assert_eq!(ViewDistances::read(None), d);
+}

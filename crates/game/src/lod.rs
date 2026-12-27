@@ -32,6 +32,8 @@
 //! land drawn until then.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -144,6 +146,76 @@ pub fn select(s: &LodSettings, eye: Vec2, d: &LodDistances) -> BTreeSet<LodBlock
         }
     }
     out
+}
+
+/// How far things are drawn, from the game's ini settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewDistances {
+    /// `[TerrainManager]` `fBlockLevel0Distance`, `fBlockLevel1Distance`
+    /// and `fBlockMaximumDistance`.
+    pub lod: LodDistances,
+    /// `[TerrainManager] fTreeLoadDistance`.
+    pub trees: f32,
+    /// `[Grass] fGrassStartFadeDistance`.
+    pub grass_fade: f32,
+}
+
+impl Default for ViewDistances {
+    /// The High preset's.
+    fn default() -> Self {
+        ViewDistances {
+            lod: LodDistances::default(),
+            trees: DEFAULT_TREE_DISTANCE,
+            grass_fade: sky_render::grass::DEFAULT_GRASS_FADE_START,
+        }
+    }
+}
+
+/// A larger `SkyrimPrefs.ini` is not read past this.
+const MAX_PREFS: u64 = 1024 * 1024;
+
+impl ViewDistances {
+    /// The values `text` sets; the High preset's for those it lacks or
+    /// gives no number for. The upper bounds are the port's own, above
+    /// the Ultra preset's (60000, 90000, 250000, 75000, 7000), so that an
+    /// edited ini cannot ask for the whole map at full detail.
+    pub fn from_ini(text: &str) -> ViewDistances {
+        let values = crate::settings::ini_values(text);
+        let read = |key: &str, default: f32, max: f32| {
+            let v = values.get(key).and_then(|v| v.parse::<f32>().ok());
+            v.filter(|v| v.is_finite())
+                .map_or(default, |v| v.clamp(0.0, max))
+        };
+        let d = ViewDistances::default();
+        let block = |name: &str, default, max| read(&format!("terrainmanager/{name}"), default, max);
+        ViewDistances {
+            lod: LodDistances {
+                level0: block("fblocklevel0distance", d.lod.level0, 150_000.0),
+                level1: block("fblocklevel1distance", d.lod.level1, 250_000.0),
+                maximum: block("fblockmaximumdistance", d.lod.maximum, 1_000_000.0),
+            },
+            trees: block("ftreeloaddistance", d.trees, 250_000.0),
+            grass_fade: read("grass/fgrassstartfadedistance", d.grass_fade, 20_000.0),
+        }
+    }
+
+    /// From the game's `ini` (`Skyrim.ini`, the player's or an
+    /// instance's) and the `SkyrimPrefs.ini` beside it, which goes over
+    /// it: the game writes these settings there.
+    pub fn read(ini: Option<&Path>) -> ViewDistances {
+        let text = |p: &Path| {
+            let mut bytes = Vec::new();
+            let file = std::fs::File::open(p).ok()?;
+            file.take(MAX_PREFS).read_to_end(&mut bytes).ok()?;
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let Some(ini) = ini else {
+            return ViewDistances::default();
+        };
+        let both = [ini.to_path_buf(), ini.with_file_name("SkyrimPrefs.ini")];
+        let both: Vec<String> = both.iter().filter_map(|p| text(p)).collect();
+        ViewDistances::from_ini(&both.join("\n"))
+    }
 }
 
 /// Blocks to start and stop drawing this frame.
