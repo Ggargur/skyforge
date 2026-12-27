@@ -32,7 +32,12 @@ fn playing(r: &Headless) -> [BTreeSet<String>; 2] {
         g.clips()
             .iter()
             .filter_map(|c| g.project().animation_path(c.animation))
-            .map(|p| p.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase())
+            .map(|p| {
+                p.rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+            })
             .collect()
     })
 }
@@ -200,7 +205,11 @@ fn the_players_spells_play_their_casts_in_both_views() {
     run(&mut r, 2.0);
     act(&mut r, &[Act::Release]);
     run(&mut r, 2.0);
-    saw(&playing(&r), &["mlh_selfconcentration", "mrh_idle"], "one left");
+    saw(
+        &playing(&r),
+        &["mlh_selfconcentration", "mrh_idle"],
+        "one left",
+    );
     act(&mut r, &[Act::ReleaseLeft]);
     run(&mut r, 3.0);
     at_rest(&r, "both let go");
@@ -222,7 +231,11 @@ fn a_cast_beside_a_sword_and_one_broken_off() {
     run(&mut r, 3.0);
     let (on, off) = keys(false, true);
     act(&mut r, &on);
-    saw(&run(&mut r, 2.0), &["mlh_precharge", "mlh_readyloop"], "sword");
+    saw(
+        &run(&mut r, 2.0),
+        &["mlh_precharge", "mlh_readyloop"],
+        "sword",
+    );
     act(&mut r, &off);
     saw(&run(&mut r, 1.0), &["mlh_release"], "sword");
     run(&mut r, 2.0);

@@ -1045,7 +1045,11 @@ impl Combat {
             let c = casts[hand].as_ref()?;
             // The dual spell starts when both hands have charged.
             let held = if dual {
-                casts.iter().flatten().map(|c| c.held).fold(c.held, f32::min)
+                casts
+                    .iter()
+                    .flatten()
+                    .map(|c| c.held)
+                    .fold(c.held, f32::min)
             } else {
                 c.held
             };
