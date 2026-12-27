@@ -1,7 +1,7 @@
 //! The AI tick on a synthetic world: an innkeeper's day over game hours,
 //! with and without a physics floor.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
@@ -901,6 +901,57 @@ fn a_held_actor_stands_still_until_let_go() {
         "never reached the chair: {:?}",
         a.feet()
     );
+}
+
+/// `Actor.SetRestrained`: it neither walks nor turns, whatever its
+/// package or a fight orders, and goes on once let go.
+#[test]
+fn a_restrained_actor_neither_walks_nor_turns_until_let_go() {
+    use sky_ai::Order;
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    ai.add(spec(start));
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut ticks = |ai: &mut Ai, n: usize| {
+        for _ in 0..n {
+            ai.tick(
+                Frame {
+                    dt: 1.0 / 60.0,
+                    time: noon,
+                    nav: &nav,
+                    collision: None,
+                    player: start,
+                    ground_ready: &ready,
+                },
+                &mut host,
+            );
+        }
+    };
+    let go = Order::Go {
+        goal: Vec3::new(2400.0, 2400.0, 0.0),
+        gait: Gait::Walk,
+        tolerance: 48.0,
+        face: None,
+    };
+    ai.set_combat(gid(0x50), Some(go));
+    ticks(&mut ai, 30);
+    let (at, yaw) = (ai.actors()[0].feet(), ai.actors()[0].yaw());
+    assert_ne!(at, start, "walks");
+    ai.set_restrained(&BTreeSet::from([gid(0x50)]));
+    ticks(&mut ai, 120);
+    ai.set_combat(gid(0x50), Some(Order::Face(yaw + 2.0)));
+    ticks(&mut ai, 60);
+    let a = &ai.actors()[0];
+    assert_eq!((a.feet(), a.yaw()), (at, yaw), "restrained");
+    ai.set_restrained(&BTreeSet::new());
+    ai.set_combat(gid(0x50), Some(go));
+    ticks(&mut ai, 60);
+    assert_ne!(ai.actors()[0].feet(), at, "let go");
 }
 
 #[test]
@@ -3339,4 +3390,131 @@ fn a_slow_turner_slows_into_the_bend_to_a_goal_beside_it() {
         assert!(a.feet().distance(goal) <= 30.0, "{off}: {:?}", a.feet());
         assert_eq!(a.stats.paths, 1, "{off}");
     }
+}
+
+/// Restraint holds no one in the air, and a push still moves him.
+#[test]
+fn a_restrained_actor_still_falls_and_is_pushed() {
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let start = Vec3::new(1500.0, 1500.0, 300.0);
+    ai.add(spec(start));
+    let mut floor = physics_floor();
+    let mut host = Host {
+        refs: HashMap::new(),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    ai.set_restrained(&BTreeSet::from([gid(0x50)]));
+    let mut ticks = |ai: &mut Ai| {
+        for _ in 0..240 {
+            let frame = Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: Some(&mut floor),
+                player: start,
+                ground_ready: &ready,
+            };
+            ai.tick(frame, &mut host);
+        }
+        ai.actors()[0].feet()
+    };
+    let down = ticks(&mut ai);
+    assert!(down.z < 5.0 && down.truncate().distance(start.truncate()) < 1.0);
+    ai.knock(gid(0x50), Vec3::new(600.0, 0.0, 200.0));
+    let pushed = ticks(&mut ai);
+    assert!(pushed.x - down.x > 100.0, "{pushed}");
+    assert!(ticks(&mut ai).distance(pushed) < 1.0, "walks on");
+}
+
+/// The carriage horse's case: restrained on its way to the marker its `Sit`
+/// package claimed, it still gets into harness.
+#[test]
+fn a_restrained_actor_still_goes_onto_the_marker_its_package_claimed() {
+    use sky_ai::furniture::MarkerUse;
+    // A sleeper's bed (the castle's thralls are restrained as the package
+    // that has them sleep begins) and an idle marker as well.
+    for (procedure, kind) in [
+        (ProcedureKind::Sit, MarkerUse::Sit),
+        (ProcedureKind::Sleep, MarkerUse::Sleep),
+        (ProcedureKind::UseIdleMarker, MarkerUse::Stand),
+    ] {
+        let mut ai = restrained_on_the_way(procedure.clone(), kind, false);
+        assert!(ai.actors()[0].using().is_some(), "{procedure:?}: not on it");
+        // Not while the player talks to it.
+        ai = restrained_on_the_way(procedure.clone(), kind, true);
+        let a = &ai.actors()[0];
+        assert_eq!(a.feet().truncate(), Vec2::splat(1500.0), "{procedure:?}");
+    }
+}
+
+/// An actor restrained at the start of a package that has it go to a marker
+/// of `kind`, `talking` with the player or not, a minute later.
+fn restrained_on_the_way(
+    procedure: ProcedureKind,
+    kind: sky_ai::furniture::MarkerUse,
+    talking: bool,
+) -> Ai {
+    use sky_ai::furniture::{Furniture, Marker, Side};
+    let nav = floor_nav();
+    let ready = |_: Vec3| true;
+    let mut ai = Ai::new(AiConfig::default());
+    let chair = Vec3::new(2400.0, 2400.0, 0.0);
+    ai.furniture.set_cell(
+        gid(0x10),
+        vec![Furniture {
+            reference: gid(0x300),
+            markers: vec![Marker::new(chair, 0.0, kind, Side::Front)],
+            bedroll: false,
+            perch: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
+    s.packages = vec![Package {
+        id: gid(0x203),
+        edid: "SitAtTheBar".into(),
+        procedure,
+        schedule: schedule(-1, 0),
+        conditions: Vec::new(),
+        location: Some(PackageLocation {
+            place: Location::NearReference(gid(BAR)),
+            radius: 300.0,
+        }),
+        target: None,
+        gait: Gait::Walk,
+        allow: Default::default(),
+        tree: None,
+        ignore_combat: false,
+        combat_style: None,
+        default_list: false,
+        greet: None,
+        act: None,
+    }];
+    ai.add(s);
+    let mut host = Host {
+        refs: HashMap::from([(gid(BAR), chair)]),
+    };
+    let noon = GameTime::from_days_since_start(0.5);
+    let mut tick = |ai: &mut Ai| {
+        ai.tick(
+            Frame {
+                dt: 1.0 / 60.0,
+                time: noon,
+                nav: &nav,
+                collision: None,
+                player: Vec3::new(1500.0, 1500.0, 0.0),
+                ground_ready: &ready,
+            },
+            &mut host,
+        );
+    };
+    ai.set_restrained(&BTreeSet::from([gid(0x50)]));
+    ai.talk(gid(0x50), talking.then_some(0.0));
+    for _ in 0..60 * 60 {
+        tick(&mut ai);
+    }
+    ai
 }

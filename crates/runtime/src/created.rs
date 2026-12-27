@@ -273,6 +273,7 @@ impl State {
         a.pc_dialogue.remove(&id);
         a.off_stealth_meter.remove(&id);
         a.flying.remove(&id);
+        a.forced_landing.retain(|&a, &mut m| a != id && m != id);
         a.leveled_asked.retain(|_, r| *r != id);
         a.packages.remove(&id);
         a.evaluate.retain(|&x| x != id);
@@ -364,6 +365,7 @@ impl RuntimeSnapshot {
         self.pc_dialogue.retain(|(a, _)| !out(a));
         self.off_stealth_meter.retain(|a| !out(a));
         self.flying.retain(|(a, _)| !out(a));
+        self.forced_landing.retain(|(a, m)| !out(a) && !out(m));
         self.packages.retain(|(a, _)| !out(a));
         self.evaluate.retain(|a| !out(a));
         self.registrations.retain(|(h, _, _)| !handles.contains(h));

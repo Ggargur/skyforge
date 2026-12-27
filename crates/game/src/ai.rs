@@ -2575,6 +2575,7 @@ impl AiDriver {
                 self.driven.ai.evaluate_package(a);
             }
             self.sync_stances(rt);
+            rt.with_restrained(|r| self.ai.set_restrained(r));
             self.combat.sync_player(f.world, rt);
             self.combat.think(
                 &mut self.ai,
@@ -2818,6 +2819,15 @@ impl AiDriver {
                 w.ground_below(p, GROUND_REACH).map(|_| true)
             },
             opens: &|r| rt.graph_knows(r, "Open"),
+            landing: &|r| {
+                let marker = rt.forced_landing_marker(r)?;
+                if !rt.same_space(marker, r) {
+                    return None;
+                }
+                let p = rt.placement(marker)?;
+                let (at, yaw) = (Vec3::from(p.position), yaw_of(p.angle));
+                (at.is_finite() && yaw.is_finite()).then_some((at, yaw))
+            },
             terrain: &|start, p| {
                 let world = rt.world();
                 let cell = world.reference_home_cell(start)?;
@@ -2833,7 +2843,7 @@ impl AiDriver {
             &foes,
             &|r| combat.flight_style(r),
             &patrols,
-            &|r| rt.allowed_to_fly(r),
+            &|r| rt.allowed_to_fly(r) && !rt.is_restrained(r),
         );
     }
 
