@@ -200,6 +200,10 @@ fn phase(w: &mut Writer<'_>, p: &Phase) {
             w.u8(marker_use(k));
             opt_f32(w, left);
         }
+        Phase::Ordered(furniture) => {
+            w.u8(7);
+            w.form(furniture);
+        }
     }
 }
 
@@ -228,6 +232,7 @@ fn read_phase(r: &mut Reader<'_>) -> Result<Option<Phase>> {
             let left = read_opt_f32(r)?;
             s.map(|seat| Phase::Using { seat, kind, left })
         }
+        7 => r.form()?.map(Phase::Ordered),
         p => return Err(Error::Corrupt(format!("procedure phase {p}"))),
     })
 }

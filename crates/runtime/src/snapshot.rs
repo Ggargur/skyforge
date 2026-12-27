@@ -471,6 +471,9 @@ impl Runtime {
             deferred: _,
             scriptless: _,
             teleports,
+            // Empty between frames: the host seats them in the frame they
+            // are made in.
+            furniture_uses: _,
         } = self;
         let vm = vm.snapshot();
         let mut attached: Vec<_> = attached.iter().map(|(&h, v)| (h, v.clone())).collect();
@@ -1069,6 +1072,7 @@ impl Runtime {
             .map(|&(id, q)| (StackId(id), q))
             .collect();
         self.teleports = snap.teleports.iter().copied().collect();
+        self.furniture_uses.clear();
         let mut guard = lock(&self.shared);
         let st = &mut *guard;
 

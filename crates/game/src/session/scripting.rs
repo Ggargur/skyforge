@@ -151,6 +151,10 @@ impl<A: AudioOut> Session<A> {
             },
             &input,
         );
+        // A script's `Activate` of furniture: seated in the same frame.
+        if let (Some(ai), Some(rt)) = (self.ai.as_mut(), sc.host.runtime_mut()) {
+            ai.driver.seat_activators(rt);
+        }
         // A script's `GameHour.SetValue` (the opening's morning).
         if let Some(hour) = sc.host.take_hour_set() {
             self.clock.hour = hour;

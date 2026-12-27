@@ -991,6 +991,32 @@ impl Ai {
         }
     }
 
+    /// `actor` activated `furniture`: it walks to a free marker of it and
+    /// takes it ([`Procedure::order_furniture`]). False when it cannot:
+    /// no marker is free (or its furniture is not loaded), it has no
+    /// procedure to hold it, or it fights, rides or is restrained. One
+    /// already on it or on its way there goes on.
+    pub fn use_furniture(&mut self, actor: GlobalFormId, furniture: GlobalFormId) -> bool {
+        let restrained = self.restrained.contains(&actor);
+        let Some(a) = self.actors.iter_mut().find(|a| a.reference == actor) else {
+            return false;
+        };
+        let at = a.feet();
+        let Some(p) = a.procedure.as_mut() else {
+            return false;
+        };
+        if p.seat().is_some_and(|s| s.furniture == furniture) {
+            return true;
+        }
+        let free =
+            (self.furniture).free(actor, at, f32::MAX, at, Some(furniture), |_, _| true);
+        if restrained || a.mounted || a.combat.is_some() || free.is_empty() {
+            return false;
+        }
+        p.order_furniture(furniture);
+        true
+    }
+
     /// Tells the AI how an actor holds its body: sneaking and swimming
     /// move at their own movement types, where its race has them.
     pub fn set_stance(&mut self, reference: GlobalFormId, stance: Stance) {

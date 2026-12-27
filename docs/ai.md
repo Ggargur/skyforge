@@ -272,7 +272,7 @@ is saved (`AIPR`), so a load neither repeats nor drops it. Not done: the same fo
 a scene's package (it comes back only after he has looked at his own packages, so
 he activates again), a tree that activates several things in turn
 (`ActivateInSequence`: only the last is), the count input above 1, targets given
-as an object type, and sitting on furniture that is activated. TODO(unverified):
+as an object type. TODO(unverified):
 the reach, that a disabled target is not activated.
 
 A patrol whose "Static Pathing?" input is set (the template
@@ -517,6 +517,22 @@ does not get it up; it walks through other actors; its walk follows no door
 into another space.
 
 ## Furniture
+
+**Activated furniture.** The default processing of activating furniture
+(CK wiki "Activate - ObjectReference") is to use it. For the player it is
+[`DefaultAction::UseFurniture`]; for anybody else, from a script's
+`Activate` or an `Activate` package (41 of the masters' `Activate` packages
+name furniture outright: sawmills, levers, woodpiles, sconces,
+MQ101's two sitters), the runtime hands the pair to the host
+(`take_furniture_uses`), and the actor takes a free marker of it
+(`Ai::use_furniture`): there already, it takes the pose; else it walks to
+the entry. It holds the marker until its package changes (a sandbox too).
+Nobody is seated who is dead, disabled, in a fight, riding, restrained,
+without a package or in a cell not loaded, nor on furniture that is
+disabled or has no free marker. `BlockActivation` on the furniture stops it.
+A save keeps one still on his way. TODO(unverified): where the original
+takes one who activates from far away, when it gets him up again, and
+whether `Interaction Keyword` holds back a script.
 
 `FURN` markers come from the model's `BSFurnitureMarkerNode`: offset, heading,
 sit/sleep/lean type and entry bits. `IDLM` idle markers are included. Each

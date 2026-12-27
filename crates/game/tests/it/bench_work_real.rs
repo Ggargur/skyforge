@@ -276,3 +276,54 @@ fn the_mill_is_left_when_its_exit_is_over() {
     r.wait(240);
     assert!(walks(&mut r), "still held");
 }
+
+/// Who holds a marker of `furniture`, Alvor or nobody.
+fn alvor_is_on(r: &Headless, furniture: GlobalFormId) -> bool {
+    let ai = &r.session.ai().expect("ai").driver.ai;
+    ai.furniture.seat_of(ALVOR).map(|s| s.furniture) == Some(furniture)
+}
+
+/// A script's `Activate` seats who activates: the forge works for him,
+/// and a load leaves him at it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_script_s_activate_puts_a_person_on_the_forge() {
+    let Some(mut r) = riverwood() else { return };
+    r.until("Alvor run", 600, |s, _| {
+        s.ai().is_some_and(|ai| ai.driver.ai.actor(ALVOR).is_some())
+    });
+    let actor = |id| ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let by = Value::Object(actor(ALVOR));
+    rt.vm_mut()
+        .call_method(actor(FORGE), "Activate", vec![by, Value::Bool(false)]);
+    until_playing(&mut r, FORGE_MODEL, "Bellows", 3600);
+    assert!(alvor_is_on(&r, FORGE));
+    r.quicksave();
+    r.quickload();
+    until_playing(&mut r, FORGE_MODEL, "Bellows", 1200);
+    assert!(alvor_is_on(&r, FORGE));
+}
+
+/// Hod's package that saws a log (`HodSawmillSawLog8x11`, an `Activate`
+/// of the lever), given to Alvor: the activation puts him on the lever.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_activate_package_puts_a_person_on_the_lever() {
+    const SAW: GlobalFormId = GlobalFormId(0x0001_E604);
+    let Some(mut r) = riverwood() else { return };
+    r.until("Alvor run", 600, |s, _| {
+        s.ai().is_some_and(|ai| ai.driver.ai.actor(ALVOR).is_some())
+    });
+    let package = sky_game::ai::load_package(r.session.world(), SAW);
+    let mut package = package.expect("the package");
+    package.conditions.clear();
+    package.schedule = Default::default();
+    let ai = &mut r.session.ai_mut().expect("ai").driver.ai;
+    assert!(ai.set_scene_package(ALVOR, Some(package)));
+    r.until("Alvor on the lever", 120, |s, _| {
+        let ai = &s.ai().expect("ai").driver.ai;
+        ai.furniture.seat_of(ALVOR).map(|s| s.furniture) == Some(SAW_LEVER)
+            && ai.actor(ALVOR).is_some_and(|a| a.pose().is_some())
+    });
+}

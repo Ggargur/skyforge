@@ -2659,6 +2659,7 @@ impl AiDriver {
             self.tell_furniture(rt);
             self.settle_seats(rt);
             send_package_events(rt, &events);
+            self.seat_activators(rt);
             self.combat.resolve(
                 &self.ai,
                 &self.animators,
@@ -2687,6 +2688,22 @@ impl AiDriver {
             }
         }
         (events, stats)
+    }
+
+    /// Puts those who activated furniture (a script's `Activate`, an
+    /// `Activate` package) on it: its default processing. The dead and
+    /// the disabled are not seated, and one in a cell not loaded is
+    /// forgotten (TODO(unverified): what the original does for them).
+    pub fn seat_activators(&mut self, rt: &mut Runtime) {
+        for (actor, furniture) in rt.take_furniture_uses() {
+            let gone = rt.is_dead(actor) || rt.is_disabled(actor) || rt.is_disabled(furniture);
+            if gone || !self.ai.use_furniture(actor, furniture) {
+                eprintln!(
+                    "furniture {:08x}: {:08x} activates it and cannot take it",
+                    furniture.0, actor.0
+                );
+            }
+        }
     }
 
     /// The camera the player looks through from now on.
