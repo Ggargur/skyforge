@@ -620,5 +620,9 @@ fn a_cell_waits_for_its_models_and_stops_waiting() {
         assert!(Instant::now() < deadline, "a cell waits for ever");
         std::thread::sleep(Duration::from_millis(2));
     }
-    println!("{} cells waited, the last {:.2?}", first.len(), t0.elapsed());
+    println!(
+        "{} cells waited, the last {:.2?}",
+        first.len(),
+        t0.elapsed()
+    );
 }

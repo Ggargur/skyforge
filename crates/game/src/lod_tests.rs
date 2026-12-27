@@ -671,7 +671,11 @@ fn view_distances_come_from_the_inis() {
     let dir = tempfile::tempdir().expect("tempdir");
     let ini = dir.path().join("Skyrim.ini");
     assert_eq!(ViewDistances::read(Some(&ini)), d);
-    std::fs::write(&ini, "[Grass]\nfGrassStartFadeDistance=1000\n[TerrainManager]\n").expect("ini");
+    std::fs::write(
+        &ini,
+        "[Grass]\nfGrassStartFadeDistance=1000\n[TerrainManager]\n",
+    )
+    .expect("ini");
     assert_eq!(ViewDistances::read(Some(&ini)).grass_fade, 1000.0);
     std::fs::write(
         dir.path().join("SkyrimPrefs.ini"),

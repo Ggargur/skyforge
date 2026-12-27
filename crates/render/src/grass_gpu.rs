@@ -11,8 +11,8 @@ use wgpu::util::DeviceExt;
 use super::{Renderer, texture_entry, uniform_entry};
 use crate::grass::{GrassBatch, GrassFrame, GrassInstance, grass_visible};
 use crate::mesh::{Aabb, Vertex};
-use crate::view_cull::Frustum;
 use crate::model::Model;
+use crate::view_cull::Frustum;
 
 /// Identifies the uploaded instances of one grass model in one cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -207,8 +207,7 @@ impl GrassPass {
         let view = Frustum::sides(*view_proj);
         for (i, b) in self.batches.iter().enumerate() {
             let Some(b) = b else { continue };
-            if self.models[b.model].is_empty()
-                || !grass_visible(&b.bounds, eye, &view, &self.frame)
+            if self.models[b.model].is_empty() || !grass_visible(&b.bounds, eye, &view, &self.frame)
             {
                 continue;
             }

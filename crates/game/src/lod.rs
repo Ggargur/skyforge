@@ -187,7 +187,8 @@ impl ViewDistances {
                 .map_or(default, |v| v.clamp(0.0, max))
         };
         let d = ViewDistances::default();
-        let block = |name: &str, default, max| read(&format!("terrainmanager/{name}"), default, max);
+        let block =
+            |name: &str, default, max| read(&format!("terrainmanager/{name}"), default, max);
         ViewDistances {
             lod: LodDistances {
                 level0: block("fblocklevel0distance", d.lod.level0, 150_000.0),

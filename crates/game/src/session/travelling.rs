@@ -310,13 +310,8 @@ impl<A: AudioOut> Session<A> {
                         threads,
                     );
                     lod.streams.push(land);
-                    let trees = LodStream::trees(
-                        Arc::clone(vfs),
-                        &s.world,
-                        s.settings,
-                        view.trees,
-                        1,
-                    );
+                    let trees =
+                        LodStream::trees(Arc::clone(vfs), &s.world, s.settings, view.trees, 1);
                     lod.streams.extend(trees);
                     lod.failures_logged = [0; 2];
                 }

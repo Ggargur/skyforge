@@ -9,10 +9,10 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::{Renderer, texture_entry, uniform_entry};
-use crate::view_cull::Frustum;
 use crate::lod::{Fade, Grid, LodShape};
 use crate::lod_trees::{TreeBillboards, TreeInstance};
 use crate::mesh::{Aabb, Vertex};
+use crate::view_cull::Frustum;
 
 /// Identifies an uploaded LOD shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
