@@ -25,6 +25,7 @@ almost everything and nothing depends on it.
 | `sky-save` | `sky-loadorder`, `sky-papyrus`, `sky-runtime` |
 | `sky-optimise` | `sky-bsa`, `sky-dds`, `sky-vfs` |
 | `sky-launcher` | `sky-esp`, `sky-loadorder`, `sky-vfs` |
+| `sky-ctl` | — |
 | `sky-game` | all of the above except `sky-bsa`, `sky-tri`, `sky-pex` and `sky-optimise` |
 
 The renderer does not know about records, and the runtime does not know about
@@ -79,6 +80,7 @@ the renderer. `sky-game` is the only place they meet.
 | `sky-game` | Glue between all of the above: the running game (`Session`: the frame order, the script host, live AI, combat, doors, saves), and `skyforge-viewer`, which keeps the window, the GPU and drawing |
 | `sky-optimise` | Offline texture recompression. Builds `skyforge-optimise` |
 | `sky-launcher` | Instances, profiles, mods layered over Data, conflicts, MO2 import. Builds `skyforge-launcher` |
+| `sky-ctl` | The command line over the viewer's console socket. Builds `skyforge-ctl` |
 
 ## The running game
 
