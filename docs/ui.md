@@ -364,6 +364,7 @@ Skyrim" ([Gate to Sovngarde wiki, Pausing][gts]).
 
 | Menu | Stops the world | Sources |
 |---|---|---|
+| Console | yes | [UESP, "Skyrim:Console"](https://en.uesp.net/wiki/Skyrim:Console) (it pauses scenes and dialogue) |
 | Inventory | yes | [Souls RE switches][souls] (`bInventoryMenu`) |
 | Container, also pickpocketing | yes | [Souls RE switches][souls] (`bContainerMenu`). Pickpocketing is the same menu |
 | Barter | yes | [Souls RE switches][souls] (`bBarterMenu`) |
@@ -1010,6 +1011,26 @@ To keep the picture moving, a session loads its menus one a frame.
 Not done: the record's model, its scale, turning and camera path, and the
 screens kept for the first load after the main menu (#288).
 
+## Console
+
+The control map's `Console` key (the place left of 1, whatever it types)
+opens `console.swf` over everything: play, the other menus, the main menu,
+death and the loading screen. The key again closes it, and so does Escape
+(TODO(unverified): no source says what Escape does there). The movie
+keeps the history; a line entered runs in the command layer
+(`Session::console`) and the answer goes under it. Up and Down walk the
+lines entered, PageUp and PageDown scroll
+([UESP, "Skyrim:Console"](https://en.uesp.net/wiki/Skyrim:Console)). Behind
+the main menu no game runs: only `help` answers.
+
+Open, it has every key: typed characters follow the keyboard's layout, and
+a dead console key leaves no accent on the next one. A menu's text field
+(a name) keeps the key for its character while the console is closed
+(TODO(unverified): what the original does there).
+
+Not done: clicking a reference to select it, and the line that names it
+(#607).
+
 ## Sources of the menus
 
 The movies are the game's own, in `interface/`. "Running" is what a movie
@@ -1037,8 +1058,11 @@ which already had been. No logic of a movie was found copied into ours.
 | `startmenu.swf` | ActionScript, running (`sky_ui::main_menu`) |
 | `racesex_menu.swf` | ActionScript, running (`sky_ui::race_sex_menu`) |
 | `loadingmenu.swf` | ActionScript, running (`sky_ui::loading_menu`) |
+| `console.swf` | ActionScript, running (`sky_ui::console_menu`) |
 
 ## Input routing
+
+The [console](#console), when open, comes before all of these.
 
 An open message box takes the keys it knows and the mouse (Tab goes to the
 next button, but answers No to the question before a perk), then the

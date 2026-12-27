@@ -268,8 +268,25 @@ Markers" the idle markers, "Allow Sleeping" the beds, and "Allow Special
 Furniture" everything with the keyword `FurnitureSpecial` (168 of the
 masters' 515 `FURN` records: forges, grindstones, thrones, levers), which
 590 of their 2889 packages with a sandbox turn off. The templates spell
-the names with and without spaces; both are read, except "AllowSleeping",
-left unread until a sandbox sleeps at night only (#514).
+the names with and without spaces; both are read.
+
+A sandbox that allows sleeping sleeps at night (1213 of those 2889 do:
+738 as "Allow Sleeping", 25 as "Allow Sleeping*", 450 as "AllowSleeping").
+The night starts between 19:00 and 1:00 and lasts 6 to 10 hours (the game
+settings `iSandboxSleepStartMin`, `StartMax`, `DurationMin` and
+`DurationMax`: the CK wiki's defaults, as the masters set none; a load
+order's `GMST` replaces them). Each actor draws it from its own id and the
+date of the evening, so nothing is saved and a load in the night wakes
+nobody. In it the actor goes to the nearest free bed of its sandbox that
+is no one's, its own or its faction's (CK wiki "Sandbox (Procedure)",
+"They check ownership"), lies there until the night is over and gets up.
+With no such bed it goes on as by day; after three failed walks to one it
+does one other thing before it tries again. A sandbox
+"in cell" says no radius: its bed is looked for in the whole cell (its
+chairs and idle markers still within 128 units, #514). A `Sleep` procedure (a package
+with hours of its own) is as before. TODO(unverified): the original's
+draw, and what it does with no bed; chairs and idle markers do not ask
+who owns them yet.
 
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree
 the 58 whose main procedure it is, the others run a later one) walks the actor to
@@ -546,7 +563,12 @@ disabled or has no free marker. `BlockActivation` on the furniture stops it. Nor
 tree picks no pull for the chains, and Hadvar stayed sitting at one with
 the keep behind him. They are activated and nobody moves onto them, as
 before (#514).
-A save keeps one still on his way. TODO(unverified): where the original
+A save keeps one still on his way, and whether he has sat down on it, so
+that the activation is not heard a second time, also when his package or
+branch changes before he sits (`AIPR` version 6). One with a package that
+walks to markers of its own (`Eat`, `Sleep`, `Sit`, `UseIdleMarker`,
+`Patrol`) leaves a lever it was told to pull once its clip is over, too; a
+patrol then starts from its first marker again. TODO(unverified): where the original
 takes one who activates from far away, when it gets him up again, and
 whether `Interaction Keyword` holds back a script.
 

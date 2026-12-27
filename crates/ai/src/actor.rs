@@ -77,11 +77,11 @@ use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward, within}
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
 use crate::package::{Choice, Location, Package, ProcedureKind, Target, select};
 use crate::procedure::{
-    ACTIVATE_REACH, Activity, Allow, Links, MoveStatus, Order, Phase, ProcInput, Procedure,
-    arrival_tolerance,
+    ACTIVATE_REACH, Activity, Allow, Links, MoveStatus, Order, Ordered, Phase, ProcInput,
+    Procedure, arrival_tolerance,
 };
 use crate::rng::Rng;
-use crate::time::GameTime;
+use crate::time::{GameTime, SleepHours};
 use sky_records::package::PackageSchedule;
 
 /// A capsule this far (game units) below the navmesh is put back on it.
@@ -115,6 +115,8 @@ pub struct AiConfig {
     pub path_nodes_per_tick: usize,
     pub path_limits: PathLimits,
     pub budget: Duration,
+    /// When a sandbox that lets sleep has its actor sleep.
+    pub sleep: SleepHours,
 }
 
 impl Default for AiConfig {
@@ -127,6 +129,7 @@ impl Default for AiConfig {
             path_nodes_per_tick: 4096,
             path_limits: PathLimits::default(),
             budget: Duration::from_millis(2),
+            sleep: SleepHours::default(),
         }
     }
 }
@@ -166,6 +169,12 @@ pub trait AiHost {
     fn cell_here(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> bool {
         self.way_into(actor, cell).is_none()
     }
+    /// Whether `actor` may take the furniture `reference`
+    /// ([`crate::procedure::Links::may_use`]). By default it may.
+    fn may_use(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> bool {
+        let _ = (actor, reference);
+        true
+    }
     /// Whether the actor (or its base or race) has `keyword`, for the
     /// furniture markers that ask one. By default it has none.
     fn has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
@@ -200,6 +209,9 @@ impl Links for HostLinks<'_> {
     }
     fn here(&mut self, reference: GlobalFormId) -> bool {
         is_here(self.host, self.actor, reference)
+    }
+    fn may_use(&mut self, reference: GlobalFormId) -> bool {
+        self.host.may_use(self.actor, reference)
     }
     fn has_keyword(&mut self, keyword: GlobalFormId) -> bool {
         self.host.has_keyword(self.actor, keyword)
@@ -815,7 +827,10 @@ impl Ai {
                     // A package given again starts anew at the next
                     // look: what it did was for the old place.
                     procedure: a.procedure.as_ref().map(|p| match a.rebound {
-                        true => Procedure::new(p.kind.clone()),
+                        true => Procedure {
+                            ordered: p.ordered,
+                            ..Procedure::new(p.kind.clone())
+                        },
                         false => p.clone(),
                     })?,
                     yaw: a.yaw,
@@ -1015,7 +1030,7 @@ impl Ai {
             return true;
         }
         if p.seat().is_some_and(|s| s.furniture == furniture) {
-            p.ordered = Some(furniture);
+            p.ordered = Some(Ordered::new(furniture));
             return true;
         }
         let free = (self.furniture).free(actor, at, f32::MAX, at, Some(furniture), |_, _| true);
@@ -1031,8 +1046,14 @@ impl Ai {
     /// no second time. Told once.
     pub fn sat_as_ordered(&mut self, actor: GlobalFormId, furniture: GlobalFormId) -> bool {
         let a = self.actors.iter_mut().find(|a| a.reference == actor);
-        a.and_then(|a| a.procedure.as_mut())
-            .is_some_and(|p| p.ordered.take_if(|f| *f == furniture).is_some())
+        let told = a.and_then(|a| a.procedure.as_mut()?.ordered.as_mut());
+        match told {
+            Some(o) if o.furniture == furniture && !o.sat => {
+                o.sat = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// `actor`'s graph got up from its furniture by itself
@@ -2102,7 +2123,10 @@ fn evaluate_package(
         // What it was doing in a save goes on when its package is still
         // the one chosen.
         let next_id = next.and_then(|i| a.packages.get(i)).map(|p| p.id);
-        let memory = a.memory.take().filter(|m| Some(m.package) == next_id);
+        let saved = a.memory.take();
+        // What it was told to use, whichever package it gets.
+        let saved_order = saved.as_ref().map(|m| m.procedure.ordered);
+        let memory = saved.filter(|m| Some(m.package) == next_id);
         let told = memory.as_ref().is_some_and(|m| m.told);
         let rebound = std::mem::take(&mut a.rebound) && next == a.current;
         // One taken away stops even when nothing takes its place.
@@ -2129,6 +2153,9 @@ fn evaluate_package(
             a.mover = None;
             a.search = None;
             a.status = MoveStatus::Idle;
+            // What it was told to use is not the package's to forget.
+            let ordered =
+                saved_order.unwrap_or_else(|| a.procedure.as_ref().and_then(|p| p.ordered));
             a.procedure = None;
             a.choice = None;
             a.greeted = false;
@@ -2169,11 +2196,21 @@ fn evaluate_package(
                 };
                 let turned = ran.is_some_and(|ran| turns(&ran, &choice));
                 a.procedure = Some(match memory {
-                    Some(m) if m.procedure.kind == choice.procedure && !turned => {
+                    Some(mut m) if m.procedure.kind == choice.procedure && !turned => {
                         resume(a, &m, furniture);
+                        // It sits down again on what it sat on in the
+                        // save: the same sitting, already activated.
+                        if let (Phase::Using { .. }, Some(o)) =
+                            (m.procedure.phase, m.procedure.ordered.as_mut())
+                        {
+                            o.sat = false;
+                        }
                         m.procedure
                     }
-                    _ => Procedure::new(choice.procedure.clone()),
+                    _ => Procedure {
+                        ordered,
+                        ..Procedure::new(choice.procedure.clone())
+                    },
                 });
                 place(a, &choice, host);
                 a.target_ref = target_reference(a, &choice, host);
@@ -2231,7 +2268,10 @@ fn branch_again(a: &mut AiActor, host: &mut dyn AiHost, furniture: &mut Furnitur
     if a.using.is_none() {
         furniture.release(actor);
     }
-    a.procedure = Some(Procedure::new(choice.procedure.clone()));
+    a.procedure = Some(Procedure {
+        ordered: a.procedure.as_ref().and_then(|p| p.ordered),
+        ..Procedure::new(choice.procedure.clone())
+    });
     // One at the same place keeps it: "near self" is where the package
     // started, not where the branch turned.
     if moves || a.centre.is_none() {
@@ -2413,10 +2453,12 @@ fn arrive(a: &mut AiActor) {
 /// orders now.
 fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -> (Order, How) {
     // Follow targets move: keep them current.
-    let (radius, gait, allow) = match (a.choice.as_ref(), a.package()) {
+    let (radius, gait, mut allow) = match (a.choice.as_ref(), a.package()) {
         (Some(c), Some(p)) => (c.location.map_or(0.0, |l| l.radius), p.gait, c.allow),
         _ => (0.0, sky_physics::Gait::Walk, Allow::default()),
     };
+    // A sandbox that lets sleep does so at its actor's night only.
+    allow.sleeping = allow.sleeping && t.cfg.sleep.asleep(a.reference, &t.f.time);
     // One with an act looks at what it is aimed at.
     let act = a.act_pending().map(|(_, act)| act.target);
     let target = act.or_else(|| a.choice.as_ref().and_then(|c| c.target));

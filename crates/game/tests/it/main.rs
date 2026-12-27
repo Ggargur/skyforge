@@ -34,6 +34,7 @@ mod comer_real;
 mod common;
 mod console;
 mod console_camera;
+mod console_screen_real;
 #[cfg(unix)]
 mod console_socket;
 mod constellation_real;
@@ -137,6 +138,7 @@ mod race_menu_real;
 mod ragdoll_real;
 mod regard_real;
 mod restrained_real;
+mod sandbox_sleep_real;
 mod saves;
 mod saves_real;
 mod scene_actors_real;

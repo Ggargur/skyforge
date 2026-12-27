@@ -1,10 +1,12 @@
 //! Helgen's keep on the real data: from the yard through a front door after
 //! Hadvar or Ralof, the hands cut free, the gear in the first room, the
-//! first fight of each side, the store room after both and, after Ralof,
-//! the torture room, with no stage set. The test here plays both sides with the
-//! menus from a save made at the choice, and loads at the stages on the
-//! way; the walk from a new game goes on into the keep in
-//! `opening_unbroken_real.rs`.
+//! first fight of each side, then down through the store room to the torture
+//! room and, after Hadvar, over the bridge and through the cave with the
+//! spiders and the bear to the way out, where `MQ102` starts, with no stage
+//! set. The tests here
+//! play each side with the menus from a save made at the choice, and load
+//! at the stages on the way; the walk from a new game goes on into the keep
+//! in `opening_unbroken_real.rs`.
 
 use glam::Vec3;
 use sky_game::session::Input;
@@ -262,15 +264,19 @@ struct Before {
 }
 
 /// The scene that leads the side: `MQ101KeepIntroSceneA` or B up to the
-/// first fight, `MQ101KeepScene2A` or B from stage 300.
+/// first fight, `MQ101KeepScene2A` or B from stage 300, 4A or B from 400
+/// and 5A or B from 500.
 fn scene(r: &Headless, side: Side) -> GlobalFormId {
-    let on = done(&r.session, 300);
-    GlobalFormId(match (side, on) {
-        (Side::Hadvar, false) => 0x0002_0167,
-        (Side::Ralof, false) => 0x0004_E1E2,
-        (Side::Hadvar, true) => 0x0002_6358,
-        (Side::Ralof, true) => 0x000B_622C,
-    })
+    let scenes = [
+        (500, [0x000B_F48C, 0x0005_B3F0]),
+        (400, [0x000B_9670, 0x0005_B2CD]),
+        (300, [0x0002_6358, 0x000B_622C]),
+        (0, [0x0002_0167, 0x0004_E1E2]),
+    ];
+    let of = scenes
+        .iter()
+        .find(|(from, _)| *from == 0 || done(&r.session, *from));
+    GlobalFormId(of.expect("a scene").1[side as usize])
 }
 
 fn look(r: &Headless, side: Side) -> Before {
@@ -315,16 +321,14 @@ fn load_here(r: &mut Headless, side: Side, name: &str, enemies: bool) {
     }
     std::fs::copy(r.dir.path().join(name), r.save_path()).expect("copied");
     r.quickload();
+    // Where the load put him: he may walk on at once.
+    let put = position(r, alias(r, side.guide()));
     for _ in 0..30 {
         step(r, &Input::default());
     }
     let now = look(r, side);
     assert_eq!(now.controls, was.controls, "{name}");
-    assert!(
-        now.guide.distance(was.guide) < 200.0,
-        "{name}: {}",
-        now.guide
-    );
+    assert!(put.distance(was.guide) < 200.0, "{name}: {put}");
     assert!(now.scene >= was.scene, "{name}: {:?}", now.scene);
     assert_eq!(now.enemies, was.enemies, "{name}");
     assert_eq!(now.enemies, [enemies; 2], "{name}");
@@ -423,8 +427,8 @@ const STORE_ROOM_DOOR: GlobalFormId = GlobalFormId(0x0009_38F2);
 const STORE_ROOM_LEAF: Vec3 = Vec3::new(1152.0, 4176.0, -70.0);
 
 /// The player who comes to the store room's door after his guide has shut
-/// it opens it, with the use key.
-fn open_the_store_room(r: &mut Headless, follower: &mut Follower) {
+/// it opens it, with the use key. Returns the frames that took.
+fn open_the_store_room(r: &mut Headless, follower: &mut Follower) -> usize {
     let here = position(r, player(r));
     let rt = r.session.runtime().expect("scripts");
     // `GetOpenState`: 3 is closed.
@@ -433,7 +437,8 @@ fn open_the_store_room(r: &mut Headless, follower: &mut Follower) {
         .expect("the door")
         .open_state
         == 3;
-    let before_it = here.x < STORE_ROOM_LEAF.x && here.distance(STORE_ROOM_LEAF) < 120.0;
+    // The leaf stands aslant: a little past its middle is still before it.
+    let before_it = here.x < STORE_ROOM_LEAF.x + 60.0 && here.distance(STORE_ROOM_LEAF) < 150.0;
     if shut && before_it {
         follower.stop(r);
         // It may have jumped at the door: it lands first.
@@ -441,84 +446,183 @@ fn open_the_store_room(r: &mut Headless, follower: &mut Follower) {
         r.face(STORE_ROOM_LEAF);
         r.tap(KeyCode::KeyE);
         follower.stand(r, 15);
+        // Stopping, standing twice and the key down and up.
+        return 33;
     }
+    0
+}
+
+/// The triggers of the way that wait for the player, by the stage each
+/// sets. The guide stops short of them or goes through alone.
+const WAITS: [(u16, u64); 12] = [
+    (360, 0x0005_CEE3),
+    (400, 0x000B_A032),
+    (450, 0x000B_A031),
+    (460, 0x000F_5BC5),
+    (480, 0x000B_F48B),
+    (485, 0x000F_DA33),
+    (500, 0x000B_A02E),
+    (550, 0x0001_C044),
+    (560, 0x000F_8A5A),
+    (700, 0x0001_C0A8),
+    (760, 0x000F_DA34),
+    (800, 0x0010_41EE),
+];
+
+/// Follows the guide until `stage` is done. When he has stood for a while,
+/// the player walks on into the nearest trigger still to be set, as one who
+/// waits to be led on would. The fights are the others'.
+fn follow_to(r: &mut Headless, side: Side, follower: &mut Follower, stage: u16) {
+    let guide = alias(r, side.guide());
+    let (mut was, mut stood, mut frames) = (position(r, guide), 0, 0);
+    while !done(&r.session, stage) {
+        let (here, lead) = (position(r, player(r)), position(r, guide));
+        assert!(
+            frames < 30_000,
+            "no {stage}: {side:?} {lead} me {here} stages {:?}",
+            r.session
+                .runtime()
+                .and_then(|rt| rt.quest(OPENING_QUEST))
+                .map(|q| q.stages_done)
+        );
+        if frames % 15 == 0 {
+            stood = if lead.distance(was) < 20.0 {
+                stood + 1
+            } else {
+                0
+            };
+            was = lead;
+        }
+        frames += open_the_store_room(r, follower);
+        // A trigger passed by need not be done: the nearest, not the first.
+        let off = |p: Vec3| p.truncate().distance(here.truncate());
+        let trigger = WAITS
+            .iter()
+            .filter(|(sets, _)| *sets <= stage && !done(&r.session, *sets))
+            .map(|(_, id)| position(r, GlobalFormId(*id)))
+            .filter(|p| off(*p) < 1800.0)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)));
+        match trigger {
+            // At the guide's height: a trigger's own is the middle of its
+            // box, which may be nearer to the floor above.
+            Some(p) if stood > 3 && here.distance(lead) < 900.0 => {
+                follower.go_to(r, p.truncate().extend(lead.z));
+            }
+            _ => follower.frame(r),
+        }
+        frames += 1;
+    }
+    follower.stop(r);
 }
 
 /// On after Hadvar from the first room: down the stairs (305) and through
 /// the store room's fight (310, 320, 340), all of it his and the others'.
 /// He stood at the foot of the stairs while he took an enemy through a wall.
-fn hadvars_way_down(r: &mut Headless, turns: f32) {
+fn hadvars_way_down(r: &mut Headless, turns: f32) -> Follower {
     let mut follower = Follower::turning(turns);
     follower.other = Some(Side::Hadvar.guide());
-    let mut frames = 0;
-    while !done(&r.session, 340) {
-        assert!(
-            frames < 12_000,
-            "no 340: Hadvar {} me {}",
-            position(r, alias(r, Side::Hadvar.guide())),
-            position(r, player(r))
-        );
-        open_the_store_room(r, &mut follower);
-        follower.frame(r);
-        frames += 1;
-    }
-    follower.stop(r);
+    follow_to(r, Side::Hadvar, &mut follower, 340);
     for stage in [305, 310, 320] {
         assert!(done(&r.session, stage), "no {stage}");
     }
     load_here(r, Side::Hadvar, "store room", false);
+    follower.moved();
+    follower
 }
 
-/// The middle of the trigger that sets stage 360 (REFR `0005CEE3`), at
-/// floor height.
-const AROUND_THE_CORNER: Vec3 = Vec3::new(1290.0, 2698.0, -116.0);
-
-/// On after Ralof down the stairs, through the store room (310 to 340) to
-/// the torture room (368), where the torturer dies (380). The player
-/// only follows him: the fights are his and the others'.
-fn ralofs_way_down(r: &mut Headless, turns: f32) {
+/// On after Ralof down the stairs and through the store room (310 to 340).
+fn ralofs_way_down(r: &mut Headless, turns: f32) -> Follower {
     let mut follower = Follower::turning(turns);
     follower.other = Some(Side::Ralof.guide());
-    for (stage, name) in [(310, "store room"), (380, "torture room")] {
-        let mut frames = 0;
-        while !done(&r.session, stage) {
-            assert!(
-                frames < 12_000,
-                "no {stage}: Ralof {} me {} stages {:?}",
-                position(r, alias(r, Side::Ralof.guide())),
-                position(r, player(r)),
-                r.session
-                    .runtime()
-                    .and_then(|rt| rt.quest(OPENING_QUEST))
-                    .map(|q| q.stages_done)
-            );
-            open_the_store_room(r, &mut follower);
-            // Ralof waits round the corner for the player to come up to
-            // him (stage 360, the trigger's box): once at his heels, on
-            // into the box.
-            let lead = position(r, alias(r, Side::Ralof.guide()));
-            let near = position(r, player(r)).distance(lead) < 300.0;
-            if near && done(&r.session, 340) && !done(&r.session, 360) {
-                follower.head(r, AROUND_THE_CORNER, false);
-            } else {
-                follower.frame(r);
-            }
-            frames += 1;
-        }
-        follower.stop(r);
-        load_here(r, Side::Ralof, name, false);
-    }
-    for stage in [305, 310, 320, 340, 368] {
-        assert!(done(&r.session, stage), "no {stage}");
-    }
-    let torturer = alias(r, 71);
-    let rt = r.session.runtime().expect("scripts");
-    assert!(rt.is_dead(torturer), "the torturer lives");
+    follow_to(r, Side::Ralof, &mut follower, 310);
+    load_here(r, Side::Ralof, "store room", false);
+    follower.moved();
+    follower
 }
 
-#[test]
-#[ignore = "needs SKYRIM_DATA"]
-fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
+/// The automatic load door out of the cave.
+const WAY_OUT: GlobalFormId = GlobalFormId(0x0009_1608);
+/// `MQ102A`, the way on after Hadvar.
+const NEXT_QUEST: GlobalFormId = GlobalFormId(0x0002_BF9C);
+
+/// From the store room on: the torture room, where the torturer dies (380).
+/// After Hadvar on over the levers and the bridge by the water (400 to
+/// 500), the spiders' nest, the bear and the way out (700, 800), where
+/// `MQ102` starts. After Ralof the walker is still caught now and then past
+/// the torture room (#288), so his side ends there.
+fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
+    follow_to(r, side, &mut follower, 380);
+    load_here(r, side, "torture room", false);
+    if side == Side::Ralof {
+        let torturer = alias(r, 71);
+        let rt = r.session.runtime().expect("scripts");
+        assert!(rt.is_dead(torturer), "the torturer lives");
+        return;
+    }
+    follower.moved();
+    for (stage, name) in [(500, "bridge"), (700, "cave")] {
+        follow_to(r, side, &mut follower, stage);
+        load_here(r, side, name, false);
+        follower.moved();
+    }
+    follow_to(r, side, &mut follower, 800);
+    // Out after him by the automatic door. Once he is through it, his trail
+    // goes on outside: the player walks at the door itself.
+    let guide = alias(r, side.guide());
+    let mut frames = 0;
+    while in_keep(r, player(r)) || in_keep(r, guide) {
+        assert!(
+            frames < 3000,
+            "not out: me {} Hadvar {} (in the keep: {})",
+            position(r, player(r)),
+            position(r, guide),
+            in_keep(r, guide)
+        );
+        if in_keep(r, guide) {
+            follower.frame(r);
+        } else {
+            let door = position(r, WAY_OUT);
+            follower.go_to(r, door);
+        }
+        frames += 1;
+    }
+    follower.stop(r);
+    for stage in [
+        340, 350, 360, 368, 370, 390, 400, 450, 480, 490, 650, 720, 760,
+    ] {
+        assert!(done(&r.session, stage), "{side:?}: no {stage}");
+    }
+    // Not asked of the guide from here on: he was once found back inside
+    // (#288).
+    let out = |r: &Headless| {
+        let at = position(r, player(r));
+        assert!(!in_keep(r, player(r)), "the player in the keep at {at}");
+        let rt = r.session.runtime().expect("scripts");
+        let next = rt.quest(NEXT_QUEST).expect("MQ102A");
+        assert!(next.stages_done.contains(&5), "no MQ102");
+    };
+    for _ in 0..300 {
+        step(r, &Input::default());
+    }
+    out(r);
+    // Out in the wild the game asks about Survival Mode, in a box that
+    // stops the world.
+    for _ in 0..3 {
+        if r.session.ui_mut().is_some_and(|u| u.message_open()) {
+            r.wait(30);
+            r.tap(KeyCode::Enter);
+            r.wait(30);
+        }
+    }
+    assert!(!r.session.world_paused(), "a box stays");
+    r.quicksave();
+    r.quickload();
+    out(r);
+}
+
+/// One side from the choice on, from a save made at the choice.
+/// A test each, so that the two run at the same time.
+fn from_the_choice_out(side: Side) {
     let Some(mut walk) = new_game() else {
         return;
     };
@@ -528,35 +632,44 @@ fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
     let Some(mut r) = real::start(grid, |c| c.ui.on = true) else {
         return;
     };
-    std::fs::copy(walk.dir.path().join("choice"), r.dir.path().join("choice")).expect("copied");
+    std::fs::copy(walk.dir.path().join("choice"), r.save_path()).expect("copied");
     drop(walk);
-
-    for side in [Side::Hadvar, Side::Ralof] {
-        std::fs::copy(r.dir.path().join("choice"), r.save_path()).expect("copied");
-        r.quickload();
-        assert!(!done(&r.session, side.stage()), "not at the choice");
-        into_the_keep(&mut r, side, turns);
-        load_here(&mut r, side, "inside", true);
-        to_the_gear(&mut r, side, turns);
-        load_here(&mut r, side, "freed", true);
-        open_the_gear(&mut r, side, turns);
-        take_and_wield(&mut r, side);
-        load_here(&mut r, side, "armed", true);
-        assert!(done(&r.session, 258) && done(&r.session, 200));
-        let quest = r.session.runtime().and_then(|rt| rt.quest(OPENING_QUEST));
-        let stages = quest.expect("the quest").stages_done;
-        assert_eq!(stages.contains(&210), side == Side::Hadvar, "{stages:?}");
-        match side {
-            Side::Hadvar => hadvars_first_fight(&mut r, turns),
-            Side::Ralof => first_fight(&mut r),
-        }
-        load_here(&mut r, side, "won", false);
-        match side {
-            Side::Hadvar => hadvars_way_down(&mut r, turns),
-            Side::Ralof => {
-                assert!(!way_on_locked(&r), "locked again");
-                ralofs_way_down(&mut r, turns);
-            }
-        }
+    r.quickload();
+    assert!(!done(&r.session, side.stage()), "not at the choice");
+    into_the_keep(&mut r, side, turns);
+    load_here(&mut r, side, "inside", true);
+    to_the_gear(&mut r, side, turns);
+    load_here(&mut r, side, "freed", true);
+    open_the_gear(&mut r, side, turns);
+    take_and_wield(&mut r, side);
+    load_here(&mut r, side, "armed", true);
+    assert!(done(&r.session, 258) && done(&r.session, 200));
+    let quest = r.session.runtime().and_then(|rt| rt.quest(OPENING_QUEST));
+    let stages = quest.expect("the quest").stages_done;
+    assert_eq!(stages.contains(&210), side == Side::Hadvar, "{stages:?}");
+    match side {
+        Side::Hadvar => hadvars_first_fight(&mut r, turns),
+        Side::Ralof => first_fight(&mut r),
     }
+    load_here(&mut r, side, "won", false);
+    let follower = match side {
+        Side::Hadvar => hadvars_way_down(&mut r, turns),
+        Side::Ralof => {
+            assert!(!way_on_locked(&r), "locked again");
+            ralofs_way_down(&mut r, turns)
+        }
+    };
+    way_out(&mut r, side, follower);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn hadvars_side_comes_out_of_the_keep_from_a_save_at_the_choice() {
+    from_the_choice_out(Side::Hadvar);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn ralofs_side_reaches_the_torture_room_from_a_save_at_the_choice() {
+    from_the_choice_out(Side::Ralof);
 }

@@ -388,6 +388,7 @@ impl<A: AudioOut> Session<A> {
             );
             self.play.answers.push(a);
         }
+        self.update_console();
         self.update_journal();
         let Some(ui) = self.ui.as_mut() else {
             return;

@@ -346,6 +346,21 @@ impl State {
         true
     }
 
+    /// Whether `actor` may take what `r` is for its own use: no one owns
+    /// it, or the actor, its base or a faction of its at the rank asked.
+    pub fn may_use(&mut self, actor: GlobalFormId, r: GlobalFormId) -> bool {
+        let Some((owner, rank)) = self.owner_of(r) else {
+            return true;
+        };
+        if owner == actor || self.actor_base(actor) == Some(owner) {
+            return true;
+        }
+        self.form_type(owner) == "Faction"
+            && self
+                .faction_rank(actor, owner)
+                .is_some_and(|have| have >= rank.unwrap_or(0).max(0))
+    }
+
     /// The owner taking from `r` steals from, if `taker` is the player
     /// and it is stealing.
     pub fn stolen_from(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<GlobalFormId> {

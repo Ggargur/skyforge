@@ -70,7 +70,7 @@
 //!   space, it walks to the shown load door toward that space with the
 //!   shortest walk on both sides together ([`Ways`], `AiHost::way_to`,
 //!   [`crate::routes::walk_by`]) and moves
-//!   when it reaches it ([`LiveConfig::door_reach`]). With no door into
+//!   when it reaches it (see "Through a door"). With no door into
 //!   that space, a door into a space it is reached through does
 //!   ([`ways_toward`], [`Ways::toward`]: the Mare's front door on the way
 //!   to Dragonsreach, Dragonsreach's door on the way to its jail). It also moves when the player is farther than
@@ -89,8 +89,9 @@
 //!   no known way it moves at once. A script's move holds until the
 //!   package changes.
 //! - **Through a door**: a running actor that reaches its door (within
-//!   [`LiveConfig::door_reach`] of it, or at the navmesh's door triangle
-//!   in front of it) goes on from the door's far side the same way.
+//!   [`LiveConfig::door_reach`] of it in plan view and in height, or where
+//!   its walk to the navmesh's door triangle in front of it ends) goes on
+//!   from the door's far side the same way.
 //!   Coming into a shown cell through a door (or unseen), a trip ends
 //!   and the actor runs there; one at home walks on to its place.
 //! - **Guides**: a package that escorts the player (its own procedure or
@@ -131,7 +132,9 @@
 //!   otherwise.
 //! - An actor going home to a cell of the shown space that is not shown
 //!   stays hidden until that cell loads.
-//! - A load door counts as reached within [`LiveConfig::door_reach`].
+//! - A load door counts as reached within [`LiveConfig::door_reach`] of
+//!   its origin, in plan view and in height, apart, or as near in plan view
+//!   to the point in front of it as a walk to the package's location ends.
 //! - Non-persistent actors move like persistent ones. A visitor keeps its
 //!   record's draw.
 //! - Actors sent to one place offstage stand on a spiral around it; the
@@ -153,7 +156,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use glam::Vec3;
+use sky_ai::locomotion::within;
 use sky_ai::navmesh::NavWorld;
+use sky_ai::procedure::arrival_tolerance;
 use sky_ai::{AiConfig, GameTime, PackageLocation, TickStats};
 use sky_loadorder::GlobalFormId;
 use sky_physics::{CollisionWorld, PlayerConfig};
@@ -231,8 +236,8 @@ pub struct LiveConfig {
     pub capsule: PlayerConfig,
     /// Actors away whose package is chosen again each frame, in turn.
     pub offscreen_per_frame: usize,
-    /// An actor this close to a load door toward its package's space
-    /// goes through.
+    /// An actor this close to a load door toward its package's space,
+    /// in plan view and in height, goes through.
     pub door_reach: f32,
     /// No actor appears or vanishes this close to the player (see the
     /// module docs).
@@ -471,9 +476,18 @@ type Written = (Vec3, f32, Option<(i32, i32)>);
 /// Actors held in a cell the AI is not given are shown after this.
 const UNASKED_HOLD: Duration = Duration::from_secs(1);
 
-/// An actor this close to the point in front of a load door (its door
-/// triangle) has reached the door.
+/// An actor this close (in plan view) to the point in front of a load door
+/// (its door triangle) has reached the door, or as close as its walk there
+/// ends ([`arrival_tolerance`]) when that is farther.
 const DOOR_APPROACH: f32 = 64.0;
+
+/// Whether feet at `feet` are at the load door whose origin is at `door`:
+/// within `reach` in plan view and in height, apart, as the origin need
+/// not be on the floor (68 units under it at the way out of Helgen's
+/// keep).
+fn at_door(feet: Vec3, door: Vec3, reach: f32) -> bool {
+    feet.truncate().distance(door.truncate()) <= reach && (feet.z - door.z).abs() <= reach
+}
 
 /// A running actor not seen waiting for a door this long (seconds) since
 /// stopped waiting.
@@ -3217,13 +3231,15 @@ impl LiveAi {
             let far = feet.distance(player) > self.cfg.pop_radius;
             let nav = Some(&self.driver.nav);
             let ways = &self.ways;
+            // His walk to the door ends as near it as the location asks.
+            let walked = DOOR_APPROACH.max(arrival_tolerance(place.radius));
             let door = ways
                 .doors
                 .iter()
                 .filter(|d| ways.leads_toward(d.to, place.space))
                 .find(|d| {
-                    feet.distance(d.door) <= self.cfg.door_reach
-                        || feet.distance(d.approach(nav)) <= DOOR_APPROACH
+                    at_door(feet, d.door, self.cfg.door_reach)
+                        || within(feet, d.approach(nav), walked)
                 })
                 .copied();
             if far || door.is_some() {
@@ -3663,6 +3679,22 @@ impl LiveAi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where Hadvar's walks to the way out of Helgen's keep (`00091608`)
+    /// were seen to end, 162 and 163 units from the door's origin.
+    #[test]
+    fn a_door_is_reached_in_plan_view_and_in_height() {
+        let door = Vec3::new(-4547.13, -20651.2, -3277.39);
+        for feet in [
+            Vec3::new(-4508.09, -20509.35, -3209.63),
+            Vec3::new(-4507.64, -20507.82, -3209.61),
+        ] {
+            assert!(at_door(feet, door, 160.0), "{feet}");
+            for floor in [-256.0, 192.0] {
+                assert!(!at_door(feet + Vec3::Z * floor, door, 160.0), "{floor}");
+            }
+        }
+    }
 
     /// One who has no room where it lay gets up beside it, on a floor.
     #[test]

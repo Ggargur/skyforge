@@ -56,6 +56,8 @@ fn the_hud_is_drawn_again_only_when_something_in_it_changed() {
                 text: "Open".into(),
             });
         }),
+        // The prompt keeps the picture moving for as long as it shows.
+        ("crosshair gone", |_, s| s.crosshair = None),
         ("survival", |_, s| {
             s.survival = Some(SurvivalHud {
                 cold: 30.0,
@@ -75,7 +77,18 @@ fn the_hud_is_drawn_again_only_when_something_in_it_changed() {
         ("window size", |ui, _| ui.resize(1920, 1080)),
     ];
     for (what, change) in steps {
+        // What the change before this one set moving is over, so that the
+        // draw counted is this change's own.
+        frames(&mut ui, &state, 600);
+        let settled = drawn(&mut ui);
+        frames(&mut ui, &state, 60);
         let before = drawn(&mut ui);
+        // Only the step after the prompt starts from a moving picture: its
+        // own draws prove nothing, it is there to quiet the HUD.
+        assert!(
+            before == settled || what == "crosshair gone",
+            "{what}: not settled"
+        );
         change(&mut ui, &mut state);
         frames(&mut ui, &state, 10);
         assert!(drawn(&mut ui) > before, "{what}: not drawn");

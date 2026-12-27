@@ -362,6 +362,7 @@ impl<A: AudioOut> Session<A> {
             return "none";
         };
         [
+            (ui.console_open(), "console"),
             (ui.message_open(), "message box"),
             (ui.journal_open(), "journal"),
             (ui.map_open(), "map"),
