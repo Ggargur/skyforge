@@ -11,7 +11,8 @@ rumours line are followed.
 A response with "Hours Until Reset" is not said again by that speaker for that time, and a
 Say Once one without them never again by that speaker; another speaker may (saved, section
 `DLOG`; a save from before the speaker was kept holds its Say Once lines against
-everybody). Record versions up to 31 keep the flags and the reset time, in days, in `DATA`.
+everybody). A scene's looping line that is under its reset hours is silent between
+them: the loop goes on and says it again once they are over (unverified). Record versions up to 31 keep the flags and the reset time, in days, in `DATA`.
 
 A blocking branch's line is the greeting, and also the hello unless saying it would use it
 up (Say Once, reset hours) or lead on by itself. An exclusive branch is like any top-level
