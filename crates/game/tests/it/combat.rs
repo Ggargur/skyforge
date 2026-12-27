@@ -873,6 +873,10 @@ fn the_player_draws_looses_and_runs_out_of_arrows() {
         (flight - 1178.0 / ARROW_SPEED).abs() <= DT + 1e-4,
         "{flight}"
     );
+    // Where it met the target is kept, for the corpse's push.
+    let at = b.at.expect("a place");
+    let to = a.driver.ai.actor(a.npc).unwrap().feet();
+    assert!(at.distance(to) < 200.0, "{at} {to}");
     let armor = armor_share(&[CUIRASS_WORN], 20.0, false);
     close(b.damage, 17.5 * (1.0 - armor));
     assert!(a.driver.combat.arrows().is_empty());

@@ -1045,10 +1045,14 @@ impl Rig {
         self.world.add_head(actor.0, at, velocity)
     }
 
-    /// Pushes the ragdoll of `actor` (or the one it is about to get) at
-    /// `velocity` (game units a second): the blow that killed it.
-    pub fn push_corpse(&mut self, actor: GlobalFormId, velocity: Vec3) {
-        self.world.push_ragdoll(actor.0, velocity);
+    /// Pushes the ragdoll of `actor` (or the one it is about to get) by
+    /// the blow that killed it, at `velocity` (game units a second) on
+    /// the whole and landing at `at` (without one, on every body alike).
+    pub fn push_corpse(&mut self, actor: GlobalFormId, velocity: Vec3, at: Option<Vec3>) {
+        match at {
+            Some(at) => self.world.strike_ragdoll(actor.0, velocity, at),
+            None => self.world.push_ragdoll(actor.0, velocity),
+        }
     }
 
     /// Where the corpse `actor`'s ragdoll lies: its pelvis (its first

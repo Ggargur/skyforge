@@ -908,8 +908,8 @@ impl<A: AudioOut> Session<A> {
                 self.audio.as_mut(),
             );
         }
-        for &(victim, push) in &o.kill_pushes {
-            self.rig.push_corpse(victim, push);
+        for &(victim, push, at) in &o.kill_pushes {
+            self.rig.push_corpse(victim, push, at);
         }
         // The sprays fly and fall; the blood stays a while.
         self.hit_effects.update(dt);
@@ -1044,6 +1044,7 @@ mod tests {
                 sneak: 1.0,
                 source: Some(GlobalFormId::new(0, 0x12EB7)),
                 blocked_with: None,
+                at: None,
             };
             let from = Some(Vec3::X * 100.0);
             let to = Some(Vec3::ZERO);
