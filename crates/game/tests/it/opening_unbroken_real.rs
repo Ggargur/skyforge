@@ -261,6 +261,12 @@ pub(crate) fn attack_done(r: &Headless, stage: u16) -> bool {
     quest.is_some_and(|q| q.stages_done.contains(&stage))
 }
 
+/// Both positions are feet: a point a turn of the stairs below or above is
+/// not reached.
+fn reached(here: glam::Vec3, p: glam::Vec3) -> bool {
+    p.truncate().distance(here.truncate()) < 55.0 && (p.z - here.z).abs() < 100.0
+}
+
 /// The points of the navmesh's way from `from` to `to`, the next one last;
 /// none where it knows no way.
 fn way_round(r: &Headless, from: glam::Vec3, to: glam::Vec3) -> Vec<glam::Vec3> {
@@ -315,6 +321,12 @@ impl Follower {
             repeat: false,
             text: None,
         }
+    }
+
+    /// The player was put elsewhere, by a load: it goes on from the point
+    /// of the trail nearest to it.
+    pub(crate) fn moved(&mut self) {
+        self.headed = true;
     }
 
     /// Lets go of the keys.
@@ -378,17 +390,12 @@ impl Follower {
             self.at = self.nearest_of(here, self.trail.len());
             self.round.clear();
         }
-        // Both positions are feet: a point a turn of the stairs below or
-        // above is not reached.
-        let reached = |p: glam::Vec3| {
-            p.truncate().distance(here.truncate()) < 55.0 && (p.z - here.z).abs() < 100.0
-        };
-        while self.round.last().is_some_and(|p| reached(*p)) {
+        while self.round.last().is_some_and(|p| reached(here, *p)) {
             self.round.pop();
         }
         while self.round.is_empty()
             && self.at + 1 < self.trail.len()
-            && reached(self.trail[self.at])
+            && reached(here, self.trail[self.at])
         {
             self.at += 1;
         }
@@ -496,6 +503,20 @@ impl Follower {
             input.keys.push(Self::key(KeyCode::Space, ground));
         }
         step(r, &input);
+    }
+
+    /// Walks on to `to` by the navmesh's way, straight where it knows
+    /// none.
+    pub(crate) fn go_to(&mut self, r: &mut Headless, to: glam::Vec3) {
+        let here = position(r, r.session.runtime().expect("scripts").player());
+        if self.round.is_empty() {
+            self.round = way_round(r, here, to);
+        }
+        while self.round.len() > 1 && self.round.last().is_some_and(|p| reached(here, *p)) {
+            self.round.pop();
+        }
+        let next = self.round.last().copied().unwrap_or(to);
+        self.head(r, next, false);
     }
 
     /// Follows until `MQ101DragonAttack` has done `stage`.
