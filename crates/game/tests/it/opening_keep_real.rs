@@ -416,6 +416,34 @@ fn hadvars_first_fight(r: &mut Headless, turns: f32) {
     }
 }
 
+/// The door from the foot of the stairs into the store room. Whoever goes
+/// through shuts it behind him.
+const STORE_ROOM_DOOR: GlobalFormId = GlobalFormId(0x0009_38F2);
+/// The middle of its leaf.
+const STORE_ROOM_LEAF: Vec3 = Vec3::new(1152.0, 4176.0, -70.0);
+
+/// The player who comes to the store room's door after his guide has shut
+/// it opens it, with the use key.
+fn open_the_store_room(r: &mut Headless, follower: &mut Follower) {
+    let here = position(r, player(r));
+    let rt = r.session.runtime().expect("scripts");
+    // `GetOpenState`: 3 is closed.
+    let shut = rt
+        .reference_info(STORE_ROOM_DOOR)
+        .expect("the door")
+        .open_state
+        == 3;
+    let before_it = here.x < STORE_ROOM_LEAF.x && here.distance(STORE_ROOM_LEAF) < 120.0;
+    if shut && before_it {
+        follower.stop(r);
+        // It may have jumped at the door: it lands first.
+        follower.stand(r, 15);
+        r.face(STORE_ROOM_LEAF);
+        r.tap(KeyCode::KeyE);
+        follower.stand(r, 15);
+    }
+}
+
 /// On after Hadvar from the first room: down the stairs (305) and through
 /// the store room's fight (310, 320, 340), all of it his and the others'.
 /// He stood at the foot of the stairs while he took an enemy through a wall.
@@ -430,6 +458,7 @@ fn hadvars_way_down(r: &mut Headless, turns: f32) {
             position(r, alias(r, Side::Hadvar.guide())),
             position(r, player(r))
         );
+        open_the_store_room(r, &mut follower);
         follower.frame(r);
         frames += 1;
     }
@@ -463,6 +492,7 @@ fn ralofs_way_down(r: &mut Headless, turns: f32) {
                     .and_then(|rt| rt.quest(OPENING_QUEST))
                     .map(|q| q.stages_done)
             );
+            open_the_store_room(r, &mut follower);
             // Ralof waits round the corner for the player to come up to
             // him (stage 360, the trigger's box): once at his heels, on
             // into the box.

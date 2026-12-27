@@ -336,6 +336,14 @@ impl Follower {
         }
     }
 
+    /// Stands for `frames`, still noting where the one followed goes.
+    pub(crate) fn stand(&mut self, r: &mut Headless, frames: usize) {
+        for _ in 0..frames {
+            self.watch(r);
+            step(r, &Input::default());
+        }
+    }
+
     pub(crate) fn frame(&mut self, r: &mut Headless) {
         use std::f32::consts::{PI, TAU};
         let me = r.session.runtime().expect("scripts").player();
