@@ -39,6 +39,7 @@ Answers go to stdout, errors to stderr; the exit code is 0 when it worked,
 /// The game is the program skyforge-viewer. It is reached over a Unix socket
 /// it opens with --console-socket: one `start` started, or one somebody is
 /// playing.
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Debug, Parser)]
 #[command(name = "skyforge-ctl", after_help = EXAMPLES)]
 pub struct Cli {
@@ -50,6 +51,8 @@ pub struct Cli {
     command: Command,
 }
 
+// Without Unix sockets only `compare` reads its fields.
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Starts the game with a socket, and returns once the player stands.
