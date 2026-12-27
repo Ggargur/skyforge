@@ -67,6 +67,7 @@ impl Meshes {
     }
 }
 
+const GREEN_THUMB: u32 = 0x0010_5F2E;
 const GOLD: u32 = 0x0000_000F;
 
 fn id(r: u32) -> GlobalFormId {
@@ -210,5 +211,9 @@ fn plants_and_purses_are_harvested_saved_and_grow_back() {
     r.session.pass_time(24.0 * 31.0);
     go(&mut r, MUSHROOM, (-90, 0, 0));
     assert!(!harvested(&r, MUSHROOM), "grown back");
-    assert_eq!(harvest(&mut r, &meshes, MUSHROOM, "Fly Amanita"), 1);
+    // Grown again, and Green Thumb gathers two.
+    let rt = r.session.runtime_mut().expect("runtime");
+    let player = rt.player();
+    assert!(rt.add_perk(player, id(GREEN_THUMB)), "the perk");
+    assert_eq!(harvest(&mut r, &meshes, MUSHROOM, "Fly Amanita"), 2);
 }

@@ -689,3 +689,49 @@ fn remove_all_items_drops_ownership_unless_told_to_keep_it() {
         assert_eq!(inv.stolen_count(iid(SWORD)), stolen, "{keep:?}");
     }
 }
+
+#[test]
+fn a_harvest_gives_once_stays_saved_and_an_owned_one_is_theft() {
+    let (mut rt, _) = booted();
+    let (me, bush) = (rt.player(), iid(ROOM_BUSH));
+    let got = rt.harvest(bush, me, 0).expect("a plant");
+    assert_eq!(got.items, [(iid(APPLE), 1)]);
+    assert_eq!(got.owner, Some(iid(NPC)));
+    assert_eq!(rt.item_count(me, iid(APPLE)), 1);
+    assert_eq!(rt.peek_inventory(me).stolen.get(&iid(APPLE)), Some(&1));
+    assert_eq!(rt.query_stat("Items Stolen"), 1);
+    assert_eq!(rt.harvest(bush, me, 0), None, "nothing left");
+    assert_eq!(rt.harvested_look(bush), Some(false), "a FLOR");
+    // Nothing else is a plant.
+    assert_eq!(rt.harvest(iid(ROOM_SWORD), me, 0), None);
+    assert!(!rt.is_harvested(iid(ROOM_SWORD)));
+
+    // A save brings it back, also over a game where it is not harvested.
+    let saved = rt.snapshot();
+    let (mut other, _) = booted();
+    other.restore(&saved);
+    assert!(other.is_harvested(bush));
+    // So does a script's `Reset` of it.
+    let at = obj(bush, "ObjectReference");
+    common::call(&mut other, at, "Reset", vec![Value::None]);
+    assert!(!other.is_harvested(bush), "reset");
+    other.restore(&saved);
+    // And a game loaded over takes a harvest back.
+    other.restore(&booted().0.snapshot());
+    assert!(!other.is_harvested(bush));
+}
+
+#[test]
+fn a_harvest_rolls_leveled_lists_and_the_seasons_chance() {
+    let (mut rt, _) = booted();
+    let me = rt.player();
+    // Four chances of 0 are no chance rule; a list is rolled.
+    let got = rt.harvest(iid(ROOM_PURSE), me, 2).expect("a purse");
+    assert_eq!(got.items, [(iid(COIN), 5)]);
+    assert_eq!(got.owner, None);
+    // 0 in spring: harvested, with nothing.
+    let bush = iid(ROOM_WINTER_BUSH);
+    let got = rt.harvest(bush, me, 0).expect("a plant");
+    assert_eq!(got.items, []);
+    assert!(rt.is_harvested(bush));
+}

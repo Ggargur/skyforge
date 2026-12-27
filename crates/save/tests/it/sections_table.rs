@@ -686,7 +686,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
     (*b"FLWR", 1, 38, 0x2ed52774dec0a8a8),
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
-    (*b"HARV", 1, 0, 0x0),
+    (*b"HARV", 1, 5, 0xc707cec7b25cf739),
     (*b"INVT", 3, 69, 0x99f110501b2dfc77),
     (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),

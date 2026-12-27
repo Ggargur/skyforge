@@ -207,4 +207,16 @@ mod tests {
     fn a_huge_count_does_not_panic() {
         assert!(StartDate::default().date_text(1e300).contains("4E"));
     }
+
+    #[test]
+    fn the_seasons_are_the_months_by_threes_from_first_seed() {
+        // The game starts in Last Seed, the summer's last month.
+        let start = StartDate::default();
+        assert_eq!(start.season(0.0), 1);
+        assert_eq!(start.season(15.0), 2, "Hearthfire");
+        let new_year = StartDate::new(1.0, 0.0, 202.0);
+        assert_eq!(new_year.season(0.0), 3, "Morning Star");
+        assert_eq!(new_year.season(59.0), 0, "First Seed");
+        assert_eq!(start.season(f64::NAN), 1);
+    }
 }
