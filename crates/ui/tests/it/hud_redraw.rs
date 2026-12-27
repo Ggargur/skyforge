@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sky_ui::{
-    CrosshairTarget, Hud, HudState, Menu, SurvivalHud, UiAssets, UiGpu, UiLayer, UiOptions,
+    CompassMarker, CrosshairTarget, Hud, HudState, Menu, StealthHud, SurvivalHud, UiAssets, UiGpu,
+    UiLayer, UiOptions,
 };
 use sky_vfs::Vfs;
 
@@ -102,7 +103,7 @@ fn a_picture_left_as_it_was_is_the_one_a_new_draw_makes() {
     };
     let mut state = HudState::default();
     let mut pictures = std::collections::HashSet::new();
-    for i in 0..900 {
+    for i in 0..1200 {
         match i {
             60 => state.health = 0.4,
             150 => hud.subtitle(Some("Vex: Whatever.")),
@@ -116,6 +117,24 @@ fn a_picture_left_as_it_was_is_the_one_a_new_draw_makes() {
             }
             600 => hud.menu_mut().resize(960, 540),
             700 => state.health = 1.0,
+            760 => {
+                state.stealth = Some(StealthHud {
+                    meter: 0.5,
+                    detected: false,
+                    text: "Hidden".into(),
+                });
+            }
+            820 => hud.help(Some("Press to sneak.")),
+            880 => hud.set_mode(Some("InventoryMode")),
+            940 => hud.set_mode(None),
+            1000 => hud.settings(false, 0.5),
+            1060 => {
+                state.markers = vec![CompassMarker {
+                    bearing: 45.0,
+                    alpha: 1.0,
+                    frame: 1,
+                }];
+            }
             _ => {}
         }
         hud.update(&state);
