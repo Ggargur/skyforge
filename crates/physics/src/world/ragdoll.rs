@@ -788,6 +788,9 @@ impl CollisionWorld {
         for (i, &(h, m, centre)) in bodies.iter().enumerate() {
             let share = 1.0 - BY_PLACE + BY_PLACE * near(centre) * mass / weighed;
             let gain = havok_point(velocity * share);
+            if !gain.is_finite() {
+                continue;
+            }
             let Some(b) = self.physics.bodies.get_mut(h) else {
                 continue;
             };
@@ -1420,6 +1423,32 @@ mod tests {
         assert_eq!(extra(&w), 0);
         steps(&mut w, 600);
         assert_eq!(extra(&w), SETTLE_ITERATIONS);
+    }
+
+    /// A corpse asleep wakes to a blow, a lone ball takes it whole, and a
+    /// blow still waiting does not cross a load.
+    #[test]
+    fn a_blow_reaches_a_sleeping_corpse_and_a_lone_head_and_no_loaded_game() {
+        let mut w = world();
+        floor(&mut w);
+        chain_rig(&mut w, "meshes/s.nif");
+        w.add_actor_ragdoll(3, "meshes/s.nif", Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        steps(&mut w, 900);
+        assert!(w.ragdoll_asleep(3));
+        let v = Vec3::new(100.0, 0.0, 0.0);
+        w.strike_ragdoll(3, v, Vec3::new(0.0, 0.0, 500.0));
+        assert!(!w.ragdoll_asleep(3));
+
+        let at = Mat4::from_translation(Vec3::new(200.0, 0.0, 150.0));
+        assert!(w.add_head(5, at, Vec3::ZERO));
+        w.strike_ragdoll(head_key(5), v, Vec3::new(0.0, 0.0, 150.0));
+        let head = w.ragdolls[&head_key(5)].bodies[0].1;
+        let got = game_point(w.physics.bodies[head].linvel());
+        assert!((got - v).length() < 0.5, "{got}");
+
+        w.strike_ragdoll(9, v, Vec3::ZERO);
+        w.restore_ragdolls(Vec::new());
+        assert!(w.pending_pushes.is_empty());
     }
 
     #[test]
