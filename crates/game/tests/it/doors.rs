@@ -187,6 +187,7 @@ fn a_faded_frame_scales_every_light_toward_black() {
         color: Vec3::ONE,
         radius: 100.0,
         falloff: 1.0,
+        flicker: None,
     });
     assert_eq!(doors::faded(&l, 0.0), l);
     let half = doors::faded(&l, 0.5);

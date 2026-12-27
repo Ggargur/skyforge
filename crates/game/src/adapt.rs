@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 use sky_render::face_tint;
 use sky_render::{
-    ActorAnimation, ActorPart, ActorRecipe, AlternateTextures, Fog, Instance, Lighting, PartMorph,
-    PointLight, ShapeTextureSet,
+    ActorAnimation, ActorPart, ActorRecipe, AlternateTextures, Flicker, Fog, Instance, Lighting,
+    PartMorph, PointLight, ShapeTextureSet,
 };
 use sky_world::actors::TXST_NIF_SLOT;
 use sky_world::alternate::TXST_NO_SPECULAR;
@@ -442,6 +442,30 @@ pub const LIGHT_OFF_BY_DEFAULT: u32 = 0x0020;
 /// LIGH `DATA` flag: a negative light, which removes light.
 pub const LIGHT_NEGATIVE: u32 = 0x0004;
 
+/// LIGH `DATA` flags of a light that flickers ("Flicker", "Flicker Slow":
+/// xEdit's definitions; no source says what slows the second).
+const LIGHT_FLICKERS: u32 = 0x0008 | 0x0040;
+/// LIGH `DATA` flags of a light that pulses ("Pulse", "Pulse Slow").
+const LIGHT_PULSES: u32 = 0x0080 | 0x0100;
+
+/// How the light changes over time, `fade` being its full strength. The
+/// period is stored as 1 / seconds (UESP, the LIGH format, "1/Period") and
+/// the intensity amplitude is taken in the fade's units.
+fn flicker(l: &LightInstance, fade: f32) -> Option<Flicker> {
+    if l.data.flags & (LIGHT_FLICKERS | LIGHT_PULSES) == 0 {
+        return None;
+    }
+    let period = 1.0 / l.data.flicker_period;
+    let amplitude = l.data.flicker_intensity;
+    let dims = amplitude > 0.0 && period.is_finite() && period > 0.0;
+    dims.then(|| Flicker {
+        period,
+        depth: (amplitude / fade).min(1.0),
+        pulse: l.data.flags & LIGHT_PULSES != 0,
+        seed: l.reference.0,
+    })
+}
+
 /// A point light for one placed `LIGH` reference; `None` when hidden,
 /// off by default, or useless (zero radius or intensity).
 ///
@@ -452,8 +476,11 @@ pub const LIGHT_NEGATIVE: u32 = 0x0004;
 /// * attenuation is `saturate(1 - d / radius) ^ falloff` with the LIGH
 ///   falloff exponent (1 = linear). This is the best public description
 ///   (Creation Kit wiki) and is not verified against the game;
-/// * spotlights are treated as point lights and flicker/pulse are ignored
-///   (they need time-driven state).
+/// * spotlights are treated as point lights;
+/// * a flickering or pulsing light carries how it dims
+///   ([`PointLight::flicker`]). TODO(unverified): its movement amplitude,
+///   which the game scales by the ini setting `fFlickerMovement` (CK wiki
+///   "Light") of no public value, is not applied.
 pub fn point_light(l: &LightInstance) -> Option<PointLight> {
     if !is_visible(&l.flags) {
         return None;
@@ -480,6 +507,7 @@ pub fn point_light_when_enabled(l: &LightInstance) -> Option<PointLight> {
         } else {
             1.0
         },
+        flicker: flicker(l, intensity),
     })
 }
 
@@ -993,6 +1021,31 @@ mod tests {
                 initially_disabled: disabled,
                 ..RefFlags::default()
             },
+        }
+    }
+
+    #[test]
+    fn a_flickering_or_pulsing_light_says_how_it_dims() {
+        let mut l = light(512, None, 0x0000_80FF, false);
+        l.fade = 2.0;
+        l.data.flicker_period = 0.25;
+        l.data.flicker_intensity = 0.5;
+        assert_eq!(point_light(&l).unwrap().flicker, None, "no effect flag");
+        l.data.flags = 0x0008;
+        let f = point_light(&l).unwrap().flicker.unwrap();
+        assert_eq!((f.period, f.depth, f.pulse), (4.0, 0.25, false));
+        l.data.flags = 0x0080;
+        assert!(point_light(&l).unwrap().flicker.unwrap().pulse);
+        l.data.flicker_intensity = 9.0;
+        assert_eq!(point_light(&l).unwrap().flicker.unwrap().depth, 1.0);
+        for bad in [0.0, -0.5, f32::NAN, f32::INFINITY] {
+            l.data.flicker_period = bad;
+            assert_eq!(point_light(&l).unwrap().flicker, None, "period {bad}");
+        }
+        l.data.flicker_period = 1.0;
+        for bad in [0.0, -1.0, f32::NAN] {
+            l.data.flicker_intensity = bad;
+            assert_eq!(point_light(&l).unwrap().flicker, None, "amplitude {bad}");
         }
     }
 

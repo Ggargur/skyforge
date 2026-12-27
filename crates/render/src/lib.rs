@@ -49,7 +49,7 @@ pub use frame_copy::FrameCopier;
 pub use grade::{ColorGrade, GradeChange};
 pub use grass::{GrassBatch, GrassFrame, GrassInstance, GrassMesh};
 pub use instances::parse_instances;
-pub use lights::{Fog, LightSelector, Lighting, PointLight, ShadingSpace};
+pub use lights::{Flicker, Fog, LightSelector, Lighting, PointLight, ShadingSpace};
 pub use map_picture::MapShot;
 pub use material::{Material, PipelineKey};
 pub use mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh, ray_box};

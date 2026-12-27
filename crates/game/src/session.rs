@@ -145,6 +145,7 @@ pub fn torch_light(position: Vec3) -> PointLight {
         color: Vec3::new(1.0, 0.8, 0.55),
         radius: 600.0,
         falloff: 1.0,
+        flicker: None,
     }
 }
 
@@ -527,6 +528,8 @@ pub struct Session<A: AudioOut> {
     lighting: Lighting,
     /// Stable choice of the 16 evaluated point lights.
     selector: LightSelector,
+    /// Seconds the world has run, for the flickering lights.
+    light_time: f64,
     clear: wgpu::Color,
     /// Lights of spells this frame.
     spell_lights: Vec<PointLight>,
@@ -912,6 +915,7 @@ impl<A: AudioOut> Session<A> {
             all_resident: false,
             lighting,
             selector: LightSelector::new(64.0),
+            light_time: 0.0,
             clear,
             spell_lights: Vec::new(),
             emitters: crate::emittance::Emitters::default(),

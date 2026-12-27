@@ -272,6 +272,7 @@ pub fn reading_light(eye: Vec3) -> sky_render::PointLight {
         color: Vec3::splat(1.0),
         radius: VIEW_DISTANCE * 3.0,
         falloff: 1.0,
+        flicker: None,
     }
 }
 

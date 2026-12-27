@@ -847,6 +847,7 @@ impl<A: AudioOut> Session<A> {
             color,
             radius,
             falloff: 1.0,
+            flicker: None,
         };
         for l in &o.spell_lights {
             let lit = l.light.and_then(|id| ai.spell_art.light(world, id));
