@@ -8,7 +8,8 @@
 //! is one the character controller ignores, so the world's own model
 //! loading drops them); they collide with the world but not with one
 //! another (as Havok's ragdolls, one system group) nor with the actors'
-//! capsules.
+//! capsules. Each turns with the inertia and the damping its skeleton
+//! gives it, as they are.
 //!
 //! A body starts where its bone is (a transform relative to the rest
 //! pose, [`CollisionWorld::add_ragdoll`]), with the velocity given, and
@@ -25,13 +26,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use glam::{Mat4, Quat, Vec3};
-use rapier3d::math::{Pose, Rotation, Vector};
+use rapier3d::math::{Matrix, Pose, Rotation, Vector};
 use rapier3d::parry::shape::SharedShape;
-use rapier3d::prelude::{ActiveHooks, ImpulseJointHandle, Ray, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ActiveHooks, ImpulseJointHandle, MassProperties, Ray, RigidBodyBuilder, RigidBodyHandle,
+};
 
 use super::{CollisionWorld, body_mass, draw_id, game_point, havok_point, joint, quat_of, solid};
 use crate::build::{Role, model_shapes};
-use crate::collision::{Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece};
+use crate::collision::{BodyParams, Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece};
 use crate::fall::{Tumble, deep_water};
 use crate::hull::{CONTROLLER_LAYER, Hull, HullPart};
 use crate::player::PlayerConfig;
@@ -92,6 +95,7 @@ pub(super) const PENDING_PUSH_STEPS: u64 = 120;
 /// TODO(unverified): sized to a human head, not read from the game.
 const HEAD_RADIUS: f32 = 9.0;
 const HEAD_MASS: f32 = 5.0;
+const HEAD_DAMPING: f32 = 0.5;
 
 /// The bit a severed head's key has over its actor's ([`head_key`]).
 pub(super) const HEAD_BIT: u64 = 1 << 62;
@@ -274,6 +278,31 @@ fn ragdoll_role(p: &Part) -> Role {
     }
 }
 
+/// Least a principal moment of an authored inertia may be, as a part of
+/// the shape's largest, before it is taken as broken: the smallest in the
+/// game's skeletons is about 0.007.
+const LEAST_INERTIA: f32 = 1.0e-3;
+
+/// `mass` (a body's, its inertia from the shape) with the skeleton's
+/// authored inertia instead, if it has one that a body can turn by.
+fn authored_inertia(mass: MassProperties, inertia: Option<glam::Mat3>) -> MassProperties {
+    let Some(i) = inertia else {
+        return mass;
+    };
+    let authored = MassProperties::with_inertia_matrix(
+        mass.local_com,
+        mass.mass(),
+        Matrix::from_cols_array(&i.to_cols_array()),
+    );
+    let least = mass.principal_inertia().max_element() * LEAST_INERTIA;
+    let moments = authored.principal_inertia();
+    if moments.is_finite() && moments.min_element() > least {
+        authored
+    } else {
+        mass
+    }
+}
+
 /// Where an actor's node of a lowercase name is, node to world.
 pub type BoneAt<'a> = dyn Fn(&str) -> Option<Mat4> + 'a;
 
@@ -328,6 +357,7 @@ impl CollisionWorld {
             if b.centre_of_mass.is_finite() {
                 mass.local_com = b.centre_of_mass;
             }
+            mass = authored_inertia(mass, b.inertia);
             // Model to world for this body: the placement times the
             // bone's move from rest, scale taken out (bodies are rigid).
             let now = xf * start(b.node).unwrap_or(Mat4::IDENTITY);
@@ -341,7 +371,9 @@ impl CollisionWorld {
                 .pose(pose)
                 .linvel(havok_point(velocity))
                 .linear_damping(b.params.linear_damping.max(0.1))
-                .angular_damping(b.params.angular_damping.max(0.5))
+                // The skeleton's: a floor of our own slowed every limb.
+                // A negative one would feed the spin.
+                .angular_damping(b.params.angular_damping.max(0.0))
                 .ccd_enabled(true)
                 .user_data(u128::from(id));
             let h = self.physics.insert_body(rb);
@@ -704,6 +736,12 @@ impl CollisionWorld {
                     center: Vec3::ZERO,
                     radius: HEAD_RADIUS / HAVOK_SCALE,
                 }],
+                // A ball has nothing to stop it rolling but this.
+                // TODO(unverified): not the skeleton's.
+                body: BodyParams {
+                    angular_damping: HEAD_DAMPING,
+                    ..BodyParams::default()
+                },
                 ..Part::default()
             }],
             joints: Vec::new(),
@@ -1170,6 +1208,69 @@ mod tests {
         w.restore_ragdolls(Vec::new());
         steps(&mut w, 900);
         assert_eq!(w.take_ragdoll_falls(), []);
+    }
+
+    /// The angular damping and principal inertia (Havok units) of each of
+    /// `key`'s bodies.
+    fn turning(w: &CollisionWorld, key: u64) -> Vec<(f32, Vec3)> {
+        w.ragdolls[&key]
+            .bodies
+            .iter()
+            .map(|&(_, h)| {
+                let b = &w.physics.bodies[h];
+                let c = &w.physics.colliders[b.colliders()[0]];
+                let i = c.mass_properties().principal_inertia();
+                (b.angular_damping(), Vec3::new(i.x, i.y, i.z))
+            })
+            .collect()
+    }
+
+    /// A limb turns by what its skeleton says, not by the capsule's shape
+    /// nor with a damping of our own.
+    #[test]
+    fn a_body_turns_with_its_skeletons_inertia_and_damping() {
+        let authored = Vec3::new(0.3, 0.2, 0.1);
+        let made = |inertia: Option<Vec3>, damping: f32, scale: f32| {
+            let mut model = chain();
+            for p in &mut model.parts {
+                p.inertia = inertia.map(glam::Mat3::from_diagonal);
+                p.body.angular_damping = damping;
+            }
+            let mut w = world();
+            let xf = Mat4::from_scale(Vec3::splat(scale));
+            assert_eq!(w.add_ragdoll(7, &model, xf, &|_| None, Vec3::ZERO), 3);
+            turning(&w, 7)
+        };
+        let sorted = |v: Vec3| {
+            let mut a = v.to_array();
+            a.sort_by(f32::total_cmp);
+            Vec3::from_array(a)
+        };
+        let of_shape = made(None, 0.05, 1.0)[0].1;
+        for (damping, i) in made(Some(authored), 0.05, 1.0) {
+            assert_eq!(damping, 0.05);
+            assert!(sorted(i).distance(sorted(authored)) < 1e-4, "{i}");
+        }
+        // Twice as large: the same mass twice as far from the centre.
+        let big = sorted(made(Some(authored), 0.05, 2.0)[0].1);
+        assert!(big.distance(sorted(authored) * 4.0) < 1e-3, "{big}");
+        // What no body can turn by is left to the shape, and a damping
+        // that would feed a spin is none.
+        for bad in [
+            Vec3::ZERO,
+            Vec3::splat(-1.0),
+            Vec3::splat(f32::NAN),
+            Vec3::splat(f32::INFINITY),
+            Vec3::splat(1.0e-30),
+            Vec3::new(1.0, 1.0, 0.0),
+        ] {
+            let (damping, i) = made(Some(bad), -3.0, 1.0)[0];
+            assert_eq!(damping, 0.0);
+            assert!(i.distance(of_shape) < 1e-5, "{bad}: {i}");
+        }
+        for bad in [f32::NAN, f32::NEG_INFINITY] {
+            assert_eq!(made(None, bad, 1.0)[0].0, 0.0);
+        }
     }
 
     #[test]

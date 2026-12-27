@@ -110,6 +110,9 @@ pub struct Part {
     pub body: BodyParams,
     /// The body's authored centre of mass in model space (Havok units).
     pub centre_of_mass: Vec3,
+    /// The body's authored inertia tensor about that centre, in model axes
+    /// (kg and Havok units); `None` without one that can be used.
+    pub inertia: Option<Mat3>,
     pub pieces: Vec<Piece>,
     /// The Havok material of each piece (`SkyrimHavokMaterial`: the CRC32
     /// of the lowercase material name), in the order of `pieces`; 0 when
@@ -414,6 +417,7 @@ pub fn model_collision(nif: &Nif) -> ModelCollision {
                         ));
                         if c.is_finite() { c } else { Vec3::ZERO }
                     },
+                    inertia: inertia_of(&rb.inertia, xf),
                     pieces: Vec::new(),
                     materials: Vec::new(),
                 };
@@ -667,6 +671,20 @@ fn split_by_filter(base: Part, pieces: Vec<Tagged>) -> Vec<Part> {
     parts
 }
 
+/// The `cinfo`'s inertia tensor (three columns of four floats, in the
+/// body's axes) turned into the model's axes by the body's frame `xf`.
+fn inertia_of(m: &[f32; 12], xf: Affine3A) -> Option<Mat3> {
+    let body = Mat3::from_cols(
+        Vec3::new(m[0], m[1], m[2]),
+        Vec3::new(m[4], m[5], m[6]),
+        Vec3::new(m[8], m[9], m[10]),
+    );
+    let (scale, turn, _) = xf.to_scale_rotation_translation();
+    let turn = Mat3::from_quat(turn);
+    let out = turn * body * turn.transpose() * (scale.x * scale.x);
+    out.is_finite().then_some(out)
+}
+
 fn mesh_piece(verts: &[[f32; 3]], tris: Vec<[u32; 3]>, xf: Affine3A) -> Option<Piece> {
     if tris.is_empty() {
         return None;
@@ -856,6 +874,19 @@ mod tests {
 
     fn approx(a: Vec3, b: Vec3) -> bool {
         (a - b).abs().max_element() < 1e-4
+    }
+
+    /// The tensor turns with the body's frame into the model's axes.
+    #[test]
+    fn an_inertia_is_read_in_the_models_axes() {
+        let mut m = [0.0; 12];
+        (m[0], m[5], m[10]) = (1.0, 2.0, 3.0);
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let i = inertia_of(&m, Affine3A::from_quat(quarter)).unwrap();
+        let want = Mat3::from_diagonal(Vec3::new(2.0, 1.0, 3.0));
+        assert!(i.abs_diff_eq(want, 1e-5), "{i}");
+        m[0] = f32::NAN;
+        assert_eq!(inertia_of(&m, Affine3A::IDENTITY), None);
     }
 
     #[test]

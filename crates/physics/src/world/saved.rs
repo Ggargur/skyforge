@@ -595,12 +595,13 @@ mod tests {
             assert_eq!(a.node, b.node);
             assert!((a.position - b.position).length() < 1e-3, "{a:?} {b:?}");
         }
+        // Where its bodies are (their transforms turn about the model's
+        // origin, far from them).
+        let places = w2.ragdoll_places(7).unwrap();
         steps(&mut w2, 60);
-        let head = |s: &[RagdollState]| s[0].bodies.iter().find(|b| b.node == 12).unwrap().position;
-        assert!(
-            (head(&w2.ragdoll_states()) - head(&saved)).length() < 5.0,
-            "it does not fall again"
-        );
+        for (a, b) in w2.ragdoll_places(7).unwrap().iter().zip(&places) {
+            assert!(a.distance(*b) < 5.0, "it does not fall again: {a} {b}");
+        }
     }
 
     /// A beheaded corpse is saved with its head as one of its bodies

@@ -332,7 +332,8 @@ These are listed in the crate docs:
 - character mass 90 kg;
 - the settle rules, the 128 bound and the 1024 bodies looked at a step;
 - the friction of terrain;
-- inertia from the shape around the authored centre of mass;
+- inertia from the shape around the authored centre of mass (ragdolls use
+  the skeleton's tensor, everything else the shape's);
 - whether the original sends a trigger leave when the trigger unloads;
 - the joint mapping details (#95).
 
