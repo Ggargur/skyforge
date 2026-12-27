@@ -201,11 +201,13 @@ Done:
 - Magic, favourites, skills, training, sleep and wait menus
 - Main menu, loading screens, character creation
 - Journal: quests, stats, save and load, settings, controls, help
+- Console commands on a session, no menu yet: help, state, prid, quest stages and variables, position, actor values, inventory
 - Mouse wheel, interface translations, mods' menus under a script budget
 
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
 - Quest messages on the HUD (#516); menu pause leftovers (#322); CLIK keys (#177); controls (#297)
+- Console: the commands that change the game (additem, setstage, coc, tgm and others); its menu and remote fronts (#607)
 
 ### Map and travel
 
