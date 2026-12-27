@@ -305,6 +305,7 @@ pub fn plugin() -> Vec<u8> {
     // Quests.
     let start = [
         sub(b"EDID", &zstr("StartQuest")),
+        sub(b"FULL", &zstr("The Start")),
         sub(
             b"VMAD",
             &quest_vmad(

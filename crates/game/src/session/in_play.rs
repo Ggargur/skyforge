@@ -112,6 +112,8 @@ impl<A: AudioOut> Session<A> {
         // Its message boxes: one left up would hold the loaded world still.
         if let Some(ui) = self.ui.as_mut() {
             ui.clear_messages();
+            // And the quest news of the game left.
+            ui.clear_announcements();
         }
         // The item menus (the favourites are the runtime's).
         if self.items.trading_with().is_some()

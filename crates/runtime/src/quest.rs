@@ -150,6 +150,8 @@ pub struct TargetDef {
 pub struct QuestDef {
     pub id: GlobalFormId,
     pub edid: String,
+    /// Has a name (`FULL`).
+    pub named: bool,
     pub data: QuestData,
     /// The quest's dialogue conditions (run on the speaker).
     pub dialogue_conditions: Vec<Cond>,
@@ -277,6 +279,7 @@ impl QuestDef {
             Ok(Some(QuestDef {
                 id,
                 edid: q.edid.to_string(),
+                named: q.full.is_some(),
                 data: q.data.unwrap_or_default(),
                 dialogue_conditions: conds(&q.dialogue_conditions),
                 // TODO(unverified): the story manager has no VM here, so
@@ -351,6 +354,9 @@ pub struct ObjectiveState {
     pub displayed: bool,
     pub completed: bool,
     pub failed: bool,
+    /// Displayed at some time of this run, hidden since or not: a quest
+    /// that has one was announced as started ([`crate::notices`]).
+    pub shown: bool,
 }
 
 /// The mutable state of one quest.

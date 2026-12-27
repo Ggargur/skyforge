@@ -24,7 +24,7 @@ use crate::console_menu::ConsoleMenu;
 use crate::crafting_menu::{CraftingEvent, CraftingMenu};
 use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
-use crate::hud::{Hud, HudState};
+use crate::hud::{Hud, HudState, QuestUpdate};
 use crate::item_menu::{ItemMenu, ItemMenuEvent, ItemMenuKind};
 use crate::journal_menu::{JournalData, JournalEvent, JournalMenu, JournalPage};
 use crate::level_up_menu::{LevelUpChoice, LevelUpMenu};
@@ -43,6 +43,8 @@ use crate::wheel::Wheel;
 use crate::{UiAssets, UiError};
 
 const HUD: &str = "interface/hudmenu.swf";
+/// HUD sounds kept until the host takes them.
+const MAX_HUD_SOUNDS: usize = 16;
 const MESSAGE_BOX: &str = "interface/messagebox.swf";
 const DIALOGUE: &str = "interface/dialoguemenu.swf";
 const INVENTORY: &str = "interface/inventorymenu.swf";
@@ -485,6 +487,8 @@ pub struct UiLayer {
     options: UiOptions,
     size: (u32, u32),
     hud: Option<Slot<Hud>>,
+    /// The sounds the HUD asked for, until the host takes them.
+    hud_sounds: Vec<String>,
     message: Option<Slot<MessageBox>>,
     dialogue: Option<Slot<DialogueMenu>>,
     inventory: Option<Slot<ItemMenu>>,
@@ -647,6 +651,7 @@ impl UiLayer {
             options,
             size,
             hud: None,
+            hud_sounds: Vec::new(),
             message: None,
             dialogue: None,
             inventory: None,
@@ -1332,12 +1337,13 @@ impl UiLayer {
             || self.journal_open()
     }
 
-    /// Whether [`UiLayer::render`] draws the HUD: not while the
-    /// lockpicking or the book menu stands for it. While crafting it is
-    /// drawn in its crafting mode ([`Hud::mode`]) over the crafting menu,
-    /// so what crafting tells the player shows.
+    /// Whether [`UiLayer::render`] draws the HUD: not under a loading
+    /// screen, nor while the lockpicking or the book menu stands for it.
+    /// While crafting it is drawn in its crafting mode ([`Hud::mode`]) over
+    /// the crafting menu, so what crafting tells the player shows.
     pub fn hud_drawn(&self) -> bool {
         self.hud.is_some()
+            && !self.loading_open()
             && !self.lockpicking_open()
             && !self.book_open()
             && !self.stats_open()
@@ -1348,6 +1354,27 @@ impl UiLayer {
             && !self.tween_open()
             && !self.journal_open()
             && !self.map_open()
+    }
+
+    /// A quest's news for the HUD ([`Hud::announce`]; logged without one).
+    pub fn announce(&mut self, update: QuestUpdate) {
+        match self.hud() {
+            Some(h) => h.announce(update),
+            None => eprintln!("quest update: {update:?}"),
+        }
+    }
+
+    /// Drops the HUD's announcements and the sounds it asked for.
+    pub fn clear_announcements(&mut self) {
+        if let Some(h) = self.hud() {
+            h.clear_announcements();
+        }
+        self.hud_sounds.clear();
+    }
+
+    /// The sounds the HUD's movie asked for ([`Hud::take_sounds`]).
+    pub fn take_hud_sounds(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.hud_sounds)
     }
 
     /// `Debug.Notification` (logged without a HUD).
@@ -1840,11 +1867,21 @@ impl UiLayer {
         let front = self.wheel_menu();
         self.wheel.frame(front);
         let mode = self.menu_hud_mode().or(state.mode);
+        let drawn = self.hud_drawn();
+        let mut sounds = Vec::new();
         if let Some(h) = self.hud() {
             h.set_mode(mode);
             h.update(state);
+            if drawn {
+                h.pump();
+            }
             h.menu_mut().advance(dt);
+            sounds = h.take_sounds();
         }
+        self.hud_sounds.append(&mut sounds);
+        // Nobody has to take them.
+        let over = self.hud_sounds.len().saturating_sub(MAX_HUD_SOUNDS);
+        self.hud_sounds.drain(..over);
         if let Some(m) = self.message_box() {
             m.update(dt);
         }

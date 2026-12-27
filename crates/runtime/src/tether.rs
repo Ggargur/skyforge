@@ -258,6 +258,14 @@ impl Runtime {
         st.tethers.iter().map(|(c, t)| (*c, *t)).collect()
     }
 
+    /// Whether `horse` has a cart tied to it that may move.
+    pub fn draws_cart(&self, horse: GlobalFormId) -> bool {
+        lock(&self.shared)
+            .tethers
+            .values()
+            .any(|t| t.horse == horse && !t.held)
+    }
+
     /// Where the host's cart `cart` has got to. A trail no save could hold
     /// is not taken.
     pub fn set_trail(&mut self, cart: GlobalFormId, trail: Trail) {

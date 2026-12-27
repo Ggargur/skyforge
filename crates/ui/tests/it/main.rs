@@ -16,6 +16,7 @@ mod map_menu;
 mod modded_menus;
 mod pausing;
 mod progression_menus;
+mod quest_updates;
 mod race_sex_menu;
 mod real_data;
 mod reopening;

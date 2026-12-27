@@ -55,6 +55,8 @@ pub enum Message {
         /// The record's owner quest, for the text's alias tags.
         quest: Option<GlobalFormId>,
     },
+    /// What the HUD announces of a quest.
+    Quest(crate::notices::QuestNotice),
     /// `Message.ShowAsHelpMessage`: the text of `message`, until the input
     /// event `event` is performed.
     Help {
@@ -860,6 +862,8 @@ impl State {
         run.completed = last.completed;
         run.failed = last.failed;
         run.objectives = last.objectives;
+        // Only the current run is announced.
+        run.objectives.values_mut().for_each(|o| o.shown = false);
         run.log = last.log;
     }
 
@@ -871,12 +875,15 @@ impl State {
         for index in defined.into_iter().flatten() {
             q.objectives.entry(index).or_default();
         }
-        for o in q.objectives.values_mut() {
-            if complete {
-                o.completed = true;
-            } else {
-                o.failed = true;
-            }
+        let all: Vec<u16> = q.objectives.keys().copied().collect();
+        for index in all {
+            self.change_objective(id, index, false, |o| {
+                if complete {
+                    o.completed = true;
+                } else {
+                    o.failed = true;
+                }
+            });
         }
     }
 
@@ -914,6 +921,21 @@ impl State {
         // runs without moving the quest back.
         st.stages_done.insert(index);
         st.stage = st.stage.max(stage);
+        // `SetStage` returns when the stage's work is done (CK wiki
+        // "SetCurrentStageID - Quest"), and here it does not wait: what
+        // ends the quest whatever the conditions say ends it now, so that
+        // the caller's next objective finds it over (`MQ102` stage 10
+        // completes `MQ101`, then shows its own).
+        let always = |f: fn(&crate::quest::LogEntryDef) -> bool| {
+            let entries = def.stage(index).into_iter().flat_map(|s| &s.log_entries);
+            entries.into_iter().any(|e| e.conditions.is_empty() && f(e))
+        };
+        if always(crate::quest::LogEntryDef::fails_quest) {
+            self.fail_quest(id);
+        }
+        if always(crate::quest::LogEntryDef::completes_quest) {
+            self.complete_quest(id);
+        }
         self.commands.push_back(Command::StageSet {
             quest: id,
             stage: index,

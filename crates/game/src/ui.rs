@@ -5,7 +5,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use sky_runtime::{Message, Runtime};
+use sky_loadorder::GlobalFormId;
+use sky_runtime::{Message, QuestNotice, Runtime};
 use sky_ui::{CrosshairTarget, HudState, SurvivalHud, UiKey, heading_from_yaw};
 use winit::keyboard::KeyCode;
 
@@ -59,6 +60,21 @@ pub struct UiMessages {
     pub help: Vec<Message>,
     /// `Message.Show` of messages that are not boxes, in order.
     pub shown: Vec<Message>,
+    /// The quests' news, in order.
+    pub quests: Vec<QuestNotice>,
+}
+
+/// The sound descriptor a movie of the HUD names, of the quest updates
+/// (`SNDR` editor ids of `Skyrim.esm`).
+pub fn hud_sound(name: &str) -> Option<GlobalFormId> {
+    let id = match name {
+        "UIQuestNew" => 0x3C7D0,
+        "UIQuestComplete" => 0x3D127,
+        "UIObjectiveNew" => 0xBEE60,
+        "UIObjectiveFade" => 0xBEE61,
+        _ => return None,
+    };
+    Some(GlobalFormId::new(0, id))
 }
 
 /// Splits the runtime's `Debug` messages into what the menus show;
@@ -71,6 +87,7 @@ pub fn ui_messages(messages: Vec<Message>) -> UiMessages {
             Message::MessageBox(t) => out.message_boxes.push(t),
             Message::Setting(name) => out.settings.push(name),
             m @ Message::Shown { .. } => out.shown.push(m),
+            Message::Quest(n) => out.quests.push(n),
             m @ (Message::Help { .. } | Message::ResetHelp(_)) => out.help.push(m),
             _ => {}
         }

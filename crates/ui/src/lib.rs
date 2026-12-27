@@ -72,8 +72,9 @@ pub use crafting_menu::{
 pub use dialogue_menu::{DialogueEvent, DialogueMenu, DialogueTopic};
 pub use fonts::{FontConfig, FontLibrary};
 pub use hud::{
-    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, PLAYER_SET_FRAME,
-    QUEST_DOOR_FRAME, QUEST_FRAME, StealthHud, SurvivalHud, heading_from_yaw, marker_frame,
+    CompassMarker, CrosshairTarget, Hud, HudState, MARKER_TYPES, MAX_WAITING, PLAYER_SET_FRAME,
+    QUEST_DOOR_FRAME, QUEST_FRAME, QuestUpdate, StealthHud, SurvivalHud, heading_from_yaw,
+    marker_frame,
 };
 pub use item_menu::{
     BarterInfo, FavoriteEntry, ItemCard, ItemKind, ItemMenu, ItemMenuEvent, ItemMenuKind, MenuItem,

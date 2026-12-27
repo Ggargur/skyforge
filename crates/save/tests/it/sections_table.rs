@@ -524,6 +524,7 @@ fn full_save() -> SaveGame {
             objectives: [(
                 10,
                 sky_runtime::ObjectiveState {
+                    shown: false,
                     displayed: true,
                     completed: true,
                     failed: false,

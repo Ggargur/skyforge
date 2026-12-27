@@ -50,6 +50,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
                 displayed: r.bool()?,
                 completed: r.bool()?,
                 failed: r.bool()?,
+                shown: false,
             };
             Ok(Some((index, state)))
         })?;

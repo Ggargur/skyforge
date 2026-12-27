@@ -62,6 +62,7 @@ mod natives_basics;
 mod natives_census;
 mod natives_state;
 mod natives_trials_real;
+mod notices;
 mod opening_natives;
 mod outfits;
 mod ownership;

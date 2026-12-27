@@ -1108,6 +1108,9 @@ impl Runtime {
         // Off the frame, as on a new game.
         st.warm_dialogue();
         st.quests = snap.quests.iter().cloned().collect();
+        // What was still to be announced is of the game left.
+        st.messages
+            .retain(|m| !matches!(m, crate::state::Message::Quest(_)));
         st.earlier_runs = snap.earlier_runs.iter().cloned().collect();
         st.started_once = snap.started_once.iter().copied().collect();
         st.aliases.clear();

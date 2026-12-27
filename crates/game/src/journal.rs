@@ -23,8 +23,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use sky_loadorder::GlobalFormId;
 use sky_records::quest::Qust;
 use sky_records::{Flst, FormRef, LString, RecordView};
-use sky_runtime::{ObjectNames, QuestStatus, Runtime};
-use sky_ui::{JournalControl, JournalHelp, JournalObjective, JournalQuest, JournalStat, SaveRow};
+use sky_runtime::{ObjectNames, ObjectiveChange, QuestNotice, QuestStatus, Runtime};
+use sky_ui::{
+    JournalControl, JournalHelp, JournalObjective, JournalQuest, JournalStat, QuestUpdate, SaveRow,
+};
 use sky_world::World;
 
 use crate::controls::{ControlMap, GAMEPLAY};
@@ -272,6 +274,80 @@ pub fn quests(
     }
     quests.sort_by(|a, b| (a.completed, a.kind, &a.name).cmp(&(b.completed, b.kind, &b.name)));
     (quests, misc)
+}
+
+/// The HUD's announcements of `notices`, in order: a banner of a quest
+/// with the objectives of it that follow, or objectives alone. The banners
+/// read "Started", "Completed" and "Failed" (CK wiki "Bethesda Tutorial
+/// Quest Objectives" and "Bethesda Tutorial Quest Loose Ends"), and a
+/// completed or failed objective says so ahead of its text (CK wiki
+/// "FailAllObjectives - Quest"; UESP "Skyrim talk:Pantea's Flute", a
+/// player's "Completed: Find Pantea's Flute").
+/// TODO(unverified): the words of a translated game (its settings
+/// `sQuestAddedText` "Quest added" and its like are not what those pages
+/// describe), and that a failed quest's banner has no sound.
+pub fn quest_updates(
+    rt: &mut Runtime,
+    world: &World<'_>,
+    names: Option<&Names>,
+    notices: &[QuestNotice],
+) -> Vec<QuestUpdate> {
+    let mut out: Vec<QuestUpdate> = Vec::new();
+    // The quest of the last announcement.
+    let mut last = None;
+    for &notice in notices {
+        let (id, banner) = match notice {
+            QuestNotice::Started(q) => (q, Some(("Started", "UIQuestNew"))),
+            QuestNotice::Completed(q) => (q, Some(("Completed", "UIQuestComplete"))),
+            QuestNotice::Failed(q) => (q, Some(("Failed", ""))),
+            QuestNotice::Objective { quest, .. } => (quest, None),
+        };
+        let Some(state) = rt.quest(id) else { continue };
+        let Some(record) = read(world, names, id, &state) else {
+            continue;
+        };
+        let expand = |text: &str| {
+            rt.expand_text_in(text.trim(), Some(id), &mut |base, form| {
+                let n = names?;
+                Some(ObjectNames {
+                    full: n.name_of(world, base, form)?,
+                    short: n.short_of(world, base, form),
+                })
+            })
+        };
+        if let Some((status, sound)) = banner {
+            out.push(QuestUpdate {
+                title: expand(&record.name),
+                status: status.to_owned(),
+                sound,
+                objectives: Vec::new(),
+            });
+            last = Some(id);
+            continue;
+        }
+        let QuestNotice::Objective { index, change, .. } = notice else {
+            continue;
+        };
+        // One hidden again since has nothing to say.
+        let Some((.., text)) = record.objectives.iter().find(|o| o.0 == index) else {
+            continue;
+        };
+        let status = match change {
+            ObjectiveChange::Displayed => "",
+            ObjectiveChange::Completed => "Completed",
+            ObjectiveChange::Failed => "Failed",
+        };
+        let line = (expand(text), status.to_owned());
+        match out.last_mut() {
+            Some(update) if last == Some(id) => update.objectives.push(line),
+            _ => out.push(QuestUpdate {
+                objectives: vec![line],
+                ..QuestUpdate::default()
+            }),
+        }
+        last = Some(id);
+    }
+    out
 }
 
 /// What a quest's record says of its state.

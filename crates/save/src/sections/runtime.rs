@@ -35,7 +35,10 @@ fn quest_state(w: &mut Writer<'_>, q: &QuestState) {
     w.len(q.objectives.len());
     for (&i, o) in &q.objectives {
         w.u32(u32::from(i));
-        w.u8(u8::from(o.displayed) | u8::from(o.completed) << 1 | u8::from(o.failed) << 2);
+        w.u8(u8::from(o.displayed)
+            | u8::from(o.completed) << 1
+            | u8::from(o.failed) << 2
+            | u8::from(o.shown) << 3);
     }
     w.bool(q.completed);
     w.bool(q.failed);
@@ -62,6 +65,7 @@ fn read_quest_state(r: &mut Reader<'_>) -> Result<QuestState> {
                     displayed: f & 1 != 0,
                     completed: f & 2 != 0,
                     failed: f & 4 != 0,
+                    shown: f & 8 != 0,
                 },
             ))
         })?

@@ -683,6 +683,8 @@ fn tracked_quests_have_the_targets_of_their_open_objectives() {
         call(rt, quest.clone(), name, vec![Value::Int(10), true.into()]);
     };
     show(&mut rt, "SetObjectiveDisplayed");
+    // Followed since its start-up stage showed the objective.
+    assert!(!rt.set_quest_active(q, false));
     assert_eq!(targets(&mut rt), [], "not tracked");
     assert_eq!(rt.objective_targets(q, 10).len(), 1, "tracked or not");
     assert_eq!(rt.objective_targets(q, 11), []);

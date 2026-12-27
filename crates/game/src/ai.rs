@@ -1511,6 +1511,10 @@ impl GameHost<'_, '_> {
 }
 
 impl AiHost for GameHost<'_, '_> {
+    fn draws_cart(&mut self, actor: GlobalFormId) -> bool {
+        self.runtime.is_some_and(|rt| rt.draws_cart(actor))
+    }
+
     fn may_use(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> bool {
         self.runtime.is_none_or(|rt| rt.may_use(actor, reference))
     }

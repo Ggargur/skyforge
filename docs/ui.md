@@ -32,6 +32,7 @@ for each.
 - Crosshair and activate prompt.
 - `Debug.Notification` lines, and "Iron Sword added" when the player gets
   an item.
+- [Quest news](#quest-news).
 - While crafting the HUD is still drawn, over the crafting menu, in the
   movie's `InventoryMode` (`ShowElements`): only the notifications and
   quest updates show, so what crafting tells the player (missing parts,
@@ -125,6 +126,21 @@ Unverified: which distance setting does what, the discovery music per type,
 the notification's look, and what the game shows in the children that use map
 data but do not pass the test above (Blackreach, the Soul Cairn, Sovngarde,
 Apocrypha and others).
+
+## Quest news
+
+A quest is announced "Started" with its first objective, then "Completed" or
+"Failed", and each objective as it is displayed, completed or failed
+([`sky_runtime::notices`](../crates/runtime/src/notices.rs) has which and
+why). Only quests the journal can list are: miscellaneous ones have their
+objectives told and no banner. The HUD movie shows one announcement at a
+time, the next when `CanShowNotification` says so (skill increases and
+discoveries wait in the same line, 32 at most), and asks for the sounds;
+none is sent while the HUD is not drawn (a loading screen, the journal), and
+a load drops what waits.
+
+The first quest to show an objective while no other is active becomes the
+active one.
 
 ## Quest targets
 

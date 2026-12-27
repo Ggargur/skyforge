@@ -988,6 +988,7 @@ fn the_discovery_notification_draws() {
     let mut h = sky_ui::Hud::new(menu);
     h.update(&sky_ui::HudState::default());
     h.discovered("Riverwood discovered");
+    h.pump();
     for frame in 0..240 {
         h.update(&sky_ui::HudState::default());
         h.menu_mut().advance(Duration::from_millis(16));

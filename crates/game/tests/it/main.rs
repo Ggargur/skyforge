@@ -133,6 +133,7 @@ mod player_drive;
 mod player_graph_real;
 mod player_turn;
 mod quest_targets_real;
+mod quest_updates_real;
 mod race_menu_real;
 mod ragdoll_real;
 mod regard_real;

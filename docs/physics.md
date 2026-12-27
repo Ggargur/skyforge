@@ -292,6 +292,12 @@ its way is moved aside, at most 12 units a frame.
 - A cart whose collision is not loaded waits; it follows the horse again when
   it loads. A cart that drives into another exterior cell is unloaded with
   that cell.
+- Its horse waits too: a horse that draws a cart does not walk while the
+  cell it stands in is not loaded, near the player or far. Otherwise, on a
+  slow disk, the lead horse of the opening walked on alone, stayed at the
+  height it had where it found no navmesh, passed over the trigger of stage
+  20 and the ride stopped for good. TODO(unverified): what the original's
+  horse does at a cell not loaded.
 - A save holds the tie and the trail (`CART`) and the cart's placement. A
   cart is shown after a load only if the cell its record places it in is
   among those loaded.
