@@ -89,6 +89,7 @@ fn the_whispering_door_talks_and_its_quest_goes_on() {
     // The player backs out, and starts again.
     r.tap(KeyCode::Tab);
     r.until("the menu closed", 1800, |s, _| !s.menu_open());
+    assert_eq!(talking_to(&r), None);
     console(&mut r, &format!("{:x}.activate", door.local_id()));
     r.until("Mephala again", 600, |s, _| {
         s.runtime().and_then(|rt| rt.dialogue_with()) == Some(DOOR_VOICE)

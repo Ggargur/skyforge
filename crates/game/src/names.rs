@@ -84,7 +84,11 @@ pub fn pick_role(world: &World<'_>, base: GlobalFormId) -> Option<PickRole> {
             if water {
                 PickRole::Ignore
             } else if PROMPTED.contains(&&sig) && named && harvest {
-                PickRole::Activate
+                if &sig == b"TACT" {
+                    PickRole::Talker
+                } else {
+                    PickRole::Activate
+                }
             } else {
                 PickRole::Occlude
             }
