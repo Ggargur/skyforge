@@ -108,6 +108,16 @@ const HEAD_DAMPING: f32 = 0.5;
 /// The share of a blow's momentum that goes by where it lands, the rest
 /// moving the whole body. TODO(unverified): a choice of ours.
 const BY_PLACE: f32 = 0.5;
+/// A ragdoll none of whose bodies is faster than this (Havok units a
+/// second) is settling: its bodies, and what they touch, get
+/// [`SETTLE_ITERATIONS`] solver iterations over the world's. With the
+/// world's alone long chains of joints never converged, and a corpse in
+/// five crept for good; with more while they still fly, the landing of
+/// some threw them back up. TODO(unverified): Havok's solver settings are
+/// not public; both measured here.
+const SETTLING_SPEED: f32 = 3.0;
+/// See [`SETTLING_SPEED`].
+const SETTLE_ITERATIONS: usize = 4;
 
 /// What waits for a ragdoll yet to be made.
 #[derive(Debug, Default)]
@@ -774,6 +784,27 @@ impl CollisionWorld {
         }
     }
 
+    /// After a step: the settling ragdolls get more of the solver
+    /// ([`SETTLING_SPEED`]). Those asleep are left alone.
+    pub(super) fn settle_ragdolls(&mut self) {
+        for r in self.ragdolls.values() {
+            let bodies = &self.physics.bodies;
+            let settling = r.bodies.iter().all(|&(_, h)| {
+                bodies
+                    .get(h)
+                    .is_none_or(|b| b.linvel().length() < SETTLING_SPEED)
+            });
+            let want = if settling { SETTLE_ITERATIONS } else { 0 };
+            for &(_, h) in &r.bodies {
+                if let Some(b) = self.physics.bodies.get_mut(h)
+                    && !b.is_sleeping()
+                {
+                    b.set_additional_solver_iterations(want);
+                }
+            }
+        }
+    }
+
     /// The height of `r`'s lowest body and how fast its first goes up
     /// (game units).
     fn low_and_rising(&self, r: &Ragdoll) -> Option<(Vec3, f32)> {
@@ -1356,6 +1387,22 @@ mod tests {
             let (pelvis, head, spin) = hit(None, made_after);
             assert!((head - pelvis).length() < 1e-3 && spin == 0.0, "{head} {pelvis}");
         }
+    }
+
+    /// A flying ragdoll gets the world's iterations, one settling more.
+    #[test]
+    fn a_settling_ragdoll_gets_more_of_the_solver() {
+        let mut w = world();
+        floor(&mut w);
+        let at = Mat4::from_translation(Vec3::new(0.0, 0.0, 1000.0));
+        w.add_ragdoll(7, &chain(), at, &|_| None, Vec3::new(400.0, 0.0, 0.0));
+        let extra = |w: &CollisionWorld| {
+            w.physics.bodies[w.ragdolls[&7].bodies[0].1].additional_solver_iterations()
+        };
+        steps(&mut w, 1);
+        assert_eq!(extra(&w), 0);
+        steps(&mut w, 600);
+        assert_eq!(extra(&w), SETTLE_ITERATIONS);
     }
 
     #[test]

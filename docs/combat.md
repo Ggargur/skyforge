@@ -834,7 +834,12 @@ world but not with one another or with the actors' capsules. Each body has
 the mass, centre of mass, inertia tensor and damping its skeleton gives it
 (at scale s the inertia grows by s², the mass stays: TODO(unverified)). A
 severed head is no body of the skeleton's: its ball's angular damping is
-0.5. They start from
+0.5. While none
+of a ragdoll's bodies is faster than 3 Havok units a second, they and what
+they touch get four solver iterations over the world's: with the world's
+alone long chains of joints never converged and creeped for good, and with
+more in flight some were thrown back up as they landed (both measured here;
+TODO(unverified): Havok's solver settings are not public). They start from
 the pose the actor died in (its bones as last drawn: a killmove's victim
 falls from the clip's last frame) and the drawn skeleton follows them until
 they sleep.
@@ -844,8 +849,16 @@ The killing blow throws the corpse away from the killer:
 `fDeathForceForceMin`/`Max` (`fDeathForceRangedForceMin`/`Max` for a shot;
 vanilla: damage 1 to 40 gives a force of 4 to 12, 10 to 30 for a shot),
 taken as an impulse on an 8 kg body, one body of the ragdoll
-(TODO(unverified): how the engine applies it). A push that lands before the
-ragdoll exists waits two seconds for it. A corpse drawn again while it
+(TODO(unverified): how the engine applies it). That speed is the whole
+body's. A weapon's or an arrow's blow lands somewhere: the arrow's meeting
+point, or for a swing three quarters up the attacker
+(TODO(unverified): the swing is not followed). The body nearest that place
+is struck there, so it turns; the body's momentum is its mass times the
+blow's speed, half given to every body by its mass and half by how near it
+is to the place (TODO(unverified): no public source says how the original
+shares a force out). A spell, a shout, a blast and a crash push every body
+alike. A push that lands before the
+ragdoll exists waits two seconds for it, and a load drops it. A corpse drawn again while it
 falls (beheaded at its death) keeps moving as it was.
 
 The living are thrown down the same way by a hard push (Unrelenting Force)

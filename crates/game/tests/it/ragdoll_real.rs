@@ -1,9 +1,12 @@
 //! The human skeleton's weights, as the ragdoll takes them.
 
-use glam::Vec3;
+use std::sync::Arc;
+
+use glam::{Mat4, Vec3};
+use sky_game::physics::vfs_source;
 use sky_game::setup::load_cell;
 use sky_nif::Nif;
-use sky_physics::{Motion, model_collision};
+use sky_physics::{CollisionWorld, Motion, model_collision};
 
 /// The trunk is several times heavier to turn than the capsules it is
 /// drawn with, and damped little: the file says both.
@@ -36,4 +39,47 @@ fn the_human_skeleton_gives_its_inertia_and_damping() {
         heaviest_turn = heaviest_turn.max(moments.max_element());
     }
     assert!((heaviest_turn - 0.253).abs() < 0.01, "{heaviest_turn}");
+}
+
+/// Long chains and many legs: with the solver's default iterations these
+/// were still creeping after half a minute, their joints never settling.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn dropped_skeletons_come_to_rest() {
+    let Some(data) = std::env::var_os("SKYRIM_DATA").map(std::path::PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let setup = load_cell(&data, None, None, "QASmoke").expect("cell");
+    let restless: Vec<&str> = [
+        ("wolf", 1.3),
+        ("dragon", 0.0),
+        ("cow", 0.0),
+        ("mudcrab", 1.3),
+        ("sabrecat", 0.0),
+        ("giant", 1.3),
+        ("mammoth", 1.3),
+    ]
+    .into_iter()
+    .filter(|&(actor, turn)| {
+        let path = format!("meshes/actors/{actor}/character assets/skeleton.nif");
+        let source = vfs_source(Arc::clone(&setup.vfs));
+        let mut w = CollisionWorld::with_layers(source, 2, Default::default());
+        w.insert_box(
+            Vec3::new(0.0, 0.0, -50.0),
+            Vec3::new(3000.0, 3000.0, 50.0),
+        );
+        let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, 30.0))
+            * Mat4::from_rotation_x(turn * 0.2);
+        let bodies = w.add_actor_ragdoll(1, &path, xf, &|_| None, Vec3::ZERO);
+        assert!(bodies > 1, "{path}");
+        w.push_ragdoll(1, Vec3::new(150.0 * turn, 100.0, 50.0));
+        for _ in 0..30 * 60 {
+            w.step();
+        }
+        !w.ragdoll_asleep(1)
+    })
+    .map(|(actor, _)| actor)
+    .collect();
+    assert!(restless.is_empty(), "never at rest: {restless:?}");
 }

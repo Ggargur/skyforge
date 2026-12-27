@@ -2135,6 +2135,7 @@ impl CollisionWorld {
         self.physics.step_with_events(&Hooks, &());
         self.break_joints();
         self.after_step();
+        self.settle_ragdolls();
         self.step_falls();
         let took = t.elapsed();
         self.steps += 1;
