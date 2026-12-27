@@ -13,6 +13,8 @@ use sky_game::audio::bank::VOICE_CATEGORY;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::session::Session;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+use sky_runtime::form_handle;
 
 use crate::common::Headless;
 use crate::common::real::{Place, start};
@@ -67,6 +69,36 @@ fn a_scene_line_said_in_another_city_is_neither_heard_nor_read() {
         !shown.as_deref().is_some_and(|t| t.contains("Hamal")),
         "{shown:?}"
     );
+}
+
+/// `Say` with `abSpeakInPlayersHead`, from an actor in another cell.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_line_in_the_players_head_is_heard_from_another_cell() {
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |c| {
+        c.ui.on = true;
+        c.audio = Some(Box::new(FakeAudio::timed));
+    }) else {
+        return;
+    };
+    r.until("her voice type", 60, |s, _| {
+        s.runtime().is_some_and(|rt| rt.position(JENASSA).is_some())
+    });
+    let object = |id, class| ObjRef::new(form_handle(id), class);
+    let args = vec![
+        Value::Object(object(HELLO, "Topic")),
+        Value::None,
+        Value::Bool(true),
+    ];
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.vm_mut()
+        .call_method(object(JENASSA, "Actor"), "Say", args);
+    r.until("her line", 60, |s, _| voice_of(s, &HERS).is_some());
+    let voice = voice_of(&r.session, &HERS).expect("playing");
+    r.wait(2);
+    assert_eq!(audio(&r.session).playing[&voice].1.position, None);
+    assert_ne!(volume(&r, voice), Some(0.0), "not silenced");
+    assert!(subtitle(&mut r).is_some(), "read too");
 }
 
 #[test]

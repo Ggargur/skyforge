@@ -1490,7 +1490,7 @@ fn the_players_volumes_reach_categories_music_and_speech_at_once() {
     assert_eq!(heard(&a, 0), 0.5);
     assert_eq!(heard(&a, MUSIC_CATEGORY), 0.125);
     assert_eq!(heard(&a, VOICE_CATEGORY), 0.5);
-    let said = a.speak("sound/voice/a.fuz", [0.0; 3], None);
+    let said = a.speak("sound/voice/a.fuz", Some([0.0; 3]), None);
     assert_eq!(a.out.playing[&said].1.category, VOICE_CATEGORY);
 }
 
@@ -1518,8 +1518,15 @@ fn a_line_falls_off_as_its_output_model_says() {
     assert_eq!(a.voice_model(Some(gid(SOPM_PLACELESS))), None);
     let broken = a.voice_model(Some(gid(SOPM_BROKEN))).expect("placed");
     assert!(broken.min.is_finite() && broken.max.is_finite());
-    let flat = a.speak("sound/voice/a.fuz", [1.0; 3], Some(gid(SOPM_PLACELESS)));
+    let flat = a.speak(
+        "sound/voice/a.fuz",
+        Some([1.0; 3]),
+        Some(gid(SOPM_PLACELESS)),
+    );
     assert_eq!(a.out.playing[&flat].1.position, None);
+    // In the player's head: no place, though its model attenuates.
+    let inside = a.speak("sound/voice/a.fuz", None, None);
+    assert_eq!(a.out.playing[&inside].1.position, None);
 }
 
 #[test]
@@ -1527,7 +1534,7 @@ fn speech_plays_at_the_speaker_and_reports_how_it_ended() {
     let mut a = audio();
     let said = a.speak(
         "sound/voice/p.esm/femalenord/q_t_00012345_1.fuz",
-        [10.0, 20.0, 30.0],
+        Some([10.0, 20.0, 30.0]),
         None,
     );
     let (path, params) = &a.out.playing[&said];
@@ -1542,14 +1549,18 @@ fn speech_plays_at_the_speaker_and_reports_how_it_ended() {
     assert_eq!(a.take_speech_ended(), vec![]);
 
     // A file that cannot be read.
-    let missing = a.speak("sound/voice/p.esm/femalenord/none.fuz", [0.0; 3], None);
+    let missing = a.speak(
+        "sound/voice/p.esm/femalenord/none.fuz",
+        Some([0.0; 3]),
+        None,
+    );
     a.out.playing.remove(&missing);
     a.out.events.push(Event::Failed(missing, "no file".into()));
     a.update(frame(Vec3::ZERO, &[], None));
     assert_eq!(a.take_speech_ended(), vec![(missing, false)]);
 
     // Cutting a line off is not reported: the caller did it.
-    let cut = a.speak("sound/voice/p.esm/femalenord/cut.fuz", [0.0; 3], None);
+    let cut = a.speak("sound/voice/p.esm/femalenord/cut.fuz", Some([0.0; 3]), None);
     a.stop_speech(cut);
     a.update(frame(Vec3::ZERO, &[], None));
     assert_eq!(a.out.stopped, vec![cut]);

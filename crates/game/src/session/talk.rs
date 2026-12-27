@@ -557,7 +557,10 @@ impl<A: AudioOut> Session<A> {
                         eprintln!("say {:08x}: {text:?}", s.speaker.local_id());
                         s.show(&text, forced, output);
                         s.voice = match (self.audio.as_mut(), &voice, mouth) {
-                            (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at, output)),
+                            (Some(audio), Some(v), Some(at)) => {
+                                let at = (!s.stage.in_head).then_some(at);
+                                Some(audio.speak(v, at, output))
+                            }
                             _ => None,
                         };
                         match s.voice {
@@ -784,7 +787,7 @@ impl<A: AudioOut> Session<A> {
                     let shown = self.settings.on(DIALOGUE_SUBTITLES);
                     menu.subtitle(if shown { &text } else { "" });
                     talk.voice = match (self.audio.as_mut(), &voice, mouth(rt, speaker)) {
-                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, at, output)),
+                        (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, Some(at), output)),
                         _ => None,
                     };
                     match talk.voice {

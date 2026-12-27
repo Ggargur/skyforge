@@ -543,14 +543,20 @@ impl<O: AudioOut> GameAudio<O> {
             .unwrap_or(default)
     }
 
-    /// Plays the voice file `path` (a dialogue line) at `position`, heard
-    /// through the output model `over` ([`GameAudio::voice_model`]).
-    pub fn speak(&mut self, path: &str, position: [f32; 3], over: Option<GlobalFormId>) -> VoiceId {
+    /// Plays the voice file `path` (a dialogue line) at `position` (`None`:
+    /// in the player's head, whatever its output model), heard through the
+    /// output model `over` ([`GameAudio::voice_model`]).
+    pub fn speak(
+        &mut self,
+        path: &str,
+        position: Option<[f32; 3]>,
+        over: Option<GlobalFormId>,
+    ) -> VoiceId {
         let model = self.voice_model(over);
         let id = self.out.play(
             path,
             PlayParams {
-                position: model.map(|_| position),
+                position: position.filter(|_| model.is_some()),
                 attenuation: model.unwrap_or(SPEECH_ATTENUATION),
                 category: bank::VOICE_CATEGORY,
                 ..PlayParams::default()
