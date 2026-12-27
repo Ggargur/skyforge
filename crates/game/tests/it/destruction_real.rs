@@ -280,7 +280,12 @@ fn lands(w: &mut Walker, foe: GlobalFormId, yaw: f32) -> usize {
             let rt = w.r.session.runtime().expect("scripts");
             let before = rt.actor_value(foe, "Health").expect("health");
             w.r.step(&Input::act(Act::Attack));
-            w.run(1.5);
+            // Held there for the swing: his package walks him off, round
+            // whatever he stands in.
+            for _ in 0..90 {
+                move_before(w, foe, yaw);
+                w.run(1.0 / 60.0);
+            }
             let rt = w.r.session.runtime().expect("scripts");
             let after = rt.actor_value(foe, "Health").expect("health");
             eprintln!("{:08X}: {before} then {after}", foe.0);
