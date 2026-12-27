@@ -69,6 +69,13 @@ impl<A: AudioOut> Session<A> {
                 self.console_set(arg(0)?, arg(2)?)
             }
             "lookat" => self.console_look_at(arg(0)?),
+            "tfc" => self.console_tfc(line.args.first().map(String::as_str)),
+            "cam" => self.console_cam(&line.args),
+            // The line's own reference is who strikes.
+            "strike" => {
+                let by = line.target.as_deref().unwrap_or("player");
+                self.console_strike(by, arg(0)?, arg(1)?)
+            }
             "ai" => self.console_ai(arg(0)?),
             "fw" => self.console_weather(arg(0)?, line.args.get(1).map(String::as_str)),
             "prid" => {
@@ -139,7 +146,14 @@ impl<A: AudioOut> Session<A> {
             }
             "showinventory" => self.console_inventory(r),
             "setangle" => self.console_set_angle(r, arg(0)?, arg(1)?),
-            "activate" => self.console_activate(r, line.args.first().map(String::as_str)),
+            "activate" => {
+                // The original's second word (RunOnActivateBlock, CK wiki
+                // "Activate") is not done: `OnActivate` always runs.
+                if line.args.len() > 1 {
+                    return Err("only the activator is taken: OnActivate always runs".into());
+                }
+                self.console_activate(r, line.args.first().map(String::as_str))
+            }
             _ => self.console_act(r, name, line),
         }
     }
@@ -294,7 +308,7 @@ impl<A: AudioOut> Session<A> {
             None => "no sky".into(),
         };
         let clock = self.sky.as_ref().map_or(self.clock, |s| s.clock);
-        [
+        let mut lines = vec![
             format!("frame {}", self.frame),
             format!("place {}", place.trim_end()),
             format!(
@@ -316,8 +330,11 @@ impl<A: AudioOut> Session<A> {
                 self.game_days().floor(),
                 clock.hour
             ),
-        ]
-        .join("\n")
+        ];
+        if self.free_camera().is_some() {
+            lines.push(self.console_camera_line());
+        }
+        lines.join("\n")
     }
 
     /// What the crosshair's prompt is about, as of the last frame.

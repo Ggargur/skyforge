@@ -95,17 +95,20 @@ impl<A: AudioOut> Session<A> {
             return Err("only player.setangle is done".into());
         }
         let degrees = number(word)?;
-        match axis.to_ascii_lowercase().as_str() {
+        let degrees = match axis.to_ascii_lowercase().as_str() {
             "z" => {
                 let heading = degrees.rem_euclid(360.0).to_radians();
                 self.camera.yaw = std::f32::consts::FRAC_PI_2 - heading;
+                degrees
             }
             "x" => {
                 let limit = FlyCamera::PITCH_LIMIT;
                 self.camera.pitch = (-degrees.to_radians()).clamp(-limit, limit);
+                // What he looks at now, not what was asked.
+                (-self.camera.pitch.to_degrees() * 100.0).round() / 100.0
             }
             other => return Err(format!("the axis is x or z, not {other}")),
-        }
+        };
         Ok(format!("angle {axis} set to {degrees}"))
     }
 
@@ -207,7 +210,9 @@ impl<A: AudioOut> Session<A> {
                 .ui
                 .as_ref()
                 .is_some_and(sky_ui::UiLayer::wants_input_under_console);
-            if self.may_start().is_err() || menu {
+            let dead = self.rt()?.is_dead(me);
+            let stopped = self.world_paused_under_console();
+            if self.may_start().is_err() || menu || stopped || dead {
                 return Err("not now: a menu, a trip, a load or a death is under way".into());
             }
         } else if self.rt()?.actor_value(by, "health").is_none() || self.rt()?.is_dead(by) {

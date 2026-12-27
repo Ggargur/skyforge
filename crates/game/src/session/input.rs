@@ -296,6 +296,13 @@ impl<A: AudioOut> Session<A> {
                 }
             }
             Pointer::Motion { dx, dy } => {
+                let menu = self.menu_open();
+                if let Some(free) = self.play.free_camera.as_mut()
+                    && !menu
+                {
+                    let (dx, dy, rate) = self.controls.turn(dx, dy);
+                    free.camera.rotate(dx, dy, rate);
+                } else
                 // The lockpicking menu turns the pick with the mouse.
                 if let Some(menu) = self
                     .ui
@@ -553,8 +560,12 @@ impl<A: AudioOut> Session<A> {
     /// Moves the camera: the walking player through the collision world,
     /// or the free camera while flying (the world still steps).
     pub(super) fn move_player(&mut self, dt: f32) {
+        // The keys are the free camera's: the player stands.
+        let free = self.play.free_camera.is_some();
         if self.rig.mode() == Mode::Fly {
-            self.camera.update(&self.input, dt);
+            if !free {
+                self.camera.update(&self.input, dt);
+            }
             self.rig.frame(&sky_physics::MoveInput::default(), dt, true);
             self.update_swimming();
             self.leave_water();
@@ -576,7 +587,7 @@ impl<A: AudioOut> Session<A> {
         // key does nothing at all.
         held.fast &= !self.sneaking;
         let controls = self.player_controls();
-        if !controls.movement || controls.ai_driven {
+        if !controls.movement || controls.ai_driven || free {
             held = MoveInput::default();
             jump = false;
         }

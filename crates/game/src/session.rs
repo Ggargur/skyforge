@@ -36,6 +36,7 @@ mod carts;
 mod console;
 mod console_acts;
 mod console_ai;
+mod console_camera;
 mod console_player;
 pub(crate) mod console_screen;
 mod controls;
@@ -1062,7 +1063,17 @@ impl<A: AudioOut> Session<A> {
     /// Whether the world stands still: a menu that pauses is up
     /// ([`sky_ui::UiLayer::pauses_game`]), or the host said so.
     pub fn world_paused(&self) -> bool {
-        self.paused_by_host || self.loading.up || self.ui.as_ref().is_some_and(UiLayer::pauses_game)
+        self.console_is_open() || self.world_paused_under_console()
+    }
+
+    /// [`Session::world_paused`] with the console left out: what a command
+    /// typed in it finds under way.
+    fn world_paused_under_console(&self) -> bool {
+        self.paused_by_host
+            || self.loading.up
+            || (self.ui.as_ref()).is_some_and(UiLayer::pauses_game_under_console)
+            // `tfc 1`.
+            || self.play.free_camera.is_some_and(|f| f.frozen)
     }
 
     /// Stops the world as a menu does, for a menu the host draws itself
@@ -1098,8 +1109,8 @@ impl<A: AudioOut> Session<A> {
         FrameView {
             dt,
             fade,
-            camera: self.camera,
-            eye: self.camera.position,
+            camera: self.free_camera().unwrap_or(self.camera),
+            eye: self.free_camera().unwrap_or(self.camera).position,
             anim_time: self.anim_clock,
             menu_time: self.menu_clock,
             quit: self.quit,
@@ -1146,6 +1157,9 @@ impl<A: AudioOut> Session<A> {
             0 => self.saves.settled.saturating_add(1),
             _ => 0,
         };
+        if let Some(free) = self.play.free_camera.as_mut() {
+            free.pending = Some(load.drawn_pending);
+        }
         self.frame += 1;
     }
 
@@ -1193,6 +1207,7 @@ impl<A: AudioOut> Session<A> {
             self.move_player(dt);
         }
         self.update_travel(dt, scene);
+        self.update_free_camera(dt);
         self.start_wanted_opening();
         self.start_menu_load();
         if !paused {

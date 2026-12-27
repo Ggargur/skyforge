@@ -1778,7 +1778,7 @@ impl Combat {
 
     /// A spell lands at `at`, on `direct` if anyone: its effects go on
     /// that one, and those with an area on everyone else within it.
-    fn land(
+    pub(super) fn land(
         &mut self,
         ai: &Ai,
         rt: &mut Runtime,

@@ -99,6 +99,7 @@ impl<A: AudioOut> Session<A> {
             self.drawn_eye(),
             self.camera.forward(),
         );
+        let stopped = self.world_paused_under_console();
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
@@ -209,7 +210,13 @@ impl<A: AudioOut> Session<A> {
             .favor_limits
             .get_or_insert_with(|| favor::Limits::of(&self.world));
         // The console's `activate` goes on as the key's does.
-        let mut activation = self.play.console_activation.take();
+        // Dropped when he has died, a menu has stopped the world or a trip
+        // has begun since the line was answered; the console it was typed
+        // in is not that menu.
+        let dead =
+            self.turn.is_dead() || sc.host.runtime().is_some_and(|rt| rt.is_dead(rt.player()));
+        let free_to = !stopped && !waiting && !dead && self.play.teleport.is_none();
+        let mut activation = self.play.console_activation.take().filter(|_| free_to);
         if activation.is_none()
             && let Some(pressed) = self.play.activate.take()
             && !paused

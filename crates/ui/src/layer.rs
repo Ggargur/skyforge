@@ -1211,8 +1211,13 @@ impl UiLayer {
     /// crafting menus do
     /// not. A menu added here is one more line.
     pub fn pauses_game(&self) -> bool {
-        self.console_open()
-            || self.message_open()
+        self.console_open() || self.pauses_game_under_console()
+    }
+
+    /// [`UiLayer::pauses_game`] with the console left out: what a command
+    /// typed in it finds under way.
+    pub fn pauses_game_under_console(&self) -> bool {
+        self.message_open()
             || self.open_item_menu().is_some()
             || self.book_open()
             || self.lockpicking_open()

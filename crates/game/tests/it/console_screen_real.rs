@@ -256,4 +256,13 @@ fn activate_typed_in_the_console_is_not_refused_for_the_console() {
     run_line(&mut r, "000813BA.activate");
     let said = history(&mut r);
     assert!(said.contains("activated "), "{said}");
+    // And goes on, the world stopped by the console or not: the way out is
+    // taken.
+    let inside = r.session.console("state");
+    run_line(&mut r, "00016072.activate");
+    toggle(&mut r);
+    r.until("the trip the door was activated for", 60, |s, _| {
+        let now = s.console("state");
+        now.lines().nth(1) != inside.lines().nth(1)
+    });
 }

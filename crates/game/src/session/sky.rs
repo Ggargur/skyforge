@@ -320,9 +320,13 @@ impl<A: AudioOut> Session<A> {
             camera: map.unwrap_or_else(|| {
                 let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
                 let shake = rt.and_then(|rt| rt.camera_shake());
-                crate::view::shaken(self.view_camera(), shake)
+                // The free camera is not shaken.
+                self.free_camera()
+                    .unwrap_or_else(|| crate::view::shaken(self.view_camera(), shake))
             }),
-            eye: self.camera.position,
+            eye: self
+                .free_camera()
+                .map_or(self.camera.position, |c| c.position),
             anim_time: self.anim_clock,
             menu_time: self.menu_clock,
             lighting,

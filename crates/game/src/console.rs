@@ -3,7 +3,7 @@
 //! whoever shows one calls [`Session::console`](crate::session::Session::console).
 //!
 //! Names and arguments are the original console's (UESP "Skyrim:Console";
-//! CK wiki "Category:Console Commands"); `state`, `ai` and `lookat` are ours. This module reads
+//! CK wiki "Category:Console Commands"); `state`, `ai`, `lookat`, `cam` and `strike` are ours. This module reads
 //! the line, `session/console.rs` carries it out.
 
 /// Longest line taken.
@@ -81,6 +81,11 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         "what somebody is doing: package, way, scene, clips",
     ),
     (
+        &["strike"],
+        "<ref> <weapon or spell>",
+        "a killing blow, from the player or <attacker>.strike",
+    ),
+    (
         &["set"],
         "<global> to <value>",
         "sets a global: gamehour, timescale, ...",
@@ -101,6 +106,16 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         "the reference is activated, by the player if none",
     ),
     (
+        &["tfc", "toggleflycam"],
+        "[1]",
+        "frees the camera from the player (1: stops the world)",
+    ),
+    (
+        &["cam"],
+        "[<x y z> <yaw> <pitch> | <ref> face]",
+        "puts the free camera there",
+    ),
+    (
         &["fw", "forceweather"],
         "<weather> [1]",
         "shows a weather at once (1: it stays)",
@@ -115,7 +130,6 @@ pub const NOT_DONE: &[&str] = &[
     "tai",
     "tcai",
     "tdetect",
-    "tfc",
     "tm",
     "setpos",
     "forceav",
