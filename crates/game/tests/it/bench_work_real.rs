@@ -327,6 +327,10 @@ fn an_activate_package_puts_a_person_on_the_lever() {
         ai.furniture.seat_of(ALVOR).map(|s| s.furniture) == Some(SAW_LEVER)
             && ai.actor(ALVOR).is_some_and(|a| a.pose().is_some())
     });
+    r.until("Alvor off the lever", 120, |s, _| {
+        let ai = &s.ai().expect("ai").driver.ai;
+        ai.furniture.seat_of(ALVOR).is_none()
+    });
 }
 
 /// Who of Riverwood is on a marker their sandbox took, and which.
