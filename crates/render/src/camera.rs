@@ -72,6 +72,11 @@ impl CloseUp {
 const PITCH_LIMIT: f32 = 1.55;
 
 impl FlyCamera {
+    /// How far up or down the camera looks, in radians.
+    pub const PITCH_LIMIT: f32 = PITCH_LIMIT;
+}
+
+impl FlyCamera {
     pub fn forward(&self) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();

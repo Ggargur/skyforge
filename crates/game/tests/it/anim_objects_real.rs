@@ -30,7 +30,7 @@ fn sigurd_holds_his_axe_at_the_block_and_again_after_a_load() {
     let Some(mut r) = start(Place::Spot("WhiterunWorld", BLOCK), |_| {}) else {
         return;
     };
-    r.session.console("set gamehour to 9");
+    r.console("set gamehour to 9");
     let held = |m: &str| {
         let m = m.to_owned();
         move |_: &mut Session<FakeAudio>, s: &RecordingScene| {
@@ -46,14 +46,14 @@ fn sigurd_holds_his_axe_at_the_block_and_again_after_a_load() {
     r.quickload();
     r.until("his axe after the load", 90, held("animobjectaxe"));
     // Loaded over the running game and killed: nothing is left in the hand.
-    r.session.console("prid 000CDD73");
-    r.session.console("kill");
+    r.console("prid 000CDD73");
+    r.console("kill");
     r.wait(10);
     assert!(holds(&r).is_empty(), "the dead hold {:?}", holds(&r));
     r.quickload();
     r.until("his axe once alive again", 90, held("animobjectaxe"));
     // Another cell: nobody there is told to hold anything of his.
-    r.session.console("coc QASmoke");
+    r.console("coc QASmoke");
     r.until("the other cell", 90, |_, s| s.held.is_empty());
     r.quickload();
     r.until("his axe back in Whiterun", 90, held("animobjectaxe"));

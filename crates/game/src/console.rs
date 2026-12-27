@@ -3,7 +3,7 @@
 //! whoever shows one calls [`Session::console`](crate::session::Session::console).
 //!
 //! Names and arguments are the original console's (UESP "Skyrim:Console";
-//! CK wiki "Category:Console Commands"); `state` is ours. This module reads
+//! CK wiki "Category:Console Commands"); `state`, `ai` and `lookat` are ours. This module reads
 //! the line, `session/console.rs` carries it out.
 
 /// Longest line taken.
@@ -76,6 +76,31 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
     ),
     (&["unlock"], "", "unlocks the door or container"),
     (
+        &["ai"],
+        "<ref>",
+        "what somebody is doing: package, way, scene, clips",
+    ),
+    (
+        &["set"],
+        "<global> to <value>",
+        "sets a global: gamehour, timescale, ...",
+    ),
+    (
+        &["setangle"],
+        "<x|z> <degrees>",
+        "turns the player: x up and down, z compass",
+    ),
+    (
+        &["lookat"],
+        "<ref>",
+        "turns the player's crosshair to a reference",
+    ),
+    (
+        &["activate"],
+        "[activator]",
+        "the reference is activated, by the player if none",
+    ),
+    (
         &["fw", "forceweather"],
         "<weather> [1]",
         "shows a weather at once (1: it stays)",
@@ -92,7 +117,6 @@ pub const NOT_DONE: &[&str] = &[
     "tdetect",
     "tfc",
     "tm",
-    "set",
     "setpos",
     "forceav",
     "modav",
