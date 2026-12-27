@@ -38,6 +38,12 @@ fn voice_of(s: &Session<FakeAudio>, names: &[&str]) -> Option<VoiceId> {
         .map(|(&id, _)| id)
 }
 
+/// The last volume set for `voice`.
+fn volume(r: &Headless, voice: VoiceId) -> Option<f32> {
+    let set = &audio(&r.session).volumes;
+    set.iter().rev().find(|(id, _)| *id == voice).map(|v| v.1)
+}
+
 fn subtitle(r: &mut Headless) -> Option<String> {
     let hud = r.session.ui_mut().and_then(|u| u.hud()).expect("hud");
     hud.shown_subtitle().map(str::to_owned)
@@ -55,13 +61,7 @@ fn a_scene_line_said_in_another_city_is_neither_heard_nor_read() {
     r.until("her line", 180, |s, _| voice_of(s, &HAMALS).is_some());
     let voice = voice_of(&r.session, &HAMALS).expect("playing");
     r.wait(10);
-    let volume = audio(&r.session)
-        .volumes
-        .iter()
-        .rev()
-        .find(|(id, _)| *id == voice)
-        .map(|v| v.1);
-    assert_eq!(volume, Some(0.0), "silent from another space");
+    assert_eq!(volume(&r, voice), Some(0.0), "silent from another space");
     let shown = subtitle(&mut r);
     assert!(
         !shown.as_deref().is_some_and(|t| t.contains("Hamal")),
@@ -88,6 +88,8 @@ fn the_speakers_own_line_is_cut_when_the_player_talks_to_it() {
     rt.say_by_order(JENASSA, HELLO, None).expect("queued");
     r.until("her own line", 30, |s, _| voice_of(s, &HERS).is_some());
     let own = voice_of(&r.session, &HERS).expect("saying it");
+    r.wait(2);
+    assert_eq!(volume(&r, own), Some(1.0), "heard beside its speaker");
     r.until("the talk", 30, |s, _| s.talk_to(JENASSA));
     r.wait(2);
     assert!(audio(&r.session).stopped.contains(&own), "cut");

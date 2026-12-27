@@ -5,6 +5,7 @@ use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, VOICE_CATEGORY, sound_
 use super::fake::FakeAudio;
 use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds, reading};
 use super::*;
+use sky_audio::Attenuation;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_records::sound::{LOOP, MUST_PALETTE, MUST_SILENT, MUST_SINGLE, SOPM_ATTENUATES};
 use sky_world::testutil::world_of;
@@ -15,6 +16,8 @@ type Fake = FakeAudio;
 const CAT_MASTER: u32 = 0x100;
 const CAT_FX: u32 = 0x101;
 const SOPM: u32 = 0x110;
+const SOPM_PLACELESS: u32 = 0x111;
+const SOPM_BROKEN: u32 = 0x112;
 const FIRE_LOOP: u32 = 0x120;
 const STEP: u32 = 0x121;
 const ROOM_LOOP: u32 = 0x122;
@@ -203,6 +206,26 @@ fn plugin() -> Vec<u8> {
             // 40% to the reverb.
             sub(b"NAM1", &[SOPM_ATTENUATES, 0, 0, 40]),
             sub(b"ANAM", &anam),
+        ],
+    ));
+    // One without a place (as `SOMDialogue2D`), and one whose radius is
+    // no number.
+    f.extend(rec(
+        b"SOPM",
+        SOPM_PLACELESS,
+        "SOMFlat",
+        &[sub(b"NAM1", &[0, 0, 0, 0])],
+    ));
+    let mut broken = vec![0u8; 4];
+    broken.extend(f32s(&[f32::NAN, f32::INFINITY]));
+    broken.extend([100, 50, 25, 10, 0, 0, 0, 0]);
+    f.extend(rec(
+        b"SOPM",
+        SOPM_BROKEN,
+        "SOMBroken",
+        &[
+            sub(b"NAM1", &[SOPM_ATTENUATES, 0, 0, 0]),
+            sub(b"ANAM", &broken),
         ],
     ));
     let sounds = [
@@ -447,6 +470,8 @@ fn plugin() -> Vec<u8> {
     // The default objects: the combat music.
     let mut dnam = b"BTMS".to_vec();
     dnam.extend(COMBAT.to_le_bytes());
+    dnam.extend(*b"DOP2");
+    dnam.extend(SOPM.to_le_bytes());
     f.extend(rec(
         b"DOBJ",
         super::bank::DEFAULT_OBJECTS,
@@ -1482,6 +1507,19 @@ fn held_voices_stay_held_when_the_volumes_change() {
     assert_eq!(heard(&a), (0.25, true));
     a.hold_voices(false);
     assert_eq!(heard(&a), (0.25, false));
+}
+
+#[test]
+fn a_line_falls_off_as_its_output_model_says() {
+    let mut a = audio();
+    let range = |m: Option<Attenuation>| m.map(|m| (m.min, m.max));
+    // The dialogue output model, and a response's override of it.
+    assert_eq!(range(a.voice_model(None)), Some((100.0, 2000.0)));
+    assert_eq!(a.voice_model(Some(gid(SOPM_PLACELESS))), None);
+    let broken = a.voice_model(Some(gid(SOPM_BROKEN))).expect("placed");
+    assert!(broken.min.is_finite() && broken.max.is_finite());
+    let flat = a.speak("sound/voice/a.fuz", [1.0; 3], Some(gid(SOPM_PLACELESS)));
+    assert_eq!(a.out.playing[&flat].1.position, None);
 }
 
 #[test]

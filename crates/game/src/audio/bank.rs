@@ -297,6 +297,8 @@ fn read_output(w: &World<'_>, m: GlobalFormId) -> Option<(Option<Attenuation>, f
         let s = Sopm::decode(b, l).ok()?;
         Some((s.attenuates(), s.attenuation, s.reverb_send))
     })?;
+    // A radius that is no number would make a gain that is none.
+    let a = a.filter(|a| a.min_distance.is_finite() && a.max_distance.is_finite());
     let attenuation = match (attenuates, a) {
         (false, _) => None,
         (true, Some(a)) => Some(Attenuation {
