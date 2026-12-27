@@ -577,10 +577,9 @@ pub(crate) fn seek_the_jarl(r: &mut Headless, tracked: bool) {
             .objective_targets(MQ102, JARL)
             .is_empty()
     });
-    if tracked {
-        let rt = r.session.runtime_mut().expect("runtime");
-        assert!(rt.set_quest_active(MQ102, true));
-    }
+    // Its first objective has it followed by itself: set it as asked.
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert_eq!(rt.set_quest_active(MQ102, tracked), tracked);
 }
 
 /// The map's quest markers once it has them: each one's icon and whether
