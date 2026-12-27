@@ -591,9 +591,8 @@ fn an_empty_opening_after_a_full_one_shows_what_a_first_one_does() {
         s.menu.set_items(&empty, &player_info());
         run_menu(&mut s.menu, 60);
         assert_eq!(s.menu.model_item(), None, "{kind:?}: the last one taken");
-        let alpha = s.menu.menu_mut().get(&format!(
-            "_root.Menu_mc.ItemCardFadeHolder_mc.ItemCard_mc._alpha"
-        ));
+        let card = "_root.Menu_mc.ItemCardFadeHolder_mc.ItemCard_mc._alpha";
+        let alpha = s.menu.menu_mut().get(card);
         assert_eq!(alpha, Value::Number(0.0), "{kind:?}: the last one taken");
     }
 }
