@@ -211,6 +211,7 @@ Done:
 - Magic, favourites, skills, training, sleep and wait menus
 - Main menu, loading screens, character creation
 - Journal: quests, stats, save and load, settings, controls, help
+- Quest and objective messages on the HUD; a first quest is followed by itself
 - Console commands on a session, no menu yet: help, state, prid, quest stages and variables, position, actor values, inventory
 - Console commands that change the game: additem, equipitem, addspell, setstage, coc, player.moveto, setav, kill, resurrect, unlock, fw
 - Console commands for driving a session: set (hour, time scale, days, globals), player.setangle, lookat, activate, ai
@@ -221,7 +222,7 @@ Done:
 
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
-- Quest messages on the HUD (#516); menu pause leftovers (#322); CLIK keys (#177); controls (#297)
+- Menu pause leftovers (#322); CLIK keys (#177); controls (#297)
 - Console: tgm, tcl, frame costs, what is near, tai, and the rest of the original's commands; its menu; goals to play toward, replays and rebuilding in place for `skyforge-ctl` (#607)
 
 ### Map and travel
