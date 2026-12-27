@@ -6,8 +6,7 @@ use common::real::{Place, start};
 use sky_game::session::Input;
 
 /// The Bannered Mare's fires and candles flicker while the world runs and
-/// hold still while it is paused, and the offsets of the placed lights
-/// reach the frame.
+/// hold still while it is paused.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_bannered_mares_lights_flicker_while_the_world_runs() {
@@ -47,7 +46,10 @@ fn the_bannered_mares_window_lights_follow_the_hour() {
     };
     r.until("the cell's lights", 600, |s, _| s.runtime().is_some());
     let mut at = |hour: &str| {
-        r.session.console(&format!("set gamehour to {hour}"));
+        let set = r
+            .session
+            .console_checked(&format!("set gamehour to {hour}"));
+        set.expect("the console sets the hour");
         let mut sum = std::collections::HashMap::new();
         for _ in 0..5 {
             for p in r.step(&Input::default()).lighting.points {

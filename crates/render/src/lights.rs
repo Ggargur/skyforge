@@ -105,14 +105,13 @@ pub struct Flicker {
 impl Flicker {
     /// The part of the full strength the light has `time` seconds in.
     pub fn factor(&self, time: f64) -> f32 {
-        let hash = |n: u64| (n.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1 << 24) as f32;
-        let start = f64::from(hash(self.seed));
+        let start = f64::from(noise(self.seed));
         let cycle = (time / f64::from(self.period) + start).rem_euclid(1.0) as f32;
         let wave = if self.pulse {
             0.5 - 0.5 * (cycle * std::f32::consts::TAU).cos()
         } else {
             let at = cycle * FLICKER_KNOTS as f32;
-            let knot = |k: u64| hash(self.seed ^ hash_step(k % FLICKER_KNOTS));
+            let knot = |k: u64| noise(self.seed ^ ((k % FLICKER_KNOTS + 1) << 32));
             let t = at.fract() * at.fract() * (3.0 - 2.0 * at.fract());
             let a = knot(at as u64);
             a + (knot(at as u64 + 1) - a) * t
@@ -126,9 +125,14 @@ impl Flicker {
     }
 }
 
-/// A knot's own bits to mix into the seed.
-fn hash_step(k: u64) -> u64 {
-    (k + 1) << 32
+/// A number in 0..1 for `n`, unlike that of its neighbours: the finaliser of
+/// SplitMix64. (One multiplication is not enough: a flicker's knots, a fixed
+/// step apart, would alternate between two depths.)
+fn noise(n: u64) -> f32 {
+    let mut z = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1 << 24) as f32
 }
 
 /// Distance fog (cell `XCLL`).
@@ -694,6 +698,25 @@ mod flicker_tests {
             assert!((f.factor(0.7) - f.factor(3.7)).abs() < 1e-4);
             let other = Flicker { seed: 8, ..f };
             assert!((f.factor(0.0) - other.factor(0.0)).abs() > 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_flicker_is_no_regular_beat() {
+        // Local ids of the first three plugins, as `GlobalFormId` packs them.
+        for seed in [7, 0x1_A2B3, 0xD_0B1F, 1 << 32 | 0x1234, 2 << 32 | 0x4F00] {
+            let f = Flicker {
+                period: 1.0,
+                depth: 1.0,
+                pulse: false,
+                seed,
+            };
+            // Two knots on, it is somewhere else than where it was.
+            let apart = (0..100)
+                .map(|i| f64::from(i) * 0.01)
+                .map(|t| (f.factor(t) - f.factor(t + 0.25)).abs())
+                .fold(0.0, f32::max);
+            assert!(apart > 0.2, "seed {seed:#x}: {apart}");
         }
     }
 
