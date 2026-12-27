@@ -8,7 +8,7 @@
 //!
 //! Sources: the Creation Kit wiki "Template Data" (Use Traits: race, sex,
 //! voice type; Use Stats: level; Use AI Data: aggression and combat
-//! style), UESP "Skyrim Mod:Mod File Format/NPC" (the `ACBS` bits; "Use
+//! style; Use Keywords: keywords), UESP "Skyrim Mod:Mod File Format/NPC" (the `ACBS` bits; "Use
 //! Base Data" covers the name and the Essential, Protected, Respawn and
 //! "Doesn't affect stealth meter" flags), and "Stats Tab" for the level of
 //! an actor that scales with the player.
@@ -56,6 +56,8 @@ pub struct BaseFacts {
     pub female: bool,
     /// None: the race's voice for the sex.
     pub voice: Option<GlobalFormId>,
+    /// That of "Use Keywords": the actor has its keywords.
+    pub keywords_from: GlobalFormId,
     /// Use AI Data, as is `ai`.
     pub combat_style: Option<GlobalFormId>,
     pub ai: Option<AiData>,
@@ -120,12 +122,14 @@ fn facts(
     (race, female, voice): Traits,
     (combat_style, ai): Ai,
     data: BaseData,
+    keywords_from: GlobalFormId,
 ) -> BaseFacts {
     BaseFacts {
         level,
         race,
         female,
         voice,
+        keywords_from,
         combat_style,
         ai,
         essential: data.essential,
@@ -146,27 +150,29 @@ fn facts(
 /// later, what is not settled by then comes from the first record. A
 /// look: it keeps no level (see [`crate::leveling`]).
 pub fn base_facts(db: &impl ActorRecords, base: GlobalFormId, seed: u64) -> Option<BaseFacts> {
-    const FLAGS: [u16; 4] = [
+    const FLAGS: [u16; 5] = [
         template_flags::STATS,
         template_flags::TRAITS,
         template_flags::AI_DATA,
         template_flags::BASE_DATA,
+        template_flags::KEYWORDS,
     ];
     let mut chain = TemplateChain::new(db, base, seed).ok()?;
     let level = |n: &NpcInfo| level_of(&n.acbs.unwrap_or_default(), db.pick_level(seed));
     let first = &chain.npc;
+    let first_id = chain.id;
     let own = (
         first.acbs,
         traits_of(first),
         ai_of(first),
         base_data(chain.id, first),
     );
-    let (mut stats, mut traits, mut ai, mut data) = (None, None, None, None);
+    let (mut stats, mut traits, mut ai, mut data, mut keywords) = (None, None, None, None, None);
     loop {
         let n = &chain.npc;
         // A record settles a kind of data that it does not take from a
         // template.
-        let [here_stats, here_traits, here_ai, here_data] =
+        let [here_stats, here_traits, here_ai, here_data, here_keywords] =
             FLAGS.map(|flag| n.template.is_none() || n.template_flags & flag == 0);
         if here_stats {
             stats.get_or_insert_with(|| level(n));
@@ -180,7 +186,17 @@ pub fn base_facts(db: &impl ActorRecords, base: GlobalFormId, seed: u64) -> Opti
         if here_data {
             data.get_or_insert_with(|| base_data(chain.id, n));
         }
-        if stats.is_some() && traits.is_some() && ai.is_some() && data.is_some() {
+        if here_keywords {
+            keywords.get_or_insert(chain.id);
+        }
+        if [
+            stats.is_some(),
+            traits.is_some(),
+            ai.is_some(),
+            data.is_some(),
+            keywords.is_some(),
+        ] == [true; 5]
+        {
             break;
         }
         if !matches!(chain.advance(), Ok(true)) {
@@ -193,6 +209,7 @@ pub fn base_facts(db: &impl ActorRecords, base: GlobalFormId, seed: u64) -> Opti
         traits.unwrap_or(own.1),
         ai.unwrap_or(own.2),
         data.unwrap_or(own.3),
+        keywords.unwrap_or(first_id),
     ))
 }
 
@@ -206,7 +223,8 @@ pub fn record_facts(db: &impl ActorRecords, base: GlobalFormId) -> Option<BaseFa
     };
     let level = level_of(&n.acbs.unwrap_or_default(), PICK_LEVEL);
     let data = base_data(base, &n);
-    Some(facts(acbs_flags(&n), level, traits_of(&n), ai_of(&n), data))
+    let (traits, ai) = (traits_of(&n), ai_of(&n));
+    Some(facts(acbs_flags(&n), level, traits, ai, data, base))
 }
 
 /// The records whose scripts the actor runs, the farthest template first,
