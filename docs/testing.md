@@ -153,14 +153,14 @@ Pull requests that could change frame cost report these numbers.
 `Session::console(line)` runs one line of the console and returns its answer:
 there is no menu yet (#607), and a program reaches it by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state` is ours. Forms are hex ids through the load order (leading zeros
+`state` and `lookat` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
 
 | Command | Does |
 |---|---|
-| `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, menu, combat, weather, time |
+| `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time |
 | `prid <ref>` | picks the reference |
 | `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
@@ -169,8 +169,14 @@ the commands.
 | `setav <name> <value>`, `kill`, `resurrect`, `unlock` | the actor value's base; as `Kill` with no killer; as `Resurrect` (refused once the player's death is under way); unlocks |
 | `coc <cell>`, `player.moveto <ref> [x y z]` | one trip, as a load door's; refused while fast travel could not start. `coc` arrives at the `COCMarkerHeading`, else the newest `XMarkerHeading` or `XMarker` (CK wiki "CenterOnCell") |
 | `fw <weather> [1]` | as `ForceActive`; `1` keeps the place from replacing it |
+| `set <global> to <value>` | `gamehour`, `timescale` (0 freezes the hour) and `gamedayspassed` set the clock; a load goes back to the launch's `timescale`. Any other global is kept in the save |
+| `player.setangle <x\|z> <degrees>` | `z` the compass heading, `x` the pitch, below zero up |
+| `lookat <ref>` | ours: the player turns so the crosshair's line passes through the middle of the reference's bounds, as far as the pitch allows; refused where it is not. What stands in between stays: `state`'s `crosshair` line says what is met, a frame later |
+| `<ref>.activate [activator]` | the player, if no activator: from the next frame as the activate key (a door's trip, picking up, a chair, a lock), reach aside. Another actor: the default processing and `OnActivate`; nobody moves |
 
-A known command not done (`tgm`, `tcl`, `set`, ...) answers "not done yet".
+A known command not done (`tgm`, `tcl`, ...) answers "not done yet".
+A test runs a line with `Headless::console`, which fails on a refused or
+unknown one; `Session::console` alone would change nothing in silence.
 The replies' wording is ours (TODO(unverified): the original's).
 
 ### The console socket

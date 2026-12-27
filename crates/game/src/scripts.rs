@@ -1920,10 +1920,22 @@ impl ScriptHost {
     /// kept, the hour replaced), so that a save of this game has that hour.
     /// TODO(unverified): what the original does to `GameDaysPassed` when a
     /// script sets `GameHour`, an earlier hour included.
-    fn set_clock_hour(&mut self, hour: f32) {
+    pub fn set_clock_hour(&mut self, hour: f32) {
         let days = f64::from(self.clock.start_hour) + self.clock.elapsed_hours;
         let set = (days / 24.0).floor() * 24.0 + f64::from(hour);
         self.clock.elapsed_hours += set - days;
+    }
+
+    /// Moves the days passed to `days`.
+    pub fn set_game_days(&mut self, days: f64) {
+        self.clock.elapsed_hours = days * 24.0 - f64::from(self.clock.start_hour);
+    }
+
+    /// Where the reference is drawn: its placement, or where physics or
+    /// its animation last moved it.
+    pub fn drawn_transform(&self, id: GlobalFormId) -> Option<glam::Mat4> {
+        let e = self.table.entries.get(&id)?;
+        e.moved.or(e.shown)
     }
 
     /// Gives the runtime the game time of `clock` that it has not had yet,
@@ -2234,11 +2246,23 @@ impl ScriptHost {
     ) -> Option<Activation> {
         self.runtime.as_ref()?;
         let (picked, distance) = self.pick_with(origin, dir, scene, collision)?;
+        let me = self.runtime.as_ref()?.player();
+        self.activate_ref(picked, me, distance)
+    }
+
+    /// `by` activates `picked`, as [`ScriptHost::activate_with`] does for
+    /// what the crosshair is on. Only the player is kept off an actor busy
+    /// in a scene.
+    pub fn activate_ref(
+        &mut self,
+        picked: GlobalFormId,
+        by: GlobalFormId,
+        distance: f32,
+    ) -> Option<Activation> {
         let rt = self.runtime.as_mut()?;
         // An ash pile is searched as the body it stands for.
         let target = rt.behind_pile(picked);
-        let player = rt.player();
-        if rt.scene_bars_activation(target) {
+        if by == rt.player() && rt.scene_bars_activation(target) {
             return Some(Activation {
                 target,
                 distance,
@@ -2246,7 +2270,7 @@ impl ScriptHost {
                 action: DefaultAction::Busy,
             });
         }
-        let a = rt.activate(target, Some(player));
+        let a = rt.activate(target, Some(by));
         self.stats.activations += 1;
         Some(Activation {
             target,

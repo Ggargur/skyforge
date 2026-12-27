@@ -204,69 +204,72 @@ impl<A: AudioOut> Session<A> {
         let limits = *self
             .favor_limits
             .get_or_insert_with(|| favor::Limits::of(&self.world));
-        if let Some(pressed) = self.play.activate.take()
+        // The console's `activate` goes on as the key's does.
+        let mut activation = self.play.console_activation.take();
+        if activation.is_none()
+            && let Some(pressed) = self.play.activate.take()
             && !paused
             && !waiting
             && !self.turn.is_dead()
             && !favor::command(&mut sc.host, limits, aim, scene, &self.rig.world)
         {
-            match sc
-                .host
-                .activate_with(origin, self.camera.forward(), scene, collision)
-            {
-                Some(a) => {
-                    eprintln!(
-                        "activate {:08x}: {:.0} units away, {} OnActivate handlers: {}",
-                        a.target.local_id(),
-                        a.distance,
-                        a.handlers,
-                        describe(&a.action)
-                    );
-                    // A body is searched like a container; a living actor
-                    // the player sneaks up on is pickpocketed.
-                    let rt = sc.host.runtime();
-                    let body = rt.is_some_and(|rt| rt.is_dead(a.target));
-                    // A living actor: the same choice as the prompt's.
-                    let approach = rt.and_then(|rt| rt.approach(a.target));
-                    match a.action {
-                        DefaultAction::Busy => {
-                            let text = (self.names.as_ref())
-                                .and_then(|n| n.setting_texts(&self.world, &[BUSY]).pop()?)
-                                .unwrap_or_else(|| "This actor is busy".to_owned());
-                            eprintln!("activate: {text}");
-                            if let Some(ui) = self.ui.as_mut() {
-                                ui.notify(&text);
-                            }
-                        }
-                        _ if body => self.play.item_activation = Some((a.target, a.action)),
-                        DefaultAction::Teleport(t) => self.play.teleport = Some((t, pressed)),
-                        DefaultAction::Talk => match approach {
-                            Some(Approach::Pickpocket) => {
-                                self.play.pickpocket_request = Some(a.target);
-                            }
-                            Some(Approach::Talk) => talk_to = Some(a.target),
-                            None => {}
-                        },
-                        DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
-                            self.play.item_activation = Some((a.target, a.action));
-                        }
-                        DefaultAction::Locked { .. } => self.play.lock_activation = Some(a.target),
-                        // A workbench: its crafting menu (its type and
-                        // keywords pick the recipes).
-                        DefaultAction::UseFurniture => {
-                            self.play.bench_activation = Some(a.target);
-                            // A lever or chain he does not animate on: its
-                            // scripts have run, and he stays as he is.
-                            let rt = sc.host.runtime_mut();
-                            if !rt.is_some_and(|rt| rt.player_stays_off(a.target)) {
-                                self.furniture.sit_request = Some((a.target, SIT_WAIT));
-                            }
-                            self.play.bed_activation = Some(a.target);
-                        }
-                        _ => {}
+            let forward = self.camera.forward();
+            let picked = sc.host.activate_with(origin, forward, scene, collision);
+            activation = picked.map(|a| (a, pressed));
+            if activation.is_none() {
+                eprintln!("activate: nothing in reach");
+            }
+        }
+        if let Some((a, pressed)) = activation {
+            eprintln!(
+                "activate {:08x}: {:.0} units away, {} OnActivate handlers: {}",
+                a.target.local_id(),
+                a.distance,
+                a.handlers,
+                describe(&a.action)
+            );
+            // A body is searched like a container; a living actor
+            // the player sneaks up on is pickpocketed.
+            let rt = sc.host.runtime();
+            let body = rt.is_some_and(|rt| rt.is_dead(a.target));
+            // A living actor: the same choice as the prompt's.
+            let approach = rt.and_then(|rt| rt.approach(a.target));
+            match a.action {
+                DefaultAction::Busy => {
+                    let text = (self.names.as_ref())
+                        .and_then(|n| n.setting_texts(&self.world, &[BUSY]).pop()?)
+                        .unwrap_or_else(|| "This actor is busy".to_owned());
+                    eprintln!("activate: {text}");
+                    if let Some(ui) = self.ui.as_mut() {
+                        ui.notify(&text);
                     }
                 }
-                None => eprintln!("activate: nothing in reach"),
+                _ if body => self.play.item_activation = Some((a.target, a.action)),
+                DefaultAction::Teleport(t) => self.play.teleport = Some((t, pressed)),
+                DefaultAction::Talk => match approach {
+                    Some(Approach::Pickpocket) => {
+                        self.play.pickpocket_request = Some(a.target);
+                    }
+                    Some(Approach::Talk) => talk_to = Some(a.target),
+                    None => {}
+                },
+                DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
+                    self.play.item_activation = Some((a.target, a.action));
+                }
+                DefaultAction::Locked { .. } => self.play.lock_activation = Some(a.target),
+                // A workbench: its crafting menu (its type and
+                // keywords pick the recipes).
+                DefaultAction::UseFurniture => {
+                    self.play.bench_activation = Some(a.target);
+                    // A lever or chain he does not animate on: its
+                    // scripts have run, and he stays as he is.
+                    let rt = sc.host.runtime_mut();
+                    if !rt.is_some_and(|rt| rt.player_stays_off(a.target)) {
+                        self.furniture.sit_request = Some((a.target, SIT_WAIT));
+                    }
+                    self.play.bed_activation = Some(a.target);
+                }
+                _ => {}
             }
         }
         // A load door the player walked into: activated, whether or not he

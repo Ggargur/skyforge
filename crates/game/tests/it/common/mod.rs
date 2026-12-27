@@ -113,6 +113,15 @@ impl Headless {
         panic!("timed out waiting for {what}");
     }
 
+    /// Runs a console line that has to be taken: a refused or unknown one
+    /// fails the test instead of changing nothing.
+    pub fn console(&mut self, line: &str) -> String {
+        match self.session.console_checked(line) {
+            Ok(reply) => reply,
+            Err(refused) => panic!("console {line:?}: {refused}"),
+        }
+    }
+
     pub fn save_path(&self) -> std::path::PathBuf {
         saves::quicksave_path(self.dir.path())
     }

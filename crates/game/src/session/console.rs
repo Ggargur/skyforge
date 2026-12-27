@@ -62,6 +62,13 @@ impl<A: AudioOut> Session<A> {
             "state" => Ok(self.console_state()),
             "setstage" => self.console_set_stage(arg(0)?, arg(1)?),
             "coc" => self.console_coc(arg(0)?),
+            "set" => {
+                if !arg(1)?.eq_ignore_ascii_case("to") {
+                    return Err("it is set <global> to <value>".into());
+                }
+                self.console_set(arg(0)?, arg(2)?)
+            }
+            "lookat" => self.console_look_at(arg(0)?),
             "fw" => self.console_weather(arg(0)?, line.args.get(1).map(String::as_str)),
             "prid" => {
                 let r = self.console_ref(arg(0)?)?;
@@ -130,6 +137,8 @@ impl<A: AudioOut> Session<A> {
                 Ok(format!("{av} >> {now:.2}"))
             }
             "showinventory" => self.console_inventory(r),
+            "setangle" => self.console_set_angle(r, arg(0)?, arg(1)?),
+            "activate" => self.console_activate(r, line.args.first().map(String::as_str)),
             _ => self.console_act(r, name, line),
         }
     }
@@ -297,6 +306,7 @@ impl<A: AudioOut> Session<A> {
                 hand(HAND_LEFT),
                 hand(HAND_RIGHT)
             ),
+            format!("crosshair {}", self.console_crosshair()),
             format!("menu {}", self.open_menu()),
             format!("combat {}", if combat { "yes" } else { "no" }),
             format!("weather {weather}"),
@@ -307,6 +317,26 @@ impl<A: AudioOut> Session<A> {
             ),
         ]
         .join("\n")
+    }
+
+    /// What the crosshair's prompt is about, as of the last frame.
+    fn console_crosshair(&self) -> String {
+        match (&self.prompt, self.play.prepared_talk) {
+            (Some(prompt), Some(id)) => {
+                // The HUD's text has markup (a red "Steal").
+                let mut markup = false;
+                let plain: String = (prompt.chars())
+                    .filter(|&c| {
+                        let out = markup || c == '<';
+                        markup = out && c != '>';
+                        !out
+                    })
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                format!("{}: {plain}", self.describe(id))
+            }
+            _ => "nothing".into(),
+        }
     }
 
     fn open_menu(&self) -> &'static str {

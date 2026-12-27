@@ -7,6 +7,7 @@ use common::real::{self, Place};
 use common::{Headless, boot};
 use sky_loadorder::GlobalFormId;
 use sky_world::testutil as fx;
+use winit::keyboard::KeyCode;
 
 fn ready() -> Headless {
     let mut r = boot();
@@ -259,4 +260,145 @@ fn the_readers_answer_over_the_games_data() {
     // The console's pick is the game's: a load forgets it.
     has(&mut r, "getpos x", "no reference picked");
     has(&mut r, "getstage MQ103", "GetStage >> 10");
+}
+
+#[test]
+#[should_panic(expected = "not done yet")]
+fn a_test_s_console_line_that_is_refused_fails_the_test() {
+    ready().console("tgm");
+}
+
+#[test]
+fn set_moves_the_clock_and_a_load_keeps_the_hour() {
+    let mut r = ready();
+    r.console("set GameHour to 21.5");
+    r.wait(2);
+    assert!(r.console("state").contains("hour 21.5"));
+    r.console("set gamedayspassed to 30");
+    r.wait(2);
+    assert!(r.console("state").contains("day 30, hour 21.5"));
+    r.console("set timescale to 3600");
+    r.wait(2);
+    assert!(!r.console("state").contains("hour 21.50"));
+    r.console("set timescale to 0");
+    let still = r.console("state");
+    r.wait(5);
+    let hour = |s: &str| s.lines().last().map(str::to_owned);
+    assert_eq!(hour(&r.console("state")), hour(&still));
+    r.console("set gamehour to -1");
+    assert!(r.console("state").contains("hour 23.00"));
+    r.quicksave();
+    r.console("set gamehour to 5");
+    r.tap(KeyCode::F9);
+    r.until("the load", 60, |s, _| {
+        !s.console("state").contains("hour 5.")
+    });
+    r.wait(2);
+    // The hour is the save's; the time scale the launch's again.
+    let state = r.console("state");
+    assert!(state.contains("day 30, hour 23."), "{state}");
+    r.wait(300);
+    assert_ne!(hour(&r.console("state")), hour(&state));
+    for line in [
+        "set gamehour 9",
+        "set gamehour to",
+        "set gamehour to NaN",
+        "set gamehour to 1e39",
+        "set timescale to -1",
+        "set timescale to 1e30",
+        "set gamedayspassed to -1",
+        "set gamedayspassed to 1e30",
+        "set nothing to 1",
+    ] {
+        assert!(r.session.console_checked(line).is_err(), "{line}");
+    }
+}
+
+#[test]
+fn the_player_turns_to_what_is_named_and_activates_it() {
+    let mut r = ready();
+    r.console("player.setangle z 90");
+    assert!(r.console("state").contains("facing 90"));
+    r.console("player.setangle z -90");
+    assert!(r.console("state").contains("facing 270"));
+    r.console("player.setangle x 30");
+    assert!((r.session.camera().pitch + 30f32.to_radians()).abs() < 1e-3);
+    r.console("player.setangle x -1000");
+    assert!(r.session.camera().pitch < 1.6);
+    let chest = format!("{:X}", fx::INN_CHEST);
+    r.console(&format!("lookat {chest}"));
+    // The crosshair's ray passes through the chest's position.
+    let c = r.session.camera();
+    let at = r.session.runtime().expect("runtime");
+    let p = at
+        .placement(GlobalFormId::new(0, fx::INN_CHEST))
+        .expect("placed");
+    let to = glam::Vec3::from(p.position) - c.position;
+    assert!(c.forward().angle_between(to) < 0.3, "{c:?} {to}");
+    for line in [
+        "player.setangle y 1",
+        "player.setangle z inf",
+        &format!("{chest}.setangle z 1"),
+        "lookat player",
+        "lookat 0",
+        "player.activate",
+        &format!("{chest}.activate {chest}"),
+    ] {
+        assert!(r.session.console_checked(line).is_err(), "{line}");
+    }
+    let cellar = format!("{:X}", fx::INN_CELLAR_DOOR);
+    r.console(&format!("{cellar}.unlock"));
+    let said = r.console(&format!("{cellar}.activate"));
+    assert!(said.contains("activated"), "{said}");
+}
+
+/// Over the game's data: the crosshair comes to what `lookat` names (a
+/// thing on a table, a person), and `activate` does what the key does with
+/// it: takes it, sits down, goes through a door.
+#[test]
+#[ignore = "needs the game's data"]
+fn lookat_puts_the_crosshair_on_it_and_activate_uses_it() {
+    let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    wait_for_names(&mut r);
+    // A tankard, then Orgnar behind his counter.
+    for (what, name) in [("60129", "Tankard"), ("13486", "Orgnar")] {
+        r.console(&format!("player.moveto {what} 90 0 0"));
+        r.until("the player to stand", 300, |s, _| s.stands());
+        r.wait(60);
+        r.console(&format!("lookat {what}"));
+        r.wait(20);
+        let state = r.console("state");
+        let on = state
+            .lines()
+            .find(|l| l.starts_with("crosshair "))
+            .unwrap_or_default();
+        assert!(on.contains(name) && !on.contains('<'), "{state}");
+    }
+    r.console("player.moveto 60129 90 0 0");
+    r.wait(10);
+    r.console("60129.activate");
+    r.wait(10);
+    assert!(r.console("player.inv").contains("Tankard"));
+    // It is gone from the table: not to be had twice.
+    assert!(r.session.console_checked("60129.activate").is_err());
+    assert!(r.session.console_checked("lookat 60129").is_err());
+    r.console("36341.activate");
+    let chair = sky_ai::furniture::Seat {
+        furniture: GlobalFormId::new(0, 0x36341),
+        marker: 0,
+    };
+    r.until("him to sit", 600, |s, _| {
+        s.ai()
+            .is_some_and(|a| a.driver.ai.furniture.user(chair) == Some(GlobalFormId(0x14)))
+    });
+    r.console("13419.activate");
+    r.until("the way out", 1800, |s, _| {
+        s.console("state").contains("worldspace Tamriel")
+    });
+    // Outdoors, the clock and the sky take the hour.
+    r.console("set gamehour to 2");
+    r.wait(5);
+    assert!(r.console("state").contains("hour 2.0"));
 }

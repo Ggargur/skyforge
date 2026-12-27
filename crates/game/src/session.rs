@@ -35,6 +35,7 @@ mod books;
 mod carts;
 mod console;
 mod console_acts;
+mod console_player;
 mod controls;
 mod crafting;
 mod fast_travel;
@@ -459,6 +460,9 @@ pub struct Session<A: AudioOut> {
     frame: u64,
     /// The game clock (the sky's while in a worldspace with one).
     clock: SkyClock,
+    /// The launch's time scale, which a load goes back to after the
+    /// console's `set timescale`.
+    launch_time_scale: f32,
     /// Seconds of frame time so far: drives actor animation.
     anim_clock: f64,
     /// [`FrameView::menu_time`].
@@ -869,6 +873,7 @@ impl<A: AudioOut> Session<A> {
             first: None,
             frame: config.start_frame,
             clock: config.clock,
+            launch_time_scale: config.clock.time_scale,
             anim_clock: 0.0,
             menu_clock: 0.0,
             paused_by_host: false,

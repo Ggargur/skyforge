@@ -76,6 +76,26 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
     ),
     (&["unlock"], "", "unlocks the door or container"),
     (
+        &["set"],
+        "<global> to <value>",
+        "sets a global: gamehour, timescale, ...",
+    ),
+    (
+        &["setangle"],
+        "<x|z> <degrees>",
+        "turns the player: x up and down, z compass",
+    ),
+    (
+        &["lookat"],
+        "<ref>",
+        "turns the player's crosshair to a reference",
+    ),
+    (
+        &["activate"],
+        "[activator]",
+        "the reference is activated, by the player if none",
+    ),
+    (
         &["fw", "forceweather"],
         "<weather> [1]",
         "shows a weather at once (1: it stays)",
@@ -92,7 +112,6 @@ pub const NOT_DONE: &[&str] = &[
     "tdetect",
     "tfc",
     "tm",
-    "set",
     "setpos",
     "forceav",
     "modav",
