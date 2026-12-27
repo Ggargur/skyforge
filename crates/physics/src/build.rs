@@ -90,6 +90,8 @@ pub struct ModelShapes {
     pub keyed: Vec<(u32, u32, SharedShape)>,
     /// The indices into `keyed` of the parts on the trap layer.
     pub trap: Vec<usize>,
+    /// The indices into `keyed` of a door's leaves ([`Part::swings`]).
+    pub leaves: Vec<usize>,
     /// The simulated bodies: none, the dynamic parts merged into one, or
     /// one per `bhkRigidBody` when they are jointed.
     pub bodies: Vec<BodyShape>,
@@ -442,6 +444,7 @@ pub fn model_shapes(
     let mut fixed = (0.0f32, 0.0f32, 0u32);
     let mut keyed = Vec::new();
     let mut trap = Vec::new();
+    let mut leaves = Vec::new();
     let mut character_only = true;
     for part in &model.parts {
         match role(part) {
@@ -463,10 +466,13 @@ pub fn model_shapes(
                 );
                 // Which nodes a graph moves is not known here, and a moved
                 // part is not always marked keyframed (portcullises).
-                if model.animated {
+                if model.animated || part.swings {
                     let material = part.materials.first().copied().unwrap_or(0);
                     let first = keyed.len();
                     keyed.extend(keyed_shapes(part, scale).map(|s| (part.node, material, s)));
+                    if part.swings {
+                        leaves.extend(first..keyed.len());
+                    }
                     if part.layer == layer::TRAP {
                         trap.extend(first..keyed.len());
                     }
@@ -530,6 +536,7 @@ pub fn model_shapes(
         cart: model.cart,
         keyed,
         trap,
+        leaves,
         mesh,
         convex,
         bodies,

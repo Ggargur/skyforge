@@ -169,6 +169,12 @@ pub const WAKE_MARGIN: f32 = 1.5;
 /// table). Farther than this it stays in the air, as placed.
 /// TODO(unverified): a bound of this port.
 pub const SUPPORT_REACH: f32 = 8.0;
+/// How deep (game units) a moving leaf is in a character before it gives
+/// way: less is what walking up to it leaves.
+const LEAF_GIVES: f32 = 0.5;
+/// Steps after a leaf last moved in which it still gives way, for who is
+/// put there as a cell or a save loads.
+const LEAF_WATCH: u32 = 120;
 /// How often (steps) a body slower than the settling speeds looks ahead
 /// for placed bodies to wake ([`CollisionWorld::step`]).
 const SLOW_WAKE_STEPS: u64 = 4;
@@ -364,15 +370,31 @@ struct Entry {
     /// The bodies are jointed: each is drawn as its part of the model,
     /// and the fixed rest (what no body moves) by this model key.
     rest: Option<Arc<str>>,
-    /// Whether the fixed colliders and the sensor take part (a door's
-    /// collision goes while it is open).
+    /// Whether the fixed colliders and the sensor take part (a disabled
+    /// reference's do not).
     enabled: bool,
+    /// The `keyed` colliders that are a door's leaves.
+    leaves: Vec<ColliderHandle>,
+    /// What the host last said of this door
+    /// ([`CollisionWorld::set_door`]).
+    door: Door,
     /// To be let fall once inserted ([`CollisionWorld::release`]).
     release: bool,
     /// The placed bodies that rested on the instance this one replaced:
     /// they wake once this one is in the world (or turns out to have no
     /// collision), not while it is still loading.
     wake_on_insert: Vec<RigidBodyHandle>,
+}
+
+/// How a placed door stands ([`CollisionWorld::set_door`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct Door {
+    /// Open, or still swinging shut.
+    passable: bool,
+    /// Its leaves are at the pose the host gave.
+    posed: bool,
+    /// Steps left in which a leaf that just moved still gives way.
+    watch: u32,
 }
 
 struct Terrain {
@@ -621,6 +643,8 @@ pub struct CollisionWorld {
     entries: Vec<Entry>,
     by_key: HashMap<u64, usize>,
     next_anonymous: u64,
+    /// The doors to look at again each step ([`CollisionWorld::set_door`]).
+    doors_watched: Vec<u64>,
     /// Models a staged space will need; their shapes are kept.
     prefetched: HashSet<ModelKey>,
     terrain: HashMap<u64, Terrain>,
@@ -985,6 +1009,7 @@ impl CollisionWorld {
             peak_active: 0,
             events: Vec::new(),
             inside: HashMap::new(),
+            doors_watched: Vec::new(),
             actors: HashMap::new(),
             activations: VecDeque::new(),
             rests: Vec::new(),
@@ -1106,6 +1131,8 @@ impl CollisionWorld {
             enabled: true,
             release: false,
             wake_on_insert: Vec::new(),
+            leaves: Vec::new(),
+            door: Door::default(),
         });
         self.by_key.insert(key, i);
         if finite {
@@ -1330,22 +1357,112 @@ impl CollisionWorld {
     }
 
     /// Turns the collision of the instance `key` (fixed colliders and
-    /// trigger volume) on or off: a door's collision goes while it is
-    /// open. A simulated body is not affected. Applies to colliders still
-    /// being built, too. Unknown keys do nothing.
+    /// trigger volume) on or off: a disabled reference has none. A
+    /// simulated body is not affected. Applies to colliders still being
+    /// built, too. Unknown keys do nothing.
     pub fn set_collision_enabled(&mut self, key: u64, enabled: bool) {
         let Some(&i) = self.by_key.get(&key) else {
             return;
         };
-        let Some(e) = self.entries.get_mut(i) else {
+        if let Some(e) = self.entries.get_mut(i) {
+            e.enabled = enabled;
+        }
+        self.enable(i);
+    }
+
+    /// Tells the door `key` whether it can be gone through (it is open,
+    /// or still swinging shut) and whether its leaves are at the pose
+    /// given to [`CollisionWorld::set_node_poses`].
+    ///
+    /// A model with leaves ([`Part::swings`](crate::Part)) keeps the rest
+    /// of itself solid throughout; its leaves are solid where the pose has
+    /// them, and are off only while the door can be gone through and no
+    /// pose is known. A model without loses all its collision while it can
+    /// be gone through. Applies to colliders still being built, too.
+    ///
+    /// A leaf that would move into a character gives way instead: it is
+    /// off until nobody stands in it, so no one is crushed, thrown or shut
+    /// into it. TODO(unverified): what the original does with one in a
+    /// door's way.
+    pub fn set_door(&mut self, key: u64, passable: bool, posed: bool) {
+        let Some(&i) = self.by_key.get(&key) else {
             return;
         };
-        e.enabled = enabled;
-        let handles: Vec<ColliderHandle> = e.handles.iter().copied().chain(e.sensor).collect();
-        for h in handles {
-            if let Some(c) = self.physics.colliders.get_mut(h) {
-                c.set_enabled(enabled);
+        if let Some(e) = self.entries.get_mut(i) {
+            e.door.passable = passable;
+            e.door.posed = posed;
+        }
+        self.enable(i);
+    }
+
+    /// Switches the colliders of entry `i` as it is enabled and as its
+    /// door stands, and keeps it watched while a leaf gives way or has
+    /// just moved.
+    fn enable(&mut self, i: usize) {
+        let Some(e) = self.entries.get(i) else {
+            return;
+        };
+        let (key, door) = (e.key, e.door);
+        let through = e.leaves.is_empty() && door.passable;
+        let frame = e.enabled && !through;
+        let leaf = e.enabled && (door.posed || !door.passable);
+        let mut held = false;
+        for h in e.handles.iter().copied().chain(e.sensor) {
+            let swings = e.leaves.contains(&h);
+            let mut on = if swings { leaf } else { frame };
+            if swings && on {
+                let off = self.physics.colliders.get(h).is_some_and(|c| !c.is_enabled());
+                if (off || door.watch > 0) && self.meets_character(h, off) {
+                    on = false;
+                    held = true;
+                }
             }
+            if let Some(c) = self.physics.colliders.get_mut(h)
+                && c.is_enabled() != on
+            {
+                c.set_enabled(on);
+            }
+        }
+        if (held || door.watch > 0) && !self.doors_watched.contains(&key) {
+            self.doors_watched.push(key);
+        }
+    }
+
+    /// Whether a character's capsule is in the collider `h`: deep enough
+    /// that it was not walked up to, or at all for one already `off`.
+    fn meets_character(&self, h: ColliderHandle, off: bool) -> bool {
+        let Some(leaf) = self.physics.colliders.get(h) else {
+            return false;
+        };
+        let deep = if off { 0.0 } else { to_havok(LEAF_GIVES) };
+        let near = leaf.compute_aabb();
+        self.actors.values().any(|a| {
+            self.physics.colliders.get(a.handle).is_some_and(|body| {
+                near.intersects(&body.compute_aabb())
+                    && matches!(
+                        contact(
+                            leaf.position(),
+                            leaf.shape(),
+                            body.position(),
+                            body.shape(),
+                            0.0,
+                        ),
+                        Ok(Some(c)) if c.dist < -deep
+                    )
+            })
+        })
+    }
+
+    /// One step for the doors whose leaves give way or have just moved.
+    fn step_leaves(&mut self) {
+        for key in std::mem::take(&mut self.doors_watched) {
+            let Some(&i) = self.by_key.get(&key) else {
+                continue;
+            };
+            if let Some(e) = self.entries.get_mut(i) {
+                e.door.watch = e.door.watch.saturating_sub(1);
+            }
+            self.enable(i);
         }
     }
 
@@ -1363,6 +1480,7 @@ impl CollisionWorld {
         self.place_keyed(i);
     }
 
+
     fn place_keyed(&mut self, i: usize) {
         let Some(e) = self.entries.get_mut(i) else {
             return;
@@ -1372,6 +1490,7 @@ impl CollisionWorld {
                 *before = *c.position();
             }
         }
+        let (mut swung, mut shifted) = (false, Vec::new());
         for &(node, h) in &e.keyed {
             let delta = e.poses.iter().find(|&&(n, _)| n == node);
             // The shapes are built at the reference's scale already.
@@ -1385,9 +1504,25 @@ impl CollisionWorld {
                     e.pose
                 }
             });
-            if let Some(c) = self.physics.colliders.get_mut(h) {
-                c.set_position(pose);
+            let Some(c) = self.physics.colliders.get_mut(h) else {
+                continue;
+            };
+            let moved = *c.position() != pose;
+            c.set_position(pose);
+            if moved {
+                swung |= e.leaves.contains(&h);
+                shifted.push(h);
             }
+        }
+        if swung {
+            e.door.watch = LEAF_WATCH;
+        }
+        // Found where they are now before the next step, too.
+        for h in shifted {
+            self.refresh_aabb(h);
+        }
+        if swung {
+            self.enable(i);
         }
     }
 
@@ -1658,6 +1793,7 @@ impl CollisionWorld {
         }
         let mut keyed = Vec::new();
         let mut traps = Vec::new();
+        let mut leaves = Vec::new();
         for (k, (node, _, s)) in shapes.keyed.iter().enumerate() {
             let c = solid(
                 s.clone(),
@@ -1673,6 +1809,9 @@ impl CollisionWorld {
             let h = self.physics.insert_collider(c, None);
             handles.push(h);
             keyed.push((*node, h));
+            if shapes.leaves.binary_search(&k).is_ok() {
+                leaves.push(h);
+            }
             // The list is in order.
             if shapes.trap.binary_search(&k).is_ok() {
                 traps.push((h, pose));
@@ -1692,11 +1831,13 @@ impl CollisionWorld {
         if let Some(e) = self.entries.get_mut(i) {
             e.handles = handles;
             e.keyed = keyed;
+            e.leaves = leaves;
             e.traps = traps;
             e.sensor = sensor;
             e.state = EntryState::Inserted;
         }
         self.place_keyed(i);
+        self.enable(i);
         let Some(model) = self.entries.get(i).map(|e| Arc::clone(&e.model)) else {
             return;
         };
@@ -1956,6 +2097,7 @@ impl CollisionWorld {
         let t = Instant::now();
         self.activate_queued();
         self.wake_ahead();
+        self.step_leaves();
         self.physics.step_with_events(&Hooks, &());
         self.break_joints();
         self.after_step();
@@ -3348,6 +3490,107 @@ pub(crate) mod tests {
         w.bytes()
     }
 
+    /// A door: a fixed frame post at x = 2 m and a leaf that the `Open`
+    /// sequence moves along x. At rest the leaf's box is on the origin.
+    fn door_model() -> Vec<u8> {
+        let mut w = NifWriter::new();
+        let (leaf, open, frame) = (w.string("Leaf"), w.string("Open"), w.string("Frame"));
+        w.node(&[1, 5], -1, [0.0; 3], 1.0); // 0
+        w.named_node(leaf, &[], 2, [0.0; 3]); // 1
+        w.collision_object(1, 3); // 2
+        w.block("bhkRigidBody", rigid_body(4, 2, [0.0; 3], 0.0, 7)); // 3
+        w.box_shape([1.0, 0.25, 1.0], 0.0); // 4
+        w.named_node(frame, &[], 6, [2.0 * crate::HAVOK_SCALE, 0.0, 0.0]); // 5
+        w.collision_object(5, 7); // 6
+        w.block("bhkRigidBody", rigid_body(8, 1, [0.0; 3], 0.0, 7)); // 7
+        w.box_shape([0.25, 0.25, 1.0], 0.0); // 8
+        w.sequence(open, leaf, 10); // 9
+        w.transform_interpolator(11); // 10
+        w.translation_data(&[[0.0; 3], [200.0, 0.0, 0.0]]); // 11
+        w.bytes()
+    }
+
+    #[test]
+    fn a_doors_leaf_follows_its_pose_and_the_frame_stays() {
+        let mut w = world();
+        let post = Vec3::new(2.0 * crate::HAVOK_SCALE, 0.0, 500.0);
+        let leaf = Vec3::new(0.0, 0.0, 500.0);
+        let there = leaf + Vec3::Y * 500.0;
+        let solid = |w: &mut CollisionWorld, at| {
+            w.physics.detect_collisions(&(), &());
+            w.ground_below(at, 1000.0).is_some()
+        };
+        w.add_reference(9, "meshes/door.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(solid(&mut w, leaf) && solid(&mut w, post));
+        // Open with no pose known: the leaf alone is gone.
+        w.set_door(9, true, false);
+        assert!(!solid(&mut w, leaf) && solid(&mut w, post));
+        // Posed: the leaf is solid where the door has it.
+        w.set_node_poses(9, &[(1, at(0.0, 500.0, 0.0))]);
+        w.set_door(9, true, true);
+        assert!(!solid(&mut w, leaf) && solid(&mut w, post));
+        assert!(solid(&mut w, there));
+        // Shut.
+        w.set_node_poses(9, &[]);
+        w.set_door(9, false, true);
+        assert!(solid(&mut w, leaf) && !solid(&mut w, there));
+        // A disabled reference has none of it.
+        w.set_collision_enabled(9, false);
+        assert!(!solid(&mut w, leaf) && !solid(&mut w, post));
+    }
+
+    /// A model without leaves loses all of it while it can be gone through.
+    #[test]
+    fn a_door_without_leaves_is_off_while_open() {
+        let mut w = world();
+        let probe = Vec3::new(0.0, 0.0, 500.0);
+        w.add_reference(9, "meshes/box.nif", at(0.0, 0.0, 0.0));
+        w.set_door(9, true, true);
+        assert!(w.settle(Duration::from_secs(5)));
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_none());
+        w.set_door(9, false, true);
+        w.physics.detect_collisions(&(), &());
+        assert!(w.ground_below(probe, 1000.0).is_some());
+        w.set_door(404, true, true);
+    }
+
+    #[test]
+    fn a_leaf_moving_into_a_character_gives_way_until_it_stands_clear() {
+        let mut w = world();
+        w.add_reference(9, "meshes/door.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let stands = Vec3::new(0.0, 200.0, 0.0);
+        w.set_actor(7, stands, 22.0, 128.0);
+        let through = |w: &mut CollisionWorld| {
+            w.step();
+            w.character_queries(Some(7))
+                .cast_ray(
+                    &Ray::new(havok_point(stands + Vec3::new(-300.0, 0.0, 60.0)), Vector::X),
+                    to_havok(600.0),
+                    true,
+                )
+                .is_none()
+        };
+        let onto = [(1, at(0.0, 200.0, 0.0))];
+        w.set_node_poses(9, &onto);
+        w.set_door(9, true, true);
+        assert!(through(&mut w), "it lets them through");
+        // Long after the leaf came to rest.
+        for _ in 0..LEAF_WATCH * 2 {
+            assert!(through(&mut w));
+        }
+        w.move_actor(7, stands + Vec3::X * 400.0);
+        assert!(!through(&mut w), "solid once nobody is in it");
+        // Walked up to, a leaf at rest does not give way.
+        w.move_actor(7, stands + Vec3::Y * 60.0);
+        for _ in 0..3 {
+            assert!(!through(&mut w));
+        }
+        assert!(w.doors_watched.is_empty(), "nothing left to look at");
+    }
+
     /// `SKY_HAV_MAT_STONE` and `SKY_HAV_MAT_WOOD` (nif.xml).
     const STONE: u32 = 3_741_512_247;
     const WOOD: u32 = 500_811_281;
@@ -3426,6 +3669,7 @@ pub(crate) mod tests {
         let source: ModelSource = Arc::new(|p: &str| match p {
             "meshes/box.nif" => Ok(box_model()),
             "meshes/gate.nif" => Ok(gate_model()),
+            "meshes/door.nif" => Ok(door_model()),
             "meshes/trigger.nif" => Ok(trigger_model()),
             "meshes/clutter.nif" => Ok(clutter_model()),
             "meshes/drifter.nif" => Ok(drifter_model()),
