@@ -230,6 +230,22 @@ A NIF root's own transform is not applied: the reference's placement
 replaces it (several hundred vanilla wall and floor pieces store a stray
 turn there).
 
+### Switch nodes
+
+Under a `NiSwitchNode` only the active child (`Index`) is drawn (nif.xml).
+The masters' meshes all have child 0 active.
+
+### Harvested plants
+
+A harvested plant is drawn under its own model key (`<model>|picked` for a
+`FLOR`, `<model>|gone` for a `TREE`, `sky_render::harvested_key`), so
+harvested ones share one loaded model. There a switch node shows its second
+child, which in the plants' meshes is the picked-over one. A mesh with no
+switch keeps its look for a `FLOR` (egg sacs, dead animals) and draws
+nothing for a `TREE` (snowberry and other bushes). Collision is the whole
+model's. Unverified: that this is what the original does with a mesh that
+has no switch, and whether what a harvest takes away still collides.
+
 ### Skinned models that are placed
 
 A placed reference draws its skinned shapes still. A skinned shape's

@@ -6,13 +6,14 @@ use crate::common;
 use std::sync::Arc;
 
 use common::{P, game_scripts, library, vmad};
-use sky_esp::testutil::sub;
+use sky_esp::testutil::{group, sub, tes4};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_runtime::{Message, Runtime, form_handle};
 use sky_world::World;
 use sky_world::item_fixture::*;
+use sky_world::perk_fixture as px;
 
 fn chest_script() -> Script {
     let handler = |what: &str| {
@@ -688,4 +689,71 @@ fn remove_all_items_drops_ownership_unless_told_to_keep_it() {
         assert_eq!(inv.items.get(&iid(SWORD)), Some(&2), "{keep:?}");
         assert_eq!(inv.stolen_count(iid(SWORD)), stolen, "{keep:?}");
     }
+}
+
+#[test]
+fn a_harvest_gives_once_stays_saved_and_an_owned_one_is_theft() {
+    let (mut rt, _) = booted();
+    let (me, bush) = (rt.player(), iid(ROOM_BUSH));
+    let got = rt.harvest(bush, me, 0).expect("a plant");
+    assert_eq!(got.items, [(iid(APPLE), 1)]);
+    assert_eq!(got.owner, Some(iid(NPC)));
+    assert_eq!(rt.item_count(me, iid(APPLE)), 1);
+    assert_eq!(rt.peek_inventory(me).stolen.get(&iid(APPLE)), Some(&1));
+    assert_eq!(rt.query_stat("Items Stolen"), 1);
+    assert_eq!(rt.harvest(bush, me, 0), None, "nothing left");
+    assert_eq!(rt.harvested_look(bush), Some(false), "a FLOR");
+    // Nothing else is a plant.
+    assert_eq!(rt.harvest(iid(ROOM_SWORD), me, 0), None);
+    assert!(!rt.is_harvested(iid(ROOM_SWORD)));
+
+    // A save brings it back, also over a game where it is not harvested.
+    let saved = rt.snapshot();
+    let (mut other, _) = booted();
+    other.restore(&saved);
+    assert!(other.is_harvested(bush));
+    // So does a script's `Reset` of it.
+    let at = obj(bush, "ObjectReference");
+    common::call(&mut other, at, "Reset", vec![Value::None]);
+    assert!(!other.is_harvested(bush), "reset");
+    other.restore(&saved);
+    // And a game loaded over takes a harvest back.
+    other.restore(&booted().0.snapshot());
+    assert!(!other.is_harvested(bush));
+}
+
+#[test]
+fn a_harvest_rolls_leveled_lists_and_the_seasons_chance() {
+    let (mut rt, _) = booted();
+    let me = rt.player();
+    // Four chances of 0 are no chance rule; a list is rolled.
+    let got = rt.harvest(iid(ROOM_PURSE), me, 2).expect("a purse");
+    assert_eq!(got.items, [(iid(COIN), 5)]);
+    assert_eq!(got.owner, None);
+    // 0 in spring: harvested, with nothing.
+    let bush = iid(ROOM_WINTER_BUSH);
+    let got = rt.harvest(bush, me, 0).expect("a plant");
+    assert_eq!(got.items, []);
+    assert!(rt.is_harvested(bush));
+}
+
+/// Green Thumb sets the count to 2, with no condition: two apples, and
+/// a purse's coins as they were rolled.
+#[test]
+fn a_harvest_perk_doubles_the_ingredient_and_leaves_a_purse_alone() {
+    let harvested = sky_records::perk::entry_point::MOD_INGREDIENTS_HARVESTED;
+    let set_two = px::entry(harvested, px::FN_SET, 0, 2.0, &[]);
+    let perk = px::perk(0x0100_0800, "GreenThumbTest", true, &[set_two]);
+    let mut plugin = tes4(0, 0, &["Items.esm"], None);
+    plugin.extend(group(*b"PERK", 0, &perk));
+    let (mut rt, _) = runtime_over(common::world_of(vec![
+        ("Items.esm", items_plugin_with(&[])),
+        ("Thumb.esp", plugin),
+    ]));
+    let me = rt.player();
+    assert!(rt.add_perk(me, GlobalFormId::new(1, 0x800)));
+    let got = rt.harvest(iid(ROOM_BUSH), me, 0).expect("a plant");
+    assert_eq!(got.items, [(iid(APPLE), 2)]);
+    let got = rt.harvest(iid(ROOM_PURSE), me, 0).expect("a purse");
+    assert_eq!(got.items, [(iid(COIN), 5)]);
 }

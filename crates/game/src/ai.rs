@@ -324,7 +324,8 @@ fn place_and_target(
 
 /// What the data inputs `reads` allow, by their names (`names`) and
 /// values (`chain`, instance first): "Allow Sleeping", "Allow Idle
-/// Markers", "Allow Sitting"/"Allow Furniture", "Repeatable?". Inputs
+/// Markers", "Allow Sitting"/"Allow Furniture", "Allow Special
+/// Furniture", "Repeatable?". Inputs
 /// not read keep [`sky_ai::procedure::Allow`]'s defaults.
 fn allow_of(
     reads: &[u8],
@@ -348,17 +349,23 @@ fn allow_of(
         if name.contains("delete") {
             continue;
         }
-        // "Ride Horse if possible?", "RideHorseIfPossible" or "Patrol:
-        // Ride Horse if Possible?", as the templates spell it.
-        if name.replace(' ', "").contains("ridehorse") {
+        // The templates spell one input with and without spaces
+        // ("Allow Sitting", "AllowSitting", "RideHorseIfPossible").
+        let joined = name.replace(' ', "");
+        if joined.contains("ridehorse") {
             allow.ride = value;
             continue;
         }
+        // Only as spelled with spaces: ours sleeps at any hour, the
+        // game at night (CK wiki "Sandbox (Procedure)"), so more
+        // sleepers would be wrong (#514).
         if name.starts_with("allow sleeping") {
             allow.sleeping = value;
-        } else if name.starts_with("allow idle markers") {
+        } else if joined.starts_with("allowidlemarkers") {
             allow.idle_markers = value;
-        } else if name.starts_with("allow sitting") || name.starts_with("allow furniture") {
+        } else if joined.starts_with("allowspecialfurniture") {
+            allow.special = value;
+        } else if joined.starts_with("allowsitting") || joined.starts_with("allowfurniture") {
             allow.furniture = value;
         } else if name.starts_with("repeatable") {
             allow.repeat = value;
@@ -2659,6 +2666,7 @@ impl AiDriver {
             self.tell_furniture(rt);
             self.settle_seats(rt);
             send_package_events(rt, &events);
+            self.seat_activators(rt);
             self.combat.resolve(
                 &self.ai,
                 &self.animators,
@@ -2687,6 +2695,29 @@ impl AiDriver {
             }
         }
         (events, stats)
+    }
+
+    /// Puts those who activated furniture (a script's `Activate`, an
+    /// `Activate` package) on it: its default processing. The dead and
+    /// the disabled are not seated, and one in a cell not loaded is
+    /// forgotten (TODO(unverified): what the original does for them).
+    pub fn seat_activators(&mut self, rt: &mut Runtime) {
+        for (actor, furniture) in rt.take_furniture_uses() {
+            // What is no actor here (an activate parent) uses nothing.
+            // Nor is a lever or a chain of the `AFNP` kind taken: the
+            // idle tree picks no pull for a chain, which would leave him
+            // sitting at it and MQ101's gates behind him (#514).
+            if self.ai.actor(actor).is_none() || rt.player_stays_off(furniture) {
+                continue;
+            }
+            let gone = rt.is_dead(actor) || rt.is_disabled(actor) || rt.is_disabled(furniture);
+            if gone || !self.ai.use_furniture(actor, furniture) {
+                eprintln!(
+                    "furniture {:08x}: {:08x} activates it and cannot take it",
+                    furniture.0, actor.0
+                );
+            }
+        }
     }
 
     /// The camera the player looks through from now on.
@@ -3064,6 +3095,7 @@ impl AiDriver {
         let mut paces = Vec::new();
         let mut holds = Vec::new();
         let mut seats = Vec::new();
+        let mut over = Vec::new();
         self.holding.clear();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
@@ -3110,6 +3142,10 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            // A lever's or a chain's clip leaves its user standing.
+            if due && a.using().is_some() && anim.stood_up() {
+                over.push(a.reference);
+            }
             // The dead hold nothing, raised again or not.
             if !anim.held().is_empty() {
                 if runtime.is_some_and(|rt| rt.is_dead(a.reference)) {
@@ -3187,6 +3223,9 @@ impl AiDriver {
         }
         for (r, h) in held {
             self.ai.hold(r, h);
+        }
+        for r in over {
+            self.ai.furniture_clip_over(r);
         }
         // With no scripts there is nobody to tell, and the list would grow.
         if runtime.is_some() {
@@ -3530,6 +3569,32 @@ mod tests {
         };
         fill(&mut v);
         v
+    }
+
+    /// The templates spell the same input with and without spaces;
+    /// "AllowSleeping" is left unread on purpose ([`allow_of`]).
+    #[test]
+    fn a_sandboxs_inputs_are_read_as_both_templates_spell_them() {
+        let names = [
+            "AllowSitting",
+            "Allow Special Furniture?",
+            "AllowIdleMarkers",
+            "AllowSleeping",
+        ];
+        let names: Vec<(u8, String)> = (0u8..).zip(names.map(str::to_owned)).collect();
+        let values: Vec<RawValue> = (0..4)
+            .map(|i| input(i, |v| v.flag = Some(i == 3)))
+            .collect();
+        let allow = allow_of(&[0, 1, 2, 3], &names, &[&values]);
+        assert_eq!(
+            (
+                allow.furniture,
+                allow.special,
+                allow.idle_markers,
+                allow.sleeping
+            ),
+            (false, false, false, false)
+        );
     }
 
     /// The inputs are read in the order of the CK wiki's procedure page;

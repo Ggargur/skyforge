@@ -318,6 +318,8 @@ pub struct RuntimeSnapshot {
     pub delayed_activations: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// What objects were left in ([`crate::object_state`]), by id.
     pub object_states: Vec<(GlobalFormId, crate::object_state::MachineStates)>,
+    /// The plants harvested, by reference.
+    pub harvested: Vec<GlobalFormId>,
     /// What is left of damaged references, and who is to blame for them.
     pub wrecks: Vec<(GlobalFormId, crate::destruction::Wreck)>,
     pub causes: Vec<(GlobalFormId, GlobalFormId)>,
@@ -471,6 +473,9 @@ impl Runtime {
             deferred: _,
             scriptless: _,
             teleports,
+            // Empty between frames: the host seats them in the frame they
+            // are made in.
+            furniture_uses: _,
         } = self;
         let vm = vm.snapshot();
         let mut attached: Vec<_> = attached.iter().map(|(&h, v)| (h, v.clone())).collect();
@@ -490,6 +495,7 @@ impl Runtime {
             // The game says it every frame.
             player_swimming: _,
             breath_held,
+            harvested,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
             // Rebuilt from the aliases.
@@ -1020,6 +1026,7 @@ impl Runtime {
             bodies,
             teammates,
             breath: *breath_held,
+            harvested: harvested.iter().copied().collect(),
             delayed_activations,
             object_states: object_states.iter().map(|(&i, s)| (i, s.clone())).collect(),
             wrecks: destruction.wrecks.iter().map(|(&i, &w)| (i, w)).collect(),
@@ -1069,6 +1076,7 @@ impl Runtime {
             .map(|&(id, q)| (StackId(id), q))
             .collect();
         self.teleports = snap.teleports.iter().copied().collect();
+        self.furniture_uses.clear();
         let mut guard = lock(&self.shared);
         let st = &mut *guard;
 
@@ -1223,6 +1231,9 @@ impl Runtime {
         st.clock_real = snap.clock_real;
         st.clock_game = snap.clock_game;
         st.restore_delayed(&snap.delayed_activations);
+        st.harvested = (snap.harvested.iter().copied())
+            .take(crate::harvest::MAX_HARVESTED)
+            .collect();
         st.object_states = (snap.object_states.iter())
             .filter(|(_, s)| crate::object_state::check(s).is_ok())
             .take(crate::object_state::MAX_OBJECT_STATES)

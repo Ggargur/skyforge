@@ -262,6 +262,15 @@ read is not moved by a scene's package either.
 | Escort | Go to the place at the package's preferred speed (CK wiki "Package Flags": it holds for the whole package; a walk without the flag), turning to wait while the one escorted is farther than the package's "Distance to Wait for Player" (CK wiki [Escort](https://ck.uesp.net/wiki/Escort_(Procedure)), `EscortWaitDist`), until 64 units inside it (TODO(unverified)); waiting does not count as arriving, and once there he stays. Arriving completes it (the same page): `OnPackageEnd` goes out then, and none when it is taken away on the way. One that fights by its place arrives when the fight is over |
 | Flee, UseItemAt, Dialogue | Minimal |
 
+What a sandbox is allowed comes from its data inputs (CK wiki "Sandbox
+(Procedure)"): "Allow Sitting" the sit and lean markers, "Allow Idle
+Markers" the idle markers, "Allow Sleeping" the beds, and "Allow Special
+Furniture" everything with the keyword `FurnitureSpecial` (168 of the
+masters' 515 `FURN` records: forges, grindstones, thrones, levers), which
+590 of their 2889 packages with a sandbox turn off. The templates spell
+the names with and without spaces; both are read, except "AllowSleeping",
+left unread until a sandbox sleeps at night only (#514).
+
 `Activate` (CK wiki "Activate (Procedure)"; of the 138 packages with one in their tree
 the 58 whose main procedure it is, the others run a later one) walks the actor to
 the target's pivot and, within 180 units of it over the floor and in height,
@@ -272,7 +281,7 @@ is saved (`AIPR`), so a load neither repeats nor drops it. Not done: the same fo
 a scene's package (it comes back only after he has looked at his own packages, so
 he activates again), a tree that activates several things in turn
 (`ActivateInSequence`: only the last is), the count input above 1, targets given
-as an object type, and sitting on furniture that is activated. TODO(unverified):
+as an object type. TODO(unverified):
 the reach, that a disabled target is not activated.
 
 A patrol whose "Static Pathing?" input is set (the template
@@ -518,6 +527,29 @@ into another space.
 
 ## Furniture
 
+**Activated furniture.** The default processing of activating furniture
+(CK wiki "Activate - ObjectReference") is to use it. For the player it is
+[`DefaultAction::UseFurniture`]; for anybody else, from a script's
+`Activate` or an `Activate` package (41 of the masters' `Activate` packages
+name furniture outright: sawmills, levers, woodpiles, sconces,
+MQ101's two sitters), the runtime hands the pair to the host
+(`take_furniture_uses`), and the actor takes a free marker of it
+(`Ai::use_furniture`): there already, it takes the pose; else it walks to
+the entry. It holds the marker until its package changes, until the
+furniture's clip leaves it standing (a lever, a pull chain), in a sandbox
+for the time it gives any marker, and a follower only while who it follows
+is within its follow radius.
+Nobody is seated who is dead, disabled, in a fight, riding, restrained,
+without a package or in a cell not loaded, nor on furniture that is
+disabled or has no free marker. `BlockActivation` on the furniture stops it. Nor is anyone seated on the
+`AFNP` furniture below (levers and pull chains such as MQ101's): the idle
+tree picks no pull for the chains, and Hadvar stayed sitting at one with
+the keep behind him. They are activated and nobody moves onto them, as
+before (#514).
+A save keeps one still on his way. TODO(unverified): where the original
+takes one who activates from far away, when it gets him up again, and
+whether `Interaction Keyword` holds back a script.
+
 `FURN` markers come from the model's `BSFurnitureMarkerNode`: offset, heading,
 sit/sleep/lean type and entry bits. `IDLM` idle markers are included. Each
 marker tracks who holds it.
@@ -628,10 +660,12 @@ asks a keyword.
 default object `AFNP` (xEdit's `DOBJ`: "Keyword - Activator Furniture No
 Player"; the masters have 7 such bases, levers and pull chains) does not take
 the player: activating it runs its scripts and activate children, and he stays
-as he is. Actors use it as any furniture.
+as he is. Actors use it as any furniture when their package has them sit;
+activating it does not seat them (above).
 
 **Sitting down does things.** An actor on its marker activates the furniture,
-so its scripts get `OnActivate`. A clip that raises `KillActor` kills the
+so its scripts get `OnActivate`; one whose activation put it there has done so
+already and does not again (but does after a load, as anybody on furniture). A clip that raises `KillActor` kills the
 actor playing it, with no killer, and one that raises `Decapitate` takes its
 head off unless the actor is essential or protected (`ai/seated.rs`). That is
 how Helgen's first execution runs: the headsman, the captain and the prisoner

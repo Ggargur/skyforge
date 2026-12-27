@@ -365,6 +365,13 @@ pub struct PhysicsSink<'a> {
     pub world: Option<&'a mut CollisionWorld>,
 }
 
+/// The model whose collision the drawn `model` has: a harvested plant
+/// keeps its own. TODO(unverified): whether what a harvest takes away
+/// still collides.
+fn collides_as(model: &str) -> &str {
+    sky_render::split_harvested_key(model).0
+}
+
 impl SceneSink for PhysicsSink<'_> {
     fn actor_ready(&mut self, recipe: &sky_render::ActorRecipe) -> bool {
         self.scene.actor_ready(recipe)
@@ -373,7 +380,7 @@ impl SceneSink for PhysicsSink<'_> {
     fn add_instances(&mut self, instances: Vec<Instance>) {
         if let Some(w) = self.world.as_deref_mut() {
             for i in instances.iter().filter(|i| i.actor.is_none()) {
-                w.add_instance(&i.model, i.transform);
+                w.add_instance(collides_as(&i.model), i.transform);
             }
         }
         self.scene.add_instances(instances);
@@ -468,7 +475,8 @@ impl SceneSink for PhysicsSink<'_> {
                         }
                     }
                     None => {
-                        for id in w.add_reference(*key, &i.model, i.transform) {
+                        let model = collides_as(&i.model);
+                        for id in w.add_reference(*key, model, i.transform) {
                             self.scene.remove_moving(id);
                         }
                     }

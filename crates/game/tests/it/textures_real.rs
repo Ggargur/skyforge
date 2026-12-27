@@ -220,13 +220,18 @@ fn reference_textures(world: &World<'_>, vfs: &Arc<Vfs>, placed: &Placed, refs: 
         if sky_world::is_primitive_model(k) {
             continue;
         }
-        match loader.load(k) {
-            Ok(m) => {
-                for t in m.texture_paths() {
-                    refs.add(t, || format!("{k} in {space}"));
+        // Also as a harvested plant: a switch node's other child has its
+        // own textures.
+        let picked = sky_render::harvested_key(k, false);
+        for key in [k, &picked] {
+            match loader.load(key) {
+                Ok(m) => {
+                    for t in m.texture_paths() {
+                        refs.add(t, || format!("{key} in {space}"));
+                    }
                 }
+                Err(_) => failed += usize::from(key == k),
             }
-            Err(_) => failed += 1,
         }
     }
     let mut sets = 0;

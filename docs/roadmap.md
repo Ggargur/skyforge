@@ -121,10 +121,12 @@ Done:
 - Packages (own, default and quest alias), procedures, sandboxing, followers and their first orders
 - Travel through doors and load doors, jumping down ledges, flying dragons, animals that warn or attack
 - People of places never visited are where their packages put them; guides wait for the player
+- Whoever activates furniture uses it, levers and pull chains apart; sandboxes keep off special furniture when told
 
 Open:
 - Lock-door packages, hours, owned beds, saved open doors (#249, #256); actors walk through open door leaves, and what the original does with someone in a swinging door's way is unverified (#602)
 - Follower follow-ups (#336); actors swimming (#260, #477); preferred speed (#494)
+- A sandbox's night's sleep: "AllowSleeping" is unread and beds are used at any hour (#514)
 
 ### Combat
 
@@ -144,10 +146,11 @@ Done:
 - Pickups, containers, looted bodies, leveled lists, drops, theft, carry weight, quest items
 - Barter and vendor lists, lockpicking, pickpocketing, books, item charge and improvement
 - Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
+- Harvesting plants, nests, egg sacs and coin purses, with its look, theft and regrowth
 
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
-- Harvesting, torches, weapon racks (#516); lockpicking leftovers (#150)
+- Torches, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
 
 ### Magic
 

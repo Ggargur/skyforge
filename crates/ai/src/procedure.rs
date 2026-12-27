@@ -80,6 +80,9 @@ use crate::rng::Rng;
 pub const TRAVEL_RETRY: (f32, f32) = (2.0, 4.0);
 /// How many times [`TRAVEL_RETRY`] is doubled.
 pub const TRAVEL_SLOWER: u8 = 2;
+/// The keyword `FurnitureSpecial` of Skyrim.esm: forges, grindstones,
+/// thrones and other places a sandbox must be let use.
+pub const FURNITURE_SPECIAL: GlobalFormId = GlobalFormId(0x0006_E9C7);
 /// Seconds a sandboxing actor idles between walks.
 pub const SANDBOX_IDLE: (f32, f32) = (4.0, 14.0);
 /// Chance that a sandboxing actor uses a marker rather than walks.
@@ -197,6 +200,9 @@ pub enum Phase {
         /// Seconds left; None: until the package ends.
         left: Option<f32>,
     },
+    /// The actor activated this furniture: a marker of it is taken at the
+    /// next tick ([`Procedure::order_furniture`]).
+    Ordered(GlobalFormId),
 }
 
 /// What follows a move.
@@ -216,7 +222,12 @@ pub enum Then {
 /// What the package allows (sandbox inputs, patrol repeat).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Allow {
+    /// A sandbox's "Allow Sitting": sit and lean markers of furniture
+    /// that is not special.
     pub furniture: bool,
+    /// Its "Allow Special Furniture": furniture with the keyword
+    /// [`FURNITURE_SPECIAL`] (CK wiki "Sandbox (Procedure)").
+    pub special: bool,
     pub idle_markers: bool,
     pub sleeping: bool,
     /// A patrol walks back along a chain that does not loop.
@@ -250,6 +261,7 @@ impl Default for Allow {
     fn default() -> Self {
         Allow {
             furniture: true,
+            special: true,
             idle_markers: true,
             sleeping: false,
             repeat: true,
@@ -354,6 +366,11 @@ pub struct Procedure {
     /// The furniture the package names was not there to be taken when it
     /// was looked for (not saved).
     pub unread: bool,
+    /// The furniture it was told to use and has not sat down on yet: its
+    /// activation is behind it, sitting down is none of its own
+    /// ([`crate::Ai::sat_as_ordered`]). Not saved: a load has whoever is
+    /// on furniture activate it again.
+    pub ordered: Option<GlobalFormId>,
 }
 
 /// How near its target an `Activate` procedure walks.
@@ -402,6 +419,7 @@ impl Procedure {
             seek_again: false,
             last_target: None,
             unread: false,
+            ordered: None,
         }
     }
 
@@ -421,6 +439,7 @@ impl Procedure {
             Phase::Sleeping => Activity::Sleeping,
             Phase::Standing | Phase::Facing(_) => Activity::Standing,
             Phase::Using { kind, .. } => Activity::Using(kind),
+            Phase::Ordered(_) => Activity::Starting,
         }
     }
 
@@ -495,8 +514,90 @@ impl Procedure {
         Order::Face(yaw)
     }
 
+    /// The actor activated `furniture`: whatever it does, it takes a
+    /// marker of it next and holds it as long as the package runs.
+    /// TODO(unverified): no public source says when the original gets an
+    /// actor up again that its package did not sit down.
+    pub fn order_furniture(&mut self, furniture: GlobalFormId) {
+        self.phase = Phase::Ordered(furniture);
+    }
+
+    /// The furniture's clip left the actor standing (a lever, a pull
+    /// chain): one that did not choose the marker itself is done with it.
+    pub fn clip_over(&mut self) -> bool {
+        let done = matches!(self.phase, Phase::Using { .. })
+            && (!self.uses_markers() || self.kind == ProcedureKind::Sandbox);
+        if done {
+            self.phase = Phase::Start;
+        }
+        done
+    }
+
+    /// Whether the procedure walks to and holds markers of its own.
+    fn uses_markers(&self) -> bool {
+        matches!(
+            self.kind,
+            ProcedureKind::Sandbox
+                | ProcedureKind::Eat
+                | ProcedureKind::Sleep
+                | ProcedureKind::Sit
+                | ProcedureKind::UseIdleMarker
+                | ProcedureKind::Patrol
+        )
+    }
+
     /// The order for this tick.
     pub fn update(&mut self, i: &mut ProcInput<'_>) -> Order {
+        if let Phase::Ordered(furniture) = self.phase {
+            self.phase = Phase::Start;
+            // Its own area does not matter: the marker may be anywhere.
+            let tries = self.tries;
+            let order = self.take_seat(i, i.at, f32::MAX, Some(furniture), None, |_, _| true);
+            // An Activate package's actor stays one that has activated.
+            if self.kind == ProcedureKind::Activate {
+                self.tries = tries;
+            }
+            // A sandbox gets up as from a marker of its own choosing.
+            if self.kind == ProcedureKind::Sandbox {
+                let time = Some(i.rng.range(SANDBOX_USE.0, SANDBOX_USE.1));
+                match &mut self.phase {
+                    Phase::Using { left, .. } => *left = time,
+                    Phase::Going {
+                        then: Then::Use { hold, .. },
+                        ..
+                    } => *hold = time,
+                    _ => {}
+                }
+            }
+            if let Some(o) = order {
+                self.ordered = Some(furniture);
+                return o;
+            }
+        }
+        // Up again, or the way there failed.
+        if self.seat().map(|s| s.furniture) != self.ordered {
+            self.ordered = None;
+        }
+        // A follower does not sit on while who it follows walks off.
+        let far = i.allow.follow.map_or(FOLLOW_FAR, |(_, max)| f32::from(max));
+        if self.kind == ProcedureKind::Follow
+            && self.seat().is_some()
+            && i.target.is_some_and(|t| t.distance(i.at) > far)
+        {
+            i.furniture.release(i.actor);
+            self.phase = Phase::Start;
+        }
+        if !self.uses_markers() && self.seat().is_some() {
+            let tries = self.tries;
+            let order = self.going(i).or_else(|| self.using(i));
+            if self.kind == ProcedureKind::Activate {
+                self.tries = tries;
+            }
+            match order {
+                Some(o) => return o,
+                None => self.phase = Phase::Start,
+            }
+        }
         match self.kind {
             ProcedureKind::Sandbox => self.sandbox(i),
             ProcedureKind::Eat => self.eat(i),
@@ -787,10 +888,14 @@ impl Procedure {
                 let allow = i.allow;
                 if i.rng.unit() < SANDBOX_USE_CHANCE {
                     let hold = Some(i.rng.range(SANDBOX_USE.0, SANDBOX_USE.1));
-                    let want = |_: &Furniture, m: &Marker| match m.kind {
-                        MarkerUse::Sit | MarkerUse::Lean => allow.furniture,
-                        MarkerUse::Stand => allow.idle_markers,
-                        MarkerUse::Sleep => allow.sleeping,
+                    let want = |f: &Furniture, m: &Marker| {
+                        let special = f.keywords.contains(&FURNITURE_SPECIAL);
+                        match m.kind {
+                            _ if special && !allow.special => false,
+                            MarkerUse::Sit | MarkerUse::Lean => special || allow.furniture,
+                            MarkerUse::Stand => allow.idle_markers,
+                            MarkerUse::Sleep => allow.sleeping,
+                        }
                     };
                     if let Some(o) = self.take_seat(i, centre, radius, None, hold, want) {
                         return o;
@@ -1442,6 +1547,116 @@ mod tests {
                 sim2.tick(&mut p, Some(centre), 400.0, None),
                 Order::Use(_)
             ));
+        }
+    }
+
+    /// The default processing of an activation: any procedure takes a
+    /// marker of the furniture and stays on it.
+    #[test]
+    fn an_ordered_piece_of_furniture_is_walked_to_and_held() {
+        for kind in [
+            ProcedureKind::Activate,
+            ProcedureKind::Travel,
+            ProcedureKind::Sandbox,
+            ProcedureKind::Sit,
+        ] {
+            let mut sim = Sim::new(Vec3::ZERO);
+            sim.furniture.set_cell(
+                gid(0x100),
+                vec![
+                    chair(1, Vec3::new(40.0, 0.0, 0.0), MarkerUse::Sit),
+                    chair(2, Vec3::new(600.0, 0.0, 0.0), MarkerUse::Sit),
+                ],
+            );
+            let mut p = Procedure::new(kind.clone());
+            p.order_furniture(gid(2));
+            let mut on = 0;
+            for _ in 0..3000 {
+                let o = sim.tick(&mut p, Some(Vec3::ZERO), 100.0, Some(Vec3::ZERO));
+                match o {
+                    Order::Use(s) if s.furniture == gid(2) => {
+                        assert_eq!(p.ordered, Some(gid(2)));
+                        on += 1;
+                    }
+                    // A sandbox's time there is up after a while.
+                    _ if kind == ProcedureKind::Sandbox => {}
+                    _ => assert_eq!(on, 0, "{kind:?} got up: {o:?}"),
+                }
+            }
+            assert!(on > 100, "{kind:?}: {on}");
+            // Its clip over, one that did not choose the marker leaves it.
+            if kind == ProcedureKind::Travel {
+                assert!(p.clip_over());
+                assert!(!matches!(
+                    sim.tick(&mut p, Some(Vec3::ZERO), 100.0, None),
+                    Order::Use(_)
+                ));
+                assert_eq!(p.ordered, None, "the next time is its own");
+            }
+        }
+    }
+
+    /// The one followed walks off: the follower gets up and goes after.
+    #[test]
+    fn a_follower_gets_up_from_ordered_furniture_to_follow() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(2, Vec3::ZERO, MarkerUse::Sit)]);
+        let mut p = Procedure::new(ProcedureKind::Follow);
+        p.order_furniture(gid(2));
+        let near = sim.tick(&mut p, None, 0.0, Some(Vec3::new(100.0, 0.0, 0.0)));
+        assert!(matches!(near, Order::Use(_)), "{near:?}");
+        let off = sim.tick(&mut p, None, 0.0, Some(Vec3::new(900.0, 0.0, 0.0)));
+        assert!(matches!(off, Order::Go { .. }), "{off:?}");
+    }
+
+    /// Taken: nobody is seated, and the procedure goes on as before.
+    #[test]
+    fn ordered_furniture_that_is_taken_is_left_alone() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![chair(2, Vec3::new(600.0, 0.0, 0.0), MarkerUse::Sit)],
+        );
+        let seat = Seat {
+            furniture: gid(2),
+            marker: 0,
+        };
+        assert!(sim.furniture.reserve(seat, gid(0x88)));
+        let mut p = Procedure::new(ProcedureKind::Travel);
+        p.order_furniture(gid(2));
+        for _ in 0..200 {
+            let o = sim.tick(&mut p, Some(Vec3::ZERO), 100.0, None);
+            assert!(!matches!(o, Order::Use(_)), "{o:?}");
+        }
+        assert_eq!(sim.furniture.user(seat), Some(gid(0x88)));
+    }
+
+    /// "Allow Sitting" is for the plain seats, "Allow Special Furniture"
+    /// for the forges and thrones.
+    #[test]
+    fn a_sandbox_uses_special_furniture_only_when_let() {
+        for (furniture, special) in [(true, false), (false, true), (false, false)] {
+            let mut sim = Sim::new(Vec3::ZERO);
+            let mut forge = chair(2, Vec3::new(-100.0, 0.0, 0.0), MarkerUse::Sit);
+            forge.keywords = vec![FURNITURE_SPECIAL];
+            sim.furniture.set_cell(
+                gid(0x100),
+                vec![chair(1, Vec3::new(100.0, 0.0, 0.0), MarkerUse::Sit), forge],
+            );
+            sim.allow = Allow {
+                furniture,
+                special,
+                ..Allow::default()
+            };
+            let mut p = Procedure::new(ProcedureKind::Sandbox);
+            let mut used = [false; 2];
+            for _ in 0..40_000 {
+                if let Order::Use(s) = sim.tick(&mut p, Some(Vec3::ZERO), 400.0, None) {
+                    used[usize::from(s.furniture == gid(2))] = true;
+                }
+            }
+            assert_eq!(used, [furniture, special]);
         }
     }
 
