@@ -1692,9 +1692,9 @@ impl ApplicationHandler for App {
                     }
                     // A text field takes the key as its own, accent and all.
                     let field = match &mut self.game {
-                        Game::Playing(s) => s
-                            .ui_mut()
-                            .is_some_and(sky_ui::UiLayer::field_wants_text),
+                        Game::Playing(s) => {
+                            s.ui_mut().is_some_and(sky_ui::UiLayer::field_wants_text)
+                        }
                         _ => false,
                     };
                     if pressed

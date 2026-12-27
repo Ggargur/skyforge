@@ -167,7 +167,10 @@ fn the_console_opens_over_a_menu_and_the_dead_and_acts_on_prid() {
     toggle(&mut r);
     run_line(&mut r, "prid player");
     let said = history(&mut r);
-    assert!(said.contains("selected ") && said.contains("(00000014)"), "{said}");
+    assert!(
+        said.contains("selected ") && said.contains("(00000014)"),
+        "{said}"
+    );
     // Tab is the menu's key to leave; the console has it.
     tap(&mut r, KeyCode::Tab, Some('\t'));
     r.wait(30);
@@ -211,7 +214,10 @@ fn the_console_opens_over_the_loading_screen() {
     assert!(is_open(&mut r) && r.session.world_paused());
     run_line(&mut r, "state");
     let said = history(&mut r);
-    assert!(said.contains("place interior RiverwoodSleepingGiantInn"), "{said}");
+    assert!(
+        said.contains("place interior RiverwoodSleepingGiantInn"),
+        "{said}"
+    );
     toggle(&mut r);
     r.until("he stands", 60, |s, _| s.stands());
 }

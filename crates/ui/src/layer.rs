@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use ruffle_render::backend::RenderBackend;
 
 use crate::book_menu::{BookClick, BookEvent, BookMenu, BookPages, PAGE_PIXELS};
+use crate::console_menu::ConsoleMenu;
 use crate::crafting_menu::{CraftingEvent, CraftingMenu};
 use crate::dialogue_menu::{DialogueEvent, DialogueMenu};
 use crate::gpu::{UiCompositor, UiGpu, UiTexture};
@@ -37,7 +38,6 @@ use crate::race_sex_menu::{RaceSexEvent, RaceSexMenu};
 use crate::sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 use crate::stats_menu::{StatsEvent, StatsMenu};
 use crate::training_menu::{TrainingEvent, TrainingMenu};
-use crate::console_menu::ConsoleMenu;
 use crate::tween_menu::{TweenEvent, TweenMenu};
 use crate::wheel::Wheel;
 use crate::{UiAssets, UiError};

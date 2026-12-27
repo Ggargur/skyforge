@@ -266,10 +266,7 @@ impl UiKey {
             ),
             UiKey::Delete => (PhysicalKey::Delete, LogicalKey::Named(NamedKey::Delete)),
             UiKey::PageUp => (PhysicalKey::PageUp, LogicalKey::Named(NamedKey::PageUp)),
-            UiKey::PageDown => (
-                PhysicalKey::PageDown,
-                LogicalKey::Named(NamedKey::PageDown),
-            ),
+            UiKey::PageDown => (PhysicalKey::PageDown, LogicalKey::Named(NamedKey::PageDown)),
             UiKey::Letter(c) => (letter_key(c), LogicalKey::Character(c)),
         };
         KeyDescriptor {
