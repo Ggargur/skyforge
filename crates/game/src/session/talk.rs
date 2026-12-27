@@ -293,7 +293,7 @@ impl<A: AudioOut> Session<A> {
             _ => None,
         }
         .unwrap_or_default();
-        let (Some(rt), Some(menu)) = (sc.host.runtime_mut(), ui.dialogue()) else {
+        let (Some(rt), Some(_)) = (sc.host.runtime_mut(), ui.dialogue()) else {
             eprintln!("dialogue: no dialogue menu; {name:?} stays silent");
             return;
         };
@@ -305,12 +305,22 @@ impl<A: AudioOut> Session<A> {
             speaker.local_id(),
             lines.len()
         );
+        // No greeting either: nothing happens.
+        if !opens && lines.is_empty() {
+            rt.dialogue_close(speaker);
+            return;
+        }
+        // One mouth: what the speaker was saying, on its own or for a
+        // scene or a script, is cut for what it says to the player.
+        // TODO(unverified): the original may let the line end first.
+        self.cut_scripted(|s| s.speaker == speaker);
+        let (Some(sc), Some(ui)) = (self.scripts.as_mut(), self.ui.as_mut()) else {
+            return;
+        };
+        let (Some(rt), Some(menu)) = (sc.host.runtime_mut(), ui.dialogue()) else {
+            return;
+        };
         if !opens {
-            // No greeting either: nothing happens.
-            if lines.is_empty() {
-                rt.dialogue_close(speaker);
-                return;
-            }
             let stage = SayStage {
                 target: Some(rt.player()),
                 face_target: true,

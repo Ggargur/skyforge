@@ -348,6 +348,10 @@ file, silent and unread, so scenes and waiting scripts go on; walking in mid-lin
 - The scene flag `0x4`, "Show All Text", changes nothing: UESP's `SCEN` page calls it whether the
   box is selected in the Creation Kit, and 1394 of the masters' 2130 scenes carry it.
 
+When the player talks to an actor, the line that actor was saying (its own, a scene's or a
+script's) is cut, its end fragment run and whatever waited for it woken. TODO(unverified): the
+original may let it end first. Lines of other actors go on.
+
 The head stays on that target once the line is over, until another action of the actor names
 one or the scene ends (CK wiki "Scenes Tab"); the action flag "Headtrack Player" (`0x20000`,
 1081 actions, many of them without a topic) names the player. The host turns the head only while

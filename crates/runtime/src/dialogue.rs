@@ -1375,6 +1375,11 @@ impl crate::Runtime {
             st.dialogue.with = Some(speaker);
             st.dialogue.conversation.clear();
             st.clear_links();
+            // A hello not begun yet would be said over the greeting.
+            st.dialogue.drop_own_requests(speaker);
+            if !st.dialogue.speaks_a_line(speaker) {
+                st.ambient.speaking.remove(&speaker);
+            }
             let lines = match st.greeting(speaker, Some(&self.vm)) {
                 Some((t, i)) => st.say_info(t, i, speaker, Some(&self.vm)),
                 None => Vec::new(),
