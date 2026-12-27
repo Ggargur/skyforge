@@ -607,7 +607,11 @@ impl Runtime {
             b"ACHR" => "Actor",
             _ => base.map_or("Form", |b| st.form_type(b)),
         };
-        let (action, open) = activation::decide(target, &facts, ignore_block);
+        let (mut action, open) = activation::decide(target, &facts, ignore_block);
+        // Nothing is left to harvest.
+        if action == DefaultAction::Harvest && st.harvested.contains(&target) {
+            action = DefaultAction::None;
+        }
         if let Some(state) = open
             && let Some(r) = st.reference(target)
             && r.open_state != state

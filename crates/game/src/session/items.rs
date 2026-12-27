@@ -49,6 +49,7 @@ impl<A: AudioOut> Session<A> {
             self.play.hotkey_requests.clear();
             return;
         };
+        let days = sc.host.game_days().unwrap_or(0.0);
         let world = self.world.clone();
         let Some(rt) = sc.host.runtime_mut() else {
             self.play.hotkey_requests.clear();
@@ -64,7 +65,20 @@ impl<A: AudioOut> Session<A> {
         };
         let items = &mut self.items;
         if let Some((target, action)) = self.play.item_activation.take() {
+            if action == sky_runtime::DefaultAction::Harvest {
+                let date = *self
+                    .rest_date
+                    .get_or_insert_with(|| crate::calendar::StartDate::from_world(&world));
+                items.season = date.season(days);
+            }
+            let at = cx.rt.placement(target).map(|p| Vec3::from(p.position));
             let done = items.activate(&mut cx, self.ui.as_mut(), target, &action);
+            if let crate::item_menus::Activated::Harvested { sound: Some(sound) } = done
+                && let Some(audio) = self.audio.as_mut()
+                && let Some(at) = at
+            {
+                audio.play_at(sound, at);
+            }
             eprintln!("items: {:08x}: {done:?}", target.local_id());
         }
         // What the victim wears comes from the AI, which may not run it

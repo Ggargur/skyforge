@@ -71,6 +71,9 @@ impl State {
         }
         self.delayed.retain(|d| d.child != id);
         self.object_states.remove(&id);
+        if self.harvested.remove(&id) {
+            self.note_changed(id);
+        }
         self.script_effects.retain(|e| e.target != id);
 
         let home = self.load_ref(id);

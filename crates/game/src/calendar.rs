@@ -94,6 +94,27 @@ impl StartDate {
         )
     }
 
+    /// The season `days` game days after the start: 0 spring (First Seed
+    /// to Second Seed) to 3 winter. TODO(unverified): which months the
+    /// harvest chances of spring are for.
+    pub fn season(self, days: f64) -> usize {
+        let passed = if days.is_finite() && days > 0.0 {
+            days.min(f64::from(u32::MAX / 2)) as u32
+        } else {
+            0
+        };
+        let mut day = (self.day_of_year + passed) % YEAR;
+        let mut month = 0;
+        for (_, length) in MONTHS {
+            if day < length {
+                break;
+            }
+            day -= length;
+            month += 1;
+        }
+        ((month + 10) % 12) / 3
+    }
+
     /// The date `days` game days after the start (a fraction of a day is
     /// ignored; a negative or not-a-number count is the start).
     pub fn date_text(self, days: f64) -> String {

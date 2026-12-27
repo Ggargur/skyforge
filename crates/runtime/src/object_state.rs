@@ -66,10 +66,15 @@ impl State {
             .is_some_and(|f| f & NO_RESPAWN == 0)
     }
 
-    /// Forgets what a reset of their cells takes back of `ids`.
+    /// Forgets what a reset of their cells takes back of `ids`: an
+    /// object's state, a delayed activation, a plant's harvest.
     pub(crate) fn reset_object_states(&mut self, ids: &[GlobalFormId]) {
         for &id in ids {
             self.delayed.retain(|d| d.child != id);
+            if self.harvested.contains(&id) && self.respawn_flagged(id) {
+                self.harvested.remove(&id);
+                self.note_changed(id);
+            }
             if !self.object_states.contains_key(&id) {
                 continue;
             }

@@ -82,7 +82,7 @@ pub(super) fn describe(action: &DefaultAction) -> String {
         DefaultAction::PickUp => "pick up".into(),
         DefaultAction::Read => "read".into(),
         DefaultAction::UseFurniture => "furniture (not used yet)".into(),
-        DefaultAction::Harvest => "harvest (not yet)".into(),
+        DefaultAction::Harvest => "harvest".into(),
     }
 }
 
@@ -247,7 +247,10 @@ impl<A: AudioOut> Session<A> {
                             Some(Approach::Talk) => talk_to = Some(a.target),
                             None => {}
                         },
-                        DefaultAction::PickUp | DefaultAction::Read | DefaultAction::Container => {
+                        DefaultAction::PickUp
+                        | DefaultAction::Harvest
+                        | DefaultAction::Read
+                        | DefaultAction::Container => {
                             self.play.item_activation = Some((a.target, a.action));
                         }
                         DefaultAction::Locked { .. } => self.play.lock_activation = Some(a.target),

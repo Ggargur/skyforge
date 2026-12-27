@@ -116,6 +116,8 @@ pub enum Activated {
     },
     /// The container menu opened on it (or would have, without menus).
     Opened,
+    /// A plant was harvested; its sound (`SNDR`).
+    Harvested { sound: Option<GlobalFormId> },
     /// A book to read where it lies: the game opens the book menu
     /// ([`ItemsView::take_book_requests`]).
     Reading { book: GlobalFormId },
@@ -167,6 +169,9 @@ pub struct ItemsView {
     magic_texts: Option<MagicTexts>,
     /// How long the last menu took to open.
     pub last_open: Option<std::time::Duration>,
+    /// The season the next harvest is in (0 spring to 3 winter), told by
+    /// the game before it.
+    pub season: usize,
     /// Books asked to be read, for the game to open.
     books: Vec<BookRequest>,
     /// The game setting of what was refused (a quest object's drop), to
@@ -251,8 +256,38 @@ impl ItemsView {
                 Activated::Reading { book }
             }
             DefaultAction::PickUp => self.pick_up(cx, ui, target, cx.rt.player()),
+            DefaultAction::Harvest => self.harvest(cx, ui, target),
             _ => Activated::Nothing,
         }
+    }
+
+    /// The player harvests the plant `target`: what it gives is said as
+    /// what he picks up is, and theft is reported the same way.
+    fn harvest(
+        &mut self,
+        cx: &mut ItemsContext<'_>,
+        mut ui: Option<&mut UiLayer>,
+        target: GlobalFormId,
+    ) -> Activated {
+        let me = cx.rt.player();
+        let Some(got) = cx.rt.harvest(target, me, self.season) else {
+            return Activated::Nothing;
+        };
+        let mut value = 0.0;
+        for &(form, count) in &got.items {
+            let item = self.catalog.get(cx.world, cx.names, form);
+            let stolen = if got.owner.is_some() { count } else { 0 };
+            value += value_of(item.as_deref(), stolen);
+            if let Some(ui) = ui.as_deref_mut() {
+                let name = item.as_ref().map_or("", |i| i.name.as_str());
+                ui.notify(&note_text(name, count, true));
+            }
+        }
+        if let Some(owner) = got.owner {
+            let seen = (cx.witnesses)(cx.rt);
+            cx.rt.report_theft(owner, value, &seen);
+        }
+        Activated::Harvested { sound: got.sound }
     }
 
     /// The player picks `target` up (stolen when someone owns it, the
