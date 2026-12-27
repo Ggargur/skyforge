@@ -330,10 +330,13 @@ sends these events, and both limits.
 - On the move, a normal swing's legs are the data's own (issue #602): a
   blend by `Direction` and `SpeedDamped` of standing, walking and running
   attack clips, entered with no transition. The graph's modifiers move
-  `SpeedDamped` only in a few states (`1hm_behavior.hkx`'s attack states and
-  `MLh_1HM_Idle`, a damper in `magicbehavior.hkx`'s casting state), an
-  attack's 0.1 of the way a sixtieth, so a sword's first swing on a run
-  begins on the standing clip and a later one at the speed the last left.
+  `SpeedDamped` only in a few states (`1hm_behavior.hkx`'s attack states,
+  `MLh_1HM_Idle` and `1HM_Readied_1stP_State`, and a damper in the casting
+  state of `magicbehavior.hkx` and of `magicmountedbehavior.hkx`). An
+  attack's gain of 0.1 is the data's; that it is the part of the way taken
+  each sixtieth of a second is our reading (TODO(unverified), as in
+  [actors](actors.md)). So a sword's first swing on a run begins on the
+  standing clip and a later one at the speed the last left.
   TODO(unverified): whether the original's engine also
   writes it. `1HM_AttackRight_BSCyclicBlendTransitionGenerator` and its like
   name `CyclicFreeze` and `CyclicCrossBlend` events and a 0.2 s transition
