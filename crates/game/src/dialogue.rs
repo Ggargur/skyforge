@@ -246,6 +246,11 @@ impl Conversation {
         if std::mem::replace(&mut self.settled, true) {
             return Vec::new();
         }
+        self.unsaid()
+    }
+
+    /// The responses not said to the end, the one being said first.
+    pub fn unsaid(&self) -> Vec<DialogueLine> {
         let current = self.current.iter().map(|c| c.line.clone());
         current
             .chain(self.queue.iter().map(|s| s.line.clone()))

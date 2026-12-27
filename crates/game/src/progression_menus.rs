@@ -645,6 +645,7 @@ impl ProgressionMenus {
                 let description = cx
                     .names
                     .and_then(|names| names.description(cx.world, next))
+                    .map(|d| cx.rt.survival_text(&d))
                     .unwrap_or_default();
                 let needed = cx
                     .rt

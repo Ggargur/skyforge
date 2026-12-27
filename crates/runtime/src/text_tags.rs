@@ -72,6 +72,72 @@ pub fn expand(text: &str, replace: &mut dyn FnMut(&Tag<'_>) -> Option<String>) -
     out
 }
 
+/// The openings of Survival Mode's own text: the name the string tables of
+/// eight languages write, and the Chinese ones'.
+const SURVIVAL: [&str; 2] = ["[SURV=", "[生存模式="];
+
+/// `text` with every `[SURV=words]` (`[生存模式=words]` in Chinese) made
+/// `words` while Survival Mode runs and nothing while it does not. The data
+/// wraps in it the whole description of seven Survival magic effects (ids in
+/// Update.esm, text in its string tables and in ccqdrsse001's), and of no
+/// other; Skyrim VR, which has no Survival Mode, is reported to show the tag
+/// raw
+/// (nexusmods.com/skyrimspecialedition/mods/177398, a web search's
+/// excerpt: the site refuses the fetch). TODO(unverified): the rule itself,
+/// which no public source states.
+///
+/// Brackets inside pair up; a tag nothing closes stays as written.
+pub fn survival(text: &str, running: bool) -> String {
+    if !text.contains('[') {
+        return text.to_owned();
+    }
+    // The tags' opening and closing brackets, by their place.
+    let mut open = Vec::new();
+    let mut tags = Vec::new();
+    for (i, b) in text.bytes().enumerate() {
+        if b == b'[' {
+            let head = SURVIVAL.iter().find(|name| {
+                let at = text.as_bytes().get(i..i + name.len());
+                at.is_some_and(|h| h.eq_ignore_ascii_case(name.as_bytes()))
+            });
+            open.push((i, head.map(|name| name.len())));
+        } else if b == b']'
+            && let Some((start, Some(head))) = open.pop()
+        {
+            tags.push((start, head, i + 1));
+        }
+    }
+    // What goes: each tag whole, or only what wraps its words.
+    let mut cuts = Vec::new();
+    for (start, head, end) in tags {
+        if running {
+            cuts.extend([(start, start + head), (end - 1, end)]);
+        } else {
+            cuts.push((start, end));
+        }
+    }
+    cuts.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, end) in cuts {
+        // A tag inside one that is gone went with it.
+        if start < at {
+            continue;
+        }
+        out.push_str(&text[at..start]);
+        at = end;
+        // No double space where words went.
+        if !running && (out.is_empty() || out.ends_with(' ')) && text[at..].starts_with(' ') {
+            at += 1;
+        }
+    }
+    out.push_str(&text[at..]);
+    if !running && at == text.len() {
+        out.truncate(out.trim_end().len());
+    }
+    out
+}
+
 /// A pronoun form of an actor: `<Alias.PronounObj=...>` and its siblings
 /// (CK wiki "Text Replacement").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +204,32 @@ mod tests {
         expand(text, &mut |t| {
             Some(format!("[{}|{}]", t.name, t.arg.unwrap_or("-")))
         })
+    }
+
+    #[test]
+    fn survival_text_shows_only_while_the_mode_runs() {
+        // The shape of Alto Wine's card: a plain effect, then the mode's.
+        let text = "Restores <mag>. [SURV=Restore <2> points of Hunger.]";
+        assert_eq!(
+            survival(text, true),
+            "Restores <mag>. Restore <2> points of Hunger."
+        );
+        assert_eq!(survival(text, false), "Restores <mag>.");
+        assert_eq!(survival("[SURV=x]", false), "");
+        assert_eq!(survival("a [SURV=x] b", false), "a b");
+        assert_eq!(survival("[surv=x] b", false), "b");
+        assert_eq!(survival("[SURV=a [HIDDEN] b] c", true), "a [HIDDEN] b c");
+        assert_eq!(survival("[SURV=a [SURV=b] c] d", false), "d");
+        assert_eq!(survival("[SURV=a [SURV=b] c] d", true), "a b c d");
+        // The Chinese tables' name of the tag.
+        assert_eq!(survival("一。[生存模式=二]", true), "一。二");
+        assert_eq!(survival("一。[生存模式=二]", false), "一。");
+        for plain in ["[HIDDEN]", "] [SURV= é", "[SURV", "[pagebreak]", "é[é"] {
+            assert_eq!(survival(plain, false), plain);
+        }
+        // Many unclosed tags: one pass, kept as written.
+        let many = "[SURV=".repeat(100_000);
+        assert_eq!(survival(&many, false), many);
     }
 
     #[test]

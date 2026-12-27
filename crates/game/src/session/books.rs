@@ -149,7 +149,7 @@ impl<A: AudioOut> Session<A> {
         use crate::books::{BOOK_KEY, BookTexts, Reading, book_transform, book_view};
         use sky_runtime::books::ReadFrom;
         let world = self.world.clone();
-        let Some(view) = book_view(&world, self.names.as_ref(), request.book) else {
+        let Some(mut view) = book_view(&world, self.names.as_ref(), request.book) else {
             return;
         };
         let texts = match (&self.book_texts, &self.names) {
@@ -161,6 +161,7 @@ impl<A: AudioOut> Session<A> {
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };
+        view.text = rt.survival_text(&view.text);
         let me = rt.player();
         if rt.combat_target(me).is_some() {
             if let Some(ui) = self.ui.as_mut() {

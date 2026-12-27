@@ -539,6 +539,21 @@ impl ItemMenu {
             if self.menu.get(&format!("{ROOT}.bFadedIn")) != Value::Bool(true) {
                 self.menu.invoke(&format!("{ROOT}.ToggleMenuFade"), &[]);
             }
+            // What a movie just loaded does not show goes. For an empty
+            // list the movie hides neither the card nor the item's
+            // buttons by itself, and it keeps the last item's figure on
+            // the bar (read in `bartermenu.swf`: its bar takes its plain
+            // frame again only from the first one).
+            self.menu.invoke(&format!("{LISTS}.HideItemsList"), &[]);
+            self.menu.invoke(
+                &format!("{ROOT}.BottomBar_mc.PlayerInfoCard_mc.gotoAndStop"),
+                &[num(1)],
+            );
+            self.menu
+                .set(&format!("{ROOT}.ItemCard_mc.itemInfo"), Value::Undefined);
+            // Not shown fading out: a card not yet shown is invisible.
+            self.menu
+                .set(&format!("{ROOT}.ItemCard_mc._visible"), false.into());
             self.menu
                 .invoke(&format!("{LISTS}.ShowCategoriesList"), &[false.into()]);
         }

@@ -280,6 +280,11 @@ Effect"); `poisoned` on the weapon in hand. TODO(unverified): a scroll's card
 (its text goes in `description`, the movie's book layout being its type); a
 potion's `skillName` and books' descriptions are left empty.
 
+A movie stays loaded between openings. A later opening puts it back as a
+first one is (`HideItemsList`, the bar's first frame, no item on the card),
+so that an empty chest, body or pocket shows no card, model or buttons of the
+last item looked at. The magic menu shares that way back.
+
 The movies call back with `ItemSelect`, `ItemDrop`, `ItemTransfer`,
 `TakeAllItems`, `RequestItemCardInfo` and `CloseMenu`. Keys go to the movie,
 so its lists, focus and quantity slider work as in the original. R (drop,
@@ -408,6 +413,12 @@ skill and perks, its level and school, the description with its magnitudes and
 durations after the same perks as a cast's (resistances apart); a shout's learned words, which of them are unlocked, and the
 recharge; an effect's time left. An effect with no description of its own shows
 its ability's `DESC`.
+
+Every description (item cards, this menu, active effects, crafting, books and
+perks) shows Survival Mode's own text, `[SURV=words]` in the data
+(`[生存模式=words]` in the Chinese tables), as `words`
+while the mode runs and not at all while it does not
+(`sky_runtime::text_tags::survival`; TODO(unverified), inferred from the data).
 
 A greater power already used is dimmed: its entry is not `enabled`, the
 movie's own flag for a line that cannot be had. The movie answers a choice of
