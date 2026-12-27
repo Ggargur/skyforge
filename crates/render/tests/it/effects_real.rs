@@ -373,3 +373,52 @@ fn a_worn_weapons_glow_plays_on_its_actor() {
     settle(&mut scene);
     assert_eq!(scene.effect_count(), 0);
 }
+
+/// An actor whose gear changes while its face moves (a follower traded
+/// with in conversation) has its head's shapes forked anew: the old forks
+/// are numbered by the parts of the old recipe (issue #602).
+#[test]
+#[ignore]
+fn a_change_of_gear_forks_the_face_anew() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    let part = |model: &str, head| sky_render::ActorPart {
+        model: format!("meshes/actors/character/character assets/{model}.nif"),
+        head,
+        ..Default::default()
+    };
+    let recipe = |parts| {
+        Arc::new(sky_render::ActorRecipe {
+            skeleton: "meshes/actors/character/character assets/skeleton.nif".into(),
+            parts,
+            face_tris: vec!["meshes/actors/character/character assets/malehead.tri".into()],
+            ..Default::default()
+        })
+    };
+    let with_head = || recipe(vec![part("malehead", true), part("malebody_1", false)]);
+    scene.add_instances(vec![Instance {
+        model: "actors/face".into(),
+        transform: Mat4::IDENTITY,
+        actor: Some(with_head()),
+        emittance: None,
+        alternate: None,
+        water: None,
+    }]);
+    let mut settle = |scene: &mut Scene| {
+        for _ in 0..40 {
+            scene.update(&mut renderer, 64);
+            scene.wait_idle(&mut renderer, Duration::from_millis(50));
+        }
+    };
+    settle(&mut scene);
+    scene.set_actor_face("actors/face", Some(Default::default()));
+    settle(&mut scene);
+    assert!(scene.actor_face_ready("actors/face"), "forked");
+    scene.set_actor_recipe("actors/face", &recipe(vec![part("malebody_1", false)]));
+    settle(&mut scene);
+    assert!(!scene.actor_face_ready("actors/face"), "no head, no forks");
+    scene.set_actor_recipe("actors/face", &with_head());
+    settle(&mut scene);
+    assert!(scene.actor_face_ready("actors/face"), "forked again");
+}
