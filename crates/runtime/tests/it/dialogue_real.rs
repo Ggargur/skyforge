@@ -1554,3 +1554,31 @@ fn a_line_about_grelod_waits_for_her_death() {
     assert!(g.rt.kill(grelod, None));
     assert!(holds(&g, grelod, &count).0);
 }
+
+/// "Hours Until Reset" on the masters' own line: alms given to a beggar
+/// (four hours) are not asked of the player by that beggar again, and by
+/// another they are.
+#[test]
+#[ignore]
+fn a_beggar_given_alms_is_not_offered_them_again_until_the_reset() {
+    let Some(mut g) = new_game() else { return };
+    let player = g.rt.player();
+    g.rt.add_item(player, GlobalFormId(0xF), 100);
+    let beggars = [g.actor("Brenuin"), g.actor("Silda")];
+    let alms = GlobalFormId(0x0006_001F);
+    let offered = |g: &mut Game, who: GlobalFormId| {
+        g.rt.dialogue_start(who);
+        let listed = g.rt.dialogue_topics(who).iter().any(|c| c.topic == alms);
+        g.rt.dialogue_close(who);
+        listed
+    };
+    assert!(offered(&mut g, beggars[0]) && offered(&mut g, beggars[1]));
+    g.rt.dialogue_start(beggars[0]);
+    let given = g.rt.dialogue_choose(beggars[0], alms);
+    assert!(!given.is_empty());
+    g.rt.dialogue_close(beggars[0]);
+    assert!(!offered(&mut g, beggars[0]), "within the reset");
+    assert!(offered(&mut g, beggars[1]), "another beggar");
+    g.rt.advance_time(Duration::from_secs(1), false, 4.5);
+    assert!(offered(&mut g, beggars[0]), "reset");
+}
