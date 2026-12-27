@@ -1,7 +1,7 @@
 //! The frame's time by part, for the viewer's exit report: what the frame
 //! thread spent on the AI's walking and on the rest of it, the scripts, the
 //! posing, the scene's uploads, the draw plan, recording, the HUD and the
-//! wait for the display (docs/development.md, "Where a frame goes").
+//! wait for the display (docs/getting-started.md, "Where a frame goes").
 //!
 //! The parts are told where they happen ([`add`]) and kept for the frame
 //! thread ([`end_frame`]). Nothing of it is game state: no save holds it.

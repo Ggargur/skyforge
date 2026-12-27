@@ -824,7 +824,7 @@ impl Player {
             self.vz = self.vz.min(0.0);
         }
         let pushes = touched.iter().any(|t| world.is_pushable(t.0));
-        self.rest_after(before, w, dt, around, !waits && !pushes);
+        self.rest_after(before, w, around, !waits && !pushes);
         // Walking into a dynamic body pushes it, along the horizontal
         // part of the contact normal at the speed the player closes in.
         for (handle, normal, at) in touched {

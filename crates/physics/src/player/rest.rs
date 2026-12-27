@@ -1,6 +1,6 @@
 //! A character that stands still, or walks into what holds it, asks the
 //! controller nothing more: a move that got nowhere, asked again the same
-//! way against the same colliders, gets nowhere again. What is kept is
+//! way from the same place against the same colliders, gets nowhere again. What is kept is
 //! only that: where the feet stood, the move asked and what was around
 //! them. It is a cache, so no save holds it.
 //!
@@ -18,13 +18,10 @@ use super::Player;
 use crate::units::{havok_point, to_havok};
 use crate::world::CollisionWorld;
 
-/// A step that moved the feet less than this (game units) got nowhere:
-/// the controller's own jitter, on flat ground and against a wall, is
-/// under a hundredth.
+/// A character that asks for no move and was moved no further than this
+/// (game units) stands: the controller's own jitter on flat ground is under
+/// a hundredth.
 const STILL: f32 = 0.05;
-/// A walking step also got less than this share of what it asked for, so a
-/// slow walk is not taken for none.
-const GOT: f32 = 0.2;
 /// Two asked moves this close, of their length, are the same one (an
 /// animation's pace shifts the speed a little from step to step).
 const SAME_WISH: f32 = 0.05;
@@ -97,7 +94,7 @@ impl Player {
     /// if the step may be remembered. `jumps` for a jump or a swim.
     pub(super) fn rest_check(
         &mut self,
-        world: &CollisionWorld,
+        world: &mut CollisionWorld,
         wish: Vec2,
         jumps: bool,
     ) -> (bool, Option<u64>) {
@@ -110,6 +107,11 @@ impl Player {
         let around = self.around(world) ^ u64::from(self.squeeze);
         self.resting = self.grounded && self.rest.is_some_and(|r| r.holds(self.feet, wish, around));
         if self.resting {
+            // Its own capsule is not among those around: one put elsewhere
+            // (it is drawn anew) comes back.
+            if let Some(key) = self.capsule_key {
+                world.move_actor(key, self.feet);
+            }
             // Its wait for `unwedge` runs out as it would have.
             self.gave_up.1 = self.gave_up.1.saturating_sub(1);
             self.prev_feet = self.feet;
@@ -120,25 +122,16 @@ impl Player {
     /// After a step from `from` asking for `wish`. `tried` when it did all
     /// it could: `unwedge` was not waiting, and nothing it walked into is
     /// there to be pushed.
-    pub(super) fn rest_after(
-        &mut self,
-        from: Vec3,
-        wish: Vec2,
-        dt: f32,
-        around: Option<u64>,
-        tried: bool,
-    ) {
-        let asked = wish.length() * dt;
-        let limit = if asked > 0.0 {
-            STILL.min(GOT * asked)
-        } else {
-            STILL
-        };
+    pub(super) fn rest_after(&mut self, from: Vec3, wish: Vec2, around: Option<u64>, tried: bool) {
+        // Walking only a step that moved it by nothing at all: along a wall
+        // some steps move it by next to nothing and the next goes on, from
+        // where that one left it.
+        let limit = if wish == Vec2::ZERO { STILL } else { 0.0 };
         self.rest = around
             .filter(|_| tried && self.grounded && !self.swimming)
             // A held shake goes on from elsewhere than the feet.
             .filter(|_| self.shake.is_none_or(|s| s.ghost == self.feet))
-            .filter(|_| self.feet.distance(from) < limit)
+            .filter(|_| self.feet.distance(from) <= limit)
             .map(|around| Rest {
                 feet: self.feet,
                 wish,
@@ -247,16 +240,16 @@ mod tests {
     }
 
     #[test]
-    fn one_held_at_a_wall_rests_until_the_wall_goes_or_it_asks_another_way() {
+    fn one_held_in_a_crack_rests_until_the_walls_go_or_it_asks_another_way() {
         let (mut w, _, mut p) = standing();
-        // A crack no capsule gets through, walled on both sides.
-        let wall = |w: &mut CollisionWorld, x: f32, y: f32| {
-            w.insert_shape(
-                SharedShape::cuboid(to_havok(x), to_havok(y), 2.0),
-                p.feet() + Vec3::new(40.0 * x.min(y) / 4.0, 0.0, 60.0),
-            )
-        };
-        let ahead = wall(&mut w, 4.0, 200.0);
+        let at = p.feet();
+        // Narrower than the capsule, and shut ahead.
+        let walls = [
+            (Vec3::new(0.0, 40.0, 60.0), Vec3::new(200.0, 20.0, 100.0)),
+            (Vec3::new(0.0, -40.0, 60.0), Vec3::new(200.0, 20.0, 100.0)),
+            (Vec3::new(44.0, 0.0, 60.0), Vec3::new(20.0, 200.0, 100.0)),
+        ]
+        .map(|(centre, half)| w.insert_box(at + centre, half));
         assert!(w.settle(Duration::from_secs(5)));
         run(&mut p, &mut w, walk(), 120);
         let at = p.feet();
@@ -271,9 +264,56 @@ mod tests {
         p.step(&mut w, &aside, STEP);
         assert!(!p.resting());
         run(&mut p, &mut w, walk(), 60);
-        w.remove_shape(ahead);
+        walls.map(|c| w.remove_shape(c));
         run(&mut p, &mut w, walk(), 30);
         assert!(p.feet().x > at.x + 20.0, "{}", p.feet());
+    }
+
+    /// Along a wall some steps move it by next to nothing: they are no
+    /// rest, or it would stay there for good.
+    #[test]
+    fn a_walk_along_a_wall_is_the_same_with_and_without_resting() {
+        for (degrees, hz) in [(4.0f32, 60.0), (15.0, 60.0), (30.0, 60.0), (15.0, 144.0)] {
+            let ends = [false, true].map(|rests| {
+                let (mut w, _, mut p) = standing();
+                p.set_rests(rests);
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let along = Vec3::new(-sin, cos, 0.0) * 1500.0;
+                let foot = Vec3::X * 60.0;
+                let up = Vec3::Z * 300.0;
+                let corners = [
+                    foot - along,
+                    foot + along,
+                    foot + along + up,
+                    foot - along + up,
+                ]
+                .map(havok_point);
+                let wall = SharedShape::trimesh(corners.to_vec(), vec![[0, 1, 2], [0, 2, 3]]);
+                w.insert_shape(wall.expect("a mesh"), Vec3::ZERO);
+                assert!(w.settle(Duration::from_secs(5)));
+                for _ in 0..(6.0 * hz) as usize {
+                    p.step(&mut w, &walk(), 1.0 / hz);
+                }
+                p.feet()
+            });
+            assert_eq!(ends[0], ends[1], "{degrees} degrees at {hz}");
+            assert!(ends[1].y < -20.0, "{degrees} degrees at {hz}: {}", ends[1]);
+        }
+    }
+
+    #[test]
+    fn its_own_capsule_put_elsewhere_comes_back_to_it() {
+        let (mut w, _, mut p) = standing();
+        p = p.with_capsule(7);
+        w.set_actor(7, p.feet(), 22.0, 128.0);
+        run(&mut p, &mut w, MoveInput::default(), 10);
+        assert!(p.resting());
+        // Drawn anew (another outfit), it is added where it was placed.
+        w.remove_actor(7);
+        w.set_actor(7, Vec3::new(500.0, 0.0, 0.0), 22.0, 128.0);
+        p.step(&mut w, &MoveInput::default(), STEP);
+        assert_eq!(w.actor_feet(7), Some(p.feet()));
+        assert!(p.resting(), "nothing else changed");
     }
 
     #[test]
