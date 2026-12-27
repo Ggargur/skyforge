@@ -619,6 +619,27 @@ impl Vm {
             })
     }
 
+    /// Every variable of every script on `handle`, inherited ones too:
+    /// (script, variable, value).
+    pub fn variables_of(&self, handle: Handle) -> Vec<(String, String, Value)> {
+        let Some(e) = self.objects.get(&handle) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for inst in e.instances.iter().map(|&i| &self.instances[i]) {
+            let script = &self.classes[inst.class].name;
+            for (depth, &c) in inst.chain.iter().enumerate() {
+                for (var, &slot) in &self.classes[c].var_index {
+                    let value = inst.blocks.get(depth).and_then(|b| b.get(slot as usize));
+                    if let Some(v) = value {
+                        out.push((script.to_string(), var.to_string(), v.clone()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Read an object variable (or auto property backing variable) of the
     /// script `script` attached to `handle`, or of one of its parents.
     pub fn get_variable(&self, handle: Handle, script: &str, var: &str) -> Option<Value> {
