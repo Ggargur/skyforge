@@ -1058,18 +1058,17 @@ impl State {
             .find_map(|t| self.valid_info(t, speaker, vm).map(|i| (t, i)))
     }
 
-    /// The top-level branches with a valid response for `speaker`, as
-    /// (flags, topic, response), by priority.
+    /// The starting topics of the branches `speaker` may be answered
+    /// from, with their flags.
     ///
     /// `blocking_only` keeps just the blocking branches: a greeting needs
     /// no others, and answering for the 1400 of a full load order costs
     /// a few milliseconds on the frame.
-    fn top_level(
+    fn branch_topics(
         &mut self,
         speaker: GlobalFormId,
         blocking_only: bool,
-        vm: Option<&Vm>,
-    ) -> Vec<(u32, GlobalFormId, GlobalFormId)> {
+    ) -> HashMap<GlobalFormId, u32> {
         let index = self.dialogue_index();
         let mut flags: HashMap<GlobalFormId, u32> = HashMap::new();
         let open = |st: &State, start: &GlobalFormId| {
@@ -1099,6 +1098,17 @@ impl State {
                 flags.entry(*t).or_insert(BRANCH_TOP_LEVEL);
             }
         }
+        flags
+    }
+
+    /// The top-level branches with a valid response for `speaker`, as
+    /// (flags, topic, response), by priority.
+    fn top_level(
+        &mut self,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Vec<(u32, GlobalFormId, GlobalFormId)> {
+        let flags = self.branch_topics(speaker, false);
         let mut topics: Vec<_> = flags.keys().copied().collect();
         self.by_priority(&mut topics);
         topics
@@ -1132,11 +1142,13 @@ impl State {
         speaker: GlobalFormId,
         vm: Option<&Vm>,
     ) -> Option<(GlobalFormId, GlobalFormId)> {
-        let found = self.top_level(speaker, true, vm);
-        found
+        let flags = self.branch_topics(speaker, true);
+        let mut topics: Vec<_> = flags.keys().copied().collect();
+        self.by_priority(&mut topics);
+        // The first with a response: the others need no answer.
+        topics
             .into_iter()
-            .find(|(f, ..)| f & BRANCH_BLOCKING != 0)
-            .map(|(_, t, i)| (t, i))
+            .find_map(|t| self.valid_info(t, speaker, vm).map(|i| (t, i)))
     }
 
     /// The blocking line `speaker` calls out as its hello (CK wiki
@@ -1181,7 +1193,7 @@ impl State {
         if let Some(only) = self.blocking_single(speaker, vm) {
             return vec![only];
         }
-        let mut top = self.top_level(speaker, false, vm);
+        let mut top = self.top_level(speaker, vm);
         top.retain(|(f, ..)| f & BRANCH_BLOCKING == 0);
         let index = self.dialogue_index();
         let mut out: Vec<TopicChoice> = Vec::new();
@@ -1528,10 +1540,8 @@ impl crate::Runtime {
                 if !def.links.is_empty() {
                     return true;
                 }
-                let found = st.top_level(speaker, true, Some(&self.vm));
-                let blocking = found
-                    .iter()
-                    .any(|(f, t, _)| *t == first.topic && f & BRANCH_BLOCKING != 0);
+                let flags = st.branch_topics(speaker, true);
+                let blocking = flags.contains_key(&first.topic);
                 if blocking && st.choice(first.topic, first.info).text.is_some() {
                     return true;
                 }
