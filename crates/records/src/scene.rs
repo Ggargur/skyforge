@@ -27,10 +27,11 @@ use crate::vmad::{FragmentKind, Vmad};
 pub const SCENE_BEGIN_ON_QUEST_START: u32 = 0x1;
 /// Scene flag: the quest stops when the scene ends.
 pub const SCENE_STOP_QUEST_ON_END: u32 = 0x2;
-/// Scene flag: "Show All Text": the subtitles of the scene's lines show
-/// whatever the distance to the speaker (UESP, `SCEN` `FNAM`: bit 2 is
-/// "Show All Text"; the earlier reading of this bit as a start flag was
-/// wrong: 670 of the masters' scenes carry it and nothing else).
+/// Scene flag: "Show All Text". UESP (`SCEN` page) calls it whether "Show
+/// All Text" is selected in the Creation Kit, and the CK wiki's dialogue
+/// tutorial has a checkbox of that name under its view; no source says the
+/// game reads it, so nothing here does. (It starts nothing: 670 of the
+/// masters' scenes carry it and nothing else.)
 pub const SCENE_SHOW_ALL_TEXT: u32 = 0x4;
 /// Scene flag: "Repeat Conditions While True". CK wiki "Scenes Tab": when
 /// the scene ends its conditions are asked, and if true it starts again.

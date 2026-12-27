@@ -388,6 +388,7 @@ fn a_vanilla_end_fragment_sets_its_quests_stage() {
         responses: Vec::new(),
         goodbye: false,
         force_subtitle: false,
+        output: None,
     };
     g.rt.dialogue_line_ended(&line);
     g.rt.run_ops(1_000_000);

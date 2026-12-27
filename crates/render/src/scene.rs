@@ -1139,6 +1139,10 @@ impl Scene {
             self.models.request(&p.model);
         }
         actor.2 = recipe;
+        // Its face is forked again from the new parts.
+        if let Some(face) = self.faces.get_mut(&key) {
+            self.dead_forks.extend(face.forget_forks());
+        }
         self.actors_dirty = true;
         self.fx.placed.actors_dirty = true;
     }

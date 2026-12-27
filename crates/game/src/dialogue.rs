@@ -83,6 +83,8 @@ pub enum Step {
         emotion: Option<(u32, u32)>,
         /// The response's subtitle shows at any distance.
         forced: bool,
+        /// The output model it is heard through, when not the default.
+        output: Option<GlobalFormId>,
     },
     /// Stop the voice playing and hide the subtitle.
     Silence,
@@ -280,6 +282,7 @@ impl Conversation {
                         voice: s.voice,
                         emotion: s.emotion,
                         forced: c.line.force_subtitle,
+                        output: c.line.output,
                     });
                     self.current = Some(c);
                     return steps;
@@ -405,6 +408,7 @@ mod tests {
             responses: Vec::<SpokenResponse>::new(),
             goodbye,
             force_subtitle: false,
+            output: None,
         }
     }
 
@@ -429,6 +433,7 @@ mod tests {
             voice: voice.map(str::to_owned),
             emotion: None,
             forced: false,
+            output: None,
         }
     }
 

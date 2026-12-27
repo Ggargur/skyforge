@@ -1603,6 +1603,12 @@ impl Runtime {
         lock(&self.shared).reference(id).map(|r| r.position)
     }
 
+    /// How far apart two references are, as `GetDistance` says it: the
+    /// largest number for two that are not in one interior or worldspace.
+    pub fn distance(&self, a: GlobalFormId, b: GlobalFormId) -> Option<f32> {
+        lock(&self.shared).distance(a, b)
+    }
+
     /// A global variable's current value.
     pub fn global(&self, id: GlobalFormId) -> Option<f32> {
         lock(&self.shared).global(id)

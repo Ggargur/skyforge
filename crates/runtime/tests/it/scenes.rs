@@ -1049,16 +1049,14 @@ fn a_scene_line_says_who_it_is_for_whether_to_face_and_whether_to_show_the_text(
     let stage = lines[0].stage;
     assert_eq!(stage.target, Some(own(B)), "A talks to B");
     assert!(stage.face_target, "the action has the Face Target flag");
-    assert!(stage.show_all_text, "the scene has Show All Text");
     rt.say_finished(lines[0].id);
     secs(&mut rt, 0.1);
-    // B's line names no target and has no flag; the scene's flag stays.
+    // B's line names no target and has no flag.
     let lines = rt.take_say_requests();
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].lines[0].speaker, own(B));
     assert_eq!(lines[0].stage.target, None);
     assert!(!lines[0].stage.face_target);
-    assert!(lines[0].stage.show_all_text);
 }
 
 #[test]
