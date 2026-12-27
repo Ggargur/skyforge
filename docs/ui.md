@@ -415,7 +415,8 @@ recharge; an effect's time left. An effect with no description of its own shows
 its ability's `DESC`.
 
 Every description (item cards, this menu, active effects, crafting, books and
-perks) shows Survival Mode's own text, `[SURV=words]` in the data, as `words`
+perks) shows Survival Mode's own text, `[SURV=words]` in the data
+(`[生存模式=words]` in the Chinese tables), as `words`
 while the mode runs and not at all while it does not
 (`sky_runtime::text_tags::survival`; TODO(unverified), inferred from the data).
 

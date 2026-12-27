@@ -72,14 +72,15 @@ pub fn expand(text: &str, replace: &mut dyn FnMut(&Tag<'_>) -> Option<String>) -
     out
 }
 
-/// The opening of Survival Mode's own text.
-const SURVIVAL: &str = "[SURV=";
+/// The openings of Survival Mode's own text: the name the string tables of
+/// eight languages write, and the Chinese ones'.
+const SURVIVAL: [&str; 2] = ["[SURV=", "[生存模式="];
 
-/// `text` with every `[SURV=words]` made `words` while Survival Mode runs
-/// and nothing while it does not. The masters wrap the whole description of
-/// seven magic effects so (ccqdrsse001's and Update.esm's strings), all
-/// conditioned on `Survival_ModeEnabled`; Skyrim VR, which has no Survival
-/// Mode, is reported to show the tag raw
+/// `text` with every `[SURV=words]` (`[生存模式=words]` in Chinese) made `words` while Survival Mode runs
+/// and nothing while it does not. The data wraps in it the whole
+/// description of seven Survival magic effects (ids in Update.esm, text in
+/// its string tables and in ccqdrsse001's), and of no other; Skyrim VR,
+/// which has no Survival Mode, is reported to show the tag raw
 /// (nexusmods.com/skyrimspecialedition/mods/177398, a web search's
 /// excerpt: the site refuses the fetch). TODO(unverified): the rule itself,
 /// which no public source states.
@@ -94,22 +95,22 @@ pub fn survival(text: &str, running: bool) -> String {
     let mut tags = Vec::new();
     for (i, b) in text.bytes().enumerate() {
         if b == b'[' {
-            let head = text.as_bytes().get(i..i + SURVIVAL.len());
-            open.push((
-                i,
-                head.is_some_and(|h| h.eq_ignore_ascii_case(SURVIVAL.as_bytes())),
-            ));
+            let head = SURVIVAL.iter().find(|name| {
+                let at = text.as_bytes().get(i..i + name.len());
+                at.is_some_and(|h| h.eq_ignore_ascii_case(name.as_bytes()))
+            });
+            open.push((i, head.map(|name| name.len())));
         } else if b == b']'
-            && let Some((start, true)) = open.pop()
+            && let Some((start, Some(head))) = open.pop()
         {
-            tags.push((start, i + 1));
+            tags.push((start, head, i + 1));
         }
     }
     // What goes: each tag whole, or only what wraps its words.
     let mut cuts = Vec::new();
-    for (start, end) in tags {
+    for (start, head, end) in tags {
         if running {
-            cuts.extend([(start, start + SURVIVAL.len()), (end - 1, end)]);
+            cuts.extend([(start, start + head), (end - 1, end)]);
         } else {
             cuts.push((start, end));
         }
@@ -219,6 +220,9 @@ mod tests {
         assert_eq!(survival("[SURV=a [HIDDEN] b] c", true), "a [HIDDEN] b c");
         assert_eq!(survival("[SURV=a [SURV=b] c] d", false), "d");
         assert_eq!(survival("[SURV=a [SURV=b] c] d", true), "a b c d");
+        // The Chinese tables' name of the tag.
+        assert_eq!(survival("一。[生存模式=二]", true), "一。二");
+        assert_eq!(survival("一。[生存模式=二]", false), "一。");
         for plain in ["[HIDDEN]", "] [SURV= é", "[SURV", "[pagebreak]", "é[é"] {
             assert_eq!(survival(plain, false), plain);
         }
