@@ -18,25 +18,31 @@ type Reply = Result<String, String>;
 impl<A: AudioOut> Session<A> {
     /// Runs one console line and returns what it answers.
     pub fn console(&mut self, line: &str) -> String {
+        self.console_checked(line).unwrap_or_else(|refused| refused)
+    }
+
+    /// As [`Session::console`], with a refused line (unknown, a bad
+    /// argument, not done yet) told apart: the same words, as an `Err`.
+    pub fn console_checked(&mut self, line: &str) -> Result<String, String> {
         if line.len() > console::MAX_LINE {
-            return "the line is too long".into();
+            return Err("the line is too long".into());
         }
         let Some(line) = console::parse(line) else {
-            return String::new();
+            return Ok(String::new());
         };
         let name = console::COMMANDS
             .iter()
             .find(|(names, ..)| names.contains(&line.command.as_str()))
             .map(|(names, ..)| names[0]);
         let Some(name) = name else {
-            return if console::NOT_DONE.contains(&line.command.as_str()) {
+            return Err(if console::NOT_DONE.contains(&line.command.as_str()) {
                 format!("{}: not done yet", line.command)
             } else {
                 format!("unknown command: {}", line.command)
-            };
+            });
         };
         self.run_command(name, &line)
-            .unwrap_or_else(|e| format!("{name}: {e}"))
+            .map_err(|e| format!("{name}: {e}"))
     }
 
     fn run_command(&mut self, name: &str, line: &Line) -> Reply {

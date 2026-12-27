@@ -219,7 +219,10 @@ impl<A: AudioOut> Session<A> {
     /// A save is being loaded or a trip is under way: what is pressed now
     /// is spent on the place being left.
     pub fn changing_place(&self) -> bool {
-        self.saves.flow.is_loading() || self.travel.is_waiting() || self.loading.up
+        self.saves.flow.is_loading()
+            || self.travel.is_waiting()
+            || self.loading.up
+            || self.play.teleport.is_some()
     }
 
     /// Whether the walking player stands on something.

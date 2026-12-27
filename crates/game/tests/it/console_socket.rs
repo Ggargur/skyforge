@@ -125,6 +125,20 @@ fn requests_are_run_between_frames() {
         c.ask(&mut r, s, "ready"),
         "err the player does not stand yet"
     );
+    // A refused line is an `err`, with the console's words.
+    for (line, answer) in [
+        ("console tgm", "err tgm: not done yet"),
+        ("console nosuch", "err unknown command: nosuch"),
+        ("console getstage Nothing", "err getstage: no quest Nothing"),
+    ] {
+        assert_eq!(c.ask(&mut r, s, line), answer);
+    }
+    let long = format!("console {}", "a".repeat(600));
+    assert_eq!(c.ask(&mut r, s, &long), "err the line is too long");
+    // Frames of the game, with no key.
+    let from = r.session.frame();
+    assert_eq!(c.ask(&mut r, s, "wait 20"), "ok waited 20 frames");
+    assert!(r.session.frame() >= from + 20);
     let state = c.ask(&mut r, s, "console state");
     assert!(state.starts_with("ok frame "), "{state}");
     assert!(state.contains("place interior Inn"), "{state}");
@@ -174,6 +188,10 @@ fn requests_are_run_between_frames() {
         "keys 999999999999 w",
         "keys 5",
         "keys 5 nosuchkey",
+        "wait",
+        "wait 0",
+        "wait 3601",
+        "wait 5 w",
         "turn 1",
         "turn NaN 0",
         "turn 1e30 0",
@@ -284,6 +302,7 @@ fn without_a_game_only_stop_and_look_are_taken() {
     for (request, start) in [
         ("console state", "err the game is not up"),
         ("keys 1 w", "err the game is not up"),
+        ("wait 1", "err the game is not up"),
         ("ready", "err "),
         ("stop", "ok "),
     ] {
@@ -298,4 +317,72 @@ fn without_a_game_only_stop_and_look_are_taken() {
         }
         assert!(line.starts_with(start), "{request}: {line}");
     }
+}
+
+#[test]
+fn what_the_review_of_the_socket_found_stays_mended() {
+    let (dir, path) = place();
+    let mut socket = ConsoleSocket::open(&path).expect("open");
+    let mut r = boot();
+    r.until("the scripts", 60, |s, _| s.runtime().is_some());
+    r.let_the_player_go();
+    // A trip asked for and not begun: `ready` waits it out too.
+    assert!(!r.session.changing_place());
+    r.session.take_trip(sky_runtime::Teleport {
+        door: sky_loadorder::GlobalFormId::NULL,
+        destination: sky_loadorder::GlobalFormId::NULL,
+        position: [0.0; 3],
+        rotation: [0.0; 3],
+    });
+    assert!(r.session.changing_place());
+    r.until("the trip", 60, |s, _| !s.changing_place());
+
+    // A key named twice is pressed once, and let go once.
+    let mut c = Client::new(&path);
+    c.send(b"keys 3 w W\n");
+    let mut seen = Vec::new();
+    let mut line = String::new();
+    let end = Instant::now() + Duration::from_secs(60);
+    while !line.ends_with('\n') {
+        assert!(Instant::now() < end, "no answer");
+        let input = socket.drive(Some(&mut r.session));
+        seen.extend(input.keys.iter().map(|k| k.pressed));
+        r.step(&input);
+        let _ = c.0.read_line(&mut line);
+    }
+    assert_eq!(seen, [true, false]);
+
+    // A path longer than a console line may be.
+    let deep = ["d"; 3]
+        .iter()
+        .fold(dir.path().to_path_buf(), |p, d| p.join(d.repeat(250)));
+    std::fs::create_dir_all(&deep).expect("folders");
+    c.send(format!("look {}\n", deep.join("look.png").display()).as_bytes());
+    let look = loop {
+        frame(&mut r, &mut socket);
+        if let Some(look) = socket.take_look() {
+            break look;
+        }
+    };
+    look.save(1, 1, vec![0; 4]);
+    assert!(c.answer(&mut r, &mut socket).starts_with("ok "));
+}
+
+/// A disk that takes the bytes and fails to keep them.
+struct FullDisk;
+
+impl Write for FullDisk {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(ErrorKind::StorageFull.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_picture_that_was_not_written_whole_is_an_error() {
+    let out = std::io::BufWriter::new(FullDisk);
+    sky_game::console_socket::write_png(out, 1, 1, &[0; 4]).expect_err("cut");
 }
