@@ -619,7 +619,8 @@ impl<A: AudioOut> Session<A> {
                 || held
                 || creating
                 || swimming,
-            sprinting: self.input.fast && !swimming,
+            // Under a free camera the key hurries the camera, not him.
+            sprinting: self.input.fast && !swimming && self.play.free_camera.is_none(),
             swimming,
             sneaking: self.sneaking,
             drawn: self.turn.drawn().then(|| hands(gear, ranged, spells)),
