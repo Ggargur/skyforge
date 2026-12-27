@@ -1205,7 +1205,9 @@ impl State {
         let mut invert = false;
         for _ in 0..MAX_PARENT_DEPTH {
             let Some(r) = self.reference(cur) else {
-                return invert;
+                // Made at play and taken out of the game: the host, told
+                // that it changed, must not show it again.
+                return invert ^ (cur.plugin_index() == crate::conditions::CREATED_PLUGIN);
             };
             match r.enable_parent {
                 Some((parent, opposite)) => {

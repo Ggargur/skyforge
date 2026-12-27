@@ -1213,3 +1213,20 @@ fn what_a_change_of_location_started_loads_as_it_was() {
     loaded.stop_quest(own(Q_LETTER));
     assert!(!loaded.snapshot().refs.iter().any(|r| r.id == letter));
 }
+
+#[test]
+fn what_a_stopping_quest_takes_back_is_out_of_the_world() {
+    let mut rt = fresh(&[]);
+    assert!(rt.start_quest(own(Q_LETTER)));
+    let made = rt.alias_ref(own(Q_LETTER), 0).expect("made");
+    let object = ObjRef::new(form_handle(made), "ObjectReference");
+    call(&mut rt, object.clone(), "Enable", vec![]);
+    rt.take_changed_references();
+    assert!(rt.is_shown(made));
+    // As the last stage of MQ104 does: disabled, and the quest stops
+    // before the host has looked.
+    call(&mut rt, object, "Disable", vec![]);
+    rt.stop_quest(own(Q_LETTER));
+    assert!(rt.take_changed_references().contains(&made));
+    assert!(!rt.is_shown(made), "the host takes it out");
+}

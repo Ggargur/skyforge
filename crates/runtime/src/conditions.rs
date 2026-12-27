@@ -911,7 +911,7 @@ impl State {
         }
     }
 
-    fn persistent_refs(&mut self) -> Arc<Vec<GlobalFormId>> {
+    pub(crate) fn persistent_refs(&mut self) -> Arc<Vec<GlobalFormId>> {
         if let Some(p) = &self.lookups.persistent {
             return p.clone();
         }

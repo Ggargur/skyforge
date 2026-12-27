@@ -38,21 +38,24 @@ fn the_way_to_whiterun_starts_its_quests_and_grows_nothing() {
         return;
     };
     let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
-    let vfs = sky_vfs::Vfs::builder()
-        .archives(ARCHIVES.iter().map(|n| dir.join(n)).filter(|p| p.exists()))
-        .build()
-        .expect("vfs");
-    let mut rt = Runtime::new(world, Archives(vfs), MemoryLog::default());
+    let new = || {
+        let vfs = sky_vfs::Vfs::builder()
+            .archives(ARCHIVES.iter().map(|n| dir.join(n)).filter(|p| p.exists()))
+            .build()
+            .expect("vfs");
+        Runtime::new(world.clone(), Archives(vfs), MemoryLog::default())
+    };
+    let mut rt = new();
     rt.start_new_game().expect("startup");
     frames(&mut rt, 50);
     let mut started = BTreeSet::new();
-    let mut worst = Duration::ZERO;
+    let mut times = Vec::new();
     let mut round = |rt: &mut Runtime, wait: usize| {
         for cell in WAY {
             let t = Instant::now();
             rt.set_player_cell(Some(GlobalFormId(cell)));
             rt.run_ops(0);
-            worst = worst.max(t.elapsed());
+            times.push(t.elapsed());
             frames(rt, wait);
             started.extend(rt.running_quests());
         }
@@ -67,6 +70,9 @@ fn the_way_to_whiterun_starts_its_quests_and_grows_nothing() {
         round(&mut rt, 2);
     }
     let after = rt.snapshot();
+    // The second worst: one may be the machine's.
+    times.sort_unstable();
+    let worst = times[times.len() - 2];
     eprintln!(
         "worst change {worst:?}; refs {} > {}, refused {} > {}",
         before.refs.len(),
@@ -85,4 +91,29 @@ fn the_way_to_whiterun_starts_its_quests_and_grows_nothing() {
     // Far over what it takes here: an alias matching everything placed
     // took half a second.
     assert!(worst < Duration::from_millis(150), "{worst:?}");
+    // A loaded game has read what an event asks before it plays, and at
+    // its own level. The best of three loads: what is read late is late in
+    // each, a busy machine is not.
+    rt.set_player_level(30);
+    let save = rt.snapshot();
+    rt.set_player_level(1);
+    rt.detach_leveling();
+    let first_way = |_| {
+        let mut loaded = new();
+        loaded.restore(&save);
+        loaded.attach_leveling();
+        let mut worst = Duration::ZERO;
+        for cell in WAY {
+            let t = Instant::now();
+            loaded.set_player_cell(Some(GlobalFormId(cell)));
+            loaded.run_ops(0);
+            worst = worst.max(t.elapsed());
+            frames(&mut loaded, 2);
+        }
+        loaded.detach_leveling();
+        worst
+    };
+    let worst = (0..3).map(first_way).min().expect("three");
+    eprintln!("worst change after a load {worst:?}");
+    assert!(worst < Duration::from_millis(80), "{worst:?}");
 }

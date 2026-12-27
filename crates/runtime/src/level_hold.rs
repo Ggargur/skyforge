@@ -50,6 +50,11 @@ impl State {
         lv.restore(held.locks);
         lv.restore_cells(held.left, held.flagged);
         lv.set_clock(self.clock_game);
+        // Read by a load at the levels of the game it replaces: again
+        // where this one's differ, not at its first change of location.
+        if self.lookups.persistent_actors.is_some() {
+            self.warm_actor_factions();
+        }
     }
 
     pub(crate) fn level_hold_attached(&self) -> bool {

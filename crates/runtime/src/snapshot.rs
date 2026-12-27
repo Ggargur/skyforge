@@ -1396,6 +1396,7 @@ impl Runtime {
         st.perks.clear_index();
         // Off the frame, as on a new game.
         st.warm_magic();
+        st.warm_story();
         // Script objects of effects that are gone are dropped after the
         // usual while.
         let now = st.clock_real;
