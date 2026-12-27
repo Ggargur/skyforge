@@ -107,10 +107,11 @@ Open:
 Done:
 - Behavior graphs for every race, creatures included; first and third person player; furniture and crafting benches
 - Root motion for furniture and attacks, walking at the clips' pace, additive clips, head tracking, legs under a guard
+- The props of idles in hand: axe, broom, tankard, lute, pickaxe (`ANIO` records)
 
 Open:
 - Turn and stop root motion, other graph modifiers (#254); flying leftovers (#267); additive and blend checks (#269, #307)
-- Idle markers and props held in animations (#516, #602); lips of some NPCs, legs when attacking on the move (#602)
+- Idle markers (#516); the 13 props no human movement graph names (#602); lips of some NPCs, legs when attacking on the move (#602)
 
 ### AI
 
