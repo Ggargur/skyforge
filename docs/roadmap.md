@@ -122,11 +122,12 @@ Done:
 - Travel through doors and load doors, jumping down ledges, flying dragons, animals that warn or attack
 - People of places never visited are where their packages put them; guides wait for the player
 - Whoever activates furniture uses it, levers and pull chains apart; sandboxes keep off special furniture when told
+- Sandboxes that let sleep send their actor to bed at night, in no one else's bed
 
 Open:
 - Lock-door packages, hours, owned beds, saved open doors (#249, #256); actors walk through open door leaves, and what the original does with someone in a swinging door's way is unverified (#602)
 - Follower follow-ups (#336); actors swimming (#260, #477); preferred speed (#494)
-- A sandbox's night's sleep: "AllowSleeping" is unread and beds are used at any hour (#514)
+- Sandboxes take others' chairs and idle markers; one "in cell" uses only those within 128 units (#514)
 
 ### Combat
 
