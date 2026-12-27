@@ -2704,7 +2704,10 @@ impl AiDriver {
     pub fn seat_activators(&mut self, rt: &mut Runtime) {
         for (actor, furniture) in rt.take_furniture_uses() {
             // What is no actor here (an activate parent) uses nothing.
-            if self.ai.actor(actor).is_none() {
+            // Nor is a lever or a chain of the `AFNP` kind taken: the
+            // idle tree picks no pull for a chain, which would leave him
+            // sitting at it and MQ101's gates behind him (#514).
+            if self.ai.actor(actor).is_none() || rt.player_stays_off(furniture) {
                 continue;
             }
             let gone = rt.is_dead(actor) || rt.is_disabled(actor) || rt.is_disabled(furniture);

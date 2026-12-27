@@ -1002,10 +1002,11 @@ impl Ai {
             return false;
         };
         let at = a.feet();
+        let on = a.using.is_some_and(|s| s.furniture == furniture);
         let Some(p) = a.procedure.as_mut() else {
-            return false;
+            return on;
         };
-        if p.seat().is_some_and(|s| s.furniture == furniture) {
+        if on || p.seat().is_some_and(|s| s.furniture == furniture) {
             return true;
         }
         let free = (self.furniture).free(actor, at, f32::MAX, at, Some(furniture), |_, _| true);

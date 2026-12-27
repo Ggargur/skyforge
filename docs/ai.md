@@ -541,7 +541,11 @@ for the time it gives any marker, and a follower only while who it follows
 is within its follow radius.
 Nobody is seated who is dead, disabled, in a fight, riding, restrained,
 without a package or in a cell not loaded, nor on furniture that is
-disabled or has no free marker. `BlockActivation` on the furniture stops it.
+disabled or has no free marker. `BlockActivation` on the furniture stops it. Nor is anyone seated on the
+`AFNP` furniture below (levers and pull chains such as MQ101's): the idle
+tree picks no pull for the chains, and Hadvar stayed sitting at one with
+the keep behind him. They are activated and nobody moves onto them, as
+before (#514).
 A save keeps one still on his way. TODO(unverified): where the original
 takes one who activates from far away, when it gets him up again, and
 whether `Interaction Keyword` holds back a script.
@@ -656,7 +660,8 @@ asks a keyword.
 default object `AFNP` (xEdit's `DOBJ`: "Keyword - Activator Furniture No
 Player"; the masters have 7 such bases, levers and pull chains) does not take
 the player: activating it runs its scripts and activate children, and he stays
-as he is. Actors use it as any furniture.
+as he is. Actors use it as any furniture when their package has them sit;
+activating it does not seat them (above).
 
 **Sitting down does things.** An actor on its marker activates the furniture,
 so its scripts get `OnActivate`. A clip that raises `KillActor` kills the
