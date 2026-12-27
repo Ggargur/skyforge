@@ -1,7 +1,7 @@
 //! Helgen's keep on the real data: from the yard through a front door after
 //! Hadvar or Ralof, the hands cut free, the gear in the first room, the
-//! first fight of each side and, after Ralof, the store room and the
-//! torture room, with no stage set. The test here plays both sides with the
+//! first fight of each side, the store room after both and, after Ralof,
+//! the torture room, with no stage set. The test here plays both sides with the
 //! menus from a save made at the choice, and loads at the stages on the
 //! way; the walk from a new game goes on into the keep in
 //! `opening_unbroken_real.rs`.
@@ -416,6 +416,30 @@ fn hadvars_first_fight(r: &mut Headless, turns: f32) {
     }
 }
 
+/// On after Hadvar from the first room: down the stairs (305) and through
+/// the store room's fight (310, 320, 340), all of it his and the others'.
+/// He stood at the foot of the stairs while he took an enemy through a wall.
+fn hadvars_way_down(r: &mut Headless, turns: f32) {
+    let mut follower = Follower::turning(turns);
+    follower.other = Some(Side::Hadvar.guide());
+    let mut frames = 0;
+    while !done(&r.session, 340) {
+        assert!(
+            frames < 12_000,
+            "no 340: Hadvar {} me {}",
+            position(r, alias(r, Side::Hadvar.guide())),
+            position(r, player(r))
+        );
+        follower.frame(r);
+        frames += 1;
+    }
+    follower.stop(r);
+    for stage in [305, 310, 320] {
+        assert!(done(&r.session, stage), "no {stage}");
+    }
+    load_here(r, Side::Hadvar, "store room", false);
+}
+
 /// The middle of the trigger that sets stage 360 (REFR `0005CEE3`), at
 /// floor height.
 const AROUND_THE_CORNER: Vec3 = Vec3::new(1290.0, 2698.0, -116.0);
@@ -494,9 +518,12 @@ fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
             Side::Ralof => first_fight(&mut r),
         }
         load_here(&mut r, side, "won", false);
-        if side == Side::Ralof {
-            assert!(!way_on_locked(&r), "locked again");
-            ralofs_way_down(&mut r, turns);
+        match side {
+            Side::Hadvar => hadvars_way_down(&mut r, turns),
+            Side::Ralof => {
+                assert!(!way_on_locked(&r), "locked again");
+                ralofs_way_down(&mut r, turns);
+            }
         }
     }
 }
