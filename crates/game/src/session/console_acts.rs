@@ -12,10 +12,10 @@ use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::combat::console_strike::StrikeWith;
-use sky_world::actors::{ActorRecords, Form};
 use crate::console::{self, Line};
 use crate::crafting::MadeRecords;
 use crate::fast_travel::is_a_place;
+use sky_world::actors::{ActorRecords, Form};
 
 type Reply = Result<String, String>;
 

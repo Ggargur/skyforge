@@ -211,7 +211,8 @@ impl<A: AudioOut> Session<A> {
         // The console's `activate` goes on as the key's does.
         // Dropped when he has died, a menu has stopped the world or a trip
         // has begun since the line was answered.
-        let dead = self.turn.is_dead() || sc.host.runtime().is_some_and(|rt| rt.is_dead(rt.player()));
+        let dead =
+            self.turn.is_dead() || sc.host.runtime().is_some_and(|rt| rt.is_dead(rt.player()));
         let free_to = !paused && !waiting && !dead && self.play.teleport.is_none();
         let mut activation = self.play.console_activation.take().filter(|_| free_to);
         if activation.is_none()

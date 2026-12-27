@@ -324,7 +324,9 @@ impl<A: AudioOut> Session<A> {
                 self.free_camera()
                     .unwrap_or_else(|| crate::view::shaken(self.view_camera(), shake))
             }),
-            eye: self.free_camera().map_or(self.camera.position, |c| c.position),
+            eye: self
+                .free_camera()
+                .map_or(self.camera.position, |c| c.position),
             anim_time: self.anim_clock,
             menu_time: self.menu_clock,
             lighting,

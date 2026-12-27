@@ -68,7 +68,13 @@ fn setangle_answers_what_he_looks_at() {
 #[test]
 fn days_set_forward_move_the_game_time_clock() {
     let mut r = ready();
-    let hours = |r: &mut Headless| r.session.runtime_mut().expect("runtime").snapshot().clock_game;
+    let hours = |r: &mut Headless| {
+        r.session
+            .runtime_mut()
+            .expect("runtime")
+            .snapshot()
+            .clock_game
+    };
     let before = hours(&mut r);
     r.console("set gamedayspassed to 31");
     let after = hours(&mut r);
@@ -112,7 +118,10 @@ fn the_camera_goes_where_it_is_put_and_the_player_stays() {
     let player = *r.session.camera();
     assert!(r.console("cam").contains("on the player"));
     let said = r.console("cam 10 20 300 90 30");
-    assert!(said.contains("10.0 20.0 300.0, heading 90, pitch 30, not drawn"), "{said}");
+    assert!(
+        said.contains("10.0 20.0 300.0, heading 90, pitch 30, not drawn"),
+        "{said}"
+    );
     let seen = r.step(&Input::default()).camera;
     assert_eq!(seen.position, glam::Vec3::new(10.0, 20.0, 300.0));
     assert!((seen.pitch + 30f32.to_radians()).abs() < 1e-4);
@@ -127,7 +136,10 @@ fn the_camera_goes_where_it_is_put_and_the_player_stays() {
     assert!(flown.yaw != seen.yaw);
     let now = *r.session.camera();
     // The inn has no floor, so he may settle; he does not walk.
-    assert!(now.position.truncate().distance(player.position.truncate()) < 1.0, "{now:?} {player:?}");
+    assert!(
+        now.position.truncate().distance(player.position.truncate()) < 1.0,
+        "{now:?} {player:?}"
+    );
     assert_eq!((now.yaw, now.pitch), (player.yaw, player.pitch));
     r.console("tfc");
     assert!(!r.console("state").contains("camera free"));
@@ -144,7 +156,10 @@ fn a_stopped_world_waits_and_the_camera_does_not_follow_a_load_or_a_trip() {
     assert!(r.session.world_paused());
     let hour = |r: &mut Headless| {
         let state = r.console("state");
-        state.lines().find(|l| l.starts_with("day")).map(str::to_owned)
+        state
+            .lines()
+            .find(|l| l.starts_with("day"))
+            .map(str::to_owned)
     };
     let still = hour(&mut r);
     r.wait(20);
@@ -229,20 +244,28 @@ fn strike_kills_with_a_weapon_or_a_spell() {
         let id = sky_loadorder::GlobalFormId::new(0, who);
         assert!(r.session.runtime().expect("runtime").is_dead(id), "{with}");
         r.wait(30);
-        assert!(r.session.collision().ragdoll_places(id.0).is_some(), "{with}");
+        assert!(
+            r.session.collision().ragdoll_places(id.0).is_some(),
+            "{with}"
+        );
     }
     let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
         return;
     };
     r.until("Delphine to be run", 60, |s, _| {
-        s.console_checked("ai 13485").is_ok_and(|a| a.contains("alive"))
+        s.console_checked("ai 13485")
+            .is_ok_and(|a| a.contains("alive"))
     });
     let health = r.console("13485.getav health");
     assert!(r.session.console_checked("strike 13485 Healing").is_err());
     assert_eq!(r.console("13485.getav health"), health);
     let said = r.console("strike 13485 IronSword");
     assert!(said.ends_with("cannot die: it goes down"), "{said}");
-    for line in ["strike player IronSword", "strike 13485 Gold001", "strike 0 IronSword"] {
+    for line in [
+        "strike player IronSword",
+        "strike 13485 Gold001",
+        "strike 0 IronSword",
+    ] {
         assert!(r.session.console_checked(line).is_err(), "{line}");
     }
 }
