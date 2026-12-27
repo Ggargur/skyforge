@@ -96,7 +96,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::parry::query::{ShapeCastOptions, cast_shapes, contact};
 use rapier3d::prelude::{
     ActiveHooks, CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, GenericJoint,
-    GenericJointBuilder, ImpulseJointHandle, InteractionGroups, JointAxesMask, JointAxis,
+    GenericJointBuilder, Group, ImpulseJointHandle, InteractionGroups, JointAxesMask, JointAxis,
     MassProperties, PairFilterContext, PhysicsHooks, PhysicsWorld, QueryFilter, QueryFilterFlags,
     QueryPipeline, Ray, RigidBodyBuilder, RigidBodyHandle, RigidBodyType, SharedShape, SolverFlags,
     SpringCoefficients,
@@ -172,6 +172,9 @@ pub const SUPPORT_REACH: f32 = 8.0;
 /// How deep (game units) a moving leaf is in a character before it gives
 /// way: less is what walking up to it leaves.
 const LEAF_GIVES: f32 = 0.5;
+/// The collision membership of an open door's leaf, or of one swinging
+/// shut: only the player's own controller meets it.
+const OPEN_LEAF: Group = Group::GROUP_32;
 /// Steps after a leaf last moved in which it still gives way, for who is
 /// put there as a cell or a save loads.
 const LEAF_WATCH: u32 = 120;
@@ -962,9 +965,21 @@ fn is_solid_world(_: ColliderHandle, c: &Collider) -> bool {
     c.is_enabled() && !is_actor(c)
 }
 
-/// The world and the player's capsule (not other actors').
+/// [`is_world_or_player`] without the open doors' leaves: what a
+/// squeezing actor meets.
 fn is_world_or_player(_: ColliderHandle, c: &Collider) -> bool {
-    c.is_enabled() && (!is_actor(c) || c.user_data == ACTOR_TAG | u128::from(PLAYER))
+    c.is_enabled()
+        && !is_open_leaf(c)
+        && (!is_actor(c) || c.user_data == ACTOR_TAG | u128::from(PLAYER))
+}
+
+/// What an actor's queries meet: everything but the open doors' leaves.
+fn is_in_an_actors_way(_: ColliderHandle, c: &Collider) -> bool {
+    c.is_enabled() && !is_open_leaf(c)
+}
+
+fn is_open_leaf(c: &Collider) -> bool {
+    c.collision_groups().memberships == OPEN_LEAF
 }
 
 impl CollisionWorld {
@@ -1384,6 +1399,11 @@ impl CollisionWorld {
     /// off until nobody stands in it, so no one is crushed, thrown or shut
     /// into it. TODO(unverified): what the original does with one in a
     /// door's way.
+    ///
+    /// While the door can be gone through, actors' controllers pass its
+    /// leaves: their paths run through doorways the navmesh does not cut,
+    /// and some would run into an open leaf. TODO(unverified): how the
+    /// original's actors get past one.
     pub fn set_door(&mut self, key: u64, passable: bool, posed: bool) {
         let Some(&i) = self.by_key.get(&key) else {
             return;
@@ -1421,10 +1441,20 @@ impl CollisionWorld {
                     held = true;
                 }
             }
-            if let Some(c) = self.physics.colliders.get_mut(h)
-                && c.is_enabled() != on
-            {
-                c.set_enabled(on);
+            if let Some(c) = self.physics.colliders.get_mut(h) {
+                if c.is_enabled() != on {
+                    c.set_enabled(on);
+                }
+                let groups = c.collision_groups();
+                if swings && !groups.memberships.is_empty() {
+                    let memberships = if door.passable { OPEN_LEAF } else { Group::ALL };
+                    if groups.memberships != memberships {
+                        c.set_collision_groups(InteractionGroups {
+                            memberships,
+                            ..groups
+                        });
+                    }
+                }
             }
         }
         if (held || door.watch > 0) && !self.doors_watched.contains(&key) {
@@ -2983,13 +3013,18 @@ impl CollisionWorld {
 
     /// The scene queries for moving the character `me`: the world and the
     /// other characters' capsules (sensors, disabled colliders and `me`'s
-    /// own capsule excluded).
+    /// own capsule excluded). An actor's (`me` is not the player) also
+    /// pass the leaves of an open door
+    /// ([`CollisionWorld::set_door`]).
     pub fn character_queries(&self, me: Option<u64>) -> QueryPipeline<'_> {
         let mut filter = QueryFilter::default()
             .exclude_sensors()
             .predicate(&is_enabled);
         if let Some(own) = me.and_then(|k| self.actors.get(&k)) {
             filter = filter.exclude_collider(own.handle);
+        }
+        if me != Some(PLAYER) {
+            filter = filter.predicate(&is_in_an_actors_way);
         }
         self.physics.query_pipeline_with_filter(filter)
     }
@@ -3568,7 +3603,7 @@ pub(crate) mod tests {
         w.set_actor(7, stands, 22.0, 128.0);
         let through = |w: &mut CollisionWorld| {
             w.step();
-            w.character_queries(Some(7))
+            w.queries()
                 .cast_ray(
                     &Ray::new(
                         havok_point(stands + Vec3::new(-300.0, 0.0, 60.0)),
@@ -3595,6 +3630,29 @@ pub(crate) mod tests {
             assert!(!through(&mut w));
         }
         assert!(w.doors_watched.is_empty(), "nothing left to look at");
+    }
+
+    #[test]
+    fn an_open_leaf_stops_the_player_and_not_an_actor() {
+        let mut w = world();
+        w.add_reference(9, "meshes/door.nif", at(0.0, 0.0, 0.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        let meets = |w: &mut CollisionWorld, me| {
+            w.step();
+            let from = havok_point(Vec3::new(-300.0, 0.0, 60.0));
+            w.character_queries(me)
+                .cast_ray(&Ray::new(from, Vector::X), to_havok(350.0), true)
+                .is_some()
+        };
+        assert!(
+            meets(&mut w, Some(PLAYER)) && meets(&mut w, Some(7)),
+            "shut"
+        );
+        w.set_door(9, true, true);
+        assert!(meets(&mut w, Some(PLAYER)), "open");
+        assert!(!meets(&mut w, Some(7)) && !meets(&mut w, None));
+        w.set_door(9, false, true);
+        assert!(meets(&mut w, Some(7)), "shut again");
     }
 
     /// `SKY_HAV_MAT_STONE` and `SKY_HAV_MAT_WOOD` (nif.xml).
