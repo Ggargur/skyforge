@@ -1015,6 +1015,13 @@ enemy and archnemesis an enemy. A quest alias's truce still holds over an
 unfriendly relationship (`TODO(unverified)`). `Aggression` picks whom it
 attacks on sight (frenzied: anyone), `Assistance` whom it helps.
 
+On sight means seen: another than the player is taken on only when a ray from
+the eyes to its chest meets nothing of the world (CK wiki "AI Data Tab": "Will
+attack Enemies on sight"; TODO(unverified): the original's sight angle, light
+and hearing between actors). The rays are the frame's eight for everyone's
+senses, four a look, nearest enemy first; a look that leaves enemies unasked
+goes on with them at the next.
+
 A friend or ally of the player takes its blows as CK wiki
 [Friendly Fire](https://ck.uesp.net/wiki/Friendly_Fire) says, by the load
 order's six settings: in the masters an ally any number in a fight and 3

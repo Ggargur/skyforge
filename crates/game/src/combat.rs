@@ -67,6 +67,11 @@
 //! One that fights the player and has not sensed it for
 //! [`LOSE_SIGHT_TIME`] while it sneaks gives up.
 //!
+//! One looking for enemies takes on another than the player only when the
+//! world hides none of it from its eyes (a ray to the chest), out of the
+//! same rays, four a look. TODO(unverified): how the original senses one
+//! actor from another (sight angle, light, hearing).
+//!
 //! Crime: the player hitting someone who was not fighting it is an
 //! assault, killing them a murder; those who have detected the player
 //! are the witnesses, and the runtime keeps the bounty
@@ -202,6 +207,10 @@ pub const DETECT_RADIUS: f32 = 2048.0;
 /// Line-of-sight rays cast a frame at most, for everyone's senses and
 /// the archers' aim.
 pub const SENSE_RAYS: usize = 8;
+/// How many of them one look for enemies takes at most, nearest first: a
+/// crowd behind a wall is gone through over several looks, and leaves rays
+/// for the others.
+const LOOK_RAYS: usize = 4;
 /// Seconds one keeps after a sneaking player it does not sense.
 pub const LOSE_SIGHT_TIME: f32 = 30.0;
 /// Seconds without sensing the player after which one that fights it has
@@ -893,6 +902,10 @@ pub struct Fighter {
     pause: f32,
     /// Seconds to the next look for enemies.
     look_in: f32,
+    /// The enemies it found hidden in the looks before this one, which
+    /// the next look passes over. Not saved: it starts again from the
+    /// nearest.
+    look_from: usize,
     /// The player has struck it: its friends may take its side, until
     /// it is told to stop fighting or puts its weapon away. Not saved:
     /// after a load nobody new joins for it unless the runtime's saved
@@ -1063,6 +1076,7 @@ impl Fighter {
             timer: 0.0,
             pause: 0.5,
             look_in,
+            look_from: 0,
             struck_by_player: false,
             calm: 0.0,
             stagger_owed: false,
@@ -2754,16 +2768,26 @@ impl Combat {
             if fighter.target.is_none() && fighter.look_in <= 0.0 {
                 fighter.look_in = DETECT_EVERY;
                 let (mut rays, mut short) = (self.stealth.rays, false);
+                let (from, mut passed, mut asked, mut more) = (fighter.look_from, 0, 0, false);
                 let sight = |o: GlobalFormId| {
                     let Some(c) = collision else {
                         return Some(true);
                     };
+                    if passed < from {
+                        passed += 1;
+                        return Some(false);
+                    }
+                    if asked == LOOK_RAYS {
+                        more = true;
+                        return Some(false);
+                    }
                     let foe = Self::spot_of(ai, scales, (player_id, player), o)?;
                     let Some(left) = rays.checked_sub(1) else {
                         short = true;
                         return None;
                     };
                     rays = left;
+                    asked += 1;
                     let eye = me.feet + Vec3::Z * me.height * EYES;
                     let seg = foe.chest() - eye;
                     Some(c.world_ray(eye, seg, seg.length()).is_none())
@@ -2783,6 +2807,8 @@ impl Combat {
                     sight,
                 );
                 self.stealth.rays = rays;
+                let unfinished = fighter.target.is_none() && (short || more);
+                fighter.look_from = if unfinished { from + asked } else { 0 };
                 // Out of rays: it looks again next frame.
                 if short {
                     fighter.look_in = 0.0;
