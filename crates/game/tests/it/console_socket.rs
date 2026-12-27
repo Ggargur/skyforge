@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sky_game::console_socket::ConsoleSocket;
+use sky_game::session::Input;
 use tempfile::TempDir;
+use winit::keyboard::KeyCode;
 
 use crate::common::{Headless, boot};
 
@@ -140,6 +142,24 @@ fn requests_are_run_between_frames() {
     r.wait(10);
     let after = r.feet().truncate().distance(stopped.truncate());
     assert!(after < 1.0, "the key is up: {after}");
+
+    // A key two clients hold stays down until the longer hold ends.
+    let mut second = Client::new(&path);
+    c.send(b"keys 60 w\n");
+    assert_eq!(second.ask(&mut r, s, "keys 2 w"), "ok held 2 frames");
+    let still = r.feet();
+    for _ in 0..20 {
+        frame(&mut r, s);
+    }
+    assert!(r.feet().truncate().distance(still.truncate()) > 10.0);
+    assert_eq!(c.answer(&mut r, s), "ok held 60 frames");
+
+    // What `ready` waits out: a save being read in the background.
+    r.quicksave();
+    assert!(!r.session.changing_place());
+    r.step(&Input::press(KeyCode::F9));
+    assert!(r.session.changing_place());
+    r.until("the load", 60, |s, _| !s.changing_place());
 
     let yaw = r.session.camera().yaw;
     assert_eq!(c.ask(&mut r, s, "turn 100 0"), "ok turned");

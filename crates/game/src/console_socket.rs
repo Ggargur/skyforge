@@ -8,7 +8,7 @@
 //!
 //! | Request | Does |
 //! |---|---|
-//! | `ready` | `ok` once the player stands |
+//! | `ready` | `ok` while the player stands, with no load or trip under way |
 //! | `console LINE` | runs the line ([`Session::console`]) |
 //! | `keys FRAMES KEY...` | holds the keys, answers once they are up |
 //! | `turn DX DY` | moves the mouse by so many counts |
@@ -261,7 +261,7 @@ mod unix {
                     Err("look takes a full path".into())
                 }
                 "ready" => match session {
-                    Some(s) if s.runtime().is_some() && s.stands() && !s.loading_screen_up() => {
+                    Some(s) if s.runtime().is_some() && s.stands() && !s.changing_place() => {
                         Ok("standing".into())
                     }
                     _ => Err("the player does not stand yet".into()),
@@ -385,45 +385,15 @@ mod unix {
 
     fn key_code(name: &str) -> Option<KeyCode> {
         use KeyCode as K;
+        #[rustfmt::skip]
         const LETTERS: [KeyCode; 26] = [
-            K::KeyA,
-            K::KeyB,
-            K::KeyC,
-            K::KeyD,
-            K::KeyE,
-            K::KeyF,
-            K::KeyG,
-            K::KeyH,
-            K::KeyI,
-            K::KeyJ,
-            K::KeyK,
-            K::KeyL,
-            K::KeyM,
-            K::KeyN,
-            K::KeyO,
-            K::KeyP,
-            K::KeyQ,
-            K::KeyR,
-            K::KeyS,
-            K::KeyT,
-            K::KeyU,
-            K::KeyV,
-            K::KeyW,
-            K::KeyX,
-            K::KeyY,
-            K::KeyZ,
+            K::KeyA, K::KeyB, K::KeyC, K::KeyD, K::KeyE, K::KeyF, K::KeyG, K::KeyH, K::KeyI,
+            K::KeyJ, K::KeyK, K::KeyL, K::KeyM, K::KeyN, K::KeyO, K::KeyP, K::KeyQ, K::KeyR,
+            K::KeyS, K::KeyT, K::KeyU, K::KeyV, K::KeyW, K::KeyX, K::KeyY, K::KeyZ,
         ];
+        #[rustfmt::skip]
         const DIGITS: [KeyCode; 10] = [
-            K::Digit0,
-            K::Digit1,
-            K::Digit2,
-            K::Digit3,
-            K::Digit4,
-            K::Digit5,
-            K::Digit6,
-            K::Digit7,
-            K::Digit8,
-            K::Digit9,
+            K::Digit0, K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9,
         ];
         let name = name.to_ascii_lowercase();
         if let [c] = name.as_bytes() {
