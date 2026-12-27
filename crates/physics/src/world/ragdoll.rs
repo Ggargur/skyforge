@@ -726,7 +726,8 @@ impl CollisionWorld {
 
     /// The entry of what waits for `key`'s ragdoll, unless too many wait.
     fn pending_push(&mut self, key: u64) -> Option<&mut Push> {
-        if self.pending_pushes.len() >= MAX_PENDING_PUSHES && !self.pending_pushes.contains_key(&key)
+        if self.pending_pushes.len() >= MAX_PENDING_PUSHES
+            && !self.pending_pushes.contains_key(&key)
         {
             return None;
         }
@@ -1392,7 +1393,10 @@ mod tests {
         // All three weigh the same.
         let mean = (speed(0) + speed(1) + speed(2)) / 3.0;
         assert!((mean - v).length() < 0.5, "as strong on the whole: {mean}");
-        let spin = bodies.iter().map(|b| b.angvel().length()).fold(0.0, f32::max);
+        let spin = bodies
+            .iter()
+            .map(|b| b.angvel().length())
+            .fold(0.0, f32::max);
         (speed(0), speed(2), spin)
     }
 
@@ -1405,7 +1409,10 @@ mod tests {
             let (pelvis, head, _) = hit(Some(Vec3::new(-20.0, 0.0, 62.0)), made_after);
             assert!(pelvis.x > head.x * 1.5, "head {head} pelvis {pelvis}");
             let (pelvis, head, spin) = hit(None, made_after);
-            assert!((head - pelvis).length() < 1e-3 && spin == 0.0, "{head} {pelvis}");
+            assert!(
+                (head - pelvis).length() < 1e-3 && spin == 0.0,
+                "{head} {pelvis}"
+            );
         }
     }
 
@@ -1492,9 +1499,8 @@ mod tests {
                 let got = authored_inertia(mass, Some(tensor));
                 let frame = Mat3::from_quat(quat_of(&got.principal_inertia_local_frame));
                 let m = got.principal_inertia();
-                let back = frame
-                    * Mat3::from_diagonal(Vec3::new(m.x, m.y, m.z))
-                    * frame.transpose();
+                let back =
+                    frame * Mat3::from_diagonal(Vec3::new(m.x, m.y, m.z)) * frame.transpose();
                 let off = (back - tensor)
                     .to_cols_array()
                     .into_iter()

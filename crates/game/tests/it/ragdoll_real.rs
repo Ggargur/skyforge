@@ -65,12 +65,9 @@ fn dropped_skeletons_come_to_rest() {
         let path = format!("meshes/actors/{actor}/character assets/skeleton.nif");
         let source = vfs_source(Arc::clone(&setup.vfs));
         let mut w = CollisionWorld::with_layers(source, 2, Default::default());
-        w.insert_box(
-            Vec3::new(0.0, 0.0, -50.0),
-            Vec3::new(3000.0, 3000.0, 50.0),
-        );
-        let xf = Mat4::from_translation(Vec3::new(0.0, 0.0, 30.0))
-            * Mat4::from_rotation_x(turn * 0.2);
+        w.insert_box(Vec3::new(0.0, 0.0, -50.0), Vec3::new(3000.0, 3000.0, 50.0));
+        let xf =
+            Mat4::from_translation(Vec3::new(0.0, 0.0, 30.0)) * Mat4::from_rotation_x(turn * 0.2);
         let bodies = w.add_actor_ragdoll(1, &path, xf, &|_| None, Vec3::ZERO);
         assert!(bodies > 1, "{path}");
         w.push_ragdoll(1, Vec3::new(150.0 * turn, 100.0, 50.0));
