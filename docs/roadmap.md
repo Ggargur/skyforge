@@ -41,7 +41,7 @@ Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
-- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn; the HUD to do (#602)
+- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes; under vsync on Wayland a frame just over a refresh costs two (#602)
 
 ### Sky, weather and water
 
@@ -210,12 +210,13 @@ Done:
 - Journal: quests, stats, save and load, settings, controls, help
 - Console commands on a session, no menu yet: help, state, prid, quest stages and variables, position, actor values, inventory
 - Console commands that change the game: additem, equipitem, addspell, setstage, coc, player.moveto, setav, kill, resurrect, unlock, fw
+- Console socket (`--console-socket`): a program runs console lines, holds keys, takes pictures and ends the game
 - Mouse wheel, interface translations, mods' menus under a script budget
 
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
 - Quest messages on the HUD (#516); menu pause leftovers (#322); CLIK keys (#177); controls (#297)
-- Console: tgm, tcl, set timescale and the rest of the original's commands; its menu and remote fronts (#607)
+- Console: tgm, tcl, set timescale and the rest of the original's commands; its menu; an MCP server over the console socket (#607)
 
 ### Map and travel
 

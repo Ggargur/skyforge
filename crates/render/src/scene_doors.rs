@@ -157,20 +157,22 @@ pub struct LeafPose {
 
 impl Scene {
     /// Where the leaves of the door placed as `model` at `transform` are,
-    /// as it is drawn now ([`Scene::set_door`]). None while the model is
-    /// not resident: nothing is known of them.
+    /// as it is drawn now ([`Scene::set_door`]); one never told its state
+    /// stands at rest. None while the model is not resident, or without
+    /// such an instance: nothing is known of them.
     pub fn door_pose(&self, model: &str, transform: &Mat4) -> Option<LeafPose> {
         let key = sky_vfs::normalize_path(model);
         let graph = self.effect_graphs.get(&key)?;
         let door = (self.instances.iter())
             .find(|p| p.key == key && p.transform == *transform)?
-            .door?;
+            .door;
         let at_rest = LeafPose {
             nodes: Vec::new(),
             moving: false,
         };
-        // A model with nothing that moves stands as it is.
-        let Some(graph) = graph else {
+        // A model with nothing that moves stands as it is, as does a
+        // door drawn at rest for want of a state.
+        let (Some(graph), Some(door)) = (graph, door) else {
             return Some(at_rest);
         };
         let Some(pose) = door.pose(graph, self.anim_time) else {
@@ -466,6 +468,22 @@ mod tests {
         assert_eq!(p.shape(99, rest), rest);
         assert_eq!(p.shape(0, rest), rest, "the root stays");
         assert_eq!(p.moved(0, rest), None, "left to the graph's clips");
+    }
+
+    #[test]
+    fn a_door_never_told_its_state_stands_at_rest() {
+        let mut s = scene();
+        let path = "meshes/door.nif";
+        s.add_instances([crate::Instance::new(path, Mat4::IDENTITY)]);
+        assert_eq!(s.door_pose(path, &Mat4::IDENTITY), None, "not resident");
+        s.effect_graphs.insert(path.into(), Some(graph()));
+        let rest = LeafPose {
+            nodes: Vec::new(),
+            moving: false,
+        };
+        assert_eq!(s.door_pose(path, &Mat4::IDENTITY), Some(rest));
+        let far = Mat4::from_translation(Vec3::X);
+        assert_eq!(s.door_pose(path, &far), None, "no instance there");
     }
 
     #[test]

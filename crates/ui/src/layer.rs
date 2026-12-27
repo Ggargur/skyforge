@@ -2014,12 +2014,16 @@ impl UiLayer {
                 .or_else(|| self.assets.read(path)),
         }
         .ok_or_else(|| UiError::NotFound(path.to_string()))?;
-        let (renderer, texture) = self.renderer(size)?;
+        let (mut renderer, texture) = self.renderer(size)?;
+        // The HUD is up all the time and seldom changes.
+        if path == HUD {
+            renderer = crate::skipping_unchanged(renderer);
+        }
         let budget = match origin {
             MenuOrigin::Mod => self.options.mod_budget,
             MenuOrigin::Base => ScriptBudget::GAME,
         };
-        let menu = Menu::with_budget(
+        let mut menu = Menu::with_budget(
             Arc::clone(&self.assets),
             path,
             &bytes,
@@ -2027,6 +2031,9 @@ impl UiLayer {
             size,
             budget,
         )?;
+        if path == HUD {
+            menu.mouse_leaves();
+        }
         Ok((menu, texture))
     }
 

@@ -33,6 +33,8 @@ mod combat_real;
 mod comer_real;
 mod common;
 mod console;
+#[cfg(unix)]
+mod console_socket;
 mod constellation_real;
 mod controls;
 mod controls_real;
@@ -153,6 +155,7 @@ mod spell_ready_real;
 mod stealth;
 mod stuck_real;
 mod survival_text_real;
+mod swing_legs_real;
 mod swings_real;
 mod talk_real;
 mod test_layout;

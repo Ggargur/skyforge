@@ -14,6 +14,7 @@ pub mod buttons;
 pub mod calendar;
 pub mod combat;
 pub mod console;
+pub mod console_socket;
 pub mod constellation;
 pub mod controls;
 pub mod crafting;

@@ -151,8 +151,8 @@ Pull requests that could change frame cost report these numbers.
 ## Console
 
 `Session::console(line)` runs one line of the console and returns its answer:
-there is no menu or remote front yet (#607). Names and arguments are the
-original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
+there is no menu yet (#607), and a program reaches it by the socket below.
+Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
 `state` is ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
@@ -172,6 +172,39 @@ the commands.
 
 A known command not done (`tgm`, `tcl`, `set`, ...) answers "not done yet".
 The replies' wording is ours (TODO(unverified): the original's).
+
+### The console socket
+
+`--console-socket <path>` lets a program drive the running game, one somebody
+is playing or one with no player. Whoever reaches the socket has that game
+and its saves, so it is off without the flag, is a Unix socket and no network
+port, and its folder must be its owner's alone (the file is made `0600`, and
+removed when the game ends).
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --cell WhiterunBanneredMare \
+  --console-socket "$XDG_RUNTIME_DIR/skyforge.sock"
+# in another shell; any tool that talks to a Unix socket does
+nc -U "$XDG_RUNTIME_DIR/skyforge.sock"
+```
+
+A request is a line, and its answer a line: `ok <text>` or `err <text>`, a
+newline in the text written `\n` and a backslash `\\`. A console command that
+is refused still answers `ok`, with the console's words.
+
+| Request | Does |
+|---|---|
+| `ready` | `ok` while the player stands, with no load or trip under way: wait for it after a start, a quickload or `coc` |
+| `console <line>` | the console line, between two frames |
+| `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`. Answers once they are up |
+| `turn <dx> <dy>` | a mouse motion, in counts: how far it turns the eye is the player's sensitivity |
+| `look <path>` | the next presented frame, as a PNG at a full path where no file is. A hidden window presents none, and the request gives up |
+| `stop` | ends the game, as closing the window does (no save of its own) |
+
+The keys named are physical ones, pressed as the player's are: what they do
+follows the bindings, and they reach whatever has the input, a menu too. The
+mouse buttons are not there yet. A game
+killed by a signal leaves the socket's file, and the next run replaces it.
 
 ## Conventions
 

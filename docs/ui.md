@@ -50,6 +50,13 @@ for each.
   inventory's mode (`TODO(unverified)`: the movie has none for them). Under
   the message box and the favourites the HUD stays as it was
   (`TODO(unverified)`), and under the other menus it is not drawn.
+- The movie runs every frame, but its picture is drawn again only when what
+  it is made of changed: the renderer (`sky_ui::skipping_unchanged`)
+  compares each frame's draw commands with those of the picture the
+  texture holds, leaving out shapes of no opacity (the vanilla HUD keeps
+  some moving, read from the commands it issues). Each frame it is still
+  blended over the world. The HUD is also under no mouse, so it is not
+  hit-tested at each step.
 
 **Texts**
 
