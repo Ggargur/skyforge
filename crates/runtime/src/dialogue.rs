@@ -14,8 +14,10 @@
 //! - Consecutive responses flagged Random form a group, closed by the one
 //!   flagged Random End (or by the first response without Random). One of
 //!   the group's passing responses is said, picked at random.
-//! - A Say Once response is skipped once said, until its reset hours (when
-//!   it has any) have gone by.
+//! - A response with "Hours Until Reset" is not said again by that
+//!   speaker for that time, with or without Say Once; a Say Once response
+//!   without them is never said again by that speaker (CK wiki "Topic
+//!   Info"; [`crate::said_by`]).
 //! - Topics of several quests are tried by quest priority, highest first,
 //!   then by topic priority.
 //! - The greeting is the first valid response among the `HELO` topics, the
@@ -61,8 +63,10 @@
 //! - A top-level topic without text is left out of the list.
 //! - A blocking greeting with no prompt, no links and no goodbye opens no
 //!   menu unless there are topics.
-//! - A spent Say Once blocking greeting is no longer listed: the ordinary
-//!   list shows.
+//! - A spent blocking greeting (said once, or within its reset hours) is
+//!   no longer listed: the ordinary list shows.
+//! - A response both Say Once and with reset hours is said again when they
+//!   are over: the page says both "never again" and "until the time".
 //!
 //! # Voice files
 //!
@@ -94,6 +98,8 @@ use sky_records::{Dial, Dlbr, Info, LString, RecordView, StringTable};
 use crate::handle::form_handle;
 use crate::natives::{Shared, form_arg, lock, this_form};
 use crate::quest::QuestDef;
+use crate::said_by::SaidBy;
+use crate::snapshot::RuntimeSnapshot;
 use crate::state::State;
 
 /// Follow-ups (invisible continue) chained after one response, at most.
@@ -215,6 +221,8 @@ pub(crate) struct Dialogue {
     globals: Option<HashMap<String, GlobalFormId>>,
     /// Responses said, with the game hour of the last time.
     pub said: BTreeMap<GlobalFormId, f64>,
+    /// Who may not say what again, and until when.
+    said_by: SaidBy,
     /// Actors the player talked with (`GetTalkedToPC`).
     pub talked: BTreeSet<GlobalFormId>,
     /// Topics scripts added (`Topic.Add`).
@@ -258,6 +266,16 @@ pub(crate) struct Dialogue {
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
+}
+
+/// What a save keeps of [`Dialogue`]; the fields are
+/// [`RuntimeSnapshot`]'s `dialogue_` ones.
+pub(crate) struct DialogueSnapshot {
+    pub added: Vec<GlobalFormId>,
+    pub said: Vec<(GlobalFormId, f64)>,
+    pub said_by: Vec<(GlobalFormId, GlobalFormId, f64)>,
+    pub said_by_all: Vec<GlobalFormId>,
+    pub talked: Vec<GlobalFormId>,
 }
 
 /// Who asked for a line the game says that no script's `Say` waits for.
@@ -326,14 +344,8 @@ struct SpeakerCache {
 const MAX_SPEAKERS: usize = 64;
 
 impl Dialogue {
-    /// What a save keeps: the responses said (sorted) and added topics.
-    pub(crate) fn snapshot(
-        &self,
-    ) -> (
-        Vec<(GlobalFormId, f64)>,
-        Vec<GlobalFormId>,
-        Vec<GlobalFormId>,
-    ) {
+    /// What a save keeps of it at game hour `now`, sorted.
+    pub(crate) fn snapshot(&self, now: f64) -> DialogueSnapshot {
         let Dialogue {
             // Read from the records again.
             index: _,
@@ -341,6 +353,7 @@ impl Dialogue {
             voices: _,
             globals: _,
             said,
+            said_by,
             talked,
             added,
             // A load ends the conversation.
@@ -362,22 +375,22 @@ impl Dialogue {
             // Read from the records again.
             speakers: _,
         } = self;
-        (
-            said.iter().map(|(&i, &t)| (i, t)).collect(),
-            added.iter().copied().collect(),
-            talked.iter().copied().collect(),
-        )
+        let (said_by, said_by_all) = said_by.snapshot(now);
+        DialogueSnapshot {
+            added: added.iter().copied().collect(),
+            said: said.iter().map(|(&i, &t)| (i, t)).collect(),
+            said_by,
+            said_by_all,
+            talked: talked.iter().copied().collect(),
+        }
     }
 
-    pub(crate) fn restore(
-        &mut self,
-        said: &[(GlobalFormId, f64)],
-        added: &[GlobalFormId],
-        talked: &[GlobalFormId],
-    ) {
-        self.talked = talked.iter().copied().collect();
-        self.said = said.iter().copied().collect();
-        self.added = added.iter().copied().collect();
+    pub(crate) fn restore(&mut self, saved: &RuntimeSnapshot) {
+        self.talked = saved.dialogue_talked.iter().copied().collect();
+        self.said = saved.dialogue_said.iter().copied().collect();
+        self.said_by
+            .restore(&saved.dialogue_said_by, &saved.dialogue_said_by_all);
+        self.added = saved.dialogue_added.iter().copied().collect();
         self.with = None;
         self.links.clear();
         self.walk_away = None;
@@ -892,16 +905,18 @@ impl State {
         self.evaluate_strict(quest, conditions, who, vm)
     }
 
-    /// Whether a say-once response is used up.
-    fn spent(&self, id: GlobalFormId, info: &InfoDef) -> bool {
-        if !info.has(INFO_SAY_ONCE) {
+    /// Whether `speaker` may not say the response `id` now.
+    fn spent(&self, id: GlobalFormId, info: &InfoDef, speaker: GlobalFormId) -> bool {
+        let now = self.clock_game;
+        if self.dialogue.said_by.blocks(id, speaker, now) {
+            return true;
+        }
+        if !info.has(INFO_SAY_ONCE) || !self.dialogue.said_by.by_all(id) {
             return false;
         }
-        match self.dialogue.said.get(&id) {
-            None => false,
-            Some(_) if info.reset_hours <= 0.0 => true,
-            Some(at) => self.clock_game - at < f64::from(info.reset_hours),
-        }
+        let reset = f64::from(info.reset_hours);
+        let said = self.dialogue.said.get(&id);
+        said.is_some_and(|at| reset <= 0.0 || now - at < reset)
     }
 
     /// The response `speaker` gives for `topic` now (see the module docs).
@@ -927,7 +942,7 @@ impl State {
             };
             if !def.has(INFO_RANDOM) {
                 if !fails
-                    && !self.spent(id, &def)
+                    && !self.spent(id, &def, speaker)
                     && self.evaluate_dialogue(quest, &def.conditions, speaker, vm)
                 {
                     return Some(id);
@@ -949,7 +964,7 @@ impl State {
                 }
                 i += 1;
                 if !fails
-                    && !self.spent(id, &def)
+                    && !self.spent(id, &def, speaker)
                     && self.evaluate_dialogue(quest, &def.conditions, speaker, vm)
                 {
                     group.push(id);
@@ -1143,7 +1158,11 @@ impl State {
         speaker: GlobalFormId,
     ) -> Option<DialogueLine> {
         let def = self.info_def(info)?;
-        self.dialogue.said.insert(info, self.clock_game);
+        let now = self.clock_game;
+        self.dialogue.said.insert(info, now);
+        let once = def.has(INFO_SAY_ONCE);
+        let said_by = &mut self.dialogue.said_by;
+        said_by.record(info, speaker, once, def.reset_hours, now);
         // A shared response's lines (and voice files) are the other's.
         let (owner, lines) = match def.shared.and_then(|s| Some((s, self.info_def(s)?))) {
             Some((s, d)) => (s, d),

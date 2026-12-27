@@ -207,6 +207,11 @@ pub struct RuntimeSnapshot {
     pub dialogue_added: Vec<GlobalFormId>,
     /// Dialogue responses said, with the game hour of the last time.
     pub dialogue_said: Vec<(GlobalFormId, f64)>,
+    /// Who may not say which response again: (response, speaker, the game
+    /// hour it may from), sorted ([`crate::said_by`]).
+    pub dialogue_said_by: Vec<(GlobalFormId, GlobalFormId, f64)>,
+    /// Responses said before speakers were kept, by the older save.
+    pub dialogue_said_by_all: Vec<GlobalFormId>,
     /// Actors the player talked with.
     pub dialogue_talked: Vec<GlobalFormId>,
     /// Bases whose essential flag scripts set.
@@ -704,7 +709,13 @@ impl Runtime {
             dropped_plays: _,
             dropped: _,
         } = sounds;
-        let (dialogue_said, dialogue_added, dialogue_talked) = dialogue.snapshot();
+        let crate::dialogue::DialogueSnapshot {
+            added: dialogue_added,
+            said: dialogue_said,
+            said_by: dialogue_said_by,
+            said_by_all: dialogue_said_by_all,
+            talked: dialogue_talked,
+        } = dialogue.snapshot(*clock_game);
         let mut say_waiting = dialogue.say_waiting_stacks();
         say_waiting.sort_unstable();
         let crate::actors::ActorData {
@@ -969,6 +980,8 @@ impl Runtime {
             crime,
             dialogue_added,
             dialogue_said,
+            dialogue_said_by,
+            dialogue_said_by_all,
             dialogue_talked,
             essential,
             evaluate: evaluate.clone(),
@@ -1084,11 +1097,7 @@ impl Runtime {
         // again.
         st.anim = Default::default();
         st.sight.restore(&snap.sight);
-        st.dialogue.restore(
-            &snap.dialogue_said,
-            &snap.dialogue_added,
-            &snap.dialogue_talked,
-        );
+        st.dialogue.restore(snap);
         // Off the frame, as on a new game.
         st.warm_dialogue();
         st.quests = snap.quests.iter().cloned().collect();

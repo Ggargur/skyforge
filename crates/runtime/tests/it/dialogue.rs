@@ -62,6 +62,9 @@ const T_UNANSWERABLE: u32 = 0x0100_1017;
 const T_ASK_ON: u32 = 0x0100_1018;
 const T_ASK_LAST: u32 = 0x0100_1019;
 const I_REFUSE: u32 = 0x0100_2400;
+/// Lines with reset hours and no Say Once.
+const T_COOLDOWN: u32 = 0x0100_101A;
+const T_ASIDE: u32 = 0x0100_101B;
 
 const I_ROOM_FIRST: u32 = 0x0100_2000;
 const I_ROOM_AGAIN: u32 = 0x0100_2001;
@@ -359,7 +362,22 @@ fn talk_plugin() -> Vec<u8> {
     };
     let hidden = INFO_WALK_AWAY_INVISIBLE;
     let on = hidden | INFO_INVISIBLE_CONTINUE;
+    let cooling = |id: u32, line| {
+        let mut i = info(id, line);
+        i.reset = 5460;
+        i
+    };
     let walked = [
+        custom(
+            T_COOLDOWN,
+            "Cooldown",
+            "News?",
+            &[
+                cooling(0x0100_2500, "Fresh bread."),
+                info(0x0100_2501, "Nothing new."),
+            ],
+        ),
+        custom(T_ASIDE, "Aside", "And?", &[cooling(0x0100_2502, "Well.")]),
         custom(T_REFUSE, "Refuse", "Never.", &[refuse]),
         custom(
             T_UNANSWERABLE,
@@ -1503,4 +1521,62 @@ fn an_actor_picked_anew_says_the_lines_of_its_new_voice() {
         assert_eq!(texts(&said), [line], "at {player}");
         rt.dialogue_close(own(PICKED));
     }
+}
+
+/// "Hours Until Reset" (CK wiki "Topic Info"): after the line, that speaker
+/// does not say it for that long, with or without Say Once; another does.
+/// Say Once counts for each speaker too.
+#[test]
+fn reset_hours_and_say_once_count_for_each_speaker() {
+    let (mut rt, _) = booted();
+    let say = |rt: &mut Runtime, who: u32, topic: u32| {
+        rt.dialogue_start(own(who));
+        let said = texts(&rt.dialogue_choose(own(who), own(topic)));
+        rt.dialogue_close(own(who));
+        said
+    };
+    // Two reset hours and no Say Once, then what follows it.
+    assert_eq!(say(&mut rt, KEEPER, T_COOLDOWN), ["Fresh bread."]);
+    assert_eq!(say(&mut rt, KEEPER, T_COOLDOWN), ["Nothing new."]);
+    assert_eq!(say(&mut rt, GUARD, T_COOLDOWN), ["Fresh bread."]);
+    // Say Once: the keeper's is spent, not the guard's.
+    assert_eq!(say(&mut rt, KEEPER, T_ROOM), ["First time."]);
+    assert_eq!(say(&mut rt, KEEPER, T_ROOM), ["Again."]);
+    assert_eq!(say(&mut rt, GUARD, T_ROOM), ["First time."]);
+    // It all survives a load, over a running game too.
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    say(&mut copy, GUARD, T_COOLDOWN);
+    say(&mut copy, KEEPER, T_ASIDE);
+    copy.restore(&snap);
+    assert_eq!(copy.snapshot(), snap);
+    assert_eq!(say(&mut copy, KEEPER, T_COOLDOWN), ["Nothing new."]);
+    // Over: said again, and the entries are kept no longer.
+    copy.advance_time(Duration::from_secs(1), false, 2.5);
+    assert!(copy.snapshot().dialogue_said_by.is_empty());
+    assert_eq!(say(&mut copy, KEEPER, T_COOLDOWN), ["Fresh bread."]);
+}
+
+/// A save from before speakers were kept says who said nothing: its Say
+/// Once responses stay said for everybody, as they were.
+#[test]
+fn what_an_older_save_has_said_once_is_said_for_everybody() {
+    let (mut rt, _) = booted();
+    rt.dialogue_start(own(KEEPER));
+    rt.dialogue_choose(own(KEEPER), own(T_ROOM));
+    let mut snap = rt.snapshot();
+    // As `sky-save` reads such a save.
+    snap.dialogue_said_by.clear();
+    snap.dialogue_said_by_all = snap.dialogue_said.iter().map(|s| s.0).collect();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    let room = |rt: &mut Runtime, who: u32| {
+        rt.dialogue_start(own(who));
+        texts(&rt.dialogue_choose(own(who), own(T_ROOM)))
+    };
+    assert_eq!(room(&mut copy, GUARD), ["Again."]);
+    // Its two reset hours over, it is one speaker's again.
+    copy.advance_time(Duration::from_secs(1), false, 2.5);
+    assert_eq!(room(&mut copy, GUARD), ["First time."]);
+    assert_eq!(room(&mut copy, KEEPER), ["First time."]);
 }
