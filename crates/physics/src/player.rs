@@ -693,8 +693,7 @@ impl Player {
         if !walking {
             self.drop_shake();
         }
-        let still = w == Vec2::ZERO && !input.jump && !self.swimming;
-        let (rests, around) = self.rest_check(world, still);
+        let (rests, around) = self.rest_check(world, w, input.jump || self.swimming);
         if rests {
             return;
         }
@@ -704,6 +703,7 @@ impl Player {
         }
         // Where the controller has the character: its feet, unless held.
         let from = self.shake.map_or(self.feet, |s| s.ghost);
+        let before = self.feet;
         let vz0 = self.vz;
         let dz = match swim {
             Some((dz, _)) => to_havok(dz),
@@ -823,7 +823,8 @@ impl Player {
         if dz > 0.0 && mv.translation.z < dz * 0.5 {
             self.vz = self.vz.min(0.0);
         }
-        self.rest_after(from, around);
+        let pushes = touched.iter().any(|t| world.is_pushable(t.0));
+        self.rest_after(before, w, dt, around, !waits && !pushes);
         // Walking into a dynamic body pushes it, along the horizontal
         // part of the contact normal at the speed the player closes in.
         for (handle, normal, at) in touched {

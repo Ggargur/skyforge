@@ -1449,6 +1449,14 @@ impl CollisionWorld {
         self.physics.insert_collider(c, None)
     }
 
+    /// Whether `collider` is a body a character can push.
+    pub(crate) fn is_pushable(&self, collider: ColliderHandle) -> bool {
+        (self.physics.colliders.get(collider))
+            .and_then(|c| c.parent())
+            .and_then(|b| self.physics.bodies.get(b))
+            .is_some_and(|b| b.is_dynamic())
+    }
+
     /// Takes an [`CollisionWorld::insert_shape`] collider out, or puts it
     /// elsewhere: what the character tests move a floor with.
     #[cfg(test)]

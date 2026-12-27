@@ -1,15 +1,16 @@
-//! A character that stands still asks the controller nothing: a move that
-//! got nowhere, repeated against the same colliders, gets nowhere again.
-//! What is kept is only that: where the feet stood and what was around
+//! A character that stands still, or walks into what holds it, asks the
+//! controller nothing more: a move that got nowhere, asked again the same
+//! way against the same colliders, gets nowhere again. What is kept is
+//! only that: where the feet stood, the move asked and what was around
 //! them. It is a cache, so no save holds it.
 //!
-//! It is what a standing actor costs that matters: a town is full of them,
-//! and one held in a bad contact spends all the controller's iterations,
+//! These are the moves that cost: a town is full of people who stand, and
+//! one held in a bad contact spends all the controller's iterations,
 //! milliseconds every step, to move nowhere.
 
 use std::hash::{Hash, Hasher};
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use rapier3d::math::Vector;
 use rapier3d::parry::bounding_volume::Aabb;
 
@@ -17,18 +18,35 @@ use super::Player;
 use crate::units::{havok_point, to_havok};
 use crate::world::CollisionWorld;
 
-/// A step that moved the feet less than this (game units) got nowhere: the
-/// controller's own jitter on flat ground is under a hundredth.
+/// A step that moved the feet less than this (game units) got nowhere:
+/// the controller's own jitter, on flat ground and against a wall, is
+/// under a hundredth.
 const STILL: f32 = 0.05;
+/// A walking step also got less than this share of what it asked for, so a
+/// slow walk is not taken for none.
+const GOT: f32 = 0.2;
+/// Two asked moves this close, of their length, are the same one (an
+/// animation's pace shifts the speed a little from step to step).
+const SAME_WISH: f32 = 0.05;
 /// How far round the capsule (game units) a change wakes it, beyond the
 /// step height it may snap down or climb.
 const AROUND: f32 = 16.0;
 
-/// Where a character last got nowhere, and what was around it then.
+/// Where a character last got nowhere, what it asked for and what was
+/// around it then.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Rest {
     feet: Vec3,
+    wish: Vec2,
     around: u64,
+}
+
+impl Rest {
+    fn holds(&self, feet: Vec3, wish: Vec2, around: u64) -> bool {
+        self.feet == feet
+            && self.around == around
+            && (wish - self.wish).length() <= SAME_WISH * self.wish.length()
+    }
 }
 
 impl Player {
@@ -74,39 +92,56 @@ impl Player {
         sum
     }
 
-    /// Before a step that asks for no move across the ground and no jump:
-    /// whether it can be left out, and what is around if the step may be
-    /// remembered.
+    /// Before a step asking for the move `wish` (game units per second,
+    /// across the ground): whether it can be left out, and what is around
+    /// if the step may be remembered. `jumps` for a jump or a swim.
     pub(super) fn rest_check(
         &mut self,
         world: &CollisionWorld,
-        still: bool,
+        wish: Vec2,
+        jumps: bool,
     ) -> (bool, Option<u64>) {
         self.resting = false;
-        if !(self.rests && still) {
+        if !self.rests || jumps || self.knock != Vec2::ZERO {
             self.rest = None;
             return (false, None);
         }
-        let around = self.around(world);
-        self.resting = self.grounded
-            && self.rest
-                == Some(Rest {
-                    feet: self.feet,
-                    around,
-                });
+        // Squeezing past others meets other colliders.
+        let around = self.around(world) ^ u64::from(self.squeeze);
+        self.resting = self.grounded && self.rest.is_some_and(|r| r.holds(self.feet, wish, around));
         if self.resting {
             // Its wait for `unwedge` runs out as it would have.
             self.gave_up.1 = self.gave_up.1.saturating_sub(1);
+            self.prev_feet = self.feet;
         }
         (self.resting, Some(around))
     }
 
-    /// After such a step, taken from `from`.
-    pub(super) fn rest_after(&mut self, from: Vec3, around: Option<u64>) {
+    /// After a step from `from` asking for `wish`. `tried` when it did all
+    /// it could: `unwedge` was not waiting, and nothing it walked into is
+    /// there to be pushed.
+    pub(super) fn rest_after(
+        &mut self,
+        from: Vec3,
+        wish: Vec2,
+        dt: f32,
+        around: Option<u64>,
+        tried: bool,
+    ) {
+        let asked = wish.length() * dt;
+        let limit = if asked > 0.0 {
+            STILL.min(GOT * asked)
+        } else {
+            STILL
+        };
         self.rest = around
-            .filter(|_| self.grounded && !self.swimming && self.feet.distance(from) < STILL)
+            .filter(|_| tried && self.grounded && !self.swimming)
+            // A held shake goes on from elsewhere than the feet.
+            .filter(|_| self.shake.is_none_or(|s| s.ghost == self.feet))
+            .filter(|_| self.feet.distance(from) < limit)
             .map(|around| Rest {
                 feet: self.feet,
+                wish,
                 around,
             });
     }
@@ -116,12 +151,11 @@ impl Player {
 mod tests {
     use std::time::Duration;
 
-    use glam::Vec2;
     use rapier3d::prelude::{ColliderHandle, SharedShape};
 
     use super::*;
     use crate::player::{MoveInput, PlayerConfig};
-    use crate::units::to_game;
+    use crate::units::{to_game, to_havok};
     use crate::world::STEP;
 
     /// A floor with its top at z = 0, and a character resting on it.
@@ -210,6 +244,36 @@ mod tests {
         p.step(&mut w, &MoveInput::default(), STEP);
         assert!(!p.resting());
         assert!(p.feet().x > at.x + 5.0);
+    }
+
+    #[test]
+    fn one_held_at_a_wall_rests_until_the_wall_goes_or_it_asks_another_way() {
+        let (mut w, _, mut p) = standing();
+        // A crack no capsule gets through, walled on both sides.
+        let wall = |w: &mut CollisionWorld, x: f32, y: f32| {
+            w.insert_shape(
+                SharedShape::cuboid(to_havok(x), to_havok(y), 2.0),
+                p.feet() + Vec3::new(40.0 * x.min(y) / 4.0, 0.0, 60.0),
+            )
+        };
+        let ahead = wall(&mut w, 4.0, 200.0);
+        assert!(w.settle(Duration::from_secs(5)));
+        run(&mut p, &mut w, walk(), 120);
+        let at = p.feet();
+        assert!(p.resting(), "{at}");
+        run(&mut p, &mut w, walk(), 30);
+        assert_eq!(p.feet(), at);
+        let aside = MoveInput {
+            wish: Vec2::Y,
+            facing: Vec2::Y,
+            ..Default::default()
+        };
+        p.step(&mut w, &aside, STEP);
+        assert!(!p.resting());
+        run(&mut p, &mut w, walk(), 60);
+        w.remove_shape(ahead);
+        run(&mut p, &mut w, walk(), 30);
+        assert!(p.feet().x > at.x + 20.0, "{}", p.feet());
     }
 
     #[test]
