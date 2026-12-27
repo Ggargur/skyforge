@@ -1449,6 +1449,21 @@ impl CollisionWorld {
         self.physics.insert_collider(c, None)
     }
 
+    /// Takes an [`CollisionWorld::insert_shape`] collider out, or puts it
+    /// elsewhere: what the character tests move a floor with.
+    #[cfg(test)]
+    pub(crate) fn remove_shape(&mut self, handle: ColliderHandle) {
+        self.physics.remove_collider(handle);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn place_shape(&mut self, handle: ColliderHandle, at: Vec3) {
+        if let Some(c) = self.physics.colliders.get_mut(handle) {
+            c.set_position(Pose::from_translation(havok_point(at)));
+        }
+        self.refresh_aabb(handle);
+    }
+
     /// Inserts a fixed box (game units): its centre and half sizes.
     pub fn insert_box(&mut self, centre: Vec3, half: Vec3) -> ColliderHandle {
         let shape = SharedShape::cuboid(to_havok(half.x), to_havok(half.y), to_havok(half.z));

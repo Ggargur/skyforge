@@ -1006,9 +1006,7 @@ impl Ai {
             a.capsule = capsule;
             if let Body::Physics(p) = &a.body {
                 let feet = p.feet();
-                a.body = Body::Physics(Box::new(
-                    Player::new(capsule, feet).with_capsule(reference.0),
-                ));
+                a.body = Body::Physics(Box::new(capsule_body(capsule, feet, reference)));
             }
         }
     }
@@ -2429,6 +2427,14 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
     )
 }
 
+/// The character controller of the actor `reference`. Standing still it
+/// rests ([`Player::set_rests`]).
+fn capsule_body(capsule: PlayerConfig, feet: Vec3, reference: GlobalFormId) -> Player {
+    let mut p = Player::new(capsule, feet).with_capsule(reference.0);
+    p.set_rests(true);
+    p
+}
+
 /// Moves the body of `a` as `order` says.
 fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<'_, '_>) {
     let start = Instant::now();
@@ -2689,9 +2695,7 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
             }
         }
         (body @ Body::Kinematic(_), true) => {
-            *body = Body::Physics(Box::new(
-                Player::new(a.capsule, before).with_capsule(a.reference.0),
-            ));
+            *body = Body::Physics(Box::new(capsule_body(a.capsule, before, a.reference)));
         }
         (body @ Body::Physics(_), false) => {
             *body = Body::Kinematic(before);
@@ -2752,7 +2756,7 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
             let fixed = Vec3::new(after.x, after.y, z);
             a.body = match &a.body {
                 Body::Physics(_) => {
-                    let mut p = Player::new(a.capsule, fixed).with_capsule(a.reference.0);
+                    let mut p = capsule_body(a.capsule, fixed, a.reference);
                     p.teleport(fixed);
                     Body::Physics(Box::new(p))
                 }
