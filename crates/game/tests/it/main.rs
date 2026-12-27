@@ -11,6 +11,7 @@ mod alias_disabled_real;
 mod alias_items_real;
 mod alternate_textures_real;
 mod ambush_real;
+mod anim_objects_real;
 mod animation_real;
 mod audio_real;
 mod auto_doors_real;

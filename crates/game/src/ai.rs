@@ -37,6 +37,7 @@ use sky_runtime::{DefaultAction, PackagePhase, Runtime};
 use sky_world::{ActorInstance, CellSpace, Transform, World};
 
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
+use crate::anim_objects;
 use crate::animation::Animator;
 use crate::combat::RELEASE_EVENT;
 use crate::combat::killmove;
@@ -44,6 +45,7 @@ use crate::combat::{PLAYER_HEIGHT, SIGHT_ASKS};
 use crate::door_use::{DoorUse, InnerDoor, race_opens_doors};
 use crate::flight::{AIR_MARKER, GROUND_REACH, MAX_PATROL_LEGS, Patrols, Route};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
+use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
 use crate::routes::walk_by;
@@ -1691,6 +1693,11 @@ pub struct AiDriver {
     keys: HashMap<GlobalFormId, String>,
     /// The behavior graphs of the actors that have one.
     animators: HashMap<GlobalFormId, Animator>,
+    /// The actors whose graphs had them hold something when last
+    /// animated, and the meshes of the `ANIO` records, read when first
+    /// needed.
+    holding: Vec<GlobalFormId>,
+    anim_models: Option<anim_objects::Models>,
     /// Frames animated, for spreading the far actors' updates.
     animate_frame: u64,
     /// Actors removed since the last tick, for the runtime to forget.
@@ -1802,6 +1809,8 @@ impl AiDriver {
             scales: HashMap::new(),
             keys: HashMap::new(),
             animators: HashMap::new(),
+            holding: Vec::new(),
+            anim_models: None,
             animate_frame: 0,
             departed: Vec::new(),
             footsteps: Vec::new(),
@@ -2122,6 +2131,7 @@ impl AiDriver {
             g.stop_pair();
             g.stop_lunge();
             g.drop_cast();
+            g.drop_held();
         }
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));
@@ -3054,6 +3064,7 @@ impl AiDriver {
         let mut paces = Vec::new();
         let mut holds = Vec::new();
         let mut seats = Vec::new();
+        self.holding.clear();
         for (i, a) in self.ai.actors().iter().enumerate() {
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
@@ -3099,6 +3110,10 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            // The dead hold nothing.
+            if !anim.held().is_empty() && !runtime.is_some_and(|rt| rt.is_dead(a.reference)) {
+                self.holding.push(a.reference);
+            }
             // An idle marker is not furniture.
             let on = a
                 .pose()
@@ -3371,6 +3386,29 @@ impl AiDriver {
             .player_power_step(&self.ai, &self.scales, rt, feet, collision, graphed, 0.0);
         self.send_pending(rt.player());
         r
+    }
+
+    /// The draw key and meshes of everyone who holds something, the
+    /// player's two bodies too, for `Scene::set_held_objects`.
+    pub fn held_objects(&mut self, world: &World<'_>) -> Vec<(&str, Vec<String>)> {
+        let npcs = self.holding.iter().filter_map(|r| {
+            let held = self.animators.get(r)?.held();
+            Some((self.keys.get(r)?.as_str(), held))
+        });
+        let third = self.player.as_ref().map(|g| (PLAYER_KEY, g.held()));
+        let first = self.view_graph.as_ref().map(|g| (VIEW_MODEL_KEY, g.held()));
+        let players = third.into_iter().chain(first);
+        let mut out = Vec::new();
+        for (key, held) in npcs.chain(players.filter(|(_, h)| !h.is_empty())) {
+            let models = self
+                .anim_models
+                .get_or_insert_with(|| anim_objects::Models::read(world))
+                .shown(held);
+            if !models.is_empty() {
+                out.push((key, models));
+            }
+        }
+        out
     }
 
     /// Each actor's draw key, transform and the clips its graph plays

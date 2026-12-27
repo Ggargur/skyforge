@@ -1668,6 +1668,7 @@ impl LiveAi {
         for (key, m, pose) in self.driver.motions() {
             scene.set_actor_motion(key, m, pose);
         }
+        scene.set_held_objects(&self.driver.held_objects(world));
         for (key, hand) in self.driver.take_weapon_changes() {
             scene.set_actor_weapon_drawn(key, hand);
         }

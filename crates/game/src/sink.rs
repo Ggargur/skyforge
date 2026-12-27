@@ -305,6 +305,10 @@ pub trait SceneSink {
     /// Nothing by default.
     fn set_actor_weapon_drawn(&mut self, _key: &str, _hand: Option<u8>) {}
 
+    /// What the actors that hold something hold, by key, all of them
+    /// (`Scene::set_held_objects`). Nothing by default.
+    fn set_held_objects(&mut self, _held: &[(&str, Vec<String>)]) {}
+
     /// The model-space transform of the node `name` of the actor `key`
     /// as its clip has it now. `None` by default.
     fn actor_node(&self, _key: &str, _name: &str) -> Option<Mat4> {
@@ -737,6 +741,10 @@ impl SceneSink for Scene {
         Scene::set_actor_weapon_drawn(self, key, hand);
     }
 
+    fn set_held_objects(&mut self, held: &[(&str, Vec<String>)]) {
+        Scene::set_held_objects(self, held);
+    }
+
     fn actor_node(&self, key: &str, name: &str) -> Option<Mat4> {
         Scene::actor_node(self, key, name)
     }
@@ -844,6 +852,8 @@ pub struct RecordingScene {
     /// Actors holding a weapon, and which
     /// ([`SceneSink::set_actor_weapon_drawn`]).
     pub weapons_drawn: HashMap<String, u8>,
+    /// What the actors hold, as last told ([`SceneSink::set_held_objects`]).
+    pub held: HashMap<String, Vec<String>>,
     /// What each placed model was last told to play, by model
     /// ([`SceneSink::set_playing`]).
     pub playing: HashMap<String, Arc<Playing>>,
@@ -1193,6 +1203,13 @@ impl SceneSink for RecordingScene {
 
     fn set_actor_alphas(&mut self, alphas: &[(String, f32)]) {
         self.alphas = alphas.to_vec();
+    }
+
+    fn set_held_objects(&mut self, held: &[(&str, Vec<String>)]) {
+        self.held = held
+            .iter()
+            .map(|(k, m)| ((*k).to_owned(), m.clone()))
+            .collect();
     }
 
     fn set_actor_weapon_drawn(&mut self, key: &str, hand: Option<u8>) {
