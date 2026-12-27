@@ -88,6 +88,8 @@ enum Hand {
         ready: bool,
         sent: bool,
         waited: f32,
+        /// The key is down again already: what it casts next.
+        again: Option<CastPose>,
     },
 }
 
@@ -121,6 +123,22 @@ impl CastHands {
             let follows = |p: &CastPose| p.dual && i != LEFT;
             let fired = std::mem::take(&mut self.fired[i]);
             match (casting[i], self.hands[i]) {
+                // Let go and pressed again within one frame: the release
+                // goes first, the new charge once a state took it.
+                (Some(next), Hand::Held { pose, ready, .. }) if fired && !pose.stream => {
+                    self.hands[i] = Hand::Releasing {
+                        dual: pose.dual,
+                        ready,
+                        sent: false,
+                        waited: 0.0,
+                        again: Some(next),
+                    };
+                }
+                (Some(pose), Hand::Releasing { again: Some(_), .. }) => {
+                    if let Hand::Releasing { again, .. } = &mut self.hands[i] {
+                        *again = Some(pose);
+                    }
+                }
                 (Some(pose), Hand::Held { pose: was, .. }) if pose.start == was.start => {
                     if let Hand::Held { pose: p, .. } = &mut self.hands[i] {
                         *p = pose;
@@ -142,9 +160,15 @@ impl CastHands {
                         ready,
                         sent: false,
                         waited: 0.0,
+                        again: None,
                     };
                 }
                 (None, Hand::Held { .. }) => ended[i] = true,
+                (None, Hand::Releasing { .. }) => {
+                    if let Hand::Releasing { again, .. } = &mut self.hands[i] {
+                        *again = None;
+                    }
+                }
                 (None, _) => {}
             }
             match &mut self.hands[i] {
@@ -172,6 +196,7 @@ impl CastHands {
                     ready,
                     sent,
                     waited,
+                    ..
                 } => {
                     *waited += dt;
                     if *dual {
@@ -213,12 +238,22 @@ impl CastHands {
                         });
                     }
                 }
-                Hand::Releasing { ready, sent, .. } => {
+                Hand::Releasing {
+                    ready, sent, again, ..
+                } => {
                     *ready |= a.took(names.ready);
                     if *sent {
                         ended[i] = a.raised_events().any(|e| e == names.rest);
                     }
                     *sent |= a.took(names.release);
+                    if let (true, Some(pose)) = (*sent, *again) {
+                        ended[i] = false;
+                        self.hands[i] = Hand::Held {
+                            pose,
+                            started: false,
+                            ready: false,
+                        };
+                    }
                 }
                 Hand::Idle => {}
             }

@@ -348,6 +348,19 @@ fn a_cast_beside_a_sword_and_one_broken_off() {
     run(&mut r, 3.0);
     at_rest(&r, "pressed again");
 
+    // Let go and pressed again within one frame: it goes, and charges
+    // again.
+    act(&mut r, &on);
+    run(&mut r, 1.5);
+    act(&mut r, &[off[0], on[0]]);
+    // The release is one frame long before the new charge takes over.
+    saw(&playing(&r), &["mlh_release"], "within a frame");
+    saw(&run(&mut r, 2.5), &["mlh_readyloop"], "within a frame");
+    act(&mut r, &off);
+    saw(&run(&mut r, 1.0), &["mlh_release"], "within a frame");
+    run(&mut r, 3.0);
+    at_rest(&r, "within a frame");
+
     // Saved mid charge and loaded.
     act(&mut r, &on);
     run(&mut r, 1.0);

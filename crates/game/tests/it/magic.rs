@@ -2048,6 +2048,39 @@ fn the_player_dual_casts_while_both_hands_hold_the_spell() {
     assert!(!a.rt.is_dual_casting(player));
 }
 
+#[test]
+fn a_dual_cast_is_posed_charged_at_the_dual_spells_time() {
+    // `fMagicDualCastingTimeMult` 2: a firebolt's half second is one.
+    let mut gmst = tes4(0, 0, &[], None);
+    gmst.extend(group(
+        *b"GMST",
+        0,
+        &record(
+            b"GMST",
+            0,
+            0x900,
+            &[
+                sub(b"EDID", &zstr("fMagicDualCastingTimeMult")),
+                sub(b"DATA", &2.0f32.to_le_bytes()),
+            ]
+            .concat(),
+        ),
+    ));
+    let at = Vec3::new(1200.0, 0.0, 0.0);
+    let mut a = arena_with(vec![("Slow.esp", gmst)], bare, at);
+    let player = a.rt.player();
+    a.tick();
+    a.both_hands(mx::FIREBOLT, true);
+    let charged = |a: &Arena| {
+        let poses = a.driver.combat.player_cast_poses(player);
+        poses.map(|p| p.expect("a pose").charged)
+    };
+    a.run(0.75, |_, _| false);
+    assert_eq!(charged(&a), [false, false]);
+    a.run(0.35, |_, _| false);
+    assert_eq!(charged(&a), [true, true]);
+}
+
 // --------------------------------------------------------- ragdoll pushes
 
 #[test]

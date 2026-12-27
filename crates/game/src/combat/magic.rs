@@ -318,6 +318,9 @@ pub(super) struct Spells {
     pub(super) knocks: Vec<(GlobalFormId, Vec3)>,
     /// Who the runtime holds as dual casting ([`Runtime::set_dual_casting`]).
     dual_on: HashSet<GlobalFormId>,
+    /// The charge time of the dual spell the player's two hands hold, for
+    /// its pose; [`Combat::sync_dual`] sets it each frame they cast.
+    dual_charge: Option<f32>,
     /// A push on the player, for the host.
     pub(super) player_knock: Option<Vec3>,
     /// What objects cast ([`super::object_magic`]).
@@ -1040,7 +1043,7 @@ impl Combat {
     }
 
     /// What `player`'s hands (left, right) cast, for its graph.
-    pub(crate) fn player_cast_poses(&self, player: GlobalFormId) -> [Option<CastPose>; 2] {
+    pub fn player_cast_poses(&self, player: GlobalFormId) -> [Option<CastPose>; 2] {
         let casts = &self.spells.player;
         let dual = self.spells.dual_on.contains(&player) && casts.iter().all(Option::is_some);
         [HAND_LEFT, HAND_RIGHT].map(|hand| {
@@ -1067,7 +1070,8 @@ impl Combat {
                 },
                 dual,
                 stream: c.item.concentration() || c.item.ward(),
-                charged: held >= c.item.charge_time,
+                charged: held
+                    >= (self.spells.dual_charge.filter(|_| dual)).unwrap_or(c.item.charge_time),
             })
         })
     }
@@ -1346,7 +1350,9 @@ impl Combat {
             .map(|(&id, _)| id)
             .chain(self.spells.acting.casts().filter(|c| c.2).map(|c| c.0))
             .collect();
-        if self.player_dual(rt).is_some() {
+        let dual = self.player_dual(rt);
+        self.spells.dual_charge = dual.as_ref().map(|d| d.charge_time);
+        if dual.is_some() {
             now.insert(rt.player());
         }
         for &gone in self.spells.dual_on.difference(&now) {
