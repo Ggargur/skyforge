@@ -88,7 +88,13 @@ fn the_human_graph_s_idles_hold_their_objects_and_let_go() {
     ] {
         // `IdleStop` is the graceful stop; a marker's idle (the pickaxe's)
         // is left by its exit or by the drop.
-        for stop in ["IdleStop", "IdleForceDefaultState"] {
+        // A stagger or a knockdown leaves the drum's state silently.
+        for stop in [
+            "IdleStop",
+            "IdleForceDefaultState",
+            "staggerStart",
+            "Ragdoll",
+        ] {
             if stop == "IdleStop" && idle == "IdlePickaxeFloorEnter" {
                 continue;
             }

@@ -779,15 +779,18 @@ impl Animator {
             return false;
         }
         self.instance.send_named(p, name);
-        // These take the graph out of its idle with no unload event of
-        // its own (seen with the woodchopper's on `IdleForceDefaultState`),
-        // and a script may send the unload event itself.
+        // These can take the graph out of an idle with no unload event:
+        // seen with the woodchopper's on `IdleForceDefaultState` and the
+        // drummer's on `staggerStart` and `Ragdoll`. A script may send the
+        // unload event itself.
         let ends = [
             DROP_POSE,
             "WeapEquip",
             "weapForceEquip",
             "Magic_Equip",
             "AnimObjectUnequip",
+            "staggerStart",
+            "Ragdoll",
         ];
         if ends.iter().any(|e| name.eq_ignore_ascii_case(e)) {
             self.held.clear();
