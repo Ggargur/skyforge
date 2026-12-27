@@ -1000,7 +1000,8 @@ screens kept for the first load after the main menu (#288).
 
 The control map's `Console` key (the place left of 1, whatever it types)
 opens `console.swf` over everything: play, the other menus, the main menu,
-death and the loading screen. Escape or the key again closes it. The movie
+death and the loading screen. The key again closes it, and so does Escape
+(TODO(unverified): no source says what Escape does there). The movie
 keeps the history; a line entered runs in the command layer
 (`Session::console`) and the answer goes under it. Up and Down walk the
 lines entered, PageUp and PageDown scroll

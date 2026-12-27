@@ -222,6 +222,29 @@ fn the_console_opens_over_the_loading_screen() {
     r.until("he stands", 60, |s, _| s.stands());
 }
 
+/// Enter and the key that closes, both in one slow frame: the line still
+/// runs.
+#[test]
+#[ignore = "needs the game's data (SKYRIM_DATA)"]
+fn a_line_entered_in_the_frame_the_console_closes_is_run() {
+    let Some(mut r) = start() else {
+        return;
+    };
+    for (closer, angle) in [(KeyCode::Backquote, 90), (KeyCode::Escape, 180)] {
+        toggle(&mut r);
+        type_line(&mut r, &format!("player.setangle z {angle}"));
+        let mut both = key(KeyCode::Enter, true, false, None);
+        both.keys.extend(key(closer, true, false, None).keys);
+        r.step(&both);
+        r.step(&key(KeyCode::Enter, false, false, None));
+        r.step(&key(closer, false, false, None));
+        assert!(!is_open(&mut r));
+        let state = r.session.console("state");
+        assert!(state.contains(&format!("facing {angle}")), "{state}");
+        r.wait(30);
+    }
+}
+
 /// `activate` is refused under a menu, and the console is not that menu.
 #[test]
 #[ignore = "needs the game's data (SKYRIM_DATA)"]

@@ -2,8 +2,9 @@
 //! lines it gives to the command layer ([`Session::console`]).
 //!
 //! The console key is the control map's `Console` (a place on the
-//! keyboard, not a character) and Escape closes too (UESP
-//! "Skyrim:Console"). Open, it has every key: what it types comes from the
+//! keyboard, not a character) and opens and closes it (UESP
+//! "Skyrim:Console"). Escape closes it too, TODO(unverified): neither that
+//! page nor the movie says so. Open, it has every key: what it types comes from the
 //! keyboard's layout, the rest does nothing, and none reaches the game or
 //! the menu under it. The world stands still (UESP, same page: it pauses
 //! scenes and dialogue).
@@ -100,9 +101,6 @@ impl<A: AudioOut> Session<A> {
         let Some(console) = self.ui.as_mut().and_then(UiLayer::console) else {
             return;
         };
-        if !console.is_up() {
-            return;
-        }
         for line in console.take_lines() {
             let reply = self.console(&line);
             eprintln!("console: {line}\n{reply}");

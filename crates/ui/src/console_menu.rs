@@ -98,10 +98,11 @@ impl ConsoleMenu {
         self.call("Show", &[]);
     }
 
+    /// What was entered before stays to be taken: Enter and the console key
+    /// can come in one slow frame.
     pub fn close(&mut self) {
         if self.open {
             self.open = false;
-            self.lines.clear();
             self.call("Hide", &[]);
         }
     }
