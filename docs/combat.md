@@ -850,7 +850,7 @@ severed head is no body of the skeleton's: its ball's angular damping is
 0.5. While none
 of a ragdoll's bodies is faster than 3 Havok units a second, they and what
 they touch get four solver iterations over the world's: with the world's
-alone long chains of joints never converged and creeped for good, and with
+alone long chains of joints never converged and crept for good, and with
 more in flight some were thrown back up as they landed (both measured here;
 TODO(unverified): Havok's solver settings are not public). They start from
 the pose the actor died in (its bones as last drawn: a killmove's victim
