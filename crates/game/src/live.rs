@@ -3251,8 +3251,7 @@ impl LiveAi {
                 .filter(|d| ways.leads_toward(d.to, place.space))
                 .find(|d| {
                     let floor = d.approach(nav);
-                    at_door(feet, d.door, floor, self.cfg.door_reach)
-                        || within(feet, floor, walked)
+                    at_door(feet, d.door, floor, self.cfg.door_reach) || within(feet, floor, walked)
                 })
                 .copied();
             if far || door.is_some() {

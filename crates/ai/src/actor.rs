@@ -2576,9 +2576,7 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
             Order::Stand
         }
         // Near or far: the cart behind it stays where no ground is loaded.
-        Order::Go { .. } if !(f.ground_ready)(feet) && host.draws_cart(a.reference) => {
-            Order::Stand
-        }
+        Order::Go { .. } if !(f.ground_ready)(feet) && host.draws_cart(a.reference) => Order::Stand,
         order => order,
     };
     let mut ahead = f32::INFINITY;
