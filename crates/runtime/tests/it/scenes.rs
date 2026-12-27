@@ -745,6 +745,19 @@ fn a_scene_flagged_to_begin_with_its_quest_plays_its_phases_in_order() {
 }
 
 #[test]
+fn an_actor_s_parts_are_the_playing_scenes_it_is_cast_in() {
+    let mut rt = fresh();
+    assert!(rt.scene_parts(own(A)).is_empty());
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    assert_eq!(rt.scene_parts(own(A)), [(own(S_TALK), 0)]);
+    let me = rt.player();
+    assert!(rt.scene_parts(me).is_empty());
+    assert!(rt.stop_scene(own(S_TALK)));
+    assert!(rt.scene_parts(own(A)).is_empty());
+}
+
+#[test]
 fn start_looks_at_the_scene_conditions_and_force_start_does_not() {
     let mut rt = fresh();
     assert!(rt.start_quest(own(Q_GATE)));

@@ -92,6 +92,9 @@ pub(super) struct GameInPlay {
     pub(super) favor_run: Option<favor::Run>,
     /// When the activate key was pressed, until handled.
     pub(super) activate: Option<Instant>,
+    /// What the console's `activate` did for the player, until the next
+    /// frame carries it on.
+    pub(super) console_activation: Option<(crate::scripts::Activation, Instant)>,
 }
 
 impl<A: AudioOut> Session<A> {
@@ -210,6 +213,7 @@ impl<A: AudioOut> Session<A> {
             ai: _,
             audio: _,
             clock: _,
+            launch_time_scale: _,
             sky: _,
             weather_view: _,
             camera: _,

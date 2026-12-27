@@ -120,7 +120,7 @@ impl<A: AudioOut> Session<A> {
 
     /// The record of one of `signatures` a word names, by form id or
     /// editor id (a scan of those records).
-    fn console_form(
+    pub(super) fn console_form(
         &mut self,
         word: &str,
         signatures: &[&[u8; 4]],

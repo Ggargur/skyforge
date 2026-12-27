@@ -522,9 +522,9 @@ impl<A: AudioOut> Session<A> {
         // The new runtime is told the sky's place again.
         self.weather_view.place = None;
         let hour = (l.info.game_days * 24.0).rem_euclid(24.0) as f32;
-        self.clock.hour = hour;
+        (self.clock.hour, self.clock.time_scale) = (hour, self.launch_time_scale);
         if let Some(sky) = self.sky.as_mut() {
-            sky.clock.hour = hour;
+            (sky.clock.hour, sky.clock.time_scale) = (hour, self.launch_time_scale);
         }
         let swap = t.elapsed();
         let lt = l.times;

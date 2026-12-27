@@ -1299,7 +1299,13 @@ impl UiLayer {
 
     /// Whether a menu takes the keyboard and mouse from the game.
     pub fn wants_input(&self) -> bool {
-        self.console_open() || self.wants_input_over_tween() || self.tween_open()
+        self.console_open() || self.wants_input_under_console()
+    }
+
+    /// [`UiLayer::wants_input`] with the console left out: what a command
+    /// typed in it finds under way.
+    pub fn wants_input_under_console(&self) -> bool {
+        self.wants_input_over_tween() || self.tween_open()
     }
 
     /// Whether a menu other than the tween menu takes the input: the

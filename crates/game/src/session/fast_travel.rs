@@ -147,6 +147,8 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn may_start(&self) -> Result<(), String> {
         let busy = self.travel.is_waiting()
             || self.play.teleport.is_some()
+            // A door the console opened for him takes him next frame.
+            || self.play.console_activation.is_some()
             || self.saves.flow.is_loading()
             || self.rest.is_some()
             || self.turn.is_dead();

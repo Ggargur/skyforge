@@ -1047,6 +1047,24 @@ impl State {
         out
     }
 
+    /// The scenes playing that `actor` has a part in, each with the phase it
+    /// is at, in FormID order.
+    fn parts_of(&mut self, actor: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
+        let playing: Vec<_> = (self.scenes.playing.iter())
+            .map(|(&s, p)| (s, p.phase, p.without.clone()))
+            .collect();
+        let mut out = Vec::new();
+        for (scene, phase, without) in playing {
+            let cast = self.scene_def(scene).map(|d| self.scene_cast(&d));
+            let mut cast = cast.into_iter().flatten();
+            if cast.any(|(a, who)| who == actor && !without.contains(&a.alias)) {
+                out.push((scene, phase));
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
     /// Whether the living `actor` may not be activated: a scene it plays in
     /// says so.
     pub(crate) fn scene_bars_activation(&mut self, actor: GlobalFormId) -> bool {
@@ -1740,6 +1758,12 @@ impl crate::Runtime {
     /// scene's end).
     pub fn scene_looks(&self) -> Vec<(GlobalFormId, GlobalFormId)> {
         crate::natives::lock(&self.shared).scene_looks()
+    }
+
+    /// The scenes playing that `actor` has a part in, each with the phase it
+    /// is at.
+    pub fn scene_parts(&self, actor: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
+        crate::natives::lock(&self.shared).parts_of(actor)
     }
 
     /// Whether activating the living `actor` is barred by a scene it plays

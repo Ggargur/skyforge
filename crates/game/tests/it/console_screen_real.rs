@@ -221,3 +221,16 @@ fn the_console_opens_over_the_loading_screen() {
     toggle(&mut r);
     r.until("he stands", 60, |s, _| s.stands());
 }
+
+/// `activate` is refused under a menu, and the console is not that menu.
+#[test]
+#[ignore = "needs the game's data (SKYRIM_DATA)"]
+fn activate_typed_in_the_console_is_not_refused_for_the_console() {
+    let Some(mut r) = start() else {
+        return;
+    };
+    toggle(&mut r);
+    run_line(&mut r, "000813BA.activate");
+    let said = history(&mut r);
+    assert!(said.contains("activated "), "{said}");
+}
