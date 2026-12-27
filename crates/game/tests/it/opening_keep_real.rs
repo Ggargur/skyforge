@@ -540,6 +540,8 @@ fn ralofs_way_down(r: &mut Headless, turns: f32) -> Follower {
     follower
 }
 
+/// The automatic load door out of the cave.
+const WAY_OUT: GlobalFormId = GlobalFormId(0x0009_1608);
 /// `MQ102A`, the way on after Hadvar.
 const NEXT_QUEST: GlobalFormId = GlobalFormId(0x0002_BF9C);
 
@@ -564,12 +566,18 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
         follower.moved();
     }
     follow_to(r, side, &mut follower, 800);
-    // Out after him by the automatic door.
+    // Out after him by the automatic door. Once he is through it, his trail
+    // goes on outside: the player walks at the door itself.
     let guide = alias(r, side.guide());
     let mut frames = 0;
     while in_keep(r, player(r)) || in_keep(r, guide) {
         assert!(frames < 3000, "not out: {}", position(r, player(r)));
-        follower.frame(r);
+        if in_keep(r, guide) {
+            follower.frame(r);
+        } else {
+            let door = position(r, WAY_OUT);
+            follower.head(r, door, false);
+        }
         frames += 1;
     }
     follower.stop(r);
