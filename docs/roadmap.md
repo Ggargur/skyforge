@@ -144,10 +144,11 @@ Done:
 - Pickups, containers, looted bodies, leveled lists, drops, theft, carry weight, quest items
 - Barter and vendor lists, lockpicking, pickpocketing, books, item charge and improvement
 - Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
+- Harvesting plants, nests, egg sacs and coin purses, with its look, theft and regrowth
 
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
-- Harvesting, torches, weapon racks (#516); lockpicking leftovers (#150)
+- Torches, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
 
 ### Magic
 
