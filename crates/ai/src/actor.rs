@@ -1008,8 +1008,7 @@ impl Ai {
         if p.seat().is_some_and(|s| s.furniture == furniture) {
             return true;
         }
-        let free =
-            (self.furniture).free(actor, at, f32::MAX, at, Some(furniture), |_, _| true);
+        let free = (self.furniture).free(actor, at, f32::MAX, at, Some(furniture), |_, _| true);
         if restrained || a.mounted || a.combat.is_some() || free.is_empty() {
             return false;
         }

@@ -818,9 +818,10 @@ impl CollisionWorld {
             let want = if settling { SETTLE_ITERATIONS } else { 0 };
             for &(_, h) in &r.bodies {
                 // `get_mut` marks a body as changed: only one that is to.
-                let due = self.physics.bodies.get(h).is_some_and(|b| {
-                    !b.is_sleeping() && b.additional_solver_iterations() != want
-                });
+                let due =
+                    self.physics.bodies.get(h).is_some_and(|b| {
+                        !b.is_sleeping() && b.additional_solver_iterations() != want
+                    });
                 if due && let Some(b) = self.physics.bodies.get_mut(h) {
                     b.set_additional_solver_iterations(want);
                 }

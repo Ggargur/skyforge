@@ -350,9 +350,9 @@ fn a_sandboxing_person_takes_up_their_marker_again_after_a_load() {
     r.until("somebody sandboxing on a marker", 120, |s, _| {
         s.ai().is_some_and(|ai| {
             (ai.driver.ai.actors().iter()).any(|a| {
-                let sandbox = a.package().is_some_and(|p| {
-                    p.procedure == sky_ai::ProcedureKind::Sandbox
-                });
+                let sandbox = a
+                    .package()
+                    .is_some_and(|p| p.procedure == sky_ai::ProcedureKind::Sandbox);
                 sandbox && a.using().is_some() && a.pose().is_some()
             })
         })

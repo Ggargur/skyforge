@@ -3584,7 +3584,12 @@ mod tests {
             .collect();
         let allow = allow_of(&[0, 1, 2, 3], &names, &[&values]);
         assert_eq!(
-            (allow.furniture, allow.special, allow.idle_markers, allow.sleeping),
+            (
+                allow.furniture,
+                allow.special,
+                allow.idle_markers,
+                allow.sleeping
+            ),
             (false, false, false, false)
         );
     }

@@ -1599,8 +1599,10 @@ mod tests {
     #[test]
     fn ordered_furniture_that_is_taken_is_left_alone() {
         let mut sim = Sim::new(Vec3::ZERO);
-        sim.furniture
-            .set_cell(gid(0x100), vec![chair(2, Vec3::new(600.0, 0.0, 0.0), MarkerUse::Sit)]);
+        sim.furniture.set_cell(
+            gid(0x100),
+            vec![chair(2, Vec3::new(600.0, 0.0, 0.0), MarkerUse::Sit)],
+        );
         let seat = Seat {
             furniture: gid(2),
             marker: 0,
