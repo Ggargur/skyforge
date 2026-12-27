@@ -347,7 +347,12 @@ fn what_the_hands_hold_chooses_attack_or_block() {
         }
     );
     assert_eq!(hand_use(true, held()), swing, "the left fist");
-    assert_eq!(hand_use(true, spell), Use::Nothing);
+    // Beside a spell in the right hand the empty left one punches.
+    let fist = Use::Swing {
+        tap: Act::Left,
+        power: None,
+    };
+    assert_eq!(hand_use(true, spell), fist);
 }
 
 #[test]

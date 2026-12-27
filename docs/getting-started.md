@@ -70,7 +70,7 @@ when a menu opens, when the window loses the focus and on exit. Smoke runs
 |---|---|
 | Mouse | Look around |
 | Left button | Right hand: attack (held: power attack); a bow draws and a spell or staff charges while held. With the weapons away, draw them |
-| Right button | Left hand: block with a shield, a two-handed weapon, or a one-handed weapon and nothing in the left hand; the left weapon or spell otherwise; the left fist with bare hands. Block then the left button bashes |
+| Right button | Left hand: block with a shield, a two-handed weapon, or a one-handed weapon and nothing in the left hand; the left weapon or spell otherwise; the left fist with bare hands or beside a spell or staff in the right hand. Block then the left button bashes |
 | W A S D | Move |
 | Left Shift (hold) | Walk instead of run (run instead of walk with Caps Lock on) |
 | Caps Lock | Always run on or off |

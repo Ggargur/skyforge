@@ -16,7 +16,7 @@ files and the game settings in the load order (`GMST`).
 | Key | Action |
 |---|---|
 | Left button | Attack the actor in front; held for `fInitialPowerAttackDelay`, a power attack. With a bow: hold to draw, let go to shoot |
-| Right button | Block (shield, two-handed weapon, or nothing in the left hand); with a weapon in the left hand, swing it. The left button while blocking is a bash |
+| Right button | Block (shield, two-handed weapon, or nothing in the left hand); with a weapon in the left hand, swing it; beside a spell or staff in the right hand, punch with the empty left. The left button while blocking is a bash |
 | Both buttons | With a weapon in each hand: swing both, or held, the dual power attack |
 | R | Draw the weapons or put them away |
 | F3 | Change to the next weapon carried, then bare hands |
@@ -316,6 +316,11 @@ sends these events, and both limits.
   swing ends there, hit or not; a shout ends a bash too.
 - The fists' graph states hear no `attackPowerStartInPlace`: their power attack
   is `attackPowerStartForwardH2HRightHand`.
+- The empty hand beside a spell or a staff punches (UESP "Skyrim:Unarmed
+  Combat"), with `UnarmedDamage`: the right one by `AttackStartH2HRight`
+  (power: the event above), the left by `AttackStartH2HLeft`. The left
+  fist has no power attack: the graph's magic states hear none. Not done:
+  a staff in the left hand beside an empty right.
 - An attack the graph does not take (still drawing, say) is no swing, and its
   stamina is given back.
 - Ended early, nothing is left to hit: the weapons put away or changed,

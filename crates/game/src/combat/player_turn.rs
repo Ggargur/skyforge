@@ -524,7 +524,8 @@ fn hands_hold(f: &mut CombatFrame<'_, '_>) -> Held {
     let weapon = gear.and_then(|g| g.weapon.as_ref());
     Held {
         bow: gear.is_some_and(|g| g.ranged.is_some()),
-        weapon: weapon.is_some(),
+        // A staff casts: it is no weapon to block with.
+        weapon: weapon.is_some_and(|w| w.info.animation_type != sky_world::actors::ANIM_STAFF),
         two_handed: weapon.is_some_and(|w| w.info.two_handed()),
         dual: gear.is_some_and(|g| g.dual()),
         left_only: gear.is_some_and(|g| g.weapon.is_none() && g.left.is_some()),

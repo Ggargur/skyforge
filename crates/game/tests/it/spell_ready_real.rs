@@ -118,11 +118,14 @@ fn spells_are_readied_by_the_magic_states_and_lowered_again() {
             println!("{at}: {drawing:?} {:?}", g.states());
             assert!(!has(&drawing, "1hm_equip"), "{at}: {drawing:?}");
             assert!(has(&drawing, "_equip"), "{at}: {drawing:?}");
-            assert!(
-                in_state(&g, "Magic_Behavior_State"),
-                "{at}: {:?}",
-                g.states()
-            );
+            // The left hand's spell alone goes with the weapon's states,
+            // whose right fist strikes beside it.
+            let want = if (right, left) == (0, HAND_MAGIC) {
+                "Weap_Readied_State"
+            } else {
+                "Magic_Behavior_State"
+            };
+            assert!(in_state(&g, want), "{at}: {:?}", g.states());
 
             // A cast after it works.
             if right != STAFF {
@@ -176,7 +179,7 @@ fn what_is_in_the_raised_hands_changes() {
             let at = format!("{view} {right}/{left}");
             let clips = hold(&mut g, hands(right, left), 4.0);
             println!("{at}: {clips:?} {:?}", g.states());
-            let magic = right == HAND_MAGIC || (right == 0 && left == HAND_MAGIC);
+            let magic = right == HAND_MAGIC;
             let want = if magic {
                 "Magic_Behavior_State"
             } else {

@@ -174,8 +174,9 @@ impl Combat {
     }
 
     /// The player pressed an attack key with the hands of `swing`, facing
-    /// `yaw` from `feet` (the left only with a weapon in it, both only
-    /// with a weapon in each hand, else the right). Holding its block, it
+    /// `yaw` from `feet` (the left only with a weapon in it or as the
+    /// fist beside a spell, both only with a weapon in each hand, else the
+    /// right). Holding its block, it
     /// bashes. Without stamina a power attack is a normal one, and a bash
     /// nothing.
     #[allow(clippy::too_many_arguments)]
@@ -191,9 +192,12 @@ impl Combat {
         collision: Option<&CollisionWorld>,
     ) -> Press {
         let player = rt.player();
+        // The left fist beside a spell or a staff in the right hand.
+        let fist = self.player_casts(rt) && rt.equipped_spell(player, HAND_LEFT).is_none();
         let gear = self.gear.get(&player);
         let swing = match swing {
             Swing::Left if gear.is_some_and(|g| g.left.is_some()) => Swing::Left,
+            Swing::Left if fist && gear.is_none_or(|g| g.shield().is_none()) => Swing::Left,
             Swing::Dual if gear.is_some_and(|g| g.dual()) => Swing::Dual,
             _ => Swing::Right,
         };

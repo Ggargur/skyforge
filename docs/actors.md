@@ -516,9 +516,10 @@ not at the release clip's own event.
 
 **Spells and staves** are readied by the root behaviour's magic states, not
 by the weapon's draw, whose selector gives a spell the sword's clip. That is
-so with a spell or a staff (hand types 9 and 8) in the right hand, or in the
-left beside an empty right; beside a weapon the left hand's spell goes with
-the weapon's states. With the hands down the graph is told `Magic_Equip`.
+so with a spell or a staff (hand types 9 and 8) in the right hand, or a
+staff in the left beside an empty right. The left hand's spell goes with the
+weapon's states, beside a weapon or nothing: only those take the empty
+right hand's swing. With the hands down the graph is told `Magic_Equip`.
 With them up it takes, from anywhere, `MagicForceEquipRight`,
 `...Left` or `MagicForceEquip` (the hand that changed, or both) and, back to
 a weapon, `MagicWeap_ForceEquip`. TODO(unverified): which of these the
