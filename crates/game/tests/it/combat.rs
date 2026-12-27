@@ -2720,6 +2720,88 @@ fn a_relationship_decides_whom_an_actor_attacks() {
     }
 }
 
+/// An enemy behind a wall is not attacked on sight (CK wiki "AI Data
+/// Tab": "Will attack Enemies on sight"), one that nothing hides is.
+#[test]
+fn an_aggressive_actor_does_not_start_on_one_a_wall_hides() {
+    for (wall, attacks) in [(true, false), (false, true)] {
+        let (mut a, other) = with_teammate();
+        let npc = a.npc;
+        a.rt.set_player_teammate(npc, false);
+        a.rt.set_actor_value(npc, "Aggression", 1.0);
+        a.rt.set_relationship_rank(npc, other, -4);
+        let player = a.rt.player();
+        a.rt.set_relationship_rank(npc, player, 3);
+        let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+        let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+        w.insert_box(Vec3::new(0.0, 0.0, -10.0), Vec3::new(4000.0, 4000.0, 10.0));
+        if wall {
+            w.insert_box(Vec3::new(100.0, 75.0, 100.0), Vec3::new(200.0, 5.0, 100.0));
+        }
+        assert!(w.settle(std::time::Duration::from_secs(5)));
+        a.collision = Some(w);
+        a.run(3.0, |a, _| a.rt.combat_target(npc).is_some());
+        assert_eq!(
+            a.rt.combat_target(npc) == Some(other),
+            attacks,
+            "wall {wall}"
+        );
+    }
+}
+
+/// More hidden enemies than a frame has rays for take neither their seeker
+/// off the one in sight behind them nor the rays of the others who look.
+#[test]
+fn hidden_enemies_do_not_use_up_the_rays_for_good() {
+    let (mut a, hid) = with_teammate();
+    let npc = a.npc;
+    a.rt.set_player_teammate(npc, false);
+    a.rt.set_actor_value(npc, "Aggression", 1.0);
+    a.rt.set_relationship_rank(npc, a.rt.player(), 3);
+    // Twelve behind a wall, each nearer than the one in sight (the
+    // other of the fixture is behind it too).
+    let base = fx::gid(fx::INNKEEPER_BASE);
+    a.rt.set_relationship_rank(npc, hid, -4);
+    let mut seen = None;
+    for i in 0..12 {
+        let who = a.rt.place_temporary(base, npc).expect("placed");
+        if i == 0 {
+            seen = Some(who);
+        }
+        a.rt.set_relationship_rank(npc, who, -4);
+        let at = match i {
+            0 => Vec3::new(100.0, -600.0, 0.0),
+            _ => Vec3::new(100.0, 250.0 + i as f32, 0.0),
+        };
+        a.driver.add_actor(
+            ActorSpec {
+                reference: who,
+                packages: Vec::new(),
+                feet: at,
+                yaw: 0.0,
+                editor_cell: Some(fx::gid(fx::INN)),
+                cell: Some(fx::gid(fx::INN)),
+                capsule: PlayerConfig::default(),
+                modes: Default::default(),
+            },
+            1.0,
+            None,
+            Gear::default(),
+        );
+    }
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: no files")));
+    let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+    w.insert_box(Vec3::new(0.0, 0.0, -10.0), Vec3::new(4000.0, 4000.0, 10.0));
+    w.insert_box(
+        Vec3::new(100.0, 100.0, 100.0),
+        Vec3::new(2000.0, 5.0, 100.0),
+    );
+    assert!(w.settle(std::time::Duration::from_secs(5)));
+    a.collision = Some(w);
+    a.run(10.0, |a, _| a.rt.combat_target(npc).is_some());
+    assert_eq!(a.rt.combat_target(npc), seen);
+}
+
 /// The ranks are saved; the counted blows are not, and a load over a
 /// running game drops them.
 #[test]

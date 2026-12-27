@@ -52,7 +52,9 @@
 //!   actor's list). Its conditions are asked once, as the action starts,
 //!   and it stays when they stop holding (CK wiki "Scenes Tab";
 //!   [`crate::Runtime::scene_package_holds`]); the answer is saved, and
-//!   one not asked before the save is asked after the load. Hadvar's package to pull a
+//!   one not asked before the save is asked after the load.
+//!   TODO(unverified): that the original keeps the answer the same after a
+//!   load and for an actor offstage. Hadvar's package to pull a
 //!   lever holds while the gate is shut, and he does not turn to his own
 //!   patrol once it opens. Which of a stack of several is given is still
 //!   the first. An actor has one scene package, the last given; when that
@@ -62,7 +64,11 @@
 //!   It holds the end phase back until the actor has
 //!   arrived ([`crate::Runtime::scene_package_arrived`]), at most
 //!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
-//!   package being done.
+//!   package being done. One whose actor dies or is disabled meanwhile
+//!   counts as complete (CK wiki "Scenes Tab", "Edit Actor Flags"), and
+//!   so does one its conditions refused, which is never run
+//!   (TODO(unverified): the original's rule). An actor the AI has not
+//!   taken up (never loaded) is given no package and is waited for.
 //! - **Timer**: done after its seconds.
 //! - Player dialogue and combat actions (types 3 and 4) are done at once:
 //!   none of the 16276 actions of the masters has either type (only the
@@ -569,6 +575,8 @@ pub(crate) trait Stage {
     /// The actor that fills `alias` of the scene's quest, if it is there
     /// to act.
     fn actor(&mut self, alias: i32) -> Option<GlobalFormId>;
+    /// Whether the one in `alias` is dead or disabled.
+    fn gone(&mut self, alias: i32) -> bool;
     /// The behaviour flags that apply to what fills `alias` now.
     fn doing(&mut self, alias: i32) -> u32;
     /// Who fills `alias` as the one a speaker talks to: any living thing
@@ -658,6 +666,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
         }
         begin_actions(def, p, stage, &mut out, false);
         run_actions(p, dt);
+        complete_gone(def, p, stage);
         // The time passed once: a phase that begins in the same step
         // gets none of it.
         dt = 0.0;
@@ -685,6 +694,23 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
         }
     }
     out
+}
+
+/// The CK wiki's "Scenes Tab": the actions of a dead or disabled actor
+/// count as completed. A package waits for no arrival then; it is still
+/// the actor's until the action's end phase ends. Neither does one its
+/// conditions refused as the action started: the actor never runs it.
+/// TODO(unverified): the original's rule for an action none of whose
+/// packages passes.
+fn complete_gone(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage) {
+    for (i, (a, act)) in def.actions.iter().zip(&mut p.acts).enumerate() {
+        if let Act::Package { ready, .. } = act
+            && !*ready
+        {
+            let refused = u32::try_from(i).is_ok_and(|i| p.answers.get(&i) == Some(&false));
+            *ready = refused || stage.gone(a.alias);
+        }
+    }
 }
 
 /// The numbers of the actions that are complete: those a phase would not
@@ -905,6 +931,11 @@ impl Stage for Here<'_> {
         let actor = self.filled(alias)?;
         // Something to act: a placed actor that is not dead.
         (self.st.npc_base(actor).is_some() && self.st.is_dead(actor) != Some(true)).then_some(actor)
+    }
+
+    fn gone(&mut self, alias: i32) -> bool {
+        self.filled(alias)
+            .is_some_and(|actor| self.st.is_dead(actor) == Some(true) || self.st.is_disabled(actor))
     }
 
     fn doing(&mut self, alias: i32) -> u32 {
@@ -1896,6 +1927,8 @@ mod tests {
         actors: Vec<(i32, GlobalFormId)>,
         /// What each alias is doing, as behaviour flags.
         doing: Vec<(i32, u32)>,
+        /// Aliases whose actor is dead or disabled.
+        gone: Vec<i32>,
     }
 
     impl Stage for Fake {
@@ -1907,6 +1940,9 @@ mod tests {
         }
         fn actor(&mut self, alias: i32) -> Option<GlobalFormId> {
             self.actors.iter().find(|a| a.0 == alias).map(|a| a.1)
+        }
+        fn gone(&mut self, alias: i32) -> bool {
+            self.gone.contains(&alias)
         }
         fn doing(&mut self, alias: i32) -> u32 {
             self.doing.iter().find(|a| a.0 == alias).map_or(0, |a| a.1)

@@ -67,6 +67,11 @@
 //! One that fights the player and has not sensed it for
 //! [`LOSE_SIGHT_TIME`] while it sneaks gives up.
 //!
+//! One looking for enemies takes on another than the player only when the
+//! world hides none of it from its eyes (a ray to the chest), out of the
+//! same rays, four a look. TODO(unverified): how the original senses one
+//! actor from another (sight angle, light, hearing).
+//!
 //! Crime: the player hitting someone who was not fighting it is an
 //! assault, killing them a murder; those who have detected the player
 //! are the witnesses, and the runtime keeps the bounty
@@ -202,6 +207,10 @@ pub const DETECT_RADIUS: f32 = 2048.0;
 /// Line-of-sight rays cast a frame at most, for everyone's senses and
 /// the archers' aim.
 pub const SENSE_RAYS: usize = 8;
+/// How many of them one look for enemies takes at most, nearest first: a
+/// crowd behind a wall is gone through over several looks, and leaves rays
+/// for the others.
+const LOOK_RAYS: usize = 4;
 /// Seconds one keeps after a sneaking player it does not sense.
 pub const LOSE_SIGHT_TIME: f32 = 30.0;
 /// Seconds without sensing the player after which one that fights it has
@@ -893,6 +902,10 @@ pub struct Fighter {
     pause: f32,
     /// Seconds to the next look for enemies.
     look_in: f32,
+    /// The enemies it found hidden in the looks before this one, which
+    /// the next look passes over. Not saved: it starts again from the
+    /// nearest.
+    look_from: usize,
     /// The player has struck it: its friends may take its side, until
     /// it is told to stop fighting or puts its weapon away. Not saved:
     /// after a load nobody new joins for it unless the runtime's saved
@@ -1063,6 +1076,7 @@ impl Fighter {
             timer: 0.0,
             pause: 0.5,
             look_in,
+            look_from: 0,
             struck_by_player: false,
             calm: 0.0,
             stagger_owed: false,
@@ -2753,6 +2767,31 @@ impl Combat {
             }
             if fighter.target.is_none() && fighter.look_in <= 0.0 {
                 fighter.look_in = DETECT_EVERY;
+                let (mut rays, mut short) = (self.stealth.rays, false);
+                let (from, mut passed, mut asked, mut more) = (fighter.look_from, 0, 0, false);
+                let sight = |o: GlobalFormId| {
+                    let Some(c) = collision else {
+                        return Some(true);
+                    };
+                    if passed < from {
+                        passed += 1;
+                        return Some(false);
+                    }
+                    if asked == LOOK_RAYS {
+                        more = true;
+                        return Some(false);
+                    }
+                    let foe = Self::spot_of(ai, scales, (player_id, player), o)?;
+                    let Some(left) = rays.checked_sub(1) else {
+                        short = true;
+                        return None;
+                    };
+                    rays = left;
+                    asked += 1;
+                    let eye = me.feet + Vec3::Z * me.height * EYES;
+                    let seg = foe.chest() - eye;
+                    Some(c.world_ray(eye, seg, seg.length()).is_none())
+                };
                 fighter.target = Self::look_for_foe(
                     ai,
                     scales,
@@ -2765,7 +2804,16 @@ impl Combat {
                     me.feet,
                     spellbound.frenzied,
                     fighter.detects_player,
+                    sight,
                 );
+                self.stealth.rays = rays;
+                let unfinished = fighter.target.is_none() && (short || more);
+                fighter.look_from = if unfinished { from + asked } else { 0 };
+                // Out of rays: it looks again next frame.
+                if short {
+                    fighter.look_in = 0.0;
+                    starved = starved.or(Some(k));
+                }
                 // Fighting the player for what it did to a friend: the
                 // player attacked first.
                 if fighter.target == Some(player_id)
@@ -3640,8 +3688,9 @@ impl Combat {
     }
 
     /// Whom `id` (its feet at `at`) takes on: the nearest one within
-    /// [`DETECT_RADIUS`] (the player: only once it `sees_player`) its
-    /// `Aggression` attacks on sight ([`attacks_on_sight`]), or else the
+    /// [`DETECT_RADIUS`] that it sees (the player: once it `sees_player`,
+    /// another: as `sight` answers, None with no ray left to ask with) and
+    /// its `Aggression` attacks on sight ([`attacks_on_sight`]), or else the
     /// foe of the nearest one in `fights` its `Assistance` helps
     /// ([`helps`]).
     #[allow(clippy::too_many_arguments)]
@@ -3657,6 +3706,7 @@ impl Combat {
         at: Vec3,
         frenzied: bool,
         sees_player: bool,
+        mut sight: impl FnMut(GlobalFormId) -> Option<bool>,
     ) -> Option<GlobalFormId> {
         let fightable = |o: GlobalFormId| {
             o != id && !rt.is_dead(o) && !rt.is_disabled(o) && !rt.is_bleeding_out(o)
@@ -3689,23 +3739,20 @@ impl Combat {
         }
         let aggression = rt.actor_value(id, "aggression").unwrap_or(0.0);
         if aggression >= 1.0 || frenzied {
-            let mut best: Option<(f32, GlobalFormId)> = None;
-            for o in ids.iter().copied().chain(std::iter::once(player.0)) {
-                if !fightable(o) || (team && ours(o)) {
-                    continue;
+            let mut foes: Vec<(f32, GlobalFormId)> = ids
+                .iter()
+                .copied()
+                .chain(std::iter::once(player.0))
+                .filter(|&o| fightable(o) && !(team && ours(o)))
+                .filter_map(|o| Some((near(o)?, o)))
+                .filter(|&(_, o)| frenzied || attacks_on_sight(aggression, rt.regard(id, o)))
+                .collect();
+            foes.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, o) in foes {
+                // The player was sensed already.
+                if o == player.0 || sight(o)? {
+                    return Some(o);
                 }
-                let Some(d) = near(o) else {
-                    continue;
-                };
-                if best.is_some_and(|(b, _)| b <= d) {
-                    continue;
-                }
-                if frenzied || attacks_on_sight(aggression, rt.regard(id, o)) {
-                    best = Some((d, o));
-                }
-            }
-            if best.is_some() {
-                return best.map(|(_, o)| o);
             }
         }
         let assistance = rt.actor_value(id, "assistance").unwrap_or(0.0);

@@ -62,6 +62,8 @@ const PACKAGE: u32 = 0x0100_0F00;
 /// Another package action for `A`, in a scene of its own.
 const S_PACK_2: u32 = 0x0100_0E11;
 const PACKAGE_2: u32 = 0x0100_0F01;
+/// [`S_PACK`] with a long timer, so it plays on.
+const S_PACK_ON: u32 = 0x0100_0E12;
 const T_A: u32 = 0x0100_1100;
 const T_B: u32 = 0x0100_1101;
 const T_HIT: u32 = 0x0100_1102;
@@ -544,12 +546,28 @@ fn scene_plugin() -> Vec<u8> {
         None,
         &[],
     );
+    let package_on = Act {
+        kind: 1,
+        topic: PACKAGE,
+        ..timer(0, 0.0)
+    };
+    let pack_on = scene(
+        S_PACK_ON,
+        Q_CAST,
+        0,
+        &[(vec![], vec![])],
+        &[0],
+        &[package_on, timer(0, 1000.0)],
+        None,
+        &[],
+    );
     f.extend(group(
         *b"SCEN",
         0,
         &[
             pack_2,
             pack,
+            pack_on,
             talk,
             gated,
             later,
@@ -1366,7 +1384,7 @@ fn a_scene_package_refused_stays_refused() {
         }
         rt.start_quest(own(Q_CAST));
         rt.run_ops(1_000_000);
-        call(&mut rt, S_PACK, "ForceStart", vec![]);
+        call(&mut rt, S_PACK_ON, "ForceStart", vec![]);
         secs(&mut rt, 0.1);
         rt
     };
@@ -1390,6 +1408,26 @@ fn a_scene_package_refused_stays_refused() {
     assert_eq!(holds(&copy, pack), Some(false), "asked now");
 }
 
+/// A package its conditions refuse never runs, so its action waits for no
+/// arrival.
+#[test]
+fn a_package_refused_is_not_waited_for() {
+    let mut rt = fresh();
+    rt.set_stage(own(Q_GATE), 20);
+    rt.start_quest(own(Q_CAST));
+    rt.run_ops(1_000_000);
+    call(&mut rt, S_PACK, "ForceStart", vec![]);
+    secs(&mut rt, 0.1);
+    let conds = [gate_not_reached()];
+    let held = rt.scene_package_holds(None, own(A), own(PACKAGE), &conds);
+    assert_eq!(held, Some(false));
+    let copy = loaded(&mut rt);
+    assert!(!copy.scene_playing(own(S_PACK)), "after a load");
+    secs(&mut rt, 0.2);
+    assert!(!rt.scene_playing(own(S_PACK)));
+    assert_eq!(rt.scene_packages(), []);
+}
+
 /// An actor of two scenes runs the later package, and the earlier one
 /// again once the later scene lets it go.
 #[test]
@@ -1407,4 +1445,25 @@ fn a_package_let_go_gives_back_the_one_of_the_scene_still_running() {
     assert_eq!(rt.scene_packages(), [(a, own(PACKAGE))]);
     rt.stop_scene(own(S_PACK));
     assert_eq!(rt.scene_packages(), []);
+}
+
+/// CK wiki "Scenes Tab": the actions of a dead or disabled actor count as
+/// completed.
+#[test]
+fn a_package_of_an_actor_who_dies_or_is_disabled_is_not_waited_for() {
+    type Gone = fn(&mut Runtime, GlobalFormId) -> bool;
+    let kill: Gone = |rt, a| rt.kill(a, None);
+    let disable: Gone = |rt, a| rt.set_disabled(a, true);
+    for gone in [kill, disable] {
+        let mut rt = fresh();
+        rt.start_quest(own(Q_CAST));
+        rt.run_ops(1_000_000);
+        call(&mut rt, S_PACK, "ForceStart", vec![]);
+        secs(&mut rt, 0.1);
+        assert!(rt.scene_playing(own(S_PACK)));
+        assert!(gone(&mut rt, own(A)));
+        secs(&mut rt, 0.2);
+        assert!(!rt.scene_playing(own(S_PACK)));
+        assert_eq!(rt.scene_packages(), []);
+    }
 }

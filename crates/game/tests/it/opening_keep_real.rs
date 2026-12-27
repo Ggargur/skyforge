@@ -1,7 +1,7 @@
 //! Helgen's keep on the real data: from the yard through a front door after
 //! Hadvar or Ralof, the hands cut free, the gear in the first room, the
-//! first fight of each side and, after Ralof, the store room and the
-//! torture room, with no stage set. The test here plays both sides with the
+//! first fight of each side, the store room after both and, after Ralof,
+//! the torture room, with no stage set. The test here plays both sides with the
 //! menus from a save made at the choice, and loads at the stages on the
 //! way; the walk from a new game goes on into the keep in
 //! `opening_unbroken_real.rs`.
@@ -416,6 +416,63 @@ fn hadvars_first_fight(r: &mut Headless, turns: f32) {
     }
 }
 
+/// The door from the foot of the stairs into the store room. Whoever goes
+/// through shuts it behind him.
+const STORE_ROOM_DOOR: GlobalFormId = GlobalFormId(0x0009_38F2);
+/// The middle of its leaf.
+const STORE_ROOM_LEAF: Vec3 = Vec3::new(1152.0, 4176.0, -70.0);
+
+/// The player who comes to the store room's door after his guide has shut
+/// it opens it, with the use key.
+fn open_the_store_room(r: &mut Headless, follower: &mut Follower) {
+    let here = position(r, player(r));
+    let rt = r.session.runtime().expect("scripts");
+    // `GetOpenState`: 3 is closed.
+    let shut = rt
+        .reference_info(STORE_ROOM_DOOR)
+        .expect("the door")
+        .open_state
+        == 3;
+    let before_it = here.x < STORE_ROOM_LEAF.x && here.distance(STORE_ROOM_LEAF) < 120.0;
+    if shut && before_it {
+        follower.stop(r);
+        // It may have jumped at the door: it lands first.
+        follower.stand(r, 15);
+        r.face(STORE_ROOM_LEAF);
+        r.tap(KeyCode::KeyE);
+        follower.stand(r, 15);
+    }
+}
+
+/// On after Hadvar from the first room: down the stairs (305) and through
+/// the store room's fight (310, 320, 340), all of it his and the others'.
+/// He stood at the foot of the stairs while he took an enemy through a wall.
+fn hadvars_way_down(r: &mut Headless, turns: f32) {
+    let mut follower = Follower::turning(turns);
+    follower.other = Some(Side::Hadvar.guide());
+    let mut frames = 0;
+    while !done(&r.session, 340) {
+        assert!(
+            frames < 12_000,
+            "no 340: Hadvar {} me {}",
+            position(r, alias(r, Side::Hadvar.guide())),
+            position(r, player(r))
+        );
+        open_the_store_room(r, &mut follower);
+        follower.frame(r);
+        frames += 1;
+    }
+    follower.stop(r);
+    for stage in [305, 310, 320] {
+        assert!(done(&r.session, stage), "no {stage}");
+    }
+    load_here(r, Side::Hadvar, "store room", false);
+}
+
+/// The middle of the trigger that sets stage 360 (REFR `0005CEE3`), at
+/// floor height.
+const AROUND_THE_CORNER: Vec3 = Vec3::new(1290.0, 2698.0, -116.0);
+
 /// On after Ralof down the stairs, through the store room (310 to 340) to
 /// the torture room (368), where the torturer dies (380). The player
 /// only follows him: the fights are his and the others'.
@@ -427,10 +484,25 @@ fn ralofs_way_down(r: &mut Headless, turns: f32) {
         while !done(&r.session, stage) {
             assert!(
                 frames < 12_000,
-                "no {stage}: Ralof {}",
-                position(r, alias(r, Side::Ralof.guide()))
+                "no {stage}: Ralof {} me {} stages {:?}",
+                position(r, alias(r, Side::Ralof.guide())),
+                position(r, player(r)),
+                r.session
+                    .runtime()
+                    .and_then(|rt| rt.quest(OPENING_QUEST))
+                    .map(|q| q.stages_done)
             );
-            follower.frame(r);
+            open_the_store_room(r, &mut follower);
+            // Ralof waits round the corner for the player to come up to
+            // him (stage 360, the trigger's box): once at his heels, on
+            // into the box.
+            let lead = position(r, alias(r, Side::Ralof.guide()));
+            let near = position(r, player(r)).distance(lead) < 300.0;
+            if near && done(&r.session, 340) && !done(&r.session, 360) {
+                follower.head(r, AROUND_THE_CORNER, false);
+            } else {
+                follower.frame(r);
+            }
             frames += 1;
         }
         follower.stop(r);
@@ -479,9 +551,12 @@ fn both_sides_reach_the_gear_in_the_keep_from_a_save_at_the_choice() {
             Side::Ralof => first_fight(&mut r),
         }
         load_here(&mut r, side, "won", false);
-        if side == Side::Ralof {
-            assert!(!way_on_locked(&r), "locked again");
-            ralofs_way_down(&mut r, turns);
+        match side {
+            Side::Hadvar => hadvars_way_down(&mut r, turns),
+            Side::Ralof => {
+                assert!(!way_on_locked(&r), "locked again");
+                ralofs_way_down(&mut r, turns);
+            }
         }
     }
 }
