@@ -33,7 +33,6 @@ use sky_dds::Dds;
 use sky_vfs::{Vfs, normalize_path};
 
 use crate::CloseUp;
-use crate::view_cull::{self, Frustum};
 use crate::actor::ActorRecipe;
 use crate::actor::{BonePose, ClipMix};
 use crate::alternate::{AlternateTextures, ShapeKey};
@@ -54,6 +53,7 @@ use crate::skin::{
     section_ranges, visible_ranges, weight_sibling,
 };
 use crate::texture::TextureUpload;
+use crate::view_cull::{self, Frustum};
 pub use face::{FaceExpression, HeadLook};
 use sky_hkx::AnimationContainer;
 use sky_hkx::graph::{ClipSample, MAX_CLIPS};
@@ -2621,8 +2621,7 @@ impl Scene {
                 local_center: s.mesh.bounds.map_or(Vec3::ZERO, |b| b.center()),
                 bounds: s.mesh.bounds,
                 bone_boxes: s.skin.as_ref().and_then(|k| {
-                    let boxes =
-                        view_cull::bone_boxes(&s.mesh.vertices, &k.vertices, k.bones.len());
+                    let boxes = view_cull::bone_boxes(&s.mesh.vertices, &k.vertices, k.bones.len());
                     boxes.map(Arc::from)
                 }),
             });
@@ -2685,12 +2684,7 @@ impl Scene {
 
     /// The draws of the placed and moving instances; with `close_up`, of
     /// those drawn close up alone.
-    fn placed_items(
-        &self,
-        effects: bool,
-        close_up: bool,
-        view: Option<&Frustum>,
-    ) -> Vec<DrawItem> {
+    fn placed_items(&self, effects: bool, close_up: bool, view: Option<&Frustum>) -> Vec<DrawItem> {
         let mut out = Vec::new();
         let placed = self
             .instances
@@ -3410,7 +3404,11 @@ mod tests {
         assert_eq!(plan.instances.len(), 1);
         assert_eq!(plan.instances[0].model[3][0], 500.0);
         assert_eq!(scene.frame_plan(camera.position).instances.len(), 3);
-        assert_eq!(scene.map_plan(camera.position).instances.len(), 3, "from above");
+        assert_eq!(
+            scene.map_plan(camera.position).instances.len(),
+            3,
+            "from above"
+        );
     }
 
     /// A ragdoll that moves re-poses its own actor alone, its bones

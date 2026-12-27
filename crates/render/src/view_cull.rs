@@ -229,7 +229,10 @@ mod tests {
         let far_bone = [weighed([7, 0, 0, 0], [1.0, 0.0, 0.0, 0.0], [0.0; 3])];
         assert_eq!(bone_boxes(&v, &far_bone, 2), None);
         assert_eq!(bone_boxes(&v, &[], 2), None, "too few");
-        assert_eq!(bone_boxes(&v, &[weighed([0; 4], [0.0; 4], [0.0; 3])], 0), None);
+        assert_eq!(
+            bone_boxes(&v, &[weighed([0; 4], [0.0; 4], [0.0; 3])], 0),
+            None
+        );
         let empty = bone_boxes(&[], &[], 1).expect("fits");
         assert_eq!(posed_box(&empty, &[Mat4::IDENTITY]), None);
         assert_eq!(posed_box(&empty, &[]), None, "palette too short");
