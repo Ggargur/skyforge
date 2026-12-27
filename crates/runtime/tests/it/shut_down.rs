@@ -98,10 +98,14 @@ fn a_stop_runs_the_shut_down_stage_while_the_aliases_hold() {
     assert!(held(&mut rt), "the fragment still waits");
     assert!(ask(&mut rt, "IsStopping") && !ask(&mut rt, "IsStopped"));
     assert!(!ask(&mut rt, "IsRunning") && !ask(&mut rt, "Start"));
+    // Nor is it reset: the stage would run a second time.
+    ask(&mut rt, "Reset");
+    assert_eq!(rt.quest(gid(QUEST)).expect("quest").stages_done, [200]);
+    assert!(rt.set_stage(gid(QUEST), 10), "it takes the run's stages still");
     assert_eq!(wait(&mut rt), ["shut over"]);
     assert!(!running(&rt) && !held(&mut rt));
     assert!(ask(&mut rt, "IsStopped") && !ask(&mut rt, "IsStopping"));
-    assert_eq!(rt.quest(gid(QUEST)).expect("quest").stages_done, [200]);
+    assert_eq!(rt.quest(gid(QUEST)).expect("quest").stages_done, [10, 200]);
     // Stopped already: nothing runs again.
     rt.stop_quest(gid(QUEST));
     assert!(run(&mut rt).is_empty());
