@@ -18,11 +18,13 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 use sky_game::adapt::model_matrix;
 use sky_game::boot::GameLog;
+use sky_game::physics::{PhysicsSink, collision_layers, vfs_source};
 use sky_game::scripts::{CellKey, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::load_cell_with;
 use sky_game::sky::SkyClock;
 use sky_game::water::WaterOptions;
 use sky_papyrus::MemorySource;
+use sky_physics::CollisionWorld;
 use sky_render::{FlyCamera, Gpu, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_runtime::Runtime;
 
@@ -110,10 +112,27 @@ fn a_breezehome_door_swings_open_and_shut() {
     rt.start_new_game().expect("startup");
     let mut host = ScriptHost::new(HostConfig::default());
     host.set_runtime(rt);
+    let mut collision = CollisionWorld::with_layers(
+        vfs_source(Arc::clone(&setup.vfs)),
+        4,
+        collision_layers(&setup.world).unwrap_or_default(),
+    );
+    // A frame of the host, its collision following.
+    macro_rules! frame {
+        ($t:expr) => {
+            host.frame(
+                &mut PhysicsSink {
+                    scene: &mut scene,
+                    world: Some(&mut collision),
+                },
+                &input($t),
+            )
+        };
+    }
     host.cell_loaded(CellKey::Interior, setup.refs.clone());
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        host.frame(&mut scene, &input(0.0));
+        frame!(0.0);
         scene.update(&mut renderer, BUDGET);
         let s = scene.stats();
         if s.models_pending == 0 && s.drawn_pending == 0 && s.models_resident > 0 {
@@ -122,8 +141,9 @@ fn a_breezehome_door_swings_open_and_shut() {
         assert!(Instant::now() < deadline, "the cell did not load");
     }
     for _ in 0..30 {
-        host.frame(&mut scene, &input(0.0));
+        frame!(0.0);
     }
+    assert!(collision.settle(Duration::from_secs(60)));
     // Where the host placed it: the runtime's placement of the reference.
     let placed = host
         .runtime_mut()
@@ -213,16 +233,45 @@ fn a_breezehome_door_swings_open_and_shut() {
     let shut = draws(&scene);
     let shut_px = shot(&mut scene, &mut renderer, "1-shut");
 
+    // Whether the door's own collision crosses a line along the doorway,
+    // a step to one side of it or the other: an open leaf stands there.
+    let wide = Vec3::X + Vec3::Y - thin;
+    let beside = |w: &CollisionWorld| {
+        [-40.0f32, 40.0].iter().any(|&off| {
+            let at = middle + thin * off - wide * (size.dot(wide) * 0.5);
+            let from = xf.transform_point3(at);
+            let to = xf.transform_point3(at + wide * size.dot(wide));
+            let dir = (to - from).normalize();
+            matches!(
+                w.ray_hit(door.0, from, dir, from.distance(to)),
+                Some(Some(_))
+            )
+        })
+    };
+    let across = |w: &CollisionWorld| {
+        let from = xf.transform_point3(middle + thin * 100.0 + wide * 20.0);
+        let to = xf.transform_point3(middle - thin * 100.0 + wide * 20.0);
+        let dir = (to - from).normalize();
+        matches!(
+            w.ray_hit(door.0, from, dir, from.distance(to)),
+            Some(Some(_))
+        )
+    };
+    assert!(across(&collision) && !beside(&collision), "shut");
+
     // Open it as the runtime does for an activation.
     host.runtime_mut().expect("runtime").activate(door, None);
     scene.set_animation_time(200.0);
-    host.frame(&mut scene, &input(200.0));
+    frame!(200.0);
     assert_eq!(scene.door_count(), 1);
     scene.set_animation_time(200.4);
     let half = draws(&scene);
     assert_ne!(half, shut, "the leaf is on its way");
     let half_px = shot(&mut scene, &mut renderer, "2-half");
     scene.set_animation_time(203.0);
+    frame!(203.0);
+    // The doorway is clear, and the leaf is solid where it is drawn.
+    assert!(!across(&collision) && beside(&collision), "open");
     let open = draws(&scene);
     assert_ne!(open, shut);
     assert_ne!(open, half);
@@ -237,10 +286,15 @@ fn a_breezehome_door_swings_open_and_shut() {
     // And shut it.
     host.runtime_mut().expect("runtime").activate(door, None);
     scene.set_animation_time(300.0);
-    host.frame(&mut scene, &input(300.0));
+    frame!(300.0);
     scene.set_animation_time(300.5);
     assert_ne!(draws(&scene), open, "on its way back");
     scene.set_animation_time(303.0);
+    // Long enough for the host's own count of the swing.
+    for _ in 0..200 {
+        frame!(303.0);
+    }
+    assert!(across(&collision) && !beside(&collision), "shut again");
     assert_eq!(draws(&scene), shut, "shut: the model is as it stood");
     let _ = shot(&mut scene, &mut renderer, "4-shut-again");
 }
