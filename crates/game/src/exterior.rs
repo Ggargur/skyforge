@@ -383,6 +383,8 @@ fn static_models(c: &LoadedCell) -> Vec<String> {
         .map(|i| i.model.clone())
         .chain(refs.filter(|d| d.actor.is_none()).map(|d| d.model.clone()))
         .collect();
+    // A primitive is a collision shape with nothing to draw.
+    models.retain(|m| !sky_world::is_primitive_model(m));
     models.sort_unstable();
     models.dedup();
     models
@@ -780,6 +782,23 @@ mod tests {
             diffuse: format!("textures/landscape/{name}.dds"),
             normal: None,
         }
+    }
+
+    #[test]
+    fn a_cell_does_not_wait_for_a_primitive() {
+        let at = |m: &str| Instance::new(m, glam::Mat4::IDENTITY);
+        let cell = LoadedCell {
+            edid: String::new(),
+            instances: vec![at("meshes/a.nif"), at("primitive:box:1,2,3:12")],
+            lights: Vec::new(),
+            terrain: None,
+            grass: None,
+            water: None,
+            max_height: None,
+            refs: Vec::new(),
+            cell: None,
+        };
+        assert_eq!(static_models(&cell), ["meshes/a.nif"]);
     }
 
     #[test]
