@@ -100,7 +100,7 @@ Done:
 - A character the controller holds for good gets out; a person sent elsewhere offstage goes back
 
 Open:
-- Skinned constraints and motors (#95); ragdoll weights look wrong (#602); killmove and ragdoll leftovers (#190)
+- Skinned constraints and motors (#95); ragdoll pushes move every body alike, some skeletons never come to rest (#602); killmove and ragdoll leftovers (#190)
 - Dropped items (#442), falling damage leftovers (#491), collision that is not waited for (#324), player movement (#311)
 
 ### Actor animation
