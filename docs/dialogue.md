@@ -15,7 +15,8 @@ everybody). A scene's looping line that is under its reset hours is silent betwe
 them: the loop goes on and says it again once they are over (unverified). Record versions up to 31 keep the flags and the reset time, in days, in `DATA`.
 
 A blocking branch's line is the greeting, and also the hello unless saying it would use it
-up (Say Once, reset hours) or lead on by itself. An exclusive branch is like any top-level
+up (Say Once, reset hours), lead on by itself, or run a script while it has choices, which
+the script may close. An exclusive branch is like any top-level
 one until the speaker says a line of it, then blocks until the speaker says a line of
 another branch (saved). Dialogue conditions are strict: a response behind a condition
 function that is not implemented is not said. Response fragments run at the start and end

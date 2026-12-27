@@ -53,6 +53,8 @@
 //!   greeting, or one with reset hours or an invisible continue, and 42
 //!   Say Once ones with choices and no script have no condition that keeps
 //!   them to the menu; heard from afar they would close those choices.
+//!   For the same reason not one with choices and a script, which often
+//!   sets the stage that ends the line (Farengar asking for his book).
 //! - An exclusive branch with no valid starting line leaves the ordinary
 //!   dialogue, though the page says the speaker may then say nothing: a
 //!   condition not answered yet would leave it mute.
@@ -1152,8 +1154,9 @@ impl State {
     }
 
     /// The blocking line `speaker` calls out as its hello (CK wiki
-    /// "Dialogue Branch"): none when saying it would use it up or lead on
-    /// by itself (see the module docs).
+    /// "Dialogue Branch"): none when saying it would use it up, lead on by
+    /// itself or run a script that may close its choices (see the module
+    /// docs).
     pub(crate) fn blocking_hello(
         &mut self,
         speaker: GlobalFormId,
@@ -1161,7 +1164,9 @@ impl State {
         let (topic, info) = self.blocking(speaker, None)?;
         let def = self.info_def(info)?;
         let uses = def.has(INFO_SAY_ONCE | INFO_INVISIBLE_CONTINUE) || def.reset_hours > 0.0;
-        (!uses).then_some((topic, info))
+        let scripted = def.begin.is_some() || def.end.is_some();
+        let closes = scripted && !def.links.is_empty();
+        (!uses && !closes).then_some((topic, info))
     }
 
     /// The winning blocking branch of `speaker` as the whole list: its

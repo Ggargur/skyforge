@@ -1582,3 +1582,30 @@ fn a_beggar_given_alms_is_not_offered_them_again_until_the_reset() {
     g.rt.advance_time(Duration::from_secs(1), false, 4.5);
     assert!(offered(&mut g, beggars[0]), "reset");
 }
+
+/// Farengar asks for his book back in a blocking line with choices, whose
+/// script sets the stage that ends the line. Called out as the player
+/// walks by, it would close its own choices.
+#[test]
+#[ignore]
+fn a_line_whose_script_closes_its_choices_is_not_called_out_in_passing() {
+    let Some(mut g) = new_game() else { return };
+    let line = GlobalFormId(0x000E_0EB9);
+    assert!(g.rt.set_stage(GlobalFormId(0x000D_0800), 180));
+    g.rt.run_ops(1_000_000);
+    let farengar = g.actor("FarengarSecretFire");
+    let passing = sky_runtime::ambient::Nearby {
+        distance: 200.0,
+        sees_player: true,
+        ..nearby(farengar, sky_runtime::ambient::Mood::Calm)
+    };
+    g.rt.ambient_update(0.25, &[passing]);
+    for s in g.rt.take_say_requests() {
+        assert!(s.lines.iter().all(|l| l.info != line));
+        g.rt.say_finished(s.id);
+    }
+    g.rt.run_ops(1_000_000);
+    let said = g.rt.dialogue_start(farengar);
+    assert_eq!(said.first().map(|l| l.info), Some(line));
+    assert!(!g.rt.dialogue_topics(farengar).is_empty());
+}

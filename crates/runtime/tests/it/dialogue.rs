@@ -245,7 +245,7 @@ fn quest(id: u32, edid: &str, flags: u16, priority: u8, conds: &[Vec<u8>]) -> Ve
     }
     b.extend(sub(b"NEXT", &[]));
     // A stage, so `SetStage` works.
-    for stage in [10u16, 20] {
+    for stage in [10u16, 20, 30] {
         let mut i = stage.to_le_bytes().to_vec();
         i.extend([0, 0]);
         b.extend(sub(b"INDX", &i));
@@ -355,6 +355,10 @@ fn talk_plugin() -> Vec<u8> {
     let mut bye = info(I_BYE, "unused");
     bye.flags = INFO_GOODBYE;
     bye.shared = Some(I_SHARED);
+    let mut scripted = info(0x0100_2503, "My book?")
+        .links(&[T_YES, T_NO])
+        .cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 30));
+    scripted.script = Some("TIF_Yes");
     let mut shared = info(I_SHARED, "Shared line.");
     shared.lines.push("And a second.");
     let r = INFO_RANDOM;
@@ -532,7 +536,10 @@ fn talk_plugin() -> Vec<u8> {
             Q_GENERIC,
             b"CUST",
             50.0,
-            &[info(0x0100_2108, "Halt!").cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 10))],
+            &[
+                info(0x0100_2108, "Halt!").cond(ctda(EQ, 1.0, GET_STAGE_DONE, Q_TOWN, 10)),
+                scripted,
+            ],
         ),
         topic(
             T_ONLY,
@@ -967,7 +974,8 @@ fn an_exclusive_branch_takes_over_once_entered() {
 }
 
 /// A blocking branch's line is also the hello, but not one that saying
-/// would use up, or one only the menu may say (CK wiki "Dialogue Branch").
+/// would use up, one only the menu may say (CK wiki "Dialogue Branch"), or
+/// one whose script may close its choices.
 #[test]
 fn a_blocking_line_is_also_the_hello() {
     let hello = |rt: &mut Runtime| {
@@ -989,6 +997,11 @@ fn a_blocking_line_is_also_the_hello() {
     assert!(rt.set_stage(own(Q_TOWN), 10));
     rt.run_ops(1_000_000);
     assert_eq!(hello(&mut rt), ["Halt!"]);
+    let (mut rt, _) = booted();
+    assert!(rt.set_stage(own(Q_TOWN), 30));
+    rt.run_ops(1_000_000);
+    assert_eq!(hello(&mut rt), ["Welcome to the inn."]);
+    assert_eq!(texts(&rt.dialogue_start(own(KEEPER))), ["My book?"]);
 }
 
 #[test]
