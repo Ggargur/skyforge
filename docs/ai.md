@@ -964,7 +964,7 @@ In the viewer (release build, `--no-vsync`, the machine busy with builds, load
 6 to 17 on 12 threads) the AI's median outside Whiterun, at its market and in
 Riverwood is under 2 ms a frame, walking and the rest together. NPCs that get
 nowhere cost no sweep ([Physics](physics.md#the-player)); before that, the
-spot outside Whiterun took 15 to 23 ms a frame for walking alone, nearly all
+spot outside Whiterun took 15 to 32 ms a frame (median) for walking alone, nearly all
 of it one NPC held in a bad contact. How to time it:
 [Getting started](getting-started.md#where-a-frame-goes).
 
