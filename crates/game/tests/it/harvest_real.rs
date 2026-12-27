@@ -6,6 +6,7 @@
 
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
+use sky_game::sink::RecordingScene;
 use sky_render::{Aabb, ModelLoader, ModelOptions, PickMesh, harvested_key};
 use winit::keyboard::KeyCode;
 
@@ -102,8 +103,12 @@ fn stat(r: &Headless, name: &str) -> i32 {
 
 /// Whether the scene shows a picked mushroom.
 fn picked(r: &Headless) -> bool {
+    shows_picked(&r.scene)
+}
+
+fn shows_picked(scene: &RecordingScene) -> bool {
     let picked = harvested_key("meshes/plants/floramushroom01.nif", false);
-    r.scene.instances.iter().any(|i| i.model == picked)
+    scene.instances.iter().any(|i| i.model == picked)
 }
 
 /// Puts the player by `what`.
@@ -188,7 +193,10 @@ fn plants_and_purses_are_harvested_saved_and_grow_back() {
     assert_eq!(harvest(&mut r, &meshes, MUSHROOM, "Fly Amanita"), 1);
     assert!(picked(&r), "the picked mesh");
     r.quickload();
-    assert!(!harvested(&r, MUSHROOM) && !picked(&r), "whole again");
+    assert!(!harvested(&r, MUSHROOM), "whole again");
+    // The runtime is swapped at once; what the scene shows of it follows
+    // over the next frames, fewer a frame on a busy machine.
+    r.until("the whole mushroom", 30, |_, scene| !shows_picked(scene));
     let ingredients = stat(&r, "Ingredients Harvested");
     assert_eq!(harvest(&mut r, &meshes, MUSHROOM, "Fly Amanita"), 1);
     assert_eq!(stat(&r, "Ingredients Harvested"), ingredients + 1);
