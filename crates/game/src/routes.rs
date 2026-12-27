@@ -9,7 +9,11 @@
 //! persistent ones (load doors are persistent references). A door read in
 //! one space also gives the way back: its partner stands where it lets
 //! out. So a space whose doors were never read is still reached and left
-//! through the doors of the spaces around it.
+//! through the doors of the spaces around it, and one comes through to
+//! where the far door's partner lets out (its own `XTEL`, read with it).
+//! Two doors linked to each other are one way, however far in each lets
+//! out: an automatic door lets out hundreds of units from the door it
+//! pairs with (Helgen's cave mouth, about 700 units).
 //!
 //! Unverified: the original's low-process travel follows the navmesh
 //! info map (`NAVI`) and its path costs; here a way is the fewest doors,
@@ -46,6 +50,9 @@ pub struct Door {
     pub reference: Option<GlobalFormId>,
     /// The door it is linked to (`XTEL`), when known.
     pub partner: Option<GlobalFormId>,
+    /// Where the linked door lets out in this door's space, when it has a
+    /// link back: where one coming through from the other side lands.
+    pub back: Option<Vec3>,
 }
 
 /// One stretch of a way: within `space` from `from` to `to`; `door`: it
@@ -133,19 +140,24 @@ impl SpaceGraph {
             if !keep(*from) {
                 continue;
             }
-            // Known already from this side.
-            if out
-                .iter()
-                .any(|o| o.to == *from && o.at.distance(d.arrival) < 256.0)
-            {
+            // Known already from this side: the partner of one of its own
+            // doors, or one that lets out by it. An automatic door lets
+            // out far from the door it pairs with, and taken as a second
+            // way it would put the walker inside the other's doorway.
+            if out.iter().any(|o| {
+                o.reference.is_some() && o.reference == d.partner
+                    || o.to == *from && o.at.distance(d.arrival) < 256.0
+            }) {
                 continue;
             }
             out.push(Door {
                 at: d.arrival,
                 to: *from,
-                arrival: d.at,
+                // With no link back read, the far door's own spot.
+                arrival: d.back.unwrap_or(d.at),
                 reference: d.partner,
                 partner: d.reference,
+                back: Some(d.arrival),
             });
         }
         out
@@ -257,9 +269,10 @@ pub fn read_space_doors(world: &World<'_>, space: SpaceKey) -> Vec<Door> {
     out
 }
 
-/// A reference that is a load door: where it stands and leads.
-fn read_door(world: &World<'_>, id: GlobalFormId) -> Option<Door> {
-    let (at, partner, arrival) = world
+/// A load door's record: where it stands, the door it is linked to and
+/// where it lets out there.
+fn read_link(world: &World<'_>, id: GlobalFormId) -> Option<(Vec3, GlobalFormId, Vec3)> {
+    world
         .with_record(id, |info, body| {
             if &info.signature.0 != b"REFR" {
                 return None;
@@ -277,14 +290,21 @@ fn read_door(world: &World<'_>, id: GlobalFormId) -> Option<Door> {
             ))
         })?
         .ok()
-        .flatten()?;
+        .flatten()
+}
+
+/// A reference that is a load door: where it stands and leads.
+fn read_door(world: &World<'_>, id: GlobalFormId) -> Option<Door> {
+    let (at, partner, arrival) = read_link(world, id)?;
     let to = space_of_cell(world, world.reference_cell(partner)?)?;
+    let back = read_link(world, partner).filter(|l| l.1 == id).map(|l| l.2);
     Some(Door {
         at,
         to,
         arrival,
         reference: Some(id),
         partner: Some(partner),
+        back,
     })
 }
 
@@ -346,6 +366,7 @@ mod tests {
             arrival: Vec3::new(arrival, 0.0, 0.0),
             reference: None,
             partner: None,
+            back: None,
         }
     }
 
@@ -424,6 +445,35 @@ mod tests {
         // The farther door lets out by the goal.
         assert_eq!(way(100.0), 600.0);
         assert_eq!(way(2900.0), 100.0);
+    }
+
+    #[test]
+    fn a_pair_of_doors_is_one_way_however_far_in_each_lets_out() {
+        // As Helgen's cave mouth: each side's door lets out some 700
+        // units in from the door of the other side.
+        let id = |n| Some(GlobalFormId::new(0, n));
+        let pair = |mut d: Door, own, other| {
+            (d.reference, d.partner) = (id(own), id(other));
+            d
+        };
+        let mut g = SpaceGraph::new();
+        g.add(int(1), vec![pair(door(0.0, ext(10), 9300.0), 1, 2)]);
+        g.add(ext(10), vec![pair(door(10_000.0, int(1), 700.0), 2, 1)]);
+        let exits = g.exits(int(1));
+        assert_eq!(exits.len(), 1, "{exits:?}");
+        let goal = Vec3::new(9000.0, 0.0, 0.0);
+        let legs = g
+            .route(int(1), Vec3::new(600.0, 0.0, 0.0), ext(10), goal)
+            .expect("a way");
+        assert_eq!((legs[0].to.x, legs[1].from.x), (0.0, 9300.0));
+        // With only the far side's doors read, one still lands where the
+        // door's partner lets out, not at the far door.
+        let mut far = SpaceGraph::new();
+        let mut outer = pair(door(10_000.0, int(1), 700.0), 2, 1);
+        outer.back = Some(Vec3::new(9300.0, 0.0, 0.0));
+        far.add(ext(10), vec![outer]);
+        let exits = far.exits(int(1));
+        assert_eq!((exits[0].at.x, exits[0].arrival.x), (700.0, 9300.0));
     }
 
     #[test]

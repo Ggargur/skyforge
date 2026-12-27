@@ -592,11 +592,13 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     ] {
         assert!(done(&r.session, stage), "{side:?}: no {stage}");
     }
-    // Not asked of the guide from here on: he was once found back inside
-    // (#288).
     let out = |r: &Headless| {
         let at = position(r, player(r));
         assert!(!in_keep(r, player(r)), "the player in the keep at {at}");
+        // He was once found back inside: a second way through the exit,
+        // which put him off the navmesh behind it.
+        let at = position(r, guide);
+        assert!(!in_keep(r, guide), "the guide in the keep at {at}");
         let rt = r.session.runtime().expect("scripts");
         let next = rt.quest(NEXT_QUEST).expect("MQ102A");
         assert!(next.stages_done.contains(&5), "no MQ102");

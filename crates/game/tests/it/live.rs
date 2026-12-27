@@ -3180,6 +3180,7 @@ fn a_guide_left_behind_a_door_on_her_way_comes_through_it() {
                 arrival: BED,
                 reference: None,
                 partner: None,
+                back: None,
             };
             read.doors.push((cellar, vec![door]));
         }
@@ -3248,6 +3249,7 @@ fn a_guide_left_behind_at_the_second_door_comes_through_it_too() {
                 arrival,
                 reference: None,
                 partner: None,
+                back: None,
             };
             read.doors.push((cellar, vec![door(town, BED)]));
             read.doors.push((vault, vec![door(cellar, Vec3::ZERO)]));

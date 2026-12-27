@@ -930,6 +930,9 @@ Of several doors to the same space it takes the nearest, but for the last
 one it adds the walk from where the door lets out to the goal (straight
 lines, TODO(unverified)): Helgen's keep has a front door for each side, into
 two halves of one cell. An actor on screen picks its door by the same rule.
+Two linked doors are one way: an actor comes through to where the far door's
+partner lets out, however far that is from the door itself (an automatic door,
+such as Helgen's cave mouth, lets out some 700 units in).
 
 | Situation | What the actor does |
 |---|---|
