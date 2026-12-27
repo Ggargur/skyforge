@@ -1130,6 +1130,76 @@ fn with_no_reachable_door_she_walks_to_bed_once_unseen() {
     assert_eq!(g.position(), Some(BED));
 }
 
+/// The inn with a floor at `floor` and its door out at height 0, the
+/// innkeeper far across it, her bed in town a location of `radius`: she
+/// sets out at 22:00 and never gives up on the door.
+fn walking_to_the_door(floor: f32, radius: f32) -> Game {
+    let mesh = Arc::new(floor_mesh(0x7001, Vec3::new(-600.0, -200.0, floor), 12));
+    let reader: CellReader = Arc::new(move |cell: GlobalFormId| {
+        let inn = cell == gid(fx::INN);
+        let mut actor = innkeeper();
+        let bed = &mut actor.spec.packages[0].location;
+        bed.as_mut().expect("a bed").radius = radius;
+        if let Some(town) = actor.places[0].own.as_mut() {
+            town.radius = radius;
+        }
+        Some(CellAi {
+            cell,
+            navmeshes: if inn {
+                vec![Arc::clone(&mesh)]
+            } else {
+                Vec::new()
+            },
+            actors: if inn { vec![actor] } else { Vec::new() },
+            disabled: Vec::new(),
+            doors: Vec::new(),
+            furniture: Vec::new(),
+            inner_doors: Vec::new(),
+        })
+    });
+    let mut g = Game::build(21.99, reader, true, 1.0e6);
+    g.until(|g| g.running());
+    let far = Vec3::new(0.0, 700.0, floor);
+    g.ai.driver.ai.teleport(gid(ACTOR), far);
+    g
+}
+
+/// How far from the door's origin she runs, in plan view.
+fn from_the_door(g: &Game) -> Option<f32> {
+    Some(g.ai.driver.ai.actor(gid(ACTOR))?.feet().truncate().length())
+}
+
+/// A walk that ended at a door goes through it: under a door whose origin
+/// is below the floor (Helgen's keep's way out), and short of it by what
+/// the package's location allows.
+#[test]
+fn a_walk_that_ends_at_a_door_goes_through_it() {
+    for (floor, radius) in [(68.0, 150.0), (-68.0, 150.0), (0.0, 256.0), (0.0, 500.0)] {
+        let mut g = walking_to_the_door(floor, radius);
+        for _ in 0..600 {
+            g.frame();
+            if !g.running() {
+                break;
+            }
+        }
+        let at = from_the_door(&g);
+        assert_eq!(at, None, "floor {floor}, radius {radius}");
+    }
+}
+
+/// One on a floor above or below a door is not at it.
+#[test]
+fn a_door_a_floor_away_is_not_reached() {
+    for floor in [200.0, -200.0] {
+        let mut g = walking_to_the_door(floor, 150.0);
+        for _ in 0..600 {
+            g.frame();
+        }
+        let at = from_the_door(&g);
+        assert!(at.is_some_and(|d| d < 200.0), "floor {floor}: {at:?}");
+    }
+}
+
 /// Issue #77 review: a cell read that arrives after the cell went still
 /// teaches the AI its doors.
 #[test]

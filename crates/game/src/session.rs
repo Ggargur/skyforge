@@ -38,6 +38,7 @@ mod console_acts;
 mod console_ai;
 mod console_camera;
 mod console_player;
+pub(crate) mod console_screen;
 mod controls;
 mod crafting;
 mod fast_travel;
@@ -1062,9 +1063,15 @@ impl<A: AudioOut> Session<A> {
     /// Whether the world stands still: a menu that pauses is up
     /// ([`sky_ui::UiLayer::pauses_game`]), or the host said so.
     pub fn world_paused(&self) -> bool {
+        self.console_is_open() || self.world_paused_under_console()
+    }
+
+    /// [`Session::world_paused`] with the console left out: what a command
+    /// typed in it finds under way.
+    fn world_paused_under_console(&self) -> bool {
         self.paused_by_host
             || self.loading.up
-            || self.ui.as_ref().is_some_and(UiLayer::pauses_game)
+            || (self.ui.as_ref()).is_some_and(UiLayer::pauses_game_under_console)
             // `tfc 1`.
             || self.play.free_camera.is_some_and(|f| f.frozen)
     }

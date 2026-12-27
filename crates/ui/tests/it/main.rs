@@ -3,6 +3,7 @@
 //! line here. One file's tests: `cargo test -p sky-ui --test it <file>::`.
 
 mod books;
+mod console;
 mod crafting_menu;
 mod favorites_menu;
 mod hud_modes;

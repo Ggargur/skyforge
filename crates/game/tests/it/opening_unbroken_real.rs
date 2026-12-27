@@ -261,6 +261,20 @@ pub(crate) fn attack_done(r: &Headless, stage: u16) -> bool {
     quest.is_some_and(|q| q.stages_done.contains(&stage))
 }
 
+/// Both positions are feet: a point a turn of the stairs below or above is
+/// not reached.
+fn reached(here: glam::Vec3, p: glam::Vec3) -> bool {
+    p.truncate().distance(here.truncate()) < 55.0 && (p.z - here.z).abs() < 100.0
+}
+
+/// The points of the navmesh's way from `from` to `to`, the next one last;
+/// none where it knows no way.
+fn way_round(r: &Headless, from: glam::Vec3, to: glam::Vec3) -> Vec<glam::Vec3> {
+    let ai = r.session.ai().expect("the AI");
+    let path = ai.driver.nav.find_path(from, to, Default::default());
+    path.map_or(Vec::new(), |p| p.points.into_iter().skip(1).rev().collect())
+}
+
 /// The player at its keys: it goes the way Ralof went, watching him also
 /// while it stands, and turns by the mouse.
 #[derive(Default, Clone)]
@@ -284,6 +298,12 @@ pub(crate) struct Follower {
     pub(crate) other: Option<u32>,
     /// It comes up to the one followed, who has stopped.
     close: bool,
+    /// The way round what it was caught on, the next point last.
+    round: Vec<glam::Vec3>,
+    /// It has walked off the trail by [`Follower::head`].
+    headed: bool,
+    /// Where [`Follower::go_to`] walks to by `round`, and its frames so far.
+    bound: Option<(glam::Vec2, u32)>,
 }
 
 impl Follower {
@@ -303,6 +323,13 @@ impl Follower {
             repeat: false,
             text: None,
         }
+    }
+
+    /// The player was put elsewhere, by a load: it goes on from the point
+    /// of the trail nearest to it.
+    pub(crate) fn moved(&mut self) {
+        self.headed = true;
+        self.bound = None;
     }
 
     /// Lets go of the keys.
@@ -349,22 +376,23 @@ impl Follower {
         let me = r.session.runtime().expect("scripts").player();
         let here = position(r, me);
         self.watch(r);
-        if self.back > 0 {
-            self.back -= 1;
-            let mut input = Input::default();
-            if self.forward {
-                self.forward = false;
-                input.keys.push(Self::key(KeyCode::KeyW, false));
-            }
-            input.keys.push(Self::key(KeyCode::KeyS, self.back > 0));
-            step(r, &input);
+        if self.backs_off(r) {
             return;
         }
-        // Both positions are feet: a point a turn of the stairs below or
-        // above is not reached.
-        while self.at + 1 < self.trail.len()
-            && self.trail[self.at].truncate().distance(here.truncate()) < 55.0
-            && (self.trail[self.at].z - here.z).abs() < 100.0
+        // What `go_to` walked by is over.
+        self.bound = None;
+        // Sent straight past points of the trail: it goes on from the
+        // nearest one, not back to the one it left.
+        if std::mem::take(&mut self.headed) && !self.trail.is_empty() {
+            self.at = self.nearest_of(here, self.trail.len());
+            self.round.clear();
+        }
+        while self.round.last().is_some_and(|p| reached(here, *p)) {
+            self.round.pop();
+        }
+        while self.round.is_empty()
+            && self.at + 1 < self.trail.len()
+            && reached(here, self.trail[self.at])
         {
             self.at += 1;
         }
@@ -376,7 +404,9 @@ impl Follower {
             self.at = self.nearest_of(here, self.trail.len());
         }
         self.at_carpet = inside;
-        let to = if inside { CARPET } else { self.trail[self.at] } - here;
+        let next = self.round.last().copied();
+        let next = next.unwrap_or(self.trail[self.at]);
+        let to = if inside { CARPET } else { next } - here;
         let near = if inside { 30.0 } else { 90.0 };
         // Hadvar is followed from a few steps back: at his heels it would
         // be in his way when he steps back.
@@ -384,7 +414,8 @@ impl Follower {
         let at_heels = self.other.is_some() && self.leader(r).distance(here) < keep;
         let go = r.session.player_controls().movement
             && !at_heels
-            && (to.truncate().length() > near || (!inside && self.at + 1 < self.trail.len()));
+            && (to.truncate().length() > near
+                || (!inside && (self.at + 1 < self.trail.len() || !self.round.is_empty())));
         // No actor walks through the player: one who stands in Ralof's way
         // on the stairs or at the door steps back.
         let leader = self.leader(r);
@@ -420,12 +451,19 @@ impl Follower {
                 // Jumping did not do it: back a little way.
                 self.caught += 1;
                 if self.caught.is_multiple_of(3) {
-                    // A few steps back first: a straight line to the
-                    // next point can have the stair's pillar in it.
+                    // A straight line to the next point has something
+                    // in it, a wall or the stair's pillar: round by the
+                    // navmesh, as one who sees the way would go.
+                    self.round = way_round(r, here, self.trail[self.at]);
+                    // With no way known, or caught on it too: a few
+                    // steps back, and from further back on the trail.
                     // A fall off the stairs leaves it far down the way.
-                    let near = self.nearest_of(here, self.at + 1);
-                    self.at = near.min(self.at.saturating_sub(3));
-                    self.back = 8;
+                    if self.round.is_empty() || self.caught.is_multiple_of(6) {
+                        let near = self.nearest_of(here, self.at + 1);
+                        self.at = near.min(self.at.saturating_sub(3));
+                        self.round.clear();
+                        self.back = 8;
+                    }
                 }
             }
             self.was_at = here;
@@ -439,9 +477,26 @@ impl Follower {
         }
     }
 
+    /// A frame of the steps back, when some are left.
+    fn backs_off(&mut self, r: &mut Headless) -> bool {
+        if self.back == 0 {
+            return false;
+        }
+        self.back -= 1;
+        let mut input = Input::default();
+        if self.forward {
+            self.forward = false;
+            input.keys.push(Self::key(KeyCode::KeyW, false));
+        }
+        input.keys.push(Self::key(KeyCode::KeyS, self.back > 0));
+        step(r, &input);
+        true
+    }
+
     /// Walks straight at `to`, jumping all the way when `jump`.
     pub(crate) fn head(&mut self, r: &mut Headless, to: glam::Vec3, jump: bool) {
         use std::f32::consts::{PI, TAU};
+        self.headed = true;
         let me = r.session.runtime().expect("scripts").player();
         let to = to - position(r, me);
         let go = r.session.player_controls().movement && to.truncate().length() > 40.0;
@@ -461,6 +516,46 @@ impl Follower {
             input.keys.push(Self::key(KeyCode::Space, ground));
         }
         step(r, &input);
+    }
+
+    /// Walks on to `to` by the navmesh's way, straight where it knows
+    /// none. Caught on something, it looks for the way again and jumps,
+    /// and every second time steps back first.
+    pub(crate) fn go_to(&mut self, r: &mut Headless, to: glam::Vec3) {
+        if self.backs_off(r) {
+            return;
+        }
+        let here = position(r, r.session.runtime().expect("scripts").player());
+        // A way to somewhere else does not lead there.
+        let frames = match self.bound {
+            Some((at, n)) if at == to.truncate() => n + 1,
+            _ => {
+                self.round.clear();
+                self.caught = 0;
+                0
+            }
+        };
+        self.bound = Some((to.truncate(), frames));
+        if frames.is_multiple_of(30) {
+            if frames > 0 && here.distance(self.was_at) < 40.0 {
+                self.caught += 1;
+                self.round.clear();
+                if self.caught.is_multiple_of(2) {
+                    self.back = 8;
+                }
+            } else {
+                self.caught = 0;
+            }
+            self.was_at = here;
+        }
+        if self.round.is_empty() {
+            self.round = way_round(r, here, to);
+        }
+        while self.round.len() > 1 && self.round.last().is_some_and(|p| reached(here, *p)) {
+            self.round.pop();
+        }
+        let next = self.round.last().copied().unwrap_or(to);
+        self.head(r, next, self.caught > 0);
     }
 
     /// Follows until `MQ101DragonAttack` has done `stage`.

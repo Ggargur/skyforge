@@ -311,6 +311,7 @@ type Default_ = (&'static str, &'static [u16], &'static [u16]);
 
 /// The default keys (UESP "Skyrim:Controls"), as the game binds them.
 const DEFAULT_GAMEPLAY: &[Default_] = &[
+    ("Console", &[0x29, 0x94], &[]),
     ("Forward", &[0x11], &[]),
     ("Back", &[0x1f], &[]),
     ("Strafe Left", &[0x1e], &[]),
@@ -409,6 +410,30 @@ impl Default for ControlMap {
                 .collect();
         }
         ControlMap { contexts }
+    }
+}
+
+/// The character a key press typed, of the system's `text` for it. `base`
+/// is what the key types alone, and `accent` a dead key that opened or shut
+/// the console and has composed with nothing since: it types nothing, so it
+/// is taken off again, whether the system left it before the character or
+/// made one of the two.
+pub fn typed_char(text: &str, base: Option<char>, accent: Option<char>) -> Option<char> {
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    let Some(accent) = accent else {
+        return Some(first);
+    };
+    if first == accent {
+        return Some(chars.next().unwrap_or(first));
+    }
+    match base {
+        Some(b) if !first.is_ascii() && b.is_ascii_alphabetic() => Some(if first.is_uppercase() {
+            b.to_ascii_uppercase()
+        } else {
+            b
+        }),
+        _ => Some(first),
     }
 }
 
@@ -655,5 +680,22 @@ impl PointerGrab {
     /// Whether a mouse motion moves the view.
     pub fn takes_motion(&mut self) -> bool {
         self.held && !std::mem::take(&mut self.skip)
+    }
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::typed_char;
+
+    #[test]
+    fn the_console_keys_dead_accent_is_taken_off_the_next_character() {
+        let grave = Some('`');
+        assert_eq!(typed_char("h", Some('h'), grave), Some('h'));
+        assert_eq!(typed_char("`h", Some('h'), grave), Some('h'));
+        assert_eq!(typed_char("è", Some('e'), grave), Some('e'));
+        assert_eq!(typed_char("È", Some('e'), grave), Some('E'));
+        assert_eq!(typed_char("è", Some('e'), None), Some('è'));
+        assert_eq!(typed_char("é", Some(';'), grave), Some('é'));
+        assert_eq!(typed_char("", None, grave), None);
     }
 }

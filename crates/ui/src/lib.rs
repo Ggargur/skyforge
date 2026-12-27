@@ -15,6 +15,7 @@
 //!   activate prompt, notifications) and Papyrus message boxes.
 //! - [`dialogue_menu`]: the speaker's subtitle and the player's topics.
 //! - [`item_menu`]: the inventory, container and barter menus.
+//! - [`console_menu`]: the console.
 //! - [`translations`]: the `$` strings, translated in static text and in
 //!   text the movies set.
 //! - [`lockpicking_menu`]: the lockpicking menu's bar (the lock is the
@@ -31,6 +32,7 @@ pub mod assets;
 pub mod book_menu;
 pub mod book_pictures;
 pub mod bridge;
+pub mod console_menu;
 pub mod crafting_menu;
 pub mod dialogue_menu;
 pub mod fonts;
@@ -62,6 +64,7 @@ mod wheel;
 
 pub use assets::UiAssets;
 pub use book_menu::{BookClick, BookEvent, BookMenu, BookPages};
+pub use console_menu::ConsoleMenu;
 pub use crafting_menu::{
     CardExtra, CraftingCategory, CraftingEvent, CraftingItem, CraftingKind, CraftingMenu,
     CraftingView, Requirement, Sub,

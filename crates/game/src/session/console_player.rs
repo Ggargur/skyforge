@@ -206,9 +206,13 @@ impl<A: AudioOut> Session<A> {
             return Err("it is disabled, deleted or taken".into());
         }
         if by == me {
-            let menu = self.ui.as_ref().is_some_and(|ui| ui.wants_input());
+            let menu = self
+                .ui
+                .as_ref()
+                .is_some_and(sky_ui::UiLayer::wants_input_under_console);
             let dead = self.rt()?.is_dead(me);
-            if self.may_start().is_err() || menu || self.world_paused() || dead {
+            let stopped = self.world_paused_under_console();
+            if self.may_start().is_err() || menu || stopped || dead {
                 return Err("not now: a menu, a trip, a load or a death is under way".into());
             }
         } else if self.rt()?.actor_value(by, "health").is_none() || self.rt()?.is_dead(by) {

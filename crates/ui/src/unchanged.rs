@@ -78,7 +78,12 @@ impl Picture {
     /// Adds `list`; false when the list does not settle its picture.
     fn list(&mut self, list: &CommandList) -> bool {
         self.put([list.commands.len() as u64]);
-        list.commands.iter().all(|c| self.command(c))
+        // A list's own masks are over with it; the one it is drawn inside
+        // goes on.
+        let masking = self.masking;
+        let settled = list.commands.iter().all(|c| self.command(c));
+        self.masking = masking;
+        settled
     }
 
     fn command(&mut self, command: &Command) -> bool {
@@ -334,5 +339,105 @@ impl RenderBackend for Unchanged {
         with_rgba: RgbaBufRead,
     ) -> Result<(), Error> {
         self.inner.resolve_sync_handle(handle, with_rgba)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ruffle_render::backend::{ShapeHandle, ShapeHandleImpl};
+    use ruffle_render::commands::CommandList;
+    use swf::Fixed8;
+
+    #[derive(Debug)]
+    struct Shape;
+    impl ShapeHandleImpl for Shape {}
+
+    fn shape(handle: &ShapeHandle, alpha: f32, x: f64) -> Command {
+        let mut transform = Transform::default();
+        transform.color_transform.a_multiply = Fixed8::from_f32(alpha);
+        transform.matrix.tx = swf::Twips::from_pixels(x);
+        Command::RenderShape {
+            shape: handle.clone(),
+            transform,
+        }
+    }
+
+    fn list(commands: Vec<Command>) -> CommandList {
+        let mut list = CommandList::new();
+        list.commands = commands;
+        list
+    }
+
+    fn words(commands: Vec<Command>) -> Option<Vec<u64>> {
+        let mut picture = Picture::default();
+        picture.list(&list(commands)).then_some(picture.words)
+    }
+
+    #[test]
+    fn a_clear_shape_counts_only_in_the_drawing_of_a_mask() {
+        let handle = ShapeHandle(Arc::new(Shape));
+        let at = |x| words(vec![shape(&handle, 0.0, x)]);
+        assert_eq!(at(0.0), at(5.0), "clear: nothing drawn wherever it is");
+        let masked = |x| {
+            words(vec![
+                Command::PushMask,
+                shape(&handle, 0.0, x),
+                Command::ActivateMask,
+                Command::DeactivateMask,
+                shape(&handle, 0.0, x),
+                Command::PopMask,
+            ])
+        };
+        assert_ne!(
+            masked(0.0),
+            masked(5.0),
+            "a mask's shape cuts however clear"
+        );
+        let under = |x| {
+            words(vec![
+                Command::PushMask,
+                Command::ActivateMask,
+                shape(&handle, 0.0, x),
+            ])
+        };
+        assert_eq!(under(0.0), under(5.0), "clear under a mask");
+    }
+
+    #[test]
+    fn a_blends_own_mask_does_not_end_the_one_it_is_drawn_in() {
+        let handle = ShapeHandle(Arc::new(Shape));
+        let inner = || {
+            list(vec![
+                Command::PushMask,
+                Command::ActivateMask,
+                Command::DeactivateMask,
+                Command::PopMask,
+            ])
+        };
+        let at = |x| {
+            words(vec![
+                Command::PushMask,
+                Command::Blend(inner(), RenderBlendMode::Builtin(swf::BlendMode::Layer)),
+                shape(&handle, 0.0, x),
+                Command::ActivateMask,
+            ])
+        };
+        assert_ne!(at(0.0), at(5.0));
+    }
+
+    #[test]
+    fn a_shader_blend_is_never_left_as_it_was() {
+        let shader = PixelBenderShaderHandle(Arc::new(Shader));
+        let blend = Command::Blend(list(Vec::new()), RenderBlendMode::Shader(shader));
+        assert_eq!(words(vec![blend]), None);
+    }
+
+    #[derive(Debug)]
+    struct Shader;
+    impl ruffle_render::pixel_bender::PixelBenderShaderImpl for Shader {
+        fn parsed_shader(&self) -> &PixelBenderShader {
+            unreachable!("not looked at")
+        }
     }
 }
