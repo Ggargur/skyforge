@@ -35,6 +35,8 @@ mod common;
 mod console;
 #[cfg(unix)]
 mod console_socket;
+#[cfg(unix)]
+mod ctl;
 mod constellation_real;
 mod controls;
 mod controls_real;

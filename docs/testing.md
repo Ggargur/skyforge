@@ -203,6 +203,31 @@ console's words.
 | `look <path>` | the next presented frame, as a PNG at a full path where no file is. A hidden window presents none, and the request gives up |
 | `stop` | ends the game, as closing the window does (no save of its own) |
 
+`--console-socket` with no path puts it at `$XDG_RUNTIME_DIR/skyforge.sock`.
+
+`skyforge-ctl` (`crates/ctl`, built by `cargo build -p sky-ctl`) speaks the
+protocol, so no other tool is needed. It builds without the renderer and
+holds no state: `--help`, of each command too, shows how it is written.
+
+```sh
+skyforge-ctl start --data "$SKYRIM_DATA" --cell WhiterunBanneredMare
+skyforge-ctl look before.png
+skyforge-ctl keys 60 w
+skyforge-ctl look after.png
+skyforge-ctl compare before.png after.png difference.png
+skyforge-ctl stop
+```
+
+`start` takes the viewer's flags, returns once `ready` answers and leaves the
+game running, its output in `<socket>.log`. It runs the `skyforge-viewer`
+beside itself (else in `$PATH`, or `--viewer`): build both. A bug's steps are
+kept as a file of requests, one a line, and played with `skyforge-ctl run
+steps.txt` (`#` starts a remark, `ready` there and on the command line waits
+up to 120 s, `state` is `console state`). What a script can rely on: stdout
+holds answers only, and the exit code is 0 only if every request was answered
+`ok`; `run` stops at the first that was not and names its line. `compare`
+needs no game and exits 0 whether or not the pictures differ.
+
 The keys named are physical ones, pressed as the player's are: what they do
 follows the bindings, and they reach whatever has the input, a menu too. The
 mouse buttons are not there yet. A hold counts on under a loading screen,

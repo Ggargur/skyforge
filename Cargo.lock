@@ -4123,6 +4123,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sky-ctl"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "png",
+ "tempfile",
+]
+
+[[package]]
 name = "sky-dds"
 version = "0.1.0"
 dependencies = [
@@ -4154,6 +4164,7 @@ dependencies = [
  "sky-ai",
  "sky-audio",
  "sky-conditions",
+ "sky-ctl",
  "sky-dds",
  "sky-esp",
  "sky-hkx",

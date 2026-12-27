@@ -492,11 +492,12 @@ struct Args {
     /// menus.
     #[arg(long, value_parser = sky_game::ui::parse_ui_key_at)]
     ui_key_at: Vec<(u64, sky_ui::UiKey)>,
-    /// Listen on a Unix socket at this path for console lines, keys and
-    /// pictures (docs/testing.md). Its folder must be yours alone, such as
-    /// `$XDG_RUNTIME_DIR`.
+    /// Listen on a Unix socket for console lines, keys and pictures
+    /// (docs/testing.md), at this path or, with none given, at
+    /// `$XDG_RUNTIME_DIR/skyforge.sock`, where `skyforge-ctl` looks. Its
+    /// folder must be yours alone.
     #[arg(long)]
-    console_socket: Option<PathBuf>,
+    console_socket: Option<Option<PathBuf>>,
 }
 /// Frames whose times `--max-frames` runs report.
 const FRAME_TIMES: usize = 300;
@@ -2030,11 +2031,11 @@ fn main() -> Result<()> {
         (Some(vfs), None)
     };
     // Before the data is read, so that a refused path fails at once.
-    let socket = args
-        .console_socket
-        .as_deref()
-        .map(ConsoleSocket::open)
-        .transpose()?;
+    let socket = match &args.console_socket {
+        Some(Some(path)) => Some(ConsoleSocket::open(path)?),
+        Some(None) => Some(ConsoleSocket::open(&sky_ctl::default_socket()?)?),
+        None => None,
+    };
     let event_loop = EventLoop::new()?;
     let now = Instant::now();
     let ini_text = match &instance_sources {
