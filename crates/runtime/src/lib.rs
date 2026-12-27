@@ -403,6 +403,7 @@ pub use activate_parents::{MAX_DELAYED, check_left};
 mod activation;
 pub mod actor_values;
 mod actors;
+pub use actors::MAX_FORCED_LANDINGS;
 pub mod alchemy;
 mod alias_area;
 pub mod alias_items;

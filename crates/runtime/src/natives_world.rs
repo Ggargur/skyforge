@@ -531,6 +531,18 @@ fn set_allow_flying(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::None)
 }
 
+fn set_forced_landing_marker(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    st.force_landing(id, form_arg(c, 0));
+    Ok(Value::None)
+}
+
+fn get_forced_landing_marker(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let id = this_actor(st, c)?;
+    let marker = st.forced_landing_marker(id);
+    Ok(marker.map_or(Value::None, |m| st.form_value(m)))
+}
+
 fn is_allowed_to_fly(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
     Ok(Value::Bool(st.allowed_to_fly(id)))
@@ -851,6 +863,14 @@ fn push_actor_away(st: &mut State, c: &NativeCall<'_>) -> Res {
     if let Some(target) = form_arg(c, 0) {
         st.push_actor_away(source, target, float(c, 1, 0.0));
     }
+    Ok(Value::None)
+}
+
+/// `KnockAreaEffect(afMagnitude, afRadius)`: the game knocks the actors
+/// around this reference.
+fn knock_area_effect(st: &mut State, c: &NativeCall<'_>) -> Res {
+    let source = this_form(c)?;
+    st.knock_area(source, float(c, 0, 0.0), float(c, 1, 0.0));
     Ok(Value::None)
 }
 
@@ -1221,6 +1241,8 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "IsGhost") => is_ghost,
         ("Actor", "GetLeveledActorBase") => get_leveled_actor_base,
         ("Actor", "SetAllowFlying") | ("Actor", "SetAllowFlyingEx") => set_allow_flying,
+        ("Actor", "SetForcedLandingMarker") => set_forced_landing_marker,
+        ("Actor", "GetForcedLandingMarker") => get_forced_landing_marker,
         ("Actor", "IsAllowedToFly") => is_allowed_to_fly,
         ("Actor", "CanFlyHere") => can_fly_here,
         ("Actor", "SetRace") => set_race,
@@ -1255,6 +1277,7 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetVoiceRecoveryTime") => get_voice_recovery_time,
         ("Actor", "SetVoiceRecoveryTime") => set_voice_recovery_time,
         ("ObjectReference", "PushActorAway") => push_actor_away,
+        ("ObjectReference", "KnockAreaEffect") => knock_area_effect,
         ("Spell" | "Scroll", "Cast") => spell_cast,
         ("Spell", "RemoteCast") => spell_remote_cast,
         ("Spell", "IsHostile") => spell_is_hostile,

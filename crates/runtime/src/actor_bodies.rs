@@ -158,7 +158,7 @@ impl State {
     }
 
     /// Whether the two stand in one interior or one worldspace.
-    fn same_space(&mut self, a: GlobalFormId, b: GlobalFormId) -> bool {
+    pub(crate) fn same_space(&mut self, a: GlobalFormId, b: GlobalFormId) -> bool {
         let (a, b) = (self.parent_cell(a), self.parent_cell(b));
         let space = |c: Option<GlobalFormId>| match c.and_then(|c| self.world.cell_space(c)) {
             Some(CellSpace::Exterior { world, .. }) => Some(world),

@@ -1252,6 +1252,17 @@ impl Runtime {
         lock(&self.shared).push_actor_away(source, target, force);
     }
 
+    /// `KnockAreaEffect`: the game knocks the actors around `source`
+    /// ([`crate::magic::MagicEvent::Knock`]).
+    pub fn knock_area(&mut self, source: GlobalFormId, magnitude: f32, radius: f32) {
+        lock(&self.shared).knock_area(source, magnitude, radius);
+    }
+
+    /// Whether the two stand in one interior or one worldspace.
+    pub fn same_space(&self, a: GlobalFormId, b: GlobalFormId) -> bool {
+        lock(&self.shared).same_space(a, b)
+    }
+
     /// Disables or enables a reference without an enable parent, as a
     /// script's `Disable` / `Enable` (a summoned creature that goes).
     /// Whether it changed.
@@ -1932,6 +1943,11 @@ impl Runtime {
     /// `IsAllowedToFly` (`SetAllowFlying`, Dragonrend).
     pub fn allowed_to_fly(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).allowed_to_fly(actor)
+    }
+
+    /// The marker `actor` is obliged to land at (`SetForcedLandingMarker`).
+    pub fn forced_landing_marker(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        lock(&self.shared).forced_landing_marker(actor)
     }
 
     /// `Game.TeachWord`.
@@ -2754,6 +2770,21 @@ impl Runtime {
     /// Whether a script marked the location cleared.
     pub fn location_cleared(&self, location: GlobalFormId) -> bool {
         lock(&self.shared).location_cleared(location)
+    }
+
+    /// Whether the player does not animate on the furniture `furniture`:
+    /// its base has the keyword of the default object `AFNP` (xEdit's
+    /// `DOBJ`: "Keyword - Activator Furniture No Player"), as levers and
+    /// pull chains do. Others still use it.
+    pub fn player_stays_off(&mut self, furniture: GlobalFormId) -> bool {
+        let Some(keyword) = self.world().default_object(*b"AFNP") else {
+            return false;
+        };
+        let mut st = lock(&self.shared);
+        let Some(base) = st.reference(furniture).and_then(|r| r.base) else {
+            return false;
+        };
+        st.has_keyword(base, keyword)
     }
 
     /// Whether the actor's record keeps it off the stealth meter

@@ -432,6 +432,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         off_stealth_meter,
         cleared,
         flying,
+        forced_landing,
         sight,
         delayed_activations,
         object_states,
@@ -507,6 +508,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     );
     list("cleared", cleared, &b.cleared, &mut o);
     list("flying", flying, &b.flying, &mut o);
+    list("forced_landing", forced_landing, &b.forced_landing, &mut o);
     list(
         "sight",
         &sight.registrations,

@@ -188,6 +188,9 @@ fn the_system_page_saves_and_loads_like_the_quick_keys() {
 
     // A new save, then over it.
     set_health(&mut r, 222.0);
+    // A save's time is kept to the second: the new one gets a later one
+    // than the quicksave, whose copies below would else tie with it.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     system_entry(&mut r, 1);
     // "New save" and the quicksave.
     listed(&mut r, 2);

@@ -458,6 +458,7 @@ impl State {
         // TODO(unverified): that a reset puts the actor back on the meter.
         self.actors.off_stealth_meter.remove(&id);
         self.actors.flying.remove(&id);
+        self.actors.forced_landing.remove(&id);
         // A reset parts a cart and its horse.
         self.tethers.retain(|&cart, t| cart != id && t.horse != id);
         self.riders.retain(|&r, v| r != id && *v != id);

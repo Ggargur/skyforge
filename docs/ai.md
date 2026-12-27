@@ -617,6 +617,12 @@ the data and unverified. The victim's idle has an enter and no exit; such a
 pose is left with `IdleForceDefaultState`. The player takes no marker that
 asks a keyword.
 
+**Furniture the player does not animate on.** A base with the keyword of the
+default object `AFNP` (xEdit's `DOBJ`: "Keyword - Activator Furniture No
+Player"; the masters have 7 such bases, levers and pull chains) does not take
+the player: activating it runs its scripts and activate children, and he stays
+as he is. Actors use it as any furniture.
+
 **Sitting down does things.** An actor on its marker activates the furniture,
 so its scripts get `OnActivate`. A clip that raises `KillActor` kills the
 actor playing it, with no killer, and one that raises `Decapitate` takes its
@@ -762,6 +768,17 @@ counts as arrived. A fight that would have it on foot does not take it down
   6 and 1.5 radii out and only on the line; one that gets nearer than that
   off the line goes out again (the line and its numbers are ours). Until the
   perch's cell is loaded the dragon flies as to any place.
+
+**A forced landing marker** (`Actor.SetForcedLandingMarker`, CK wiki
+"SetForcedLandingMarker - Actor": the place at which the actor must land from
+flight) takes the next landing: a fight's ground attack, a patrol's end or
+coming down with nothing to fly to. A package that has it sit on a perch or a
+marker still gets it there: in "Alduin's Bane" the scene sends Alduin to the
+word wall after the quest has set his landing marker. The marker does not call
+the flier down by itself (both TODO(unverified)), and `SetAllowFlying(false)`
+or Dragonrend still brings it down where it is. It is kept (saved in `NATV`)
+until set to None; a reset or a delete clears it. A marker in another space
+is not used.
 
 A package whose tree hovers and waits between shouts
 (`dunCGAlduinShoutFromHoverMultipleTargetsRepeatTemplate`) hovers; its

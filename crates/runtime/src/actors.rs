@@ -68,6 +68,9 @@ pub(crate) struct Traits {
     facts: Option<BaseFacts>,
 }
 
+/// Actors a script obliges to land somewhere, at most.
+pub const MAX_FORCED_LANDINGS: usize = 1 << 10;
+
 #[derive(Default)]
 pub(crate) struct ActorData {
     pub(crate) states: HashMap<GlobalFormId, ActorState>,
@@ -103,6 +106,8 @@ pub(crate) struct ActorData {
     pub(crate) cleared: HashMap<GlobalFormId, bool>,
     /// References `Actor.SetAllowFlying` changed.
     pub(crate) flying: HashMap<GlobalFormId, bool>,
+    /// Where `SetForcedLandingMarker` obliges a flier to land, by actor.
+    pub(crate) forced_landing: HashMap<GlobalFormId, GlobalFormId>,
     /// The reference each base was last asked of
     /// (`Actor.GetLeveledActorBase`): whose race and sex the base answers
     /// with. Not saved: the scripts ask again each time.
@@ -813,6 +818,26 @@ impl State {
         self.actors.flying.get(&actor) != Some(&false)
             && self.av_get(actor, "dragonrend").is_none_or(|v| v <= 0.0)
             && !self.has_effect_on(actor, "dragonrend")
+    }
+
+    /// The marker `actor` is obliged to land at, if a script set one.
+    pub fn forced_landing_marker(&self, actor: GlobalFormId) -> Option<GlobalFormId> {
+        self.actors.forced_landing.get(&actor).copied()
+    }
+
+    /// `SetForcedLandingMarker`; None clears it. At most
+    /// [`MAX_FORCED_LANDINGS`] actors are kept.
+    pub fn force_landing(&mut self, actor: GlobalFormId, marker: Option<GlobalFormId>) {
+        let kept = &mut self.actors.forced_landing;
+        match marker {
+            None => {
+                kept.remove(&actor);
+            }
+            Some(m) if kept.len() < MAX_FORCED_LANDINGS || kept.contains_key(&actor) => {
+                kept.insert(actor, m);
+            }
+            Some(_) => {}
+        }
     }
 
     /// Whether a script marked the location cleared.
