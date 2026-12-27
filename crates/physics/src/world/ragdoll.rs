@@ -34,9 +34,7 @@ use rapier3d::prelude::{
 
 use super::{CollisionWorld, body_mass, draw_id, game_point, havok_point, joint, quat_of, solid};
 use crate::build::{Role, model_shapes};
-use crate::collision::{
-    BodyParams, Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece,
-};
+use crate::collision::{BodyParams, Frame, Joint, JointKind, ModelCollision, Motion, Part, Piece};
 use crate::fall::{Tumble, deep_water};
 use crate::hull::{CONTROLLER_LAYER, Hull, HullPart};
 use crate::player::PlayerConfig;
