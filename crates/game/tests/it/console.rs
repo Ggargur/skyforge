@@ -15,6 +15,12 @@ fn ready() -> Headless {
     r
 }
 
+/// The string tables are read by a thread: until they are in, the console
+/// names a form by its editor id.
+fn wait_for_names(r: &mut Headless) {
+    r.until("the string tables", 120, |s, _| !s.names_pending());
+}
+
 fn has(r: &mut Headless, line: &str, part: &str) {
     let reply = r.session.console(line);
     assert!(reply.contains(part), "{line}: {reply}");
@@ -150,6 +156,7 @@ fn the_commands_change_the_game_over_the_games_data() {
     let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
         return;
     };
+    wait_for_names(&mut r);
     has(&mut r, "player.additem F 100", "added 100 of Gold");
     has(&mut r, "player.additem gold001 -1", "above 0");
     has(&mut r, "player.additem 13480 1", "no item");
@@ -225,6 +232,7 @@ fn the_readers_answer_over_the_games_data() {
     let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
         return;
     };
+    wait_for_names(&mut r);
     has(&mut r, "getstage mq103", "GetStage >> ");
     let rt = r.session.runtime_mut().expect("runtime");
     let gold = GlobalFormId::new(0, 0xF);

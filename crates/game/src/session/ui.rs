@@ -84,6 +84,12 @@ impl<A: AudioOut> Session<A> {
         self.pending_names = Some(rx);
     }
 
+    /// The string tables are still being read: until they are in, what
+    /// shows a name shows the editor id.
+    pub fn names_pending(&self) -> bool {
+        self.pending_names.is_some()
+    }
+
     pub(super) fn poll_names(&mut self) {
         let Some(rx) = &self.pending_names else {
             return;
