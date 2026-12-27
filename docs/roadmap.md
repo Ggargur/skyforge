@@ -73,7 +73,8 @@ Done:
 - Quests, stages, aliases (their items and packages), scenes and the story manager
 - Main quest mechanics: walk-through doors, force-greets, packages that shout, cast or use weapons, things that break
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
-- Opening: a new game runs by itself into Helgen's keep; Hadvar's side plays to the first fight, Ralof's to the torture room
+- Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
+- In the keep, Hadvar's side plays to the first fight, Ralof's to the torture room
 
 Open:
 - The rest of the keep and the opening (#288)
@@ -93,7 +94,7 @@ Open:
 ### Physics
 
 Done:
-- Static collision, player, clutter, joints, triggers, ragdolls, dropped items, creature hulls, falling damage
+- Static collision, player, swimming and drowning, clutter, joints, triggers, ragdolls, dropped items, creature hulls, falling damage
 
 Open:
 - Skinned constraints and motors (#95); ragdoll weights look wrong (#602); killmove and ragdoll leftovers (#190)
@@ -128,8 +129,8 @@ Done:
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 
 Open:
-- Guards opening the cell door, jail details (#263); killmove victim graph (#241); blood follow-ups (#351)
-- Crime edge cases (#306, #369); stamina costs, critical hits (#516); detection rules (#131, #493)
+- Guards opening the cell door, jail details (#263); blood follow-ups (#351)
+- Crime edge cases (#306, #369); stamina for sprinting and blocking, critical hits (#516); detection rules (#131, #493)
 - Guards do not attack when an arrest talk is left unanswered (#602)
 
 ### Items
@@ -152,7 +153,7 @@ Done:
 
 Open:
 - Get-up pose matcher, creatures' get-up (#236); bound weapons, reanimation, invisibility and other effects (#129)
-- Magic menu follow-ups (#313); runes and hazards (#516)
+- Magic menu follow-ups (#313); runes and the other hazards (#516)
 - Area spells hurt the caster, no casting animation, a spell in one hand blocks the other's strike (#602)
 
 ### Progression
@@ -168,12 +169,12 @@ Open:
 ### Dialogue
 
 Done:
-- Topics, voice lines, lip sync, emotion, subtitles, services, persuade, bribe and intimidate
+- Topics, voice lines, lip sync, emotion, subtitles, services, persuade and intimidate
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
-- Which line is said (#516); a line of Hamal's is heard from anywhere (#602)
+- Which line is said, bribes cannot be paid (#516); a line of Hamal's is heard from anywhere (#602)
 
 ### Survival Mode
 
