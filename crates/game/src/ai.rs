@@ -2121,6 +2121,7 @@ impl AiDriver {
         for g in self.player_graphs() {
             g.stop_pair();
             g.stop_lunge();
+            g.drop_cast();
         }
         self.combat.loaded();
         self.player_act(PlayerAct::Block(false));
@@ -2149,6 +2150,10 @@ impl AiDriver {
         dt: f32,
         footstep_actor: GlobalFormId,
     ) -> Offset {
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        let mut frame = *frame;
+        frame.casting = self.combat.player_cast_poses(me);
+        let frame = &frame;
         if let Some(v) = self.view_graph.as_mut() {
             v.update(frame, dt);
             v.take_root_motion();

@@ -725,22 +725,24 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
             } else {
                 HAND_LEFT
             };
-            f.driver.player_act(PlayerAct::Cast {
-                right: hand == HAND_RIGHT,
-                on: false,
-            });
             let r = f
                 .driver
                 .player_cast_release(f.rt, f.collision, player, *eye, forward, hand);
+            // A spell that went plays its release; a stream just ends.
+            let went = matches!(&r, Ok(c) if c.stream.is_none());
+            let mut off = |right| {
+                f.driver.player_act(PlayerAct::Cast { right, on: false });
+                if went {
+                    f.driver.player_act(PlayerAct::CastFire { right });
+                }
+            };
+            off(hand == HAND_RIGHT);
+            // Both hands cast it: the other's graph is told too.
+            if matches!(&r, Ok(c) if c.dual) {
+                off(hand != HAND_RIGHT);
+            }
             match r {
                 Ok(c) => {
-                    // Both hands cast it: the other's graph is told too.
-                    if c.dual {
-                        f.driver.player_act(PlayerAct::Cast {
-                            right: hand != HAND_RIGHT,
-                            on: false,
-                        });
-                    }
                     let how = if c.dual { "dual " } else { "" };
                     match c.stream {
                         Some(s) => eprintln!(
@@ -822,6 +824,10 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
         Act::Ready => {
             f.turn.drawn = !f.turn.drawn;
             f.driver.combat.player_end_swing();
+            // Hands put away cast nothing.
+            if !f.turn.drawn {
+                f.driver.combat.drop_hand_casts(me);
+            }
             eprintln!("weapons: {}", if f.turn.drawn { "drawn" } else { "away" });
         }
         // Taken by the turn before it comes here.

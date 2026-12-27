@@ -621,6 +621,8 @@ impl<A: AudioOut> Session<A> {
             sneaking: self.sneaking,
             drawn: self.turn.drawn().then(|| hands(gear, ranged, spells)),
             pose: self.furniture.seated.map(|s| s.pose),
+            // The driver's: it holds the fight.
+            casting: Default::default(),
         };
         let step = ai
             .driver

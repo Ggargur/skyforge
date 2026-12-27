@@ -328,6 +328,7 @@ impl Duel {
             swimming: false,
             drawn: self.drawn,
             pose: None,
+            casting: Default::default(),
         };
         let base = GlobalFormId::new(0, 0x7);
         self.f.driver.animate_player(&frame, DT, base);
