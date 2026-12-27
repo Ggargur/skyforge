@@ -572,3 +572,26 @@ fn a_spent_reference_is_not_counted() {
     assert_eq!(rt.remove_item(player, item, 1), 1);
     assert_eq!(counts(&mut rt, player, plain), 0);
 }
+
+/// What is the copy's own goes with the reference moved by name: its
+/// stolen mark and used charge; the loser no longer has it equipped.
+#[test]
+fn the_copy_s_marks_go_with_the_reference_moved_by_name() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let player = rt.player();
+    assert_eq!(rt.transfer_stolen(gid(CHEST), player, item, 1), 1);
+    assert!(rt.set_equipped(player, item, true));
+    assert!(rt.use_charge(player, item, 100.0, 30.0));
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert_eq!(counts(&mut copy, player, made), 1);
+    remove(&mut copy, player, made, object(gid(GUARD)));
+    assert_eq!(counts(&mut copy, gid(GUARD), made), 1);
+    assert_eq!(copy.weapon_charge(gid(GUARD), item, 100.0), 70.0);
+    assert_eq!(copy.inventory(gid(GUARD)).stolen.get(&item), Some(&1));
+    assert!(copy.inventory(player).equipped.is_empty());
+    assert_eq!(copy.item_count(player, item), 0);
+}
