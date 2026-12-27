@@ -37,6 +37,7 @@ use crate::race_sex_menu::{RaceSexEvent, RaceSexMenu};
 use crate::sleep_wait_menu::{SleepWaitEvent, SleepWaitMenu};
 use crate::stats_menu::{StatsEvent, StatsMenu};
 use crate::training_menu::{TrainingEvent, TrainingMenu};
+use crate::console_menu::ConsoleMenu;
 use crate::tween_menu::{TweenEvent, TweenMenu};
 use crate::wheel::Wheel;
 use crate::{UiAssets, UiError};
@@ -57,6 +58,7 @@ const STATS: &str = crate::stats_menu::PATH;
 const LEVEL_UP: &str = crate::level_up_menu::PATH;
 const RACE_SEX: &str = crate::race_sex_menu::PATH;
 const TRAINING: &str = crate::training_menu::PATH;
+const CONSOLE: &str = crate::console_menu::PATH;
 const SLEEP_WAIT: &str = crate::sleep_wait_menu::PATH;
 const TWEEN: &str = crate::tween_menu::PATH;
 const JOURNAL: &str = crate::journal_menu::PATH;
@@ -64,7 +66,7 @@ const MAP: &str = crate::map_menu::PATH;
 const MAIN_MENU: &str = crate::main_menu::PATH;
 const LOADING: &str = crate::loading_menu::PATH;
 /// The menus [`UiLayer::load_next`] loads.
-const GAME_MENUS: usize = 17;
+const GAME_MENUS: usize = 18;
 /// The HUD's mode under the crafting menu ([`Hud::set_mode`]).
 pub const HUD_CRAFTING_MODE: &str = "InventoryMode";
 /// The HUD's mode under the inventory.
@@ -303,6 +305,20 @@ impl Swap for RaceSexMenu {
     }
 }
 
+impl Swap for ConsoleMenu {
+    fn menu(&self) -> &Menu {
+        ConsoleMenu::menu(self)
+    }
+    fn is_up(&self) -> bool {
+        self.is_open()
+    }
+    fn give_up(&mut self) {
+        self.close();
+    }
+    fn swap(&mut self, menu: Menu) {
+        self.replace_menu(menu);
+    }
+}
 impl Swap for TrainingMenu {
     fn menu(&self) -> &Menu {
         TrainingMenu::menu(self)
@@ -483,6 +499,8 @@ pub struct UiLayer {
     level_up: Option<Slot<LevelUpMenu>>,
     race_sex: Option<Slot<RaceSexMenu>>,
     training: Option<Slot<TrainingMenu>>,
+    /// The console, over everything ([`UiLayer::console`]).
+    console: Option<Slot<ConsoleMenu>>,
     sleep_wait: Option<Slot<SleepWaitMenu>>,
     tween: Option<Slot<TweenMenu>>,
     /// The journal, loaded as it opens (its movie keeps its pages' state).
@@ -572,12 +590,33 @@ impl UiLayer {
             reloaded: false,
         });
         layer.load_message_box();
+        layer.load_console();
         Some(layer)
     }
 
     /// The main menu, in its layer.
     pub fn main_menu(&mut self) -> Option<&mut MainMenu> {
         self.main_menu.as_mut().map(|s| &mut s.item)
+    }
+
+    fn load_console(&mut self) {
+        self.console = self.open(CONSOLE).map(|(menu, texture, origin)| Slot {
+            item: ConsoleMenu::new(menu),
+            texture,
+            origin,
+            warned: false,
+            reloaded: false,
+        });
+    }
+
+    /// The console, when it loaded.
+    pub fn console(&mut self) -> Option<&mut ConsoleMenu> {
+        self.console.as_mut().map(|s| &mut s.item)
+    }
+
+    /// Whether the console has the input.
+    pub fn console_open(&self) -> bool {
+        self.console.as_ref().is_some_and(|s| s.item.is_open())
     }
 
     fn load_message_box(&mut self) {
@@ -619,6 +658,7 @@ impl UiLayer {
             level_up: None,
             race_sex: None,
             training: None,
+            console: None,
             sleep_wait: None,
             tween: None,
             journal: None,
@@ -743,6 +783,7 @@ impl UiLayer {
                     reloaded: false,
                 })
             }
+            17 => layer.load_console(),
             _ => return true,
         }
         layer.loaded += 1;
@@ -1168,7 +1209,8 @@ impl UiLayer {
     /// crafting menus do
     /// not. A menu added here is one more line.
     pub fn pauses_game(&self) -> bool {
-        self.message_open()
+        self.console_open()
+            || self.message_open()
             || self.open_item_menu().is_some()
             || self.book_open()
             || self.lockpicking_open()
@@ -1239,6 +1281,7 @@ impl UiLayer {
             status(STATS, &self.stats),
             status(LEVEL_UP, &self.level_up),
             status(TRAINING, &self.training),
+            status(CONSOLE, &self.console),
             status(RACE_SEX, &self.race_sex),
             status(SLEEP_WAIT, &self.sleep_wait),
             status(TWEEN, &self.tween),
@@ -1254,7 +1297,7 @@ impl UiLayer {
 
     /// Whether a menu takes the keyboard and mouse from the game.
     pub fn wants_input(&self) -> bool {
-        self.wants_input_over_tween() || self.tween_open()
+        self.console_open() || self.wants_input_over_tween() || self.tween_open()
     }
 
     /// Whether a menu other than the tween menu takes the input: the
@@ -1378,6 +1421,14 @@ impl UiLayer {
     /// when one is up, then the lockpicking menu, an item menu, the
     /// dialogue menu.
     pub fn key(&mut self, key: UiKey, down: bool) {
+        // Over everything: a scripted run's menu keys are the console's too.
+        if self.console_open() {
+            if down && let Some(c) = self.console() {
+                c.key(key);
+            }
+            self.check_overruns();
+            return;
+        }
         // The lock stops turning even with a box over it.
         if !down
             && self.message_open()
@@ -1449,6 +1500,12 @@ impl UiLayer {
     /// name of an enchanted item): the keys' letters then come through
     /// [`UiLayer::text_input`], not [`UiLayer::key`].
     pub fn wants_text(&mut self) -> bool {
+        self.console_open() || self.field_wants_text()
+    }
+
+    /// Whether a text field of a menu other than the console takes typed
+    /// characters.
+    pub fn field_wants_text(&mut self) -> bool {
         !self.message_open()
             && (self.race_sex().is_some_and(|r| r.wants_text())
                 || self.crafting().is_some_and(|c| c.wants_text()))
@@ -1456,7 +1513,11 @@ impl UiLayer {
 
     /// A typed character for the text field of the open menu.
     pub fn text_input(&mut self, c: char) {
-        if self.wants_text() {
+        if self.console_open() {
+            if let Some(m) = self.console() {
+                m.text_input(c);
+            }
+        } else if self.wants_text() {
             if self.race_sex_open() {
                 if let Some(r) = self.race_sex() {
                     r.text_input(c);
@@ -1544,6 +1605,10 @@ impl UiLayer {
     }
 
     fn mouse_menu(&self) -> Option<MouseMenu> {
+        // The console's clicks pick a reference; its movie takes none.
+        if self.console_open() {
+            return None;
+        }
         Some(if self.message_open() {
             MouseMenu::Message
         } else if self.book_open() {
@@ -1675,6 +1740,9 @@ impl UiLayer {
         }
         if let Some(m) = self.message_box() {
             m.menu_mut().resize(width, height);
+        }
+        if let Some(c) = self.console() {
+            c.menu_mut().resize(width, height);
         }
         if let Some(d) = self.dialogue() {
             d.menu_mut().resize(width, height);
@@ -1817,6 +1885,9 @@ impl UiLayer {
         if let Some(l) = self.loading() {
             l.update(dt);
         }
+        if let Some(c) = self.console() {
+            c.update(dt);
+        }
         self.check_overruns();
         self.record(t.elapsed());
     }
@@ -1824,14 +1895,22 @@ impl UiLayer {
     /// Draws the menus over `view` (the frame the game just drew).
     pub fn render(&mut self, view: &wgpu::TextureView) {
         let t = Instant::now();
-        // The loading screen is drawn alone.
+        let console = self.console.as_mut().is_some_and(|s| s.item.is_up());
+        if let Some(c) = self.console() {
+            c.render();
+        }
+        // The loading screen is drawn alone, but for the console.
         if self.loading_open() {
             if let Some(l) = self.loading.as_mut() {
                 l.item.menu_mut().render();
             }
+            let over = self.console.as_ref().filter(|_| console);
             self.composite(
                 view,
-                &[self.loading.as_ref().and_then(|s| s.texture.as_ref())],
+                &[
+                    self.loading.as_ref().and_then(|s| s.texture.as_ref()),
+                    over.and_then(|s| s.texture.as_ref()),
+                ],
             );
             return;
         }
@@ -1922,6 +2001,7 @@ impl UiLayer {
                 map,
                 main_menu: self.main_menu.is_some(),
                 message: open,
+                console,
             };
             let menus: Vec<&UiTexture> = composite_order(shown)
                 .into_iter()
@@ -1946,6 +2026,7 @@ impl UiLayer {
                     Drawn::Map => self.map.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Main => self.main_menu.as_ref().and_then(|s| s.texture.as_ref()),
                     Drawn::Message => self.message.as_ref().and_then(|s| s.texture.as_ref()),
+                    Drawn::Console => self.console.as_ref().and_then(|s| s.texture.as_ref()),
                 })
                 .collect();
             Self::submit(g, c, view, &menus);
@@ -2149,6 +2230,9 @@ impl UiLayer {
         let mut tween = self.tween.take();
         self.swap_if_stopped(&mut tween, TWEEN);
         self.tween = tween;
+        let mut console = self.console.take();
+        self.swap_if_stopped(&mut console, CONSOLE);
+        self.console = console;
         let mut loading = self.loading.take();
         self.swap_if_stopped(&mut loading, LOADING);
         self.loading = loading;
@@ -2262,6 +2346,7 @@ enum Drawn {
     Map,
     Main,
     Message,
+    Console,
 }
 
 /// Which menus are up for one frame's composite.
@@ -2292,6 +2377,7 @@ struct Shown {
     journal: bool,
     main_menu: bool,
     message: bool,
+    console: bool,
 }
 
 /// The textures [`UiLayer::render`] composites, bottom first. The
@@ -2302,7 +2388,8 @@ struct Shown {
 /// not hidden by it. An item menu hides the dialogue menu; the tween menu
 /// comes next, then the skills menu and the training menu (the tween menu
 /// hides while the one it opened is up) and the level-up menu over them;
-/// the journal and the message box are on top, in that order.
+/// the journal and the message box are on top, in that order, and the
+/// console over them.
 fn composite_order(s: Shown) -> Vec<Drawn> {
     let mut order = Vec::new();
     let hud_over = s.crafting && !s.picking;
@@ -2354,6 +2441,9 @@ fn composite_order(s: Shown) -> Vec<Drawn> {
     }
     if s.message {
         order.push(Drawn::Message);
+    }
+    if s.console {
+        order.push(Drawn::Console);
     }
     order
 }

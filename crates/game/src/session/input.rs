@@ -153,19 +153,23 @@ impl Input {
 impl<A: AudioOut> Session<A> {
     /// Takes the frame's input: what the keys, the mouse and the acts ask
     /// of the systems below, which run later in the frame.
-    pub(super) fn apply_input(&mut self, input: &Input) {
+    pub(super) fn apply_input(&mut self, input: &Input) -> Option<(f64, f64)> {
         // Under the loading screen nothing is done; what is let go is.
         if self.loading.up {
-            for k in input.keys.iter().filter(|k| !k.pressed) {
-                self.key(*k);
+            // The console opens over the loading screen too.
+            for k in &input.keys {
+                if !self.console_key(*k) && !k.pressed {
+                    self.key(*k);
+                }
             }
             if input.pointer.contains(&Pointer::FocusLost) {
                 self.pointer(Pointer::FocusLost);
             }
-            return;
+            return None;
         }
+        let mut click = None;
         for p in &input.pointer {
-            self.pointer(*p);
+            click = self.pointer(*p).or(click);
         }
         for k in &input.keys {
             self.key(*k);
@@ -174,9 +178,26 @@ impl<A: AudioOut> Session<A> {
             self.action(*a);
         }
         self.play.acts.extend(input.acts.iter().copied());
+        click
     }
 
-    fn pointer(&mut self, p: Pointer) {
+    /// Returns where the console was clicked.
+    fn pointer(&mut self, p: Pointer) -> Option<(f64, f64)> {
+        // Under the console only what is let go does anything.
+        if self.console_is_open() {
+            match p {
+                Pointer::Cursor { x, y } => {
+                    self.cursor = (x, y);
+                    return None;
+                }
+                Pointer::Button {
+                    button,
+                    pressed: true,
+                } => return (button == PointerButton::Left).then_some(self.cursor),
+                Pointer::Wheel { .. } | Pointer::Motion { .. } => return None,
+                Pointer::Button { .. } | Pointer::FocusLost => {}
+            }
+        }
         match p {
             Pointer::Cursor { x, y } => {
                 // The right button drags the figure of character creation.
@@ -244,7 +265,7 @@ impl<A: AudioOut> Session<A> {
                         PointerButton::Left => MOUSE_LEFT,
                         PointerButton::Right => MOUSE_RIGHT,
                         PointerButton::Middle => MOUSE_MIDDLE,
-                        PointerButton::Other => return,
+                        PointerButton::Other => return None,
                     };
                     self.button(code, pressed);
                 }
@@ -255,7 +276,7 @@ impl<A: AudioOut> Session<A> {
                     ui.wheel(notches);
                 }
                 if self.menu_open() || notches == 0.0 {
-                    return;
+                    return None;
                 }
                 let code = if notches > 0.0 { WHEEL_UP } else { WHEEL_DOWN };
                 let bound =
@@ -265,7 +286,7 @@ impl<A: AudioOut> Session<A> {
                 if matches!(bound.and_then(Event::named), Some(Event::Zoom { .. })) {
                     // Nor under the bench's camera (the view key's rule).
                     if !self.player_controls().cam_switch || self.bone_view().is_some() {
-                        return;
+                        return None;
                     }
                     let was = self.view.third_person;
                     let toward = bound == Some("Zoom In");
@@ -312,6 +333,7 @@ impl<A: AudioOut> Session<A> {
                 self.let_go();
             }
         }
+        None
     }
 
     /// The right button drags the world map round and up and down, unless a
@@ -380,6 +402,9 @@ impl<A: AudioOut> Session<A> {
     /// A key: to the menu that has the input, or the game's held keys and
     /// one-shot actions.
     fn key(&mut self, k: Key) {
+        if self.console_key(k) {
+            return;
+        }
         // A key held since before it opened the name field (R, Done) does
         // not type into it.
         if self.name_opener == Some(k.code) {

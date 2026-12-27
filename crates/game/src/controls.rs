@@ -311,6 +311,7 @@ type Default_ = (&'static str, &'static [u16], &'static [u16]);
 
 /// The default keys (UESP "Skyrim:Controls"), as the game binds them.
 const DEFAULT_GAMEPLAY: &[Default_] = &[
+    ("Console", &[0x29], &[]),
     ("Forward", &[0x11], &[]),
     ("Back", &[0x1f], &[]),
     ("Strafe Left", &[0x1e], &[]),

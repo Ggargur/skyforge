@@ -35,6 +35,7 @@ mod books;
 mod carts;
 mod console;
 mod console_acts;
+pub(crate) mod console_screen;
 mod controls;
 mod crafting;
 mod fast_travel;
@@ -1152,7 +1153,9 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
         render: &mut dyn RenderSink,
     ) -> (f32, f32) {
-        self.apply_input(input);
+        if let Some(at) = self.apply_input(input) {
+            self.console_click(at, scene);
+        }
         self.poll_names();
         self.poll_skies();
         if let Some(first) = self.first.take() {

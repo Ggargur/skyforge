@@ -331,6 +331,25 @@ impl KeyRouter {
         self.held.insert(code, menu_key(&self.map, self.menu, code));
     }
 
+    /// `code` is taken by what is over the menus (the console): neither
+    /// its repeats nor its release reach anything.
+    pub fn swallow(&mut self, code: KeyCode) {
+        self.waiting.remove(&code);
+        self.walking.remove(&code);
+        self.held.insert(code, None);
+    }
+
+    /// Whether `code` was taken and is not let go yet.
+    pub fn holds(&self, code: KeyCode) -> bool {
+        self.held.contains_key(&code)
+    }
+
+    /// `code` is down and unused: the game's once no menu is open
+    /// ([`KeyRouter::resume`]).
+    pub fn wait(&mut self, code: KeyCode) {
+        self.waiting.insert(code);
+    }
+
     /// The window lost the focus: no release may follow (Wayland sends
     /// none), so no key is held or waiting. The menu keys that were down:
     /// the caller tells the open menu they went up (a lock stops

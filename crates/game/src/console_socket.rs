@@ -213,7 +213,7 @@ mod unix {
             }
             match session {
                 // Under the loading screen a press does nothing.
-                Some(s) => self.hold(s.loading_screen_up(), &mut input),
+                Some(s) => self.hold(s.loading_screen_up() && !s.console_is_open(), &mut input),
                 None => {
                     for hold in self.holds.drain(..) {
                         hold.reply.send(Err("the game is gone".into()));
@@ -308,7 +308,12 @@ mod unix {
                     if !loading || self.holds[i].keys.is_empty() {
                         for &key in &self.holds[i].keys {
                             if !held(&self.holds, key) {
-                                input.merge(Input::press(key));
+                                let mut press = Input::press(key);
+                                // What the key types on a US layout.
+                                for k in &mut press.keys {
+                                    k.text = key_text(key);
+                                }
+                                input.merge(press);
                             }
                         }
                         self.holds[i].down = true;
@@ -437,8 +442,22 @@ mod unix {
             "f1" => K::F1,
             "f5" => K::F5,
             "f9" => K::F9,
+            "tilde" | "`" => K::Backquote,
+            "backspace" => K::Backspace,
+            "pageup" => K::PageUp,
+            "pagedown" => K::PageDown,
             _ => return None,
         })
+    }
+
+    /// The character a key of [`key_code`] types.
+    fn key_text(key: KeyCode) -> Option<char> {
+        if key == KeyCode::Space {
+            return Some(' ');
+        }
+        let name = format!("{key:?}");
+        let c = (name.strip_prefix("Key")).or_else(|| name.strip_prefix("Digit"))?;
+        c.chars().next().map(|c| c.to_ascii_lowercase())
     }
 
     fn accept(listener: &UnixListener, requests: &SyncSender<Request>) {

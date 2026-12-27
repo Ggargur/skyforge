@@ -233,6 +233,9 @@ pub enum UiKey {
     /// them.
     Backspace,
     Delete,
+    /// The console scrolls its history with them.
+    PageUp,
+    PageDown,
     /// A letter key, `'a'..='z'`.
     Letter(char),
 }
@@ -262,6 +265,11 @@ impl UiKey {
                 LogicalKey::Named(NamedKey::Backspace),
             ),
             UiKey::Delete => (PhysicalKey::Delete, LogicalKey::Named(NamedKey::Delete)),
+            UiKey::PageUp => (PhysicalKey::PageUp, LogicalKey::Named(NamedKey::PageUp)),
+            UiKey::PageDown => (
+                PhysicalKey::PageDown,
+                LogicalKey::Named(NamedKey::PageDown),
+            ),
             UiKey::Letter(c) => (letter_key(c), LogicalKey::Character(c)),
         };
         KeyDescriptor {
