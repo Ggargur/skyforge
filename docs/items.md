@@ -363,10 +363,11 @@ names is followed from one inventory to another by trade, containers and the
 like; another one stays noted with whoever took it, and counts there while
 an item of its form is there. Copies of one form in one inventory are not
 told apart, so which improvement or charge goes with a named reference is
-the port's rule ([`copies`](../crates/runtime/src/copies.rs)). An `Initially
-Disabled` reference lying in the world is not taken by `AddItem`: the
-masters' scripts `Enable` it first (TODO(unverified): what the original does
-without).
+the port's rule ([`copies`](../crates/runtime/src/copies.rs)). `AddItem`
+does not take an `Initially Disabled` reference lying in the world. Scripts
+of the masters that hand one to the player `Enable` it first; six quests
+also add one to an NPC without, which gives nothing here (TODO(unverified):
+what the original does).
 
 `Actor.SetOutfit` changes an actor's default outfit: the old one's pieces
 leave the inventory, the new one's are given and worn, whenever the actor
