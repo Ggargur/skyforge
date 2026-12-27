@@ -182,10 +182,11 @@ Done:
 - Lines heard and read around their speaker, at the reach of their output model
 - Backing out of a conversation says its walk-away topic: an arrest left unanswered is resisted
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
+- Which line is said: reset hours and Say Once for each speaker, blocking lines as hellos, exclusive branches
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
-- Which line is said (#516)
+- A blocking line that saying would use up is not called out as a hello (#516)
 
 ### Survival Mode
 
