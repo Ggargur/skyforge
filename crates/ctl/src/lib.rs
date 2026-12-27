@@ -80,11 +80,7 @@ enum Command {
     /// (`console help` lists the commands)
     Console {
         /// The line, with no quoting needed for an ordinary one
-        #[arg(
-            required = true,
-            trailing_var_arg = true,
-            allow_hyphen_values = true
-        )]
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         line: Vec<String>,
     },
     /// Holds keys for a number of frames (60 are about a second).

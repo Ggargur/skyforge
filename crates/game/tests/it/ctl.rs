@@ -180,7 +180,10 @@ fn the_tool_starts_the_viewer_walks_looks_and_stops_it() {
     run(&["console", "coc", "WhiterunDragonsreach"]);
     run(&["ready"]);
     let state = run(&["state"]);
-    assert!(state.contains("place interior WhiterunDragonsreach"), "{state}");
+    assert!(
+        state.contains("place interior WhiterunDragonsreach"),
+        "{state}"
+    );
     run(&["stop"]);
     let end = Instant::now() + Duration::from_secs(60);
     while !ended(&pid) {

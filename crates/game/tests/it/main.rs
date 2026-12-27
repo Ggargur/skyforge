@@ -35,8 +35,6 @@ mod common;
 mod console;
 #[cfg(unix)]
 mod console_socket;
-#[cfg(unix)]
-mod ctl;
 mod constellation_real;
 mod controls;
 mod controls_real;
@@ -45,6 +43,8 @@ mod crafting_real;
 mod created_real;
 mod creature_attacks_real;
 mod creatures_real;
+#[cfg(unix)]
+mod ctl;
 mod culling_real;
 mod death_real;
 mod destruction_real;

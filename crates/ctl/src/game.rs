@@ -75,7 +75,10 @@ impl Game {
             ensure!(line.len() <= MAX_ANSWER, "the answer is too long");
         }
         let line = String::from_utf8_lossy(&line);
-        let (word, text) = line.trim_end_matches('\n').split_once(' ').unwrap_or_default();
+        let (word, text) = line
+            .trim_end_matches('\n')
+            .split_once(' ')
+            .unwrap_or_default();
         match word {
             "ok" => Ok(Ok(unescape(text))),
             "err" => Ok(Err(unescape(text))),
@@ -311,7 +314,9 @@ fn wait_until_ready(child: &mut Child, socket: &Path, seconds: u32) -> Result<()
 fn tail(path: &Path, lines: usize) -> String {
     let mut bytes = Vec::new();
     if let Ok(mut file) = File::open(path) {
-        let from = file.metadata().map_or(0, |m| m.len().saturating_sub(1 << 16));
+        let from = file
+            .metadata()
+            .map_or(0, |m| m.len().saturating_sub(1 << 16));
         if file.seek(SeekFrom::Start(from)).is_ok() {
             let _ = file.take(1 << 16).read_to_end(&mut bytes);
         }

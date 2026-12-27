@@ -20,9 +20,7 @@ fn read(path: &Path) -> Result<Picture> {
     let file = File::open(path).with_context(|| format!("opening {at}"))?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
     decoder.set_transformations(
-        png::Transformations::EXPAND
-            | png::Transformations::STRIP_16
-            | png::Transformations::ALPHA,
+        png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA,
     );
     let not_one = || format!("{at} is not a whole PNG");
     let mut reader = decoder.read_info().with_context(not_one)?;

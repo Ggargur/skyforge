@@ -74,10 +74,7 @@ fn a_game_that_is_not_there_or_ends_is_said_and_fails() {
     let (code, out, _) = said(&ctl(&socket, &["console", "player.showinventory"]));
     assert_eq!(code, 0);
     assert_eq!(out, format!("{}a\\b\n", "0001A2B3\n".repeat(20_000)));
-    assert_eq!(
-        game.join().expect("fake"),
-        "console player.showinventory\n"
-    );
+    assert_eq!(game.join().expect("fake"), "console player.showinventory\n");
 
     // One argument cannot smuggle a second request in.
     let game = fake(&socket, b"ok\n".to_vec());
@@ -147,7 +144,10 @@ fn compare_says_how_two_pictures_differ_and_refuses_what_it_cannot() {
     picture(Path::new(&a), (10, 8), &[]);
     picture(Path::new(&b), (10, 8), &[(2, 3), (5, 4)]);
     let (code, out, _) = compare(&[&a, &a]);
-    assert_eq!((code, out.as_str()), (0, "the same: 0 of 80 pixels differ (10x8)\n"));
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "the same: 0 of 80 pixels differ (10x8)\n")
+    );
     let (code, out, err) = compare(&[&a, &b, &d]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(
