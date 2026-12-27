@@ -1416,17 +1416,28 @@ pub(crate) fn chair_ai() -> (Ai, ActorSpec, Vec3) {
 
 /// Ticks `ai` at noon `n` times; the events.
 pub(crate) fn tick_noon(ai: &mut Ai, nav: &NavWorld, chair: Vec3, n: usize) -> Vec<AiEvent> {
+    tick_at(ai, nav, chair, 12.0, n)
+}
+
+/// [`tick_noon`] at `hour` of the first day.
+pub(crate) fn tick_at(
+    ai: &mut Ai,
+    nav: &NavWorld,
+    chair: Vec3,
+    hour: f32,
+    n: usize,
+) -> Vec<AiEvent> {
     let ready = |_: Vec3| true;
     let mut host = Host {
         refs: HashMap::from([(gid(BAR), chair)]),
     };
-    let noon = GameTime::from_days_since_start(0.5);
+    let time = GameTime::from_days_since_start(f64::from(hour) / 24.0);
     let mut events = Vec::new();
     for _ in 0..n {
         let (ev, _) = ai.tick(
             Frame {
                 dt: 1.0 / 60.0,
-                time: noon,
+                time,
                 nav,
                 collision: None,
                 player: Vec3::new(1500.0, 1500.0, 0.0),

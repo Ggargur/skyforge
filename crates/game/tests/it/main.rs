@@ -135,6 +135,7 @@ mod race_menu_real;
 mod ragdoll_real;
 mod regard_real;
 mod restrained_real;
+mod sandbox_sleep_real;
 mod saves;
 mod saves_real;
 mod scene_actors_real;

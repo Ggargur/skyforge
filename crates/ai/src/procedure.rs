@@ -902,7 +902,7 @@ impl Procedure {
         let waiting = matches!(self.phase, Phase::Idle { left } if left > i.dt);
         if i.allow.sleeping
             && !waiting
-            && let Some(o) = self.go_to_bed(i, centre, radius)
+            && let Some(o) = self.go_to_bed(i, centre)
         {
             return o;
         }
@@ -948,10 +948,16 @@ impl Procedure {
         }
     }
 
-    /// A sandbox's way to a bed within its radius, to lie there until
+    /// A sandbox's way to a bed of its place (the whole cell for one "in
+    /// cell", which says no radius), to lie there until
     /// its night is over (CK wiki "Sandbox (Procedure)"): the nearest
     /// free one, after a walk that failed any. None when there is none.
-    fn go_to_bed(&mut self, i: &mut ProcInput<'_>, centre: Vec3, radius: f32) -> Option<Order> {
+    fn go_to_bed(&mut self, i: &mut ProcInput<'_>, centre: Vec3) -> Option<Order> {
+        let radius = if i.radius > 0.0 {
+            i.radius.max(MIN_RADIUS)
+        } else {
+            i.area.max(MIN_RADIUS)
+        };
         let special = i.allow.special;
         // `take_seat` picks at random for a timed use; the time goes.
         let any = (self.tries > 0).then_some(SANDBOX_USE.0);
@@ -1594,6 +1600,23 @@ mod tests {
         };
         assert_eq!(sim.furniture.user(bed), None, "the bed is let go");
         assert!(!to_bed(&mut sim, &mut p, 5_000), "no bed by day");
+    }
+
+    /// An "in cell" sandbox says no radius: its bed is anywhere in the
+    /// cell.
+    #[test]
+    fn a_sandbox_in_cell_sleeps_in_a_bed_across_the_cell() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        let far = Vec3::new(900.0, 0.0, 0.0);
+        sim.furniture
+            .set_cell(gid(0x100), vec![chair(3, far, MarkerUse::Sleep)]);
+        sim.allow.sleeping = true;
+        let mut p = Procedure::new(ProcedureKind::Sandbox);
+        let abed = (0..500).any(|_| {
+            sim.tick(&mut p, Some(Vec3::ZERO), 0.0, None);
+            p.activity() == Activity::Using(MarkerUse::Sleep)
+        });
+        assert!(abed, "{:?}", p.phase);
     }
 
     #[test]
