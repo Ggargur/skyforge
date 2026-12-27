@@ -36,9 +36,18 @@ seconds costs about a millisecond in Whiterun.
 whose conditions pass, in the record's order, and take the complete and fail
 flags of each (CK wiki "Quest Stages Tab"); a stage without entries runs
 fragment 0. The conditions are all judged before the first fragment runs
-(TODO(unverified): the page does not say). A shut-down stage stops its quest
-after the last of its fragments. Every passing entry with a journal text goes
-into the log, so the last of them is the one shown.
+(TODO(unverified): the page does not say). Every passing entry with a journal
+text goes into the log, so the last of them is the one shown.
+
+A **shut-down stage** runs each time its quest stops (CK wiki "Quest Stages
+Tab"): by `Stop()`, by a scene that stops it, or set by a script, which stops
+the quest after the last of its fragments. Until they end the quest is stopping:
+its aliases hold, `IsStopping` is true, a `Stop()` in them does nothing and
+`Start()` is refused (TODO(unverified)). Once set in a run, the stop does not
+run it again (TODO(unverified)). The quest's and its aliases' registered updates
+end with it (CK wiki "RegisterForUpdate - Form"). Complete and fail entries do
+not stop a quest: "a completed quest can still be running" (CK wiki "Quest
+Stages Tab"). `SetStage` returns without waiting for the fragments (#516).
 
 **Where someone is.** `GetInCell`, `GetInSameCell`, `GetInWorldspace`,
 `IsInInterior`, `GetParentCell` and the current location answer for the cell a
