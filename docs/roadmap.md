@@ -210,6 +210,7 @@ Done:
 - Journal: quests, stats, save and load, settings, controls, help
 - Console commands on a session, no menu yet: help, state, prid, quest stages and variables, position, actor values, inventory
 - Console commands that change the game: additem, equipitem, addspell, setstage, coc, player.moveto, setav, kill, resurrect, unlock, fw
+- Console commands for driving a session: set (hour, time scale, days, globals), player.setangle, lookat, activate, ai
 - Console socket (`--console-socket`): a program runs console lines, holds keys, takes pictures and ends the game
 - `skyforge-ctl`: starts the game, drives it over the socket, plays a file of requests and compares pictures
 - Mouse wheel, interface translations, mods' menus under a script budget
@@ -217,7 +218,7 @@ Done:
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
 - Quest messages on the HUD (#516); menu pause leftovers (#322); CLIK keys (#177); controls (#297)
-- Console: tgm, tcl, set timescale and the rest of the original's commands; its menu; goals to play toward, replays and rebuilding in place for `skyforge-ctl` (#607)
+- Console: tgm, tcl, tfc and a placed camera, a real killing blow, frame costs, what is near, and the rest of the original's commands; its menu; goals to play toward, replays and rebuilding in place for `skyforge-ctl` (#607)
 
 ### Map and travel
 
