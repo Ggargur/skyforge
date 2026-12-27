@@ -143,6 +143,12 @@ impl Runtime {
         lock(&self.shared).fill_inventory(holder)
     }
 
+    /// What `holder` carries, its record's items too when they were not
+    /// moved in yet; nothing is stored.
+    pub fn peek_inventory(&self, holder: GlobalFormId) -> crate::inventory::Inventory {
+        lock(&self.shared).peek_inventory(holder)
+    }
+
     /// `taker` picks up the placed item `r` (see [`crate::items`]).
     pub fn pick_up(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
         lock(&self.shared).pick_up(r, taker)

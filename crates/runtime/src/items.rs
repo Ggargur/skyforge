@@ -48,7 +48,7 @@ use sky_records::RecordView;
 use sky_world::items::{LeveledItems, resolve_items};
 
 use crate::conditions::CREATED_PLUGIN;
-use crate::inventory::{InventoryEvent, MAX_HELD, MAX_HOLDERS, Move};
+use crate::inventory::{Inventory, InventoryEvent, MAX_COUNT, MAX_HELD, MAX_HOLDERS, Move};
 use crate::state::State;
 
 /// References one `PlaceAtMe` creates at most.
@@ -223,19 +223,34 @@ impl State {
             .iter()
             .map(|&f| u64::from(self.item_count(holder, f)))
             .sum();
-        if holder == self.player || self.inventories.filled.contains(&holder) {
-            return count;
-        }
-        let Some((signature, Some(base))) = self.reference(holder).map(|r| (r.signature, r.base))
-        else {
-            return count;
-        };
-        for (form, n) in self.record_items(holder, signature, base, 0) {
+        for (form, n) in self.items_to_come(holder) {
             // A form listed twice counts twice, as what is stored does.
             let listed = forms.iter().filter(|&&f| f == form).count() as u64;
             count += u64::from(n) * listed;
         }
         count
+    }
+
+    /// What `holder`'s record would still put in it; nothing once filled.
+    fn items_to_come(&mut self, holder: GlobalFormId) -> Vec<(GlobalFormId, u32)> {
+        if holder == self.player || self.inventories.filled.contains(&holder) {
+            return Vec::new();
+        }
+        match self.reference(holder).map(|r| (r.signature, r.base)) {
+            Some((signature, Some(base))) => self.record_items(holder, signature, base, 0),
+            _ => Vec::new(),
+        }
+    }
+
+    /// [`State::inventory`] with what filling `holder` would add, without
+    /// storing or deciding anything.
+    pub(crate) fn peek_inventory(&mut self, holder: GlobalFormId) -> Inventory {
+        let mut inv = self.inventory(holder);
+        for (form, n) in self.items_to_come(holder).into_iter().filter(|i| i.1 > 0) {
+            let has = inv.items.entry(form).or_insert(0);
+            *has = has.saturating_add(n).min(MAX_COUNT);
+        }
+        inv
     }
 
     /// `GetItemCount`, for scripts and conditions: [`State::peek_count`] of

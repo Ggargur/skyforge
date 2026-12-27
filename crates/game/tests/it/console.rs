@@ -88,6 +88,14 @@ fn the_readers_answer_over_the_games_data() {
     has(&mut r, "sqs MQ103", "10: 1");
     has(&mut r, "sqv MQ103", "QF_MQ103_000D0800.");
     has(&mut r, "player.showinventory", "100 - Gold (0000000F)");
+    // Nobody opened Orgnar's pockets or the inn's merchant chest: their
+    // records say what is in them, and looking moves nothing in.
+    has(&mut r, "13486.showinventory", ", equipped");
+    has(&mut r, "78C0F.inv", "(00034CDF)");
+    let rt = r.session.runtime_mut().expect("runtime");
+    for holder in [0x13486, 0x78C0F] {
+        assert!(!rt.is_filled(GlobalFormId::new(0, holder)), "{holder:x}");
+    }
     has(&mut r, "prid 14", "selected");
     has(&mut r, "getav OneHanded", "onehanded >> ");
     r.quicksave();

@@ -90,9 +90,13 @@ fn a_chest_is_filled_once_from_its_record_and_the_same_after_a_load() {
     let chest = iid(ROOM_CHEST);
     assert!(!rt.is_filled(chest));
     assert!(rt.inventory(chest).items.is_empty(), "not filled yet");
+    let peeked = rt.peek_inventory(chest);
+    assert!(!rt.is_filled(chest), "a look moves nothing in");
     rt.fill_inventory(chest);
     assert!(rt.is_filled(chest));
     let inv = rt.inventory(chest);
+    assert_eq!(peeked, inv, "a look sees what the fill puts in");
+    assert_eq!(rt.peek_inventory(chest), inv, "and adds nothing after it");
     assert_eq!(inv.items.get(&iid(COIN)), Some(&25));
     assert_eq!(inv.items.get(&iid(POTION)), Some(&2));
     // Taken out, it does not fill again.

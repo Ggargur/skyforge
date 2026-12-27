@@ -215,12 +215,14 @@ impl<A: AudioOut> Session<A> {
 
     fn console_inventory(&mut self, r: GlobalFormId) -> Reply {
         self.holder(r)?;
-        let inventory = self.rt()?.inventory(r);
+        let inventory = self.rt()?.peek_inventory(r);
+        // Only the player's equipment is all in its inventory.
+        let worn_by = self.worn_by(r);
         let lines: Vec<String> = inventory
             .items
             .iter()
             .map(|(&item, count)| {
-                let worn = match inventory.equipped.contains(&item) {
+                let worn = match inventory.equipped.contains(&item) || worn_by.contains(&item) {
                     true => ", equipped",
                     false => "",
                 };
