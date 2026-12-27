@@ -21,6 +21,8 @@ use crate::sink::SceneSink;
 pub(super) struct GameInPlay {
     /// The actor the player activated this frame, to talk to.
     pub(super) talk_request: Option<GlobalFormId>,
+    /// The reference `prid` picked for the console.
+    pub(super) console_selected: Option<GlobalFormId>,
     /// The actor the crosshair was on last, whose dialogue was prepared.
     pub(super) prepared_talk: Option<GlobalFormId>,
     /// What the fight keys (and a scripted run's acts) asked for, until

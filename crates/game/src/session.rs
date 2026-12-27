@@ -33,6 +33,7 @@ mod ai;
 mod audio;
 mod books;
 mod carts;
+mod console;
 mod controls;
 mod crafting;
 mod fast_travel;

@@ -148,6 +148,25 @@ skyforge-viewer --data "$SKYRIM_DATA" --worldspace Tamriel --at 4 -3 --max-frame
 
 Pull requests that could change frame cost report these numbers.
 
+## Console
+
+`Session::console(line)` runs one line of the console and returns its answer:
+there is no menu or remote front yet (#607). Names and arguments are the
+original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
+`state` is ours. Forms are hex ids through the load order (leading zeros
+optional) or editor ids; a reference is `player.command`,
+`<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
+the commands.
+
+| Command | Does |
+|---|---|
+| `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, menu, combat, weather, time |
+| `prid <ref>` | picks the reference |
+| `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
+| `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
+
+A known command not done answers "not done yet".
+
 ## Conventions
 
 - **Test first.** Write a failing test, then the minimum code, then refactor.

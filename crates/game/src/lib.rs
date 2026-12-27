@@ -12,6 +12,7 @@ pub mod boot;
 pub mod buttons;
 pub mod calendar;
 pub mod combat;
+pub mod console;
 pub mod constellation;
 pub mod controls;
 pub mod crafting;
