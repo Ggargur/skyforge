@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use sky_loadorder::GlobalFormId;
+use sky_render::PointLight;
 use sky_world::emittance::Emittance;
 use sky_world::sky::{Rgb, TodWeights};
 
@@ -18,6 +19,29 @@ pub struct Emitters {
 }
 
 impl Emitters {
+    /// Gives every light that names a source that source's colour under
+    /// `weights`, at the light's strength. A light whose source does not
+    /// resolve keeps its own.
+    pub fn light(
+        &mut self,
+        lights: &mut [PointLight],
+        resolve: impl Fn(GlobalFormId) -> Option<Emittance>,
+        weights: &TodWeights,
+    ) {
+        for l in lights {
+            let Some((source, strength)) = l.emittance else {
+                continue;
+            };
+            let e = self
+                .known
+                .entry(source)
+                .or_insert_with(|| resolve(GlobalFormId(source)));
+            if let Some(e) = e {
+                l.color = glam::Vec3::from(e.color(weights)) * strength;
+            }
+        }
+    }
+
     /// The colour of each of `sources` (raw [`GlobalFormId`]s, as the
     /// scene lists them) under `weights`; `None` for a source that does
     /// not resolve (its shapes keep the NIF's colour). `resolve` runs once
@@ -75,5 +99,21 @@ mod tests {
         let lit = e.colors(&[1], resolve, &night);
         assert_eq!(lit[0].1.map(|c| (c[0] * 255.0).round()), Some(242.0));
         assert_eq!(calls.get(), 2, "each source resolves once");
+
+        let light = |emittance| PointLight {
+            position: glam::Vec3::ZERO,
+            color: glam::Vec3::ONE,
+            radius: 1.0,
+            falloff: 1.0,
+            flicker: None,
+            emittance,
+        };
+        let mut lights = [light(Some((1, 2.0))), light(Some((2, 2.0))), light(None)];
+        e.light(&mut lights, resolve, &day);
+        assert_eq!(lights[0].color, glam::Vec3::ZERO);
+        e.light(&mut lights, resolve, &night);
+        assert_eq!((lights[0].color.x * 255.0).round(), 484.0);
+        assert_eq!(lights[1].color, glam::Vec3::ONE, "no such source");
+        assert_eq!(lights[2].color, glam::Vec3::ONE);
     }
 }

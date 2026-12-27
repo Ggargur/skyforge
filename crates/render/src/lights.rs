@@ -73,6 +73,10 @@ pub struct PointLight {
     pub falloff: f32,
     /// How its strength changes over time; `color` is at full strength.
     pub flicker: Option<Flicker>,
+    /// The source whose colour the light takes, and the strength that
+    /// colour is scaled by (negative for a negative light). `color` is
+    /// what the source last gave.
+    pub emittance: Option<(u64, f32)>,
 }
 
 /// Knots of a flicker's noise in one of its cycles.
@@ -557,6 +561,7 @@ mod tests {
                 radius: 1.0,
                 falloff: 1.0,
                 flicker: None,
+                emittance: None,
             }],
             ..Lighting::default()
         };
@@ -587,6 +592,7 @@ mod tests {
                 radius: 10.0,
                 falloff: 1.0,
                 flicker: None,
+                emittance: None,
             })
             .collect();
         let l = Lighting {
@@ -632,8 +638,10 @@ impl LightSelector {
     /// Chooses up to 16 of `all` for a camera at `eye`.
     pub fn select(&mut self, all: &[PointLight], eye: Vec3) -> Vec<PointLight> {
         let score = |i: usize| all[i].position.distance(eye) - all[i].radius;
-        self.selected.retain(|&i| i < all.len());
-        let mut order: Vec<usize> = (0..all.len()).collect();
+        // A light its emittance source has turned off takes no slot.
+        let lit = |i: usize| all[i].color != Vec3::ZERO;
+        self.selected.retain(|&i| i < all.len() && lit(i));
+        let mut order: Vec<usize> = (0..all.len()).filter(|&i| lit(i)).collect();
         order.sort_by(|&a, &b| score(a).total_cmp(&score(b)));
         for i in order {
             if self.selected.contains(&i) {
@@ -720,6 +728,7 @@ mod selector_tests {
                 radius: 0.0,
                 falloff: 1.0,
                 flicker: None,
+                emittance: None,
             })
             .collect()
     }
@@ -732,6 +741,15 @@ mod selector_tests {
         let got = s.select(&all, Vec3::ZERO);
         assert_eq!(got.len(), MAX_POINT_LIGHTS);
         assert!(got.iter().all(|l| l.position.x <= 1500.0));
+    }
+
+    #[test]
+    fn a_light_that_is_dark_takes_no_slot() {
+        let mut all = lights(&[0.0, 100.0]);
+        let mut s = LightSelector::new(50.0);
+        assert_eq!(s.select(&all, Vec3::ZERO).len(), 2);
+        all[0].color = Vec3::ZERO;
+        assert_eq!(s.select(&all, Vec3::ZERO), [all[1]]);
     }
 
     #[test]

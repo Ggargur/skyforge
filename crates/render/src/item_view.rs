@@ -70,6 +70,7 @@ pub fn lighting() -> Lighting {
             radius: 400.0,
             falloff: 1.0,
             flicker: None,
+            emittance: None,
         }],
         image_space: None,
         ..Lighting::default()

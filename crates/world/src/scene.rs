@@ -163,6 +163,9 @@ pub struct LightInstance {
     pub radius_offset: Option<f32>,
     /// `XLIG`'s fade offset, added to the base's fade (0 without one).
     pub fade_offset: f32,
+    /// `XEMI`: the light or region the light takes its colour from (see
+    /// [`World::emittance`]).
+    pub emittance: Option<GlobalFormId>,
     /// Normalised mesh of the light base (e.g. a torch), also emitted as an
     /// [`Instance`].
     pub model: Option<Arc<str>>,
@@ -257,6 +260,7 @@ fn place_base(scene: &mut CellScene, base: &Base, at: BasePlace) {
                     fade: *fade,
                     radius_offset,
                     fade_offset,
+                    emittance,
                     model: model.clone(),
                     transform,
                     flags,

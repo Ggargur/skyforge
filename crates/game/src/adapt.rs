@@ -466,6 +466,17 @@ fn flicker(l: &LightInstance, fade: f32) -> Option<Flicker> {
     })
 }
 
+/// The source and strength of a light whose reference names one (`XEMI`).
+/// CK wiki "Reference", Emittance: the colour of a region's daylight
+/// changes it, to dim a source or turn it off at times of the day.
+/// TODO(unverified): that the colour takes the place of the light's own
+/// rather than tinting it.
+fn emittance(l: &LightInstance, fade: f32) -> Option<(u64, f32)> {
+    let negative = l.data.flags & LIGHT_NEGATIVE != 0;
+    let strength = if negative { -fade } else { fade };
+    l.emittance.map(|e| (e.0, strength))
+}
+
 /// A point light for one placed `LIGH` reference; `None` when hidden,
 /// off by default, or useless (zero radius or intensity).
 ///
@@ -498,7 +509,8 @@ pub fn point_light_when_enabled(l: &LightInstance) -> Option<PointLight> {
         color = -color;
     }
     let off = l.data.flags & LIGHT_OFF_BY_DEFAULT != 0;
-    (!off && radius > 0.0 && color != Vec3::ZERO).then(|| PointLight {
+    let lit = color != Vec3::ZERO || (l.emittance.is_some() && intensity > 0.0);
+    (!off && radius > 0.0 && lit).then(|| PointLight {
         position: Vec3::from(l.transform.position),
         color,
         radius,
@@ -508,6 +520,7 @@ pub fn point_light_when_enabled(l: &LightInstance) -> Option<PointLight> {
             1.0
         },
         flicker: flicker(l, intensity),
+        emittance: emittance(l, intensity),
     })
 }
 
@@ -1015,6 +1028,7 @@ mod tests {
             fade: 1.0,
             radius_offset: ovr,
             fade_offset: 0.0,
+            emittance: None,
             model: None,
             transform: xf([1.0, 2.0, 3.0], [0.0; 3], 1.0),
             flags: RefFlags {
@@ -1047,6 +1061,19 @@ mod tests {
             l.data.flicker_intensity = bad;
             assert_eq!(point_light(&l).unwrap().flicker, None, "amplitude {bad}");
         }
+    }
+
+    #[test]
+    fn a_light_with_an_emittance_source_names_it_with_its_strength() {
+        let mut l = light(512, None, 0, false);
+        assert!(point_light(&l).is_none(), "black and no source");
+        l.emittance = Some(GlobalFormId(9));
+        l.fade = 2.0;
+        assert_eq!(point_light(&l).unwrap().emittance, Some((9, 2.0)));
+        l.data.flags = LIGHT_NEGATIVE;
+        assert_eq!(point_light(&l).unwrap().emittance, Some((9, -2.0)));
+        l.fade = 0.0;
+        assert!(point_light(&l).is_none());
     }
 
     #[test]

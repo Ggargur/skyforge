@@ -273,6 +273,11 @@ impl<A: AudioOut> Session<A> {
         let weights = timing.weights(self.clock.hour);
         let sources = scene.emittance_sources();
         let world = &self.world;
+        self.emitters.light(
+            &mut self.lighting.points,
+            |id| world.emittance(id),
+            &weights,
+        );
         for (source, color) in self
             .emitters
             .colors(&sources, |id| world.emittance(id), &weights)
