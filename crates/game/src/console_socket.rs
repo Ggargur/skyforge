@@ -9,7 +9,7 @@
 //! | Request | Does |
 //! |---|---|
 //! | `ready` | `ok` while the player stands, with no load or trip under way |
-//! | `console LINE` | runs the line ([`Session::console`]) |
+//! | `console LINE` | runs the line ([`Session::console`](crate::session::Session::console)) |
 //! | `keys FRAMES KEY...` | holds the keys, answers once they are up |
 //! | `turn DX DY` | moves the mouse by so many counts |
 //! | `look PATH` | writes the next presented frame as a PNG to PATH |
