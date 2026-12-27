@@ -386,6 +386,9 @@
 //! - `SetNoFavorAllowed` and `IgnoreFriendlyHits` are stored
 //!   ([`RefInfo`]); the host refuses a follower's order on the former's
 //!   ([`favor`]), friendly fire asks the latter ([`regard`]).
+//! - What a quest and its objectives do is queued for the player
+//!   ([`notices`]), and a quest's first objective makes it active when no
+//!   other is.
 //! - `Quest.IsActive`/`SetActive`: a quest is active when set so; only a
 //!   running quest can become active (`SetActive(true)` returns false
 //!   otherwise) and stopping a quest clears it. `IsStopped` is simply
@@ -450,6 +453,7 @@ pub mod location_events;
 pub mod lockpicking;
 pub mod magic;
 pub mod markers;
+pub mod notices;
 mod message;
 mod natives;
 mod natives_answers;
@@ -523,6 +527,7 @@ pub use message::{Question, SavedQuestion, put_args};
 pub use natives::{IMPLEMENTED, PLAYER_EYE_HEIGHT};
 pub use natives_opening::SaveRequest;
 pub use player_marker::PlayerMarker;
+pub use notices::{ObjectiveChange, QuestNotice};
 pub use quest::{EarlierRun, ObjectiveState, QuestStatus};
 pub use quest_targets::{MAX_QUEST_TARGETS, QuestTarget};
 pub use runtime::{

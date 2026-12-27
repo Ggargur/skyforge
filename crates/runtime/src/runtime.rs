@@ -927,7 +927,9 @@ impl Runtime {
                         .iter()
                         .filter_map(|&i| Some((i, sd.log_entries.get(i)?)))
                 };
-                st.quest_state(quest).failed |= entries().any(|(_, e)| e.fails_quest());
+                if entries().any(|(_, e)| e.fails_quest()) {
+                    st.fail_quest(quest);
+                }
                 if entries().any(|(_, e)| e.completes_quest()) {
                     st.complete_quest(quest);
                 }

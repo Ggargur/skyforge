@@ -733,7 +733,10 @@ fn quest_reset_active_stopped_and_objective_sweeps() {
     rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
     let q = || obj(START_QUEST, "Quest");
-    // Running, not active, not stopped.
+    // Running, followed since its start-up stage showed an objective, not
+    // stopped.
+    assert!(flag(call(&mut rt, q(), "IsActive", vec![])));
+    call(&mut rt, q(), "SetActive", vec![Value::Bool(false)]);
     assert!(!flag(call(&mut rt, q(), "IsStopped", vec![])));
     assert!(!flag(call(&mut rt, q(), "IsActive", vec![])));
     assert!(flag(call(

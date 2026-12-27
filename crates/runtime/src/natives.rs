@@ -390,25 +390,29 @@ fn is_stage_done(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 fn objective(
     st: &mut State,
     c: &NativeCall<'_>,
+    force: bool,
     f: impl FnOnce(&mut crate::quest::ObjectiveState, bool),
 ) -> Result<Value, String> {
     let id = this_quest(st, c)?;
     let index = u16::try_from(int(c, 0, 0)).map_err(|_| "objective index out of range")?;
     let on = boolean(c, 1, true);
-    f(st.quest_state(id).objectives.entry(index).or_default(), on);
+    st.change_objective(id, index, force && on, |o| f(o, on));
     Ok(Value::None)
 }
 
 fn set_objective_displayed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    objective(st, c, |o, on| o.displayed = on)
+    // `abForce`: announced again though it was displayed before (CK wiki
+    // "SetObjectiveDisplayed - Quest").
+    let force = boolean(c, 2, false);
+    objective(st, c, force, |o, on| o.displayed = on)
 }
 
 fn set_objective_completed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    objective(st, c, |o, on| o.completed = on)
+    objective(st, c, false, |o, on| o.completed = on)
 }
 
 fn set_objective_failed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    objective(st, c, |o, on| o.failed = on)
+    objective(st, c, false, |o, on| o.failed = on)
 }
 
 fn objective_flag(

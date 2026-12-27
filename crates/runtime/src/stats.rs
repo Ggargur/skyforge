@@ -251,7 +251,11 @@ impl State {
     pub(crate) fn complete_quest(&mut self, quest: GlobalFormId) {
         let counted = self.earlier_runs.get(&quest).is_some_and(|r| r.counted);
         let state = self.quest_state(quest);
-        if std::mem::replace(&mut state.completed, true) || counted {
+        if std::mem::replace(&mut state.completed, true) {
+            return;
+        }
+        self.announce_end(quest, false);
+        if counted {
             return;
         }
         let kind = self

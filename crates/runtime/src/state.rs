@@ -57,6 +57,8 @@ pub enum Message {
     },
     /// `Message.ShowAsHelpMessage`: the text of `message`, until the input
     /// event `event` is performed.
+    /// What the HUD announces of a quest.
+    Quest(crate::notices::QuestNotice),
     Help {
         message: GlobalFormId,
         event: String,
@@ -860,6 +862,8 @@ impl State {
         run.completed = last.completed;
         run.failed = last.failed;
         run.objectives = last.objectives;
+        // Only the current run is announced.
+        run.objectives.values_mut().for_each(|o| o.shown = false);
         run.log = last.log;
     }
 
@@ -871,12 +875,15 @@ impl State {
         for index in defined.into_iter().flatten() {
             q.objectives.entry(index).or_default();
         }
-        for o in q.objectives.values_mut() {
-            if complete {
-                o.completed = true;
-            } else {
-                o.failed = true;
-            }
+        let all: Vec<u16> = q.objectives.keys().copied().collect();
+        for index in all {
+            self.change_objective(id, index, false, |o| {
+                if complete {
+                    o.completed = true;
+                } else {
+                    o.failed = true;
+                }
+            });
         }
     }
 
