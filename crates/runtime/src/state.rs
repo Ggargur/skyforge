@@ -921,6 +921,21 @@ impl State {
         // runs without moving the quest back.
         st.stages_done.insert(index);
         st.stage = st.stage.max(stage);
+        // `SetStage` returns when the stage's work is done (CK wiki
+        // "SetCurrentStageID - Quest"), and here it does not wait: what
+        // ends the quest whatever the conditions say ends it now, so that
+        // the caller's next objective finds it over (`MQ102` stage 10
+        // completes `MQ101`, then shows its own).
+        let always = |f: fn(&crate::quest::LogEntryDef) -> bool| {
+            let entries = def.stage(index).into_iter().flat_map(|s| &s.log_entries);
+            entries.into_iter().any(|e| e.conditions.is_empty() && f(e))
+        };
+        if always(crate::quest::LogEntryDef::fails_quest) {
+            self.fail_quest(id);
+        }
+        if always(crate::quest::LogEntryDef::completes_quest) {
+            self.complete_quest(id);
+        }
         self.commands.push_back(Command::StageSet {
             quest: id,
             stage: index,

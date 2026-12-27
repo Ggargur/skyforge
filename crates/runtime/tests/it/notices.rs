@@ -112,9 +112,13 @@ fn a_failed_objective_is_told_and_a_stage_completes_the_quest() {
     notices(&mut rt);
     objective(&mut rt, "SetObjectiveFailed", true);
     assert_eq!(notices(&mut rt), [about(ObjectiveChange::Failed)]);
+    // Complete before the stage's work has run: a caller's next quest
+    // finds this one over (`MQ102` after `MQ101`).
     assert!(rt.set_stage(q, 10));
+    assert!(rt.quest(q).expect("quest").completed);
+    assert_eq!(notices(&mut rt), [QuestNotice::Completed(q)]);
     rt.run_ops(1_000_000);
-    assert!(notices(&mut rt).contains(&QuestNotice::Completed(q)));
+    assert!(!notices(&mut rt).contains(&QuestNotice::Completed(q)));
 }
 
 #[test]

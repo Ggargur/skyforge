@@ -81,3 +81,38 @@ fn bleak_falls_barrow_is_announced_and_followed() {
     }
     assert!(done, "the objective is said completed: {:?}", shown(&mut r));
 }
+
+/// The way out of Helgen: `MQ102` stage 10 completes `MQ101` and then
+/// shows its own objective, so it is the one followed.
+#[test]
+#[ignore = "needs SKYRIM_DATA and a GPU"]
+fn the_quest_after_helgen_takes_over_from_unbound() {
+    let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |c| c.ui.on = true)
+    else {
+        return;
+    };
+    r.until("the string tables", 120, |s, _| !s.names_pending());
+    r.wait(30);
+    let mut banners: Vec<String> = Vec::new();
+    let mut play = |r: &mut Headless, line: &str, frames: usize| {
+        r.console(line);
+        for _ in 0..frames {
+            r.wait(1);
+            let now = shown(r).0;
+            if !now.is_empty() && banners.last() != Some(&now) {
+                eprintln!("{now:?}");
+                banners.push(now);
+            }
+        }
+    };
+    play(&mut r, "setstage MQ101 160", 300);
+    let followed = |r: &Headless, id| {
+        let rt = r.session.runtime().expect("scripts");
+        rt.quest(GlobalFormId(id)).expect("quest").active
+    };
+    assert!(followed(&r, 0x3372B), "Unbound, the first");
+    play(&mut r, "setstage MQ102 10", 900);
+    assert!(followed(&r, 0x4E50D), "Before the Storm: {banners:?}");
+    assert!(banners.contains(&"COMPLETED: UNBOUND".to_owned()), "{banners:?}");
+    assert!(banners.contains(&"STARTED: BEFORE THE STORM".to_owned()), "{banners:?}");
+}
