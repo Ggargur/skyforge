@@ -68,6 +68,7 @@ use sky_audio::{Backend, Engine, EngineConfig};
 use sky_game::audio::vfs_reader;
 use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
+use sky_game::console_socket::{ConsoleSocket, write_png};
 use sky_game::controls::{ControlSettings, PointerGrab, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::frame_parts::{self, Part};
@@ -491,6 +492,12 @@ struct Args {
     /// menus.
     #[arg(long, value_parser = sky_game::ui::parse_ui_key_at)]
     ui_key_at: Vec<(u64, sky_ui::UiKey)>,
+    /// Listen on a Unix socket for console lines, keys and pictures
+    /// (docs/testing.md), at this path or, with none given, at
+    /// `$XDG_RUNTIME_DIR/skyforge.sock`, where `skyforge-ctl` looks. Its
+    /// folder must be yours alone.
+    #[arg(long)]
+    console_socket: Option<Option<PathBuf>>,
 }
 /// Frames whose times `--max-frames` runs report.
 const FRAME_TIMES: usize = 300;
@@ -903,6 +910,8 @@ struct App {
     just_focused: bool,
     /// A `--max-frames` or `--screenshot-at` run: never takes the pointer.
     scripted_run: bool,
+    /// `--console-socket`.
+    socket: Option<ConsoleSocket>,
     error: Option<anyhow::Error>,
 }
 
@@ -1264,6 +1273,24 @@ impl App {
         }
     }
 
+    /// What the console socket's clients do in the frame to come.
+    fn socket_input(&mut self) -> Input {
+        let Some(socket) = self.socket.as_mut() else {
+            return Input::default();
+        };
+        match &mut self.game {
+            // No scene, no step: what it would be given would be lost.
+            Game::Playing(_) if self.scene.is_none() => Input::default(),
+            Game::Playing(s) => socket.drive(Some(s)),
+            _ => socket.drive::<Engine>(None),
+        }
+    }
+
+    /// A socket's client asked the game to end.
+    fn stop_asked(&self) -> bool {
+        self.socket.as_ref().is_some_and(ConsoleSocket::stopping)
+    }
+
     /// The window's side of a frame: the session starts, the scene exists,
     /// the menus have their GPU; then the game steps. `None` before the
     /// window exists.
@@ -1274,6 +1301,7 @@ impl App {
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
         let mut quit = false;
+        let asked = self.socket_input();
         if matches!(self.game, Game::Menu(_)) {
             let mut v = FrameView::empty();
             v.dt = dt;
@@ -1291,6 +1319,7 @@ impl App {
             (Game::Playing(s), Some(scene)) => {
                 let mut input = std::mem::take(&mut self.input);
                 input.merge(self.scripted.drive(s));
+                input.merge(asked);
                 s.step(dt, &input, scene, &mut gfx.renderer)
             }
             (Game::Meshes(m), _) => {
@@ -1341,6 +1370,7 @@ impl App {
 
     fn hidden_frame(&mut self) -> bool {
         self.prepare();
+        let asked = self.socket_input();
         if matches!(self.game, Game::Menu(_)) {
             let now = Instant::now();
             let dt = (now - self.last).as_secs_f32().min(0.1);
@@ -1361,6 +1391,7 @@ impl App {
             (Game::Playing(s), Some(scene)) => {
                 let mut input = std::mem::take(&mut self.input);
                 input.merge(self.scripted.drive(s));
+                input.merge(asked);
                 let v = s.step_hidden(dt, &input, scene, &mut gfx.renderer);
                 (quit, leave) = (v.quit, v.main_menu);
                 (v.eye, v.anim_time)
@@ -1544,6 +1575,12 @@ impl App {
                 Err(e) => eprintln!("screenshot: {e:#}"),
             }
         }
+        if let Some(look) = self.socket.as_mut().and_then(ConsoleSocket::take_look) {
+            match capture(&gfx.gpu, &frame.texture) {
+                Ok((width, height, rgba)) => look.save(width, height, rgba),
+                Err(e) => look.fail(format!("{e:#}")),
+            }
+        }
         frame_parts::time(Part::Display, || {
             gfx.window.pre_present_notify();
             gfx.gpu.queue.present(frame);
@@ -1692,6 +1729,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let quit = self.redraw();
+                let quit = quit || self.stop_asked();
                 if quit || self.max_frames.is_some_and(|n| self.frame() >= n) {
                     if !quit {
                         self.log_frame_times();
@@ -1739,7 +1777,7 @@ impl ApplicationHandler for App {
         // hidden or occluded: keep the game ticking without presenting
         // then, and wake up at least that often to check.
         if self.gfx.is_some() && self.last_redraw.elapsed() >= HIDDEN_TICK * 4 {
-            let quit = self.tick_hidden();
+            let quit = self.tick_hidden() || self.stop_asked();
             if quit || self.max_frames.is_some_and(|n| self.frame() >= n) {
                 el.exit();
             }
@@ -1992,6 +2030,12 @@ fn main() -> Result<()> {
         }
         (Some(vfs), None)
     };
+    // Before the data is read, so that a refused path fails at once.
+    let socket = match &args.console_socket {
+        Some(Some(path)) => Some(ConsoleSocket::open(path)?),
+        Some(None) => Some(ConsoleSocket::open(&sky_ctl::default_socket()?)?),
+        None => None,
+    };
     let event_loop = EventLoop::new()?;
     let now = Instant::now();
     let ini_text = match &instance_sources {
@@ -2125,6 +2169,7 @@ fn main() -> Result<()> {
             .screenshot
             .filter(|_| !args.screenshot_at.is_empty())
             .map(|p| (args.screenshot_at.clone(), p)),
+        socket,
         error: None,
     };
     event_loop.run_app(&mut app)?;
@@ -2139,6 +2184,13 @@ fn main() -> Result<()> {
 
 /// Writes the surface `texture` (the frame about to be presented) as a PNG.
 fn screenshot(gpu: &Gpu, texture: &wgpu::Texture, path: &std::path::Path) -> Result<()> {
+    let (width, height, rgba) = capture(gpu, texture)?;
+    let f = std::fs::File::create(path)?;
+    write_png(std::io::BufWriter::new(f), width, height, &rgba)
+}
+
+/// The pixels of the surface `texture`, as opaque RGBA, with its size.
+fn capture(gpu: &Gpu, texture: &wgpu::Texture) -> Result<(u32, u32, Vec<u8>)> {
     let format = texture.format().remove_srgb_suffix();
     let bgra = format == wgpu::TextureFormat::Bgra8Unorm;
     if !bgra && format != wgpu::TextureFormat::Rgba8Unorm {
@@ -2154,15 +2206,7 @@ fn screenshot(gpu: &Gpu, texture: &wgpu::Texture, path: &std::path::Path) -> Res
         }
         p[3] = 255;
     }
-    let f = std::fs::File::create(path)?;
-    let mut e = png::Encoder::new(
-        std::io::BufWriter::new(f),
-        texture.width(),
-        texture.height(),
-    );
-    e.set_color(png::ColorType::Rgba);
-    e.write_header()?.write_image_data(&rgba)?;
-    Ok(())
+    Ok((texture.width(), texture.height(), rgba))
 }
 
 /// `text` without its `<...>` markup (the game's prompts carry
