@@ -975,12 +975,7 @@ impl State {
                     .iter()
                     .any(|f| f.1 >= 0 && factions.contains(&f.0)),
             };
-            if member
-                || self
-                    .alias_factions(r)
-                    .iter()
-                    .any(|f| factions.contains(f))
-            {
+            if member || self.alias_factions(r).iter().any(|f| factions.contains(f)) {
                 out.push(r);
             }
         }
