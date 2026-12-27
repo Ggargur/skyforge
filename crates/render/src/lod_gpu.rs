@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::{Renderer, texture_entry, uniform_entry};
-use crate::grass::{box_in_planes, side_planes};
+use crate::view_cull::Frustum;
 use crate::lod::{Fade, Grid, LodShape};
 use crate::lod_trees::{TreeBillboards, TreeInstance};
 use crate::mesh::{Aabb, Vertex};
@@ -329,7 +329,7 @@ impl LodPass {
 
     /// Picks the shapes and tree blocks in the view of `view_proj`.
     pub(super) fn prepare(&mut self, view_proj: &glam::Mat4) {
-        let planes = side_planes(view_proj);
+        let view = Frustum::sides(*view_proj);
         self.visible.clear();
         self.visible_trees.clear();
         let mut stats = LodStats::default();
@@ -339,7 +339,7 @@ impl LodPass {
                 continue;
             }
             stats.shapes += 1;
-            if box_in_planes(&planes, &s.bounds) {
+            if view.sees_box(&s.bounds) {
                 self.visible.push(i as u32);
             }
         }
@@ -349,7 +349,7 @@ impl LodPass {
                 continue;
             }
             stats.tree_blocks += 1;
-            if box_in_planes(&planes, &t.bounds) {
+            if view.sees_box(&t.bounds) {
                 self.visible_trees.push(i as u32);
                 stats.trees_drawn += u64::from(t.count);
             }

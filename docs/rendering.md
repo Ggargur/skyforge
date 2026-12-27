@@ -713,8 +713,8 @@ out before the draws are sorted, uploaded and recorded.
 - Kept whole: the first person view model, what is held close up, the item
   menus' item, effect art, particles, the sky, terrain and water cells.
   Grass and LOD have their own culling. The local map is drawn whole.
-- There are no shadow maps yet (#516); one is culled by its own volume,
-  not by the view.
+- There are no shadow maps yet (#516). Each will have to be culled by its
+  own volume, not by the view.
 - Interiors: the cells' room markers and portals are not used (#602).
 
 ## Materials
