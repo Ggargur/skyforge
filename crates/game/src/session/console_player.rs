@@ -14,6 +14,7 @@ use crate::adapt::model_matrix;
 use crate::audio::AudioOut;
 use crate::scripts::{GAME_DAYS_PASSED, GAME_HOUR, TIME_SCALE};
 use crate::travel::SpaceKey;
+use crate::view::crosshair_origin;
 
 type Reply = Result<String, String>;
 
@@ -62,11 +63,12 @@ impl<A: AudioOut> Session<A> {
             }
             // The day changes and the hour stays.
             let hour = self.sky.as_ref().map_or(self.clock, |s| s.clock).hour;
-            let days = value.floor() + hour / 24.0;
+            // In f64: late days in f32 have no room left for the hour.
+            let days = f64::from(value.floor()) + f64::from(hour) / 24.0;
             if let Some(sc) = self.scripts.as_mut() {
-                sc.host.set_game_days(f64::from(days));
+                sc.host.set_game_days(days);
             }
-            days
+            days as f32
         } else if of_clock(TIME_SCALE) {
             if !(0.0..=MAX_TIME_SCALE).contains(&value) {
                 return Err(format!("the time scale is 0 to {MAX_TIME_SCALE}"));
@@ -115,10 +117,15 @@ impl<A: AudioOut> Session<A> {
             return Err("the player cannot look at himself".into());
         }
         let point = self.console_middle(r)?;
-        // In third person the camera moves as the player turns: a few
-        // rounds bring the line through the point.
-        for _ in 0..4 {
-            let to = point - self.view_camera().position;
+        // Aimed from where the crosshair's ray starts, which in third
+        // person moves as he turns: a few rounds bring its line through
+        // the point.
+        let origin = |s: &Self| {
+            let camera = s.view_camera().position;
+            crosshair_origin(camera, s.drawn_eye(), s.camera.forward())
+        };
+        for _ in 0..8 {
+            let to = point - origin(self);
             if to.length_squared() < 1.0 {
                 break;
             }
@@ -126,7 +133,7 @@ impl<A: AudioOut> Session<A> {
             self.camera.yaw = to.y.atan2(to.x);
             self.camera.pitch = to.z.atan2(to.truncate().length()).clamp(-limit, limit);
         }
-        let away = point.distance(self.view_camera().position);
+        let away = point.distance(origin(self));
         Ok(format!("looking at {}, {away:.0} away", self.describe(r)))
     }
 
@@ -197,7 +204,7 @@ impl<A: AudioOut> Session<A> {
         }
         if by == me {
             let menu = self.ui.as_ref().is_some_and(|ui| ui.wants_input());
-            if self.may_start().is_err() || menu || self.play.console_activation.is_some() {
+            if self.may_start().is_err() || menu {
                 return Err("not now: a menu, a trip, a load or a death is under way".into());
             }
         } else if self.rt()?.actor_value(by, "health").is_none() || self.rt()?.is_dead(by) {
@@ -213,8 +220,15 @@ impl<A: AudioOut> Session<A> {
         if by == me {
             self.play.console_activation = Some((a, Instant::now()));
         }
+        // Taking, going through and sitting down are the host's, which
+        // does them for the player only.
+        let still = if by == me {
+            ""
+        } else {
+            "; nobody moves and nothing is taken"
+        };
         Ok(format!(
-            "activated {}: {}, {} OnActivate handlers",
+            "activated {}: {}, {} OnActivate handlers{still}",
             self.describe(a.target),
             super::scripting::describe(&a.action),
             a.handlers

@@ -173,7 +173,7 @@ the commands.
 | `set <global> to <value>` | `gamehour`, `timescale` (0 freezes the hour) and `gamedayspassed` set the clock; a load goes back to the launch's `timescale`. Any other global is kept in the save |
 | `player.setangle <x\|z> <degrees>` | `z` the compass heading, `x` the pitch, below zero up |
 | `lookat <ref>` | ours: the player turns so the crosshair's line passes through the middle of the reference's bounds, as far as the pitch allows; refused where it is not. What stands in between stays: `state`'s `crosshair` line says what is met, a frame later |
-| `<ref>.activate [activator]` | the player, if no activator: from the next frame as the activate key (a door's trip, picking up, a chair, a lock), reach aside. Another actor: the default processing and `OnActivate`; nobody moves |
+| `<ref>.activate [activator]` | the player, if no activator: from the next frame as the activate key (a door's trip, picking up, a chair, a lock), reach aside. Another actor: the default processing and `OnActivate`; nobody moves and nothing is taken |
 
 A known command not done (`tgm`, `tcl`, ...) answers "not done yet".
 A test runs a line with `Headless::console`, which fails on a refused or

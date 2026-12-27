@@ -376,6 +376,14 @@ fn lookat_puts_the_crosshair_on_it_and_activate_uses_it() {
             .unwrap_or_default();
         assert!(on.contains(name) && !on.contains('<'), "{state}");
     }
+    // In third person the camera stands behind: one `lookat` is enough.
+    r.tap(KeyCode::KeyF);
+    r.wait(10);
+    r.console("lookat 13486");
+    r.wait(20);
+    let state = r.console("state");
+    assert!(state.contains("crosshair Orgnar"), "{state}");
+    r.tap(KeyCode::KeyF);
     r.console("player.moveto 60129 90 0 0");
     r.wait(10);
     r.console("60129.activate");

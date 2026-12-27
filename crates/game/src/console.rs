@@ -3,7 +3,7 @@
 //! whoever shows one calls [`Session::console`](crate::session::Session::console).
 //!
 //! Names and arguments are the original console's (UESP "Skyrim:Console";
-//! CK wiki "Category:Console Commands"); `state` is ours. This module reads
+//! CK wiki "Category:Console Commands"); `state`, `ai` and `lookat` are ours. This module reads
 //! the line, `session/console.rs` carries it out.
 
 /// Longest line taken.
