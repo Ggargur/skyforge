@@ -42,6 +42,7 @@ mod creature_attacks_real;
 mod creatures_real;
 mod culling_real;
 mod death_real;
+mod ragdoll_real;
 mod destruction_real;
 mod door_swing_real;
 mod doors;

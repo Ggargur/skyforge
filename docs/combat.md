@@ -830,7 +830,11 @@ A dead actor becomes a ragdoll. Its bodies and joints come from the
 skeleton's collision: the human `skeleton.nif` has 18 `bhkRigidBody` bones
 and 17 ragdoll and limited hinge constraints. A skeleton without them gets a
 chain of capsules along its spine and limbs. The bodies collide with the
-world but not with one another or with the actors' capsules. They start from
+world but not with one another or with the actors' capsules. Each body has
+the mass, centre of mass, inertia tensor and damping its skeleton gives it
+(at scale s the inertia grows by s², the mass stays: TODO(unverified)). A
+severed head is no body of the skeleton's: its ball's angular damping is
+0.5. They start from
 the pose the actor died in (its bones as last drawn: a killmove's victim
 falls from the clip's last frame) and the drawn skeleton follows them until
 they sleep.

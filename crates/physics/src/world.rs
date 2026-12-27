@@ -38,7 +38,8 @@
 //!
 //! A simulated body is a rapier dynamic body with the mass, friction,
 //! restitution, damping and gravity factor of its construction info; its
-//! centre of mass and inertia come from the shape at uniform density.
+//! centre of mass and inertia come from the shape at uniform density
+//! (a ragdoll's bodies take the authored inertia tensor instead).
 //! Bodies are built from the instance's placed pose, so a placed item
 //! starts where the plugin put it and settles from there.
 //!

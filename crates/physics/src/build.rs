@@ -46,6 +46,9 @@ pub struct BodyShape {
     /// The authored centre of mass (mass-weighted over the merged parts),
     /// in model space at the model's scale.
     pub centre_of_mass: Vector,
+    /// The authored inertia tensor at the model's scale
+    /// ([`Part::inertia`]), for a body of a single part.
+    pub inertia: Option<glam::Mat3>,
     /// The Havok material of each piece of `shape`, in order (0: unknown).
     pub materials: Arc<[u32]>,
 }
@@ -283,6 +286,12 @@ fn body_shape(parts: &[&Part], s: f32) -> Option<BodyShape> {
             v(centre)
         } else {
             Vector::ZERO
+        },
+        // Several parts merged would need theirs moved to the common
+        // centre of mass: the shape's stands for them.
+        inertia: match parts {
+            [only] => only.inertia.map(|i| i * (s * s)),
+            _ => None,
         },
         materials: materials.into(),
     })
