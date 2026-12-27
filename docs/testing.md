@@ -190,13 +190,15 @@ nc -U "$XDG_RUNTIME_DIR/skyforge.sock"
 
 A request is a line, and its answer a line: `ok <text>` or `err <text>`, a
 newline in the text written `\n` and a backslash `\\`. A console command that
-is refused still answers `ok`, with the console's words.
+is refused (unknown, a bad argument, not done yet) answers `err` with the
+console's words.
 
 | Request | Does |
 |---|---|
 | `ready` | `ok` while the player stands, with no load or trip under way: wait for it after a start, a quickload or `coc` |
 | `console <line>` | the console line, between two frames |
 | `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`. Answers once they are up |
+| `wait <frames>` | answers after that many frames of the game (1 to 3600), with no key held |
 | `turn <dx> <dy>` | a mouse motion, in counts: how far it turns the eye is the player's sensitivity |
 | `look <path>` | the next presented frame, as a PNG at a full path where no file is. A hidden window presents none, and the request gives up |
 | `stop` | ends the game, as closing the window does (no save of its own) |

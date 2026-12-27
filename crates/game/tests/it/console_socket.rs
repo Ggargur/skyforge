@@ -125,6 +125,20 @@ fn requests_are_run_between_frames() {
         c.ask(&mut r, s, "ready"),
         "err the player does not stand yet"
     );
+    // A refused line is an `err`, with the console's words.
+    for (line, answer) in [
+        ("console tgm", "err tgm: not done yet"),
+        ("console nosuch", "err unknown command: nosuch"),
+        ("console getstage Nothing", "err getstage: no quest Nothing"),
+    ] {
+        assert_eq!(c.ask(&mut r, s, line), answer);
+    }
+    let long = format!("console {}", "a".repeat(600));
+    assert_eq!(c.ask(&mut r, s, &long), "err the line is too long");
+    // Frames of the game, with no key.
+    let from = r.session.frame();
+    assert_eq!(c.ask(&mut r, s, "wait 20"), "ok waited 20 frames");
+    assert!(r.session.frame() >= from + 20);
     let state = c.ask(&mut r, s, "console state");
     assert!(state.starts_with("ok frame "), "{state}");
     assert!(state.contains("place interior Inn"), "{state}");
@@ -174,6 +188,10 @@ fn requests_are_run_between_frames() {
         "keys 999999999999 w",
         "keys 5",
         "keys 5 nosuchkey",
+        "wait",
+        "wait 0",
+        "wait 3601",
+        "wait 5 w",
         "turn 1",
         "turn NaN 0",
         "turn 1e30 0",
@@ -284,6 +302,7 @@ fn without_a_game_only_stop_and_look_are_taken() {
     for (request, start) in [
         ("console state", "err the game is not up"),
         ("keys 1 w", "err the game is not up"),
+        ("wait 1", "err the game is not up"),
         ("ready", "err "),
         ("stop", "ok "),
     ] {

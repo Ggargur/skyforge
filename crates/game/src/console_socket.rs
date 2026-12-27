@@ -9,8 +9,9 @@
 //! | Request | Does |
 //! |---|---|
 //! | `ready` | `ok` while the player stands, with no load or trip under way |
-//! | `console LINE` | runs the line ([`Session::console`](crate::session::Session::console)) |
+//! | `console LINE` | runs the line ([`Session::console`](crate::session::Session::console)); `err` if refused |
 //! | `keys FRAMES KEY...` | holds the keys, answers once they are up |
+//! | `wait FRAMES` | answers after that many frames of the game |
 //! | `turn DX DY` | moves the mouse by so many counts |
 //! | `look PATH` | writes the next presented frame as a PNG to PATH |
 //! | `stop` | ends the game, as closing its window does |
@@ -78,7 +79,7 @@ mod unix {
     }
 
     #[derive(Debug)]
-    /// Keys being held for a client.
+    /// Keys being held for a client; none of them for `wait`.
     struct Hold {
         keys: Vec<KeyCode>,
         /// Frames still to go once the keys are down.
@@ -266,8 +267,10 @@ mod unix {
                     }
                     _ => Err("the player does not stand yet".into()),
                 },
-                "console" => session.map(|s| s.console(rest)).ok_or_else(no_game),
-                "keys" => match (session, parse_keys(&words)) {
+                "console" => session
+                    .ok_or_else(no_game)
+                    .and_then(|s| s.console_checked(rest)),
+                "keys" | "wait" => match (session, parse_hold(verb, &words)) {
                     (None, _) => Err(no_game()),
                     (_, Err(e)) => Err(e),
                     (Some(_), Ok((frames, keys))) => {
@@ -289,7 +292,7 @@ mod unix {
                         Ok("turned".into())
                     }
                 },
-                _ => Err("a request is ready, console, keys, turn, look or stop".into()),
+                _ => Err("a request is ready, console, keys, wait, turn, look or stop".into()),
             };
             reply.send(answer);
         }
@@ -301,7 +304,8 @@ mod unix {
             let mut i = 0;
             while i < self.holds.len() {
                 if !self.holds[i].down {
-                    if !loading {
+                    // A wait has no press the loading screen would take.
+                    if !loading || self.holds[i].keys.is_empty() {
                         for &key in &self.holds[i].keys {
                             if !held(&self.holds, key) {
                                 input.merge(Input::press(key));
@@ -318,6 +322,7 @@ mod unix {
                     continue;
                 }
                 let done = self.holds.remove(i);
+                let waited = done.keys.is_empty();
                 for key in done.keys {
                     if !held(&self.holds, key) {
                         input.keys.push(Key {
@@ -328,7 +333,8 @@ mod unix {
                         });
                     }
                 }
-                done.reply.send(Ok(format!("held {} frames", done.frames)));
+                let how = if waited { "waited" } else { "held" };
+                done.reply.send(Ok(format!("{how} {} frames", done.frames)));
             }
         }
 
@@ -357,13 +363,22 @@ mod unix {
         }
     }
 
-    fn parse_keys(words: &[&str]) -> Result<(u32, Vec<KeyCode>), String> {
-        let (frames, names) = words.split_first().ok_or("keys FRAMES KEY...")?;
+    /// The frames and keys of `keys`, or the frames of `wait`.
+    fn parse_hold(verb: &str, words: &[&str]) -> Result<(u32, Vec<KeyCode>), String> {
+        let (frames, names) = words
+            .split_first()
+            .ok_or("keys FRAMES KEY... or wait FRAMES")?;
         let frames = frames
             .parse()
             .ok()
             .filter(|f| (1..=MAX_FRAMES).contains(f))
             .ok_or(format!("frames are 1 to {MAX_FRAMES}"))?;
+        if verb == "wait" {
+            return match names {
+                [] => Ok((frames, Vec::new())),
+                _ => Err("wait takes a number of frames alone".into()),
+            };
+        }
         if names.is_empty() || names.len() > MAX_KEYS {
             return Err(format!("name 1 to {MAX_KEYS} keys"));
         }
@@ -522,6 +537,34 @@ mod unix {
                 .map(|l| l.trim().to_owned())
                 .map_err(|_| "the line is not UTF-8"),
         )
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::io::Read;
+
+        use super::*;
+
+        /// A list of references or a report of frames is one line of some
+        /// 100 KB: all of it goes out.
+        #[test]
+        fn a_long_answer_is_one_whole_line() {
+            let (mut client, server) = UnixStream::pair().expect("pair");
+            let (requests, taken) = sync_channel::<Request>(1);
+            let served = std::thread::spawn(move || serve(server, &requests));
+            client.write_all(b"console help\n").expect("send");
+            let answer = "0001A2B3\n".repeat(20_000);
+            let request = taken.recv().expect("request");
+            request.reply.send(Ok(answer.clone()));
+            let mut line = String::new();
+            BufReader::new(&mut client)
+                .read_line(&mut line)
+                .expect("line");
+            assert_eq!(line, format!("ok {}\n", answer.replace('\n', "\\n")));
+            client.shutdown(std::net::Shutdown::Both).expect("shutdown");
+            assert_eq!(client.read(&mut [0]).expect("end"), 0);
+            served.join().expect("served");
+        }
     }
 }
 
