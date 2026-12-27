@@ -1006,7 +1006,11 @@ impl Ai {
         let Some(p) = a.procedure.as_mut() else {
             return on;
         };
-        if on || p.seat().is_some_and(|s| s.furniture == furniture) {
+        if on {
+            return true;
+        }
+        if p.seat().is_some_and(|s| s.furniture == furniture) {
+            p.ordered = Some(furniture);
             return true;
         }
         let free = (self.furniture).free(actor, at, f32::MAX, at, Some(furniture), |_, _| true);
@@ -1015,6 +1019,15 @@ impl Ai {
         }
         p.order_furniture(furniture);
         true
+    }
+
+    /// Whether `actor`, who has sat down on `furniture`, activated it to
+    /// get there ([`Ai::use_furniture`]): sitting down then activates it
+    /// no second time. Told once.
+    pub fn sat_as_ordered(&mut self, actor: GlobalFormId, furniture: GlobalFormId) -> bool {
+        let a = self.actors.iter_mut().find(|a| a.reference == actor);
+        a.and_then(|a| a.procedure.as_mut())
+            .is_some_and(|p| p.ordered.take_if(|f| *f == furniture).is_some())
     }
 
     /// `actor`'s graph got up from its furniture by itself

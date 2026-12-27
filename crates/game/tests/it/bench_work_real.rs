@@ -307,7 +307,8 @@ fn a_script_s_activate_puts_a_person_on_the_forge() {
 }
 
 /// Hod's package that saws a log (`HodSawmillSawLog8x11`, an `Activate`
-/// of the lever), given to Alvor: the activation puts him on the lever.
+/// of the lever), given to Alvor: the activation puts him on the lever,
+/// and sitting down there is no second one.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn an_activate_package_puts_a_person_on_the_lever() {
@@ -327,10 +328,22 @@ fn an_activate_package_puts_a_person_on_the_lever() {
         ai.furniture.seat_of(ALVOR).map(|s| s.furniture) == Some(SAW_LEVER)
             && ai.actor(ALVOR).is_some_and(|a| a.pose().is_some())
     });
+    // From now on the lever's script blocks it whenever it is activated.
+    let lever = sky_runtime::form_handle(SAW_LEVER);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let on = Value::Bool(true);
+    assert!(
+        rt.vm_mut()
+            .set_property(lever, "TrapLever", "blockActivate", on)
+    );
     r.until("Alvor off the lever", 120, |s, _| {
         let ai = &s.ai().expect("ai").driver.ai;
         ai.furniture.seat_of(ALVOR).is_none()
     });
+    r.wait(60);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let again = rt.activate(SAW_LEVER, None).action;
+    assert_eq!(again, sky_runtime::DefaultAction::UseFurniture);
 }
 
 /// Who of Riverwood is on a marker their sandbox took, and which.

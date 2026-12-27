@@ -366,6 +366,11 @@ pub struct Procedure {
     /// The furniture the package names was not there to be taken when it
     /// was looked for (not saved).
     pub unread: bool,
+    /// The furniture it was told to use and has not sat down on yet: its
+    /// activation is behind it, sitting down is none of its own
+    /// ([`crate::Ai::sat_as_ordered`]). Not saved: a load has whoever is
+    /// on furniture activate it again.
+    pub ordered: Option<GlobalFormId>,
 }
 
 /// How near its target an `Activate` procedure walks.
@@ -414,6 +419,7 @@ impl Procedure {
             seek_again: false,
             last_target: None,
             unread: false,
+            ordered: None,
         }
     }
 
@@ -564,8 +570,13 @@ impl Procedure {
                 }
             }
             if let Some(o) = order {
+                self.ordered = Some(furniture);
                 return o;
             }
+        }
+        // Up again, or the way there failed.
+        if self.seat().map(|s| s.furniture) != self.ordered {
+            self.ordered = None;
         }
         // A follower does not sit on while who it follows walks off.
         let far = i.allow.follow.map_or(FOLLOW_FAR, |(_, max)| f32::from(max));
@@ -1563,7 +1574,10 @@ mod tests {
             for _ in 0..3000 {
                 let o = sim.tick(&mut p, Some(Vec3::ZERO), 100.0, Some(Vec3::ZERO));
                 match o {
-                    Order::Use(s) if s.furniture == gid(2) => on += 1,
+                    Order::Use(s) if s.furniture == gid(2) => {
+                        assert_eq!(p.ordered, Some(gid(2)));
+                        on += 1;
+                    }
                     // A sandbox's time there is up after a while.
                     _ if kind == ProcedureKind::Sandbox => {}
                     _ => assert_eq!(on, 0, "{kind:?} got up: {o:?}"),
@@ -1577,6 +1591,7 @@ mod tests {
                     sim.tick(&mut p, Some(Vec3::ZERO), 100.0, None),
                     Order::Use(_)
                 ));
+                assert_eq!(p.ordered, None, "the next time is its own");
             }
         }
     }
