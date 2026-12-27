@@ -52,6 +52,11 @@ fn sigurd_holds_his_axe_at_the_block_and_again_after_a_load() {
     assert!(holds(&r).is_empty(), "the dead hold {:?}", holds(&r));
     r.quickload();
     r.until("his axe once alive again", 90, held("animobjectaxe"));
+    // Another cell: nobody there is told to hold anything of his.
+    r.session.console("coc QASmoke");
+    r.until("the other cell", 90, |_, s| s.held.is_empty());
+    r.quickload();
+    r.until("his axe back in Whiterun", 90, held("animobjectaxe"));
     let rt = r.session.runtime_mut().expect("runtime");
     rt.set_disabled(GlobalFormId::new(0, SIGURD), true);
     r.wait(10);
