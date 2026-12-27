@@ -145,7 +145,6 @@ Done:
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
 - Harvesting, torches, weapon racks (#516); lockpicking leftovers (#150)
-- An empty container shows the last item's preview, to compare with the original (#602)
 
 ### Magic
 
@@ -186,7 +185,7 @@ Done:
 - Needs and their penalties on the HUD, the settings switch, abilities, carry weight, warmth of clothes and fires
 
 Open:
-- Warmth in the inventory, levelling only while asleep, other leftovers (#464); tags shown raw in item text (#602)
+- Warmth in the inventory, levelling only while asleep, other leftovers (#464)
 
 ## 5. Audio, UI, saves — in progress
 
