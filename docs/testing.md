@@ -166,6 +166,7 @@ the commands.
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
 
 A known command not done answers "not done yet".
+The replies' wording is ours (TODO(unverified): the original's).
 
 ## Conventions
 
