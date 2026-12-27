@@ -229,7 +229,9 @@ holds answers only, and the exit code is 0 only if every request was answered
 needs no game and exits 0 whether or not the pictures differ.
 
 The keys named are physical ones, pressed as the player's are: what they do
-follows the bindings, and they reach whatever has the input, a menu too. The
+follows the bindings, and they reach whatever has the input, a menu too
+(`tilde` opens the console, where letters, digits and `space` type as on a US
+layout). The
 mouse buttons are not there yet. A hold counts on under a loading screen,
 while the game has let its keys go: after a door, wait for `ready` and hold
 again. A request is at most 4160 bytes. A game
