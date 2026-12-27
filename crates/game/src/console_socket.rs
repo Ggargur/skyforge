@@ -41,11 +41,11 @@ mod unix {
     use winit::keyboard::KeyCode;
 
     use crate::audio::AudioOut;
-    use crate::console;
     use crate::session::{Input, Key, Pointer, Session};
 
-    /// Bytes of a request: a console line and its verb.
-    const MAX_REQUEST: usize = console::MAX_LINE + 64;
+    /// Bytes of a request: the longest is `look` and a path as long as
+    /// Linux takes (`PATH_MAX`, 4096).
+    const MAX_REQUEST: usize = 4096 + 64;
     const MAX_CLIENTS: usize = 8;
     /// Requests taken up in one frame.
     const PER_FRAME: usize = 8;
@@ -367,10 +367,14 @@ mod unix {
         if names.is_empty() || names.len() > MAX_KEYS {
             return Err(format!("name 1 to {MAX_KEYS} keys"));
         }
-        let keys = names
-            .iter()
-            .map(|n| key_code(n).ok_or_else(|| format!("no key {n}")))
-            .collect::<Result<_, _>>()?;
+        let mut keys = Vec::new();
+        for name in names {
+            let key = key_code(name).ok_or_else(|| format!("no key {name}"))?;
+            // Named twice, it is still one key.
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
         Ok((frames, keys))
     }
 
@@ -564,15 +568,19 @@ mod other {
     }
 }
 
-/// Writes `rgba`, rows of `width` pixels, as a PNG.
+/// Writes `rgba`, rows of `width` pixels, as a PNG. An error if any of it
+/// could not be written, what a buffer still held included.
 pub fn write_png(
-    out: impl std::io::Write,
+    mut out: impl std::io::Write,
     width: u32,
     height: u32,
     rgba: &[u8],
 ) -> anyhow::Result<()> {
-    let mut e = png::Encoder::new(out, width, height);
+    let mut e = png::Encoder::new(&mut out, width, height);
     e.set_color(png::ColorType::Rgba);
-    e.write_header()?.write_image_data(rgba)?;
+    let mut writer = e.write_header()?;
+    writer.write_image_data(rgba)?;
+    writer.finish()?;
+    out.flush()?;
     Ok(())
 }

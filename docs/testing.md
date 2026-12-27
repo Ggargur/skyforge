@@ -203,7 +203,9 @@ is refused still answers `ok`, with the console's words.
 
 The keys named are physical ones, pressed as the player's are: what they do
 follows the bindings, and they reach whatever has the input, a menu too. The
-mouse buttons are not there yet. A game
+mouse buttons are not there yet. A hold counts on under a loading screen,
+while the game has let its keys go: after a door, wait for `ready` and hold
+again. A request is at most 4160 bytes. A game
 killed by a signal leaves the socket's file, and the next run replaces it.
 
 ## Conventions
