@@ -34,6 +34,7 @@ pub use ruffle_core::external::Value;
 use crate::assets::UiAssets;
 use crate::patch::SwfFile;
 use crate::translations::Translations;
+use crate::unchanged::Unchanged;
 use crate::{UiError, bridge, heap};
 
 /// Frames a movie may take to read itself and its imports at load (each
@@ -945,7 +946,28 @@ impl Menu {
     /// Draws the current frame through the renderer now, changed or not
     /// (a frame drawn into a texture the game reads back).
     pub fn render_now(&mut self) {
-        self.player().render();
+        let mut p = self.player();
+        if let Some(u) = unchanged(&mut p) {
+            u.forget();
+        }
+        p.render();
+    }
+
+    /// The pictures a [`crate::skipping_unchanged`] renderer drew; `None`
+    /// with another renderer.
+    pub fn pictures_drawn(&mut self) -> Option<u64> {
+        unchanged(&mut self.player()).map(|u| u.drawn())
+    }
+
+    /// Takes the mouse off the movie, for one the game never gives it to:
+    /// else each step looks for what is under where it last was.
+    pub fn mouse_leaves(&mut self) {
+        self.player().set_mouse_in_stage(false);
+    }
+
+    /// Whether the movie looks for what is under the mouse.
+    pub fn mouse_in_stage(&mut self) -> bool {
+        self.player().mouse_in_stage()
     }
 
     /// Resizes the viewport (window pixels).
@@ -1177,6 +1199,11 @@ pub fn visible_rect(mode: &str, movie: (f64, f64), view: (u32, u32)) -> (f64, f6
     };
     let (sw, sh) = (vw / scale, vh / scale);
     ((w - sw) / 2.0, (h - sh) / 2.0, sw, sh)
+}
+
+fn unchanged(p: &mut Player) -> Option<&mut Unchanged> {
+    let renderer: &mut dyn std::any::Any = p.renderer_mut();
+    renderer.downcast_mut()
 }
 
 fn lock(p: &Arc<Mutex<Player>>) -> MutexGuard<'_, Player> {

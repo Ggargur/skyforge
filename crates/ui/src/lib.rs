@@ -57,6 +57,7 @@ pub mod stats_menu;
 pub mod training_menu;
 pub mod translations;
 pub mod tween_menu;
+mod unchanged;
 mod wheel;
 
 pub use assets::UiAssets;
@@ -105,6 +106,7 @@ pub use tween_menu::{TweenEvent, TweenInfo, TweenMenu, TweenSection};
 pub use gpu::{UiCompositor, UiGpu, UiTexture};
 pub use heap::CountingAlloc;
 pub use menu::{Menu, ScriptBudget, ScriptPeaks, ScriptStop, UiCall, UiKey, UiMouse, Value};
+pub use unchanged::skipping_unchanged;
 
 /// The unit tests count allocations as the game does, for the heap cap.
 #[cfg(test)]
