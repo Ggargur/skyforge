@@ -524,3 +524,51 @@ fn a_move_to_the_editor_location_takes_a_held_reference_out() {
     on(&mut rt, made, "MoveToMyEditorLocation", vec![]);
     assert!(rt.is_held(made));
 }
+
+fn counts(
+    rt: &mut Runtime,
+    holder: sky_loadorder::GlobalFormId,
+    r: sky_loadorder::GlobalFormId,
+) -> i32 {
+    let who = ObjRef::new(form_handle(holder), "ObjectReference");
+    match call(rt, who, "GetItemCount", vec![object(r)]) {
+        Value::Int(n) => n,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// CK wiki "GetItemCount - ObjectReference": a reference is looked for as
+/// that very one.
+#[test]
+fn a_script_counts_the_reference_in_whoever_holds_it() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let made = rt.alias_ref(gid(QUEST), 1).expect("filled");
+    let player = rt.player();
+    // Two plain ones beside it are not it.
+    rt.add_item(player, item, 2);
+    assert_eq!(counts(&mut rt, gid(CHEST), made), 1);
+    assert_eq!(counts(&mut rt, player, made), 0);
+    assert_eq!(rt.transfer(gid(CHEST), player, item, 1), 1);
+    let snap = rt.snapshot();
+    let (mut copy, _) = booted();
+    copy.restore(&snap);
+    assert_eq!(counts(&mut copy, player, made), 1);
+    assert_eq!(counts(&mut copy, gid(CHEST), made), 0);
+    // Lying in the world it is in no one's.
+    assert_eq!(rt.drop_item(player, item, 1), Some(made));
+    assert_eq!(counts(&mut rt, player, made), 0);
+}
+
+/// One taken and then spent is not counted, though no quest names it.
+#[test]
+fn a_spent_reference_is_not_counted() {
+    let (mut rt, _) = booted();
+    let item = gid(ITEM);
+    let player = rt.player();
+    let plain = rt.place_at(item, gid(GUARD), 1).expect("placed");
+    assert!(rt.pick_up(plain, player).is_some());
+    assert_eq!(counts(&mut rt, player, plain), 1);
+    assert_eq!(rt.remove_item(player, item, 1), 1);
+    assert_eq!(counts(&mut rt, player, plain), 0);
+}
