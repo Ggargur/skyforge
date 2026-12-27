@@ -761,6 +761,8 @@ pub struct Scene {
     /// Animation clock (seconds) and the time the palette was posed at.
     anim_time: f64,
     posed_at: Option<f64>,
+    /// Time spent posing since it was last asked ([`Scene::take_pose_time`]).
+    pose_time: std::time::Duration,
     scratch: PoseScratch,
     world: Vec<Mat4>,
     pose_buf: Vec<Mat4>,
@@ -921,6 +923,7 @@ impl Scene {
             palette: Vec::new(),
             anim_time: 0.0,
             posed_at: None,
+            pose_time: Default::default(),
             scratch: PoseScratch::default(),
             world: Vec::new(),
             pose_buf: Vec::new(),
@@ -1783,6 +1786,12 @@ impl Scene {
             }
         }
         self.stats.pose_us = t0.elapsed().as_micros() as u64;
+        self.pose_time += t0.elapsed();
+    }
+
+    /// The time spent posing actors since the last call.
+    pub fn take_pose_time(&mut self) -> std::time::Duration {
+        std::mem::take(&mut self.pose_time)
     }
 
     /// Poses the drawn actors into the palette (all of it when `full`;

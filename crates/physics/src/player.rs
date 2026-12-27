@@ -260,6 +260,7 @@ struct Shake {
 }
 
 mod dash;
+mod rest;
 mod unwedge;
 
 pub use dash::{MAX_DASH, MAX_DASH_TIME};
@@ -303,6 +304,11 @@ pub struct Player {
     /// The wish `unwedge` could do nothing for, and the steps it waits
     /// before it tries for it again.
     gave_up: (Vec2, u8),
+    /// Whether it may rest ([`Player::set_rests`]), where it last got
+    /// nowhere, and whether the last step rested.
+    rests: bool,
+    rest: Option<rest::Rest>,
+    resting: bool,
 }
 
 /// How fast a pushed character's slide slows on the ground (game units
@@ -355,6 +361,9 @@ impl Player {
             fall: Fall::default(),
             dash: None,
             gave_up: (Vec2::ZERO, 0),
+            rests: false,
+            rest: None,
+            resting: false,
         }
     }
 
@@ -684,12 +693,17 @@ impl Player {
         if !walking {
             self.drop_shake();
         }
+        let (rests, around) = self.rest_check(world, w, input.jump || self.swimming);
+        if rests {
+            return;
+        }
         if self.grounded && input.jump && !self.swimming {
             self.vz = (2.0 * GRAVITY * to_havok(self.cfg.movement.jump_height)).sqrt();
             self.grounded = false;
         }
         // Where the controller has the character: its feet, unless held.
         let from = self.shake.map_or(self.feet, |s| s.ghost);
+        let before = self.feet;
         let vz0 = self.vz;
         let dz = match swim {
             Some((dz, _)) => to_havok(dz),
@@ -809,6 +823,8 @@ impl Player {
         if dz > 0.0 && mv.translation.z < dz * 0.5 {
             self.vz = self.vz.min(0.0);
         }
+        let pushes = touched.iter().any(|t| world.is_pushable(t.0));
+        self.rest_after(before, w, around, !waits && !pushes);
         // Walking into a dynamic body pushes it, along the horizontal
         // part of the contact normal at the speed the player closes in.
         for (handle, normal, at) in touched {

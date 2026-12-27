@@ -82,6 +82,18 @@ another direction. `stuck_real` wanders among walls and people at Whiterun's
 gate, in Riverwood, Helgen's keep and Bleak Falls Barrow, and asks eight ways
 out of 150 resting places in each.
 
+An NPC that gets nowhere rests (`player/rest.rs`): standing still, or walking
+into what holds it, a step that moved its feet no more than 0.05 units
+(walking: not at all, for a step along a wall can move it by next to nothing
+and the next go on) is remembered with the colliders round its capsule. While
+the feet, the asked move and those colliders (which, where, what shape) are
+the same, the controller is not asked again. A floor taken away, a door that
+moves, someone walking up, a teleport, a push or another way asked wakes it. A
+step that left `unwedge` waiting, or walked into something it can push, is not
+remembered. This matters because one held in a bad contact spends all of the
+controller's iterations on every step to move nowhere. The player's controller
+never rests.
+
 After a spawn or a load door the player is held until the collision within
 2048 units is resident, so it never falls through a floor that is still
 loading.

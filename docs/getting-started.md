@@ -262,3 +262,22 @@ references handled, Papyrus errors, unbound natives that scripts called, and
 the audio, AI and UI cost.
 
 `skyforge-viewer --help` always has the current list.
+
+#### Where a frame goes
+
+A run that ends at `--max-frames` prints, for its last 300 frames, the mean, median and worst of each part of the
+frame in milliseconds: AI walking (moving bodies), the rest of the AI (packages, paths, graphs, senses), scripts,
+animation (posing and the player's body), scene upload, draw planning, recording, the HUD, the display wait (the
+swap chain, the present, the time between frames under vsync and, with `--no-vsync`, the wait for the GPU) and
+`other`, what none of these covers. The worst of each part is its own frame, so the worst row does not add up.
+
+To time a change, build both binaries, run with `--no-vsync` on X11 (`WAYLAND_DISPLAY=`), close any box that
+pauses the game (in a new exterior game the Survival box comes up once the scripts are running, at no fixed frame: repeat
+`--ui-key-at <N>:enter` until one press lands, and look at the screenshot), and run the two
+alternately, three times each, noting the machine's load beside each run:
+
+```sh
+skyforge-viewer --data "$SKYRIM_DATA" --worldspace Tamriel --at 4 -4 --look 90 0 --no-vsync \
+  --ui-key-at 800:enter --ui-key-at 1600:enter --ui-key-at 2400:enter \
+  --no-audio --save-dir /some/empty/folder --max-frames 3200
+```

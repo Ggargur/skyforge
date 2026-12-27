@@ -40,7 +40,7 @@ Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
-- Frame rate in the open world (#602)
+- Frame rate in the open world: walking no longer leads where it was timed; drawing and the HUD to do (#602)
 
 ### Sky, weather and water
 
