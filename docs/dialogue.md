@@ -3,10 +3,20 @@
 `sky-runtime` picks what actors say from the `DIAL`/`INFO`/`DLBR` records (UESP "Mod File
 Format", CK wiki "Topic Info"): a topic's responses (merged over the plugins, each after the `INFO` its `PNAM` names) are tried top down behind their quest's
 state and dialogue conditions and their own, random groups prefer what was said longest
-ago, say-once responses are remembered (and saved, section `DLOG`), and the player's list is
+ago, and the player's list is
 the top-level topics of the running quests' branches with a valid response, by quest and
-topic priority. Blocking and exclusive branches, links, invisible continues and one folded
-rumours line are followed. Dialogue conditions are strict: a response behind a condition
+topic priority. Links, invisible continues and one folded
+rumours line are followed.
+
+A response with "Hours Until Reset" is not said again by that speaker for that time, and a
+Say Once one without them never again by that speaker; another speaker may (saved, section
+`DLOG`; a save from before the speaker was kept holds its Say Once lines against
+everybody). Record versions up to 31 keep the flags and the reset time, in days, in `DATA`.
+
+A blocking branch's line is the greeting, and also the hello unless saying it would use it
+up (Say Once, reset hours) or lead on by itself. An exclusive branch is like any top-level
+one until the speaker says a line of it, then blocks until the speaker says a line of
+another branch (saved). Dialogue conditions are strict: a response behind a condition
 function that is not implemented is not said. Response fragments run at the start and end
 of a response; `Topic.Add`, `ObjectReference.Say` and `ObjectReference.IsInDialogueWithPlayer` are
 bound. The choices not confirmed by a public source are listed in

@@ -27,6 +27,9 @@
 //!   links (`TCLT`), the linked topics with a valid response instead.
 //!   The line shown is the response's prompt (`RNAM`), else the topic's
 //!   text.
+//! - An exclusive branch is a top-level one like another until the speaker
+//!   says a line of it, then a blocking one until it says a line of
+//!   another branch (same page).
 //! - A blocking branch with a valid response is said in place of the
 //!   greeting, whether or not it is also top-level (CK wiki "Dialogue
 //!   Branch", <https://ck.uesp.net/wiki/Dialogue_Branch>). When that
@@ -45,7 +48,14 @@
 //!
 //! # Unverified choices
 //!
-//! - An exclusive branch in the list hides the others.
+//! - A blocking line is called out as the hello only when that uses
+//!   nothing up: the page does not say what a hello does to a Say Once
+//!   greeting, or one with reset hours or an invisible continue, and 42
+//!   Say Once ones with choices and no script have no condition that keeps
+//!   them to the menu; heard from afar they would close those choices.
+//! - An exclusive branch with no valid starting line leaves the ordinary
+//!   dialogue, though the page says the speaker may then say nothing: a
+//!   condition not answered yet would leave it mute.
 //! - Among a random group, responses not said yet are preferred (then the
 //!   ones said longest ago), which is also how "do all before repeating"
 //!   is met.
@@ -189,6 +199,8 @@ pub(crate) struct TopicDef {
     pub quest: Option<GlobalFormId>,
     pub subtype: [u8; 4],
     pub category: u8,
+    /// `BNAM`.
+    pub branch: Option<GlobalFormId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -205,6 +217,8 @@ pub(crate) struct DialogueIndex {
     by_subtype: HashMap<[u8; 4], Vec<GlobalFormId>>,
     /// Top-level and blocking player branches, in FormID order.
     top_level: Vec<BranchDef>,
+    /// The starting topic of each exclusive branch.
+    exclusive: HashMap<GlobalFormId, GlobalFormId>,
     /// The topic of each `INFO`.
     info_topic: HashMap<GlobalFormId, GlobalFormId>,
 }
@@ -223,6 +237,8 @@ pub(crate) struct Dialogue {
     pub said: BTreeMap<GlobalFormId, f64>,
     /// Who may not say what again, and until when.
     said_by: SaidBy,
+    /// The exclusive branch each speaker is in.
+    entered: BTreeMap<GlobalFormId, GlobalFormId>,
     /// Actors the player talked with (`GetTalkedToPC`).
     pub talked: BTreeSet<GlobalFormId>,
     /// Topics scripts added (`Topic.Add`).
@@ -272,6 +288,7 @@ pub(crate) struct Dialogue {
 /// [`RuntimeSnapshot`]'s `dialogue_` ones.
 pub(crate) struct DialogueSnapshot {
     pub added: Vec<GlobalFormId>,
+    pub entered: Vec<(GlobalFormId, GlobalFormId)>,
     pub said: Vec<(GlobalFormId, f64)>,
     pub said_by: Vec<(GlobalFormId, GlobalFormId, f64)>,
     pub said_by_all: Vec<GlobalFormId>,
@@ -354,6 +371,7 @@ impl Dialogue {
             globals: _,
             said,
             said_by,
+            entered,
             talked,
             added,
             // A load ends the conversation.
@@ -378,6 +396,7 @@ impl Dialogue {
         let (said_by, said_by_all) = said_by.snapshot(now);
         DialogueSnapshot {
             added: added.iter().copied().collect(),
+            entered: entered.iter().map(|(&s, &b)| (s, b)).collect(),
             said: said.iter().map(|(&i, &t)| (i, t)).collect(),
             said_by,
             said_by_all,
@@ -391,6 +410,7 @@ impl Dialogue {
         self.said_by
             .restore(&saved.dialogue_said_by, &saved.dialogue_said_by_all);
         self.added = saved.dialogue_added.iter().copied().collect();
+        self.entered = saved.dialogue_entered.iter().copied().collect();
         self.with = None;
         self.links.clear();
         self.walk_away = None;
@@ -547,6 +567,10 @@ impl DialogueIndex {
                         .filter(|q| *q != GlobalFormId::NULL),
                     subtype: d.subtype(),
                     category: d.category(),
+                    branch: d
+                        .branch
+                        .and_then(|b| b.resolve(order, info.plugin).ok())
+                        .filter(|b| *b != GlobalFormId::NULL),
                 })
             });
             match def {
@@ -574,10 +598,13 @@ impl DialogueIndex {
                     start,
                 })
             });
-            if let Some(Ok(Some(b))) = b
-                && b.flags & (BRANCH_TOP_LEVEL | BRANCH_BLOCKING) != 0
-            {
-                out.top_level.push(b);
+            if let Some(Ok(Some(b))) = b {
+                if b.flags & BRANCH_EXCLUSIVE != 0 {
+                    out.exclusive.insert(id, b.start);
+                }
+                if b.flags & (BRANCH_TOP_LEVEL | BRANCH_BLOCKING) != 0 {
+                    out.top_level.push(b);
+                }
             }
         }
         out
@@ -1045,17 +1072,27 @@ impl State {
     ) -> Vec<(u32, GlobalFormId, GlobalFormId)> {
         let index = self.dialogue_index();
         let mut flags: HashMap<GlobalFormId, u32> = HashMap::new();
+        let open = |st: &State, start: &GlobalFormId| {
+            index.topics.get(start).is_some_and(|t| {
+                t.category == CATEGORY_PLAYER
+                    && t.quest
+                        .is_some_and(|q| st.quests.get(&q).is_some_and(|q| q.running))
+            })
+        };
         for b in &index.top_level {
             if blocking_only && b.flags & BRANCH_BLOCKING == 0 {
                 continue;
             }
-            if index.topics.get(&b.start).is_some_and(|t| {
-                t.category == CATEGORY_PLAYER
-                    && t.quest
-                        .is_some_and(|q| self.quests.get(&q).is_some_and(|q| q.running))
-            }) {
+            if open(self, &b.start) {
                 flags.insert(b.start, b.flags);
             }
+        }
+        // The exclusive branch the speaker is in is a blocking one.
+        let entered = self.dialogue.entered.get(&speaker);
+        if let Some(start) = entered.and_then(|b| index.exclusive.get(b))
+            && open(self, start)
+        {
+            *flags.entry(*start).or_default() |= BRANCH_BLOCKING;
         }
         if !blocking_only {
             for t in &self.dialogue.added {
@@ -1089,10 +1126,36 @@ impl State {
         }
     }
 
+    /// The response of the winning blocking branch of `speaker`.
+    fn blocking(
+        &mut self,
+        speaker: GlobalFormId,
+        vm: Option<&Vm>,
+    ) -> Option<(GlobalFormId, GlobalFormId)> {
+        let found = self.top_level(speaker, true, vm);
+        found
+            .into_iter()
+            .find(|(f, ..)| f & BRANCH_BLOCKING != 0)
+            .map(|(_, t, i)| (t, i))
+    }
+
+    /// The blocking line `speaker` calls out as its hello (CK wiki
+    /// "Dialogue Branch"): none when saying it would use it up or lead on
+    /// by itself (see the module docs).
+    pub(crate) fn blocking_hello(
+        &mut self,
+        speaker: GlobalFormId,
+    ) -> Option<(GlobalFormId, GlobalFormId)> {
+        let (topic, info) = self.blocking(speaker, None)?;
+        let def = self.info_def(info)?;
+        let uses = def.has(INFO_SAY_ONCE | INFO_INVISIBLE_CONTINUE) || def.reset_hours > 0.0;
+        (!uses).then_some((topic, info))
+    }
+
     /// The winning blocking branch of `speaker` as the whole list: its
     /// response has a prompt, and neither links nor a goodbye.
     fn blocking_single(&mut self, speaker: GlobalFormId, vm: Option<&Vm>) -> Option<TopicChoice> {
-        let (_, topic, info) = *self.top_level(speaker, true, vm).first()?;
+        let (topic, info) = self.blocking(speaker, vm)?;
         let def = self.info_def(info)?;
         if !def.links.is_empty() || def.has(INFO_GOODBYE) {
             return None;
@@ -1120,9 +1183,6 @@ impl State {
         }
         let mut top = self.top_level(speaker, false, vm);
         top.retain(|(f, ..)| f & BRANCH_BLOCKING == 0);
-        if top.iter().any(|(f, ..)| f & BRANCH_EXCLUSIVE != 0) {
-            top.retain(|(f, ..)| f & BRANCH_EXCLUSIVE != 0);
-        }
         let index = self.dialogue_index();
         let mut out: Vec<TopicChoice> = Vec::new();
         // The rumours line, once it has a response and once it has text.
@@ -1163,6 +1223,16 @@ impl State {
         let once = def.has(INFO_SAY_ONCE);
         let said_by = &mut self.dialogue.said_by;
         said_by.record(info, speaker, once, def.reset_hours, now);
+        // A line of an exclusive branch leads into it, one of another
+        // branch out; a line of no branch (a goodbye, a bark) neither.
+        let index = self.dialogue_index();
+        if let Some(branch) = index.topics.get(&topic).and_then(|t| t.branch) {
+            if index.exclusive.contains_key(&branch) {
+                self.dialogue.entered.insert(speaker, branch);
+            } else {
+                self.dialogue.entered.remove(&speaker);
+            }
+        }
         // A shared response's lines (and voice files) are the other's.
         let (owner, lines) = match def.shared.and_then(|s| Some((s, self.info_def(s)?))) {
             Some((s, d)) => (s, d),
@@ -1253,12 +1323,8 @@ impl State {
         {
             return Some(found);
         }
-        let blocking = self
-            .top_level(speaker, true, vm)
-            .into_iter()
-            .find(|(f, ..)| f & BRANCH_BLOCKING != 0)
-            .map(|(_, t, i)| (t, i));
-        blocking.or_else(|| self.subtype_info(SUBTYPE_HELLO, speaker, vm))
+        self.blocking(speaker, vm)
+            .or_else(|| self.subtype_info(SUBTYPE_HELLO, speaker, vm))
     }
 
     pub fn goodbye(
@@ -1462,11 +1528,10 @@ impl crate::Runtime {
                 if !def.links.is_empty() {
                     return true;
                 }
-                let index = st.dialogue_index();
-                let blocking = index
-                    .top_level
+                let found = st.top_level(speaker, true, Some(&self.vm));
+                let blocking = found
                     .iter()
-                    .any(|b| b.start == first.topic && b.flags & BRANCH_BLOCKING != 0);
+                    .any(|(f, t, _)| *t == first.topic && f & BRANCH_BLOCKING != 0);
                 if blocking && st.choice(first.topic, first.info).text.is_some() {
                     return true;
                 }

@@ -369,6 +369,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         created_refs,
         crime,
         dialogue_added,
+        dialogue_entered,
         dialogue_said,
         dialogue_said_by,
         dialogue_said_by_all,
@@ -492,6 +493,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("created_refs", created_refs, &b.created_refs, &mut o);
     one("crime", crime, &b.crime, &mut o);
     list("dialogue_added", dialogue_added, &b.dialogue_added, &mut o);
+    let inside = &b.dialogue_entered;
+    list("dialogue_entered", dialogue_entered, inside, &mut o);
     list("dialogue_said", dialogue_said, &b.dialogue_said, &mut o);
     let by = &b.dialogue_said_by;
     list("dialogue_said_by", dialogue_said_by, by, &mut o);

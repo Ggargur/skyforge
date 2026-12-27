@@ -205,6 +205,8 @@ pub struct RuntimeSnapshot {
     pub crime: crate::crime::CrimeSnapshot,
     /// Topics scripts added to the player's list (`Topic.Add`).
     pub dialogue_added: Vec<GlobalFormId>,
+    /// The exclusive branch speakers are in: (speaker, branch), sorted.
+    pub dialogue_entered: Vec<(GlobalFormId, GlobalFormId)>,
     /// Dialogue responses said, with the game hour of the last time.
     pub dialogue_said: Vec<(GlobalFormId, f64)>,
     /// Who may not say which response again: (response, speaker, the game
@@ -711,6 +713,7 @@ impl Runtime {
         } = sounds;
         let crate::dialogue::DialogueSnapshot {
             added: dialogue_added,
+            entered: dialogue_entered,
             said: dialogue_said,
             said_by: dialogue_said_by,
             said_by_all: dialogue_said_by_all,
@@ -979,6 +982,7 @@ impl Runtime {
             created_refs: *created,
             crime,
             dialogue_added,
+            dialogue_entered,
             dialogue_said,
             dialogue_said_by,
             dialogue_said_by_all,

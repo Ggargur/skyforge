@@ -517,6 +517,12 @@ fn hostile_dialogue_hours_are_refused() {
     ] {
         assert!(matches!(bad, Err(Error::Corrupt(_))));
     }
+    // A speaker is in one exclusive branch.
+    let mut save = SaveGame::default();
+    save.runtime.dialogue_entered = vec![(gid(MARKER), gid(LEVER)); 2];
+    let bytes = sky_save::write(&save, order.load_order());
+    let read = sky_save::read(&bytes, order.load_order());
+    assert!(matches!(read, Err(Error::Corrupt(_))));
 }
 
 /// Effects a hostile `MAGI` gives: numbers that are not finite, a

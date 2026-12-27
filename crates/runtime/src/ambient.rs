@@ -496,8 +496,10 @@ impl State {
             self.rng = rng;
             self.ambient.actors.insert(n.actor, own);
             let Some(subtype) = said else { continue };
-            let found = self
-                .subtype_info(subtype, n.actor, None)
+            let found = (subtype == SUBTYPE_HELLO)
+                .then(|| self.blocking_hello(n.actor))
+                .flatten()
+                .or_else(|| self.subtype_info(subtype, n.actor, None))
                 .or_else(|| fallback(subtype).and_then(|f| self.subtype_info(f, n.actor, None)));
             if let Some((topic, _)) = found
                 && self

@@ -126,9 +126,9 @@ dropped and reported.
 - the greater powers used, with the game hour of each (section `PWRS`);
 - dialogue: the responses said with the game hour of the last time, the
   topics scripts added, the actors the player talked with, and who may not
-  say which response again and until when (section `DLOG`, the last
-  appended at its end; a save from before it keeps every Say Once response
-  said for everybody); see [Dialogue](dialogue.md);
+  say which response again and until when, and the exclusive branch speakers
+  are in (section `DLOG`, the last two appended at its end; a save from
+  before them keeps every Say Once response said for everybody); see [Dialogue](dialogue.md);
 - crime: the player's bounty with each faction, the crimes and their
   witnesses, the arrests it resists and the sentence it serves, with what
   the guards put in the evidence chest for it, what of it was worn, the

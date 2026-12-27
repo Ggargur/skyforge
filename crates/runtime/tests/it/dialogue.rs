@@ -12,6 +12,7 @@ use sky_records::dialogue::{
     INFO_INVISIBLE_CONTINUE, INFO_RANDOM, INFO_RANDOM_END, INFO_SAY_ONCE, INFO_WALK_AWAY,
     INFO_WALK_AWAY_INVISIBLE,
 };
+use sky_runtime::ambient::{Mood, Nearby};
 use sky_runtime::{DialogueLine, DialogueText, Runtime, form_handle};
 use std::time::Duration;
 
@@ -205,6 +206,13 @@ fn topic(
         b.extend(sub(b"FULL", &zstr(t)));
     }
     b.extend(sub(b"PNAM", &priority.to_le_bytes()));
+    // The branches whose lines lead into or out of an exclusive one.
+    if let Some(branch) = [(T_ROOM, 0x0100_3000), (T_ONLY, 0x0100_3004)]
+        .iter()
+        .find(|b| b.0 == id)
+    {
+        b.extend(sub(b"BNAM", &u32b(branch.1)));
+    }
     b.extend(sub(b"QNAM", &u32b(quest)));
     b.extend(sub(b"DATA", &[0, 0, 0, 0]));
     b.extend(sub(b"SNAM", subtype));
@@ -914,9 +922,73 @@ fn blocking_and_exclusive_branches() {
     // A valid blocking branch is said in place of the greeting.
     assert_eq!(texts(&rt.dialogue_start(own(KEEPER))), ["Halt!"]);
     assert_eq!(list(&mut rt, KEEPER), ["Rumours?", "A room?"]);
+}
+
+/// An exclusive branch is an ordinary one until the speaker says a line of
+/// it, then a blocking one until it says one of another branch (CK wiki
+/// "Dialogue Branch").
+#[test]
+fn an_exclusive_branch_takes_over_once_entered() {
+    let (mut rt, _) = booted();
     assert!(rt.set_stage(own(Q_TOWN), 20));
     rt.run_ops(1_000_000);
-    assert_eq!(list(&mut rt, KEEPER), ["Only this."]);
+    let greeted = |rt: &mut Runtime| {
+        let said = texts(&rt.dialogue_start(own(KEEPER)));
+        (said, list(rt, KEEPER))
+    };
+    let out = greeted(&mut rt);
+    assert_eq!(out.0, ["Welcome to the inn."]);
+    assert_eq!(out.1, ["Rumours?", "A room?", "Only this."]);
+    let only = rt.dialogue_choose(own(KEEPER), own(T_ONLY));
+    assert_eq!(texts(&only), ["Nothing else."]);
+    // A goodbye, of no branch, leaves it in.
+    rt.dialogue_end(own(KEEPER));
+    let inside = (
+        vec!["Nothing else.".to_owned()],
+        vec!["Only this.".to_owned()],
+    );
+    assert_eq!(greeted(&mut rt), inside);
+    rt.dialogue_close(own(KEEPER));
+    // Kept in a save, and the guard is not in it.
+    let snap = rt.snapshot();
+    let (mut copy, _) = fresh();
+    copy.restore(&snap);
+    assert_eq!(copy.snapshot(), snap);
+    assert_eq!(greeted(&mut copy), inside);
+    assert_eq!(texts(&copy.dialogue_start(own(GUARD))), ["Move along."]);
+    // A line of another branch, here a script's, leads out.
+    let room = ObjRef::new(form_handle(own(T_ROOM)), "Topic");
+    let keeper = ObjRef::new(form_handle(own(KEEPER)), "Actor");
+    let args = vec![Value::Object(room), Value::None, Value::Bool(false)];
+    copy.vm_mut().call_method(keeper, "Say", args);
+    copy.run_ops(1_000_000);
+    assert_eq!(copy.take_say_requests().len(), 1);
+    assert_eq!(greeted(&mut copy), out);
+}
+
+/// A blocking branch's line is also the hello, but not one that saying
+/// would use up, or one only the menu may say (CK wiki "Dialogue Branch").
+#[test]
+fn a_blocking_line_is_also_the_hello() {
+    let hello = |rt: &mut Runtime| {
+        let near = Nearby {
+            actor: own(KEEPER),
+            distance: 100.0,
+            sees_player: true,
+            mood: Mood::Calm,
+            at: [100.0, 0.0, 0.0],
+            overrides: Default::default(),
+        };
+        rt.ambient_update(0.25, &[near]);
+        let lines = rt.take_say_requests();
+        texts(&lines.into_iter().flat_map(|s| s.lines).collect::<Vec<_>>())
+    };
+    let (mut rt, _) = booted();
+    assert_eq!(hello(&mut rt), ["Welcome to the inn."]);
+    let (mut rt, _) = booted();
+    assert!(rt.set_stage(own(Q_TOWN), 10));
+    rt.run_ops(1_000_000);
+    assert_eq!(hello(&mut rt), ["Halt!"]);
 }
 
 #[test]
