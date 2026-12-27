@@ -92,20 +92,34 @@ node). When the runtime changes a door's open state (the activate key, a
 script's `SetOpen`), the host asks the scene to play the sequence from its
 start; the scene poses the door's nodes from it in `draw_items`, a frame at
 a time, so it needs no dirty flag. Once the sequence has run to its end the
-leaf stays there (open) or is back in its frame (closed). The collision
-follows the leaf:
+leaf stays there (open) or is back in its frame (closed).
 
-- it goes at once when the door opens (a leaf swinging into a player's path
-  never pushes it);
-- it comes back when the `Close` sequence has run out.
+The collision follows the leaf. The parts of a model's collision whose node
+those sequences move are its leaves; each frame of a swing they are put
+where the scene draws them, and they stay solid there while the door is
+open. The frame and whatever else the model holds stay solid throughout.
+
+- A leaf that would move into a character gives way instead: it is off until
+  nobody stands in it, so no one is crushed, thrown or shut into the leaf.
+  TODO(unverified): no public source says what the original does with someone
+  in a door's way.
+- Only the player's controller meets an open leaf, or one swinging shut.
+  Actors pass it: their navmesh paths run through doorways the mesh does not
+  cut, and some would stick at an open leaf. TODO(unverified): how the
+  original's actors get past one.
+- A leaf whose pose is not known (its model not resident, no renderer) is off
+  while the door is open or swinging shut.
+- A model whose collision no sequence moves (some trapdoors and load doors)
+  has all of it off from the start of `Open` until `Close` has run out, as
+  has a model posed by a behavior graph (the Nordic portcullis).
 
 A door that is open when its cell loads, or that is shown again after a
 script enabled it, stands open without swinging. The open state is saved
 as before (`RUNT`, the reference's open state).
 
-Not done: the text keys of the sequences (the creak), the swung leaf as a
-shape of its own for picking and collision (the closed shape is used until
-the door is open), and a load door's own swing. These are in #249.
+Where a leaf is in a save is not kept: a door saved mid-swing loads standing
+at the end of it. Not done: the text keys of the sequences (the creak) and a
+load door's own swing. These are in #249.
 
 ## Not done
 

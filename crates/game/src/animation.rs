@@ -137,6 +137,7 @@ use glam::Vec3;
 use sky_ai::furniture::{MarkerUse, Side};
 use sky_hkx::graph::{ClipSample, Instance, Project};
 
+use crate::anim_objects::Held;
 use crate::combat::killmove::{PAIR_END, PAIR_STOP, pair_end};
 use crate::root_motion::{self, Follower, Offset};
 use sky_render::ClipMix;
@@ -424,6 +425,8 @@ struct GettingUp {
 pub struct Animator {
     project: Arc<Project>,
     instance: Instance,
+    /// What the graph has its actor hold ([`crate::anim_objects`]).
+    held: Held,
     vars: Vars,
     moving: bool,
     /// The turn being played: -1 right, 1 left, 0 none.
@@ -583,6 +586,7 @@ impl Animator {
         let mut a = Animator {
             project,
             instance,
+            held: Held::default(),
             vars,
             moving: false,
             turning: 0,
@@ -684,6 +688,7 @@ impl Animator {
         }
         // The normal get-up (the other types are a reanimated corpse's
         // and the swimmer's).
+        self.held.clear();
         self.instance.set_named(p, "iGetUpType", 1.0);
         self.instance.send_named(p, GET_UP_RAGDOLL);
         self.getting_up = Some(GettingUp {
@@ -745,6 +750,17 @@ impl Animator {
         }
     }
 
+    /// What its graph has it hold.
+    pub fn held(&self) -> &Held {
+        &self.held
+    }
+
+    /// Lets go of everything: what the graph was doing is over without it
+    /// having said so (a load, a death).
+    pub fn drop_held(&mut self) {
+        self.held.clear();
+    }
+
     /// Names of the events the graph raised in its last update (clip
     /// triggers such as `FootLeft`).
     pub fn raised_events(&self) -> impl Iterator<Item = &str> + '_ {
@@ -763,6 +779,24 @@ impl Animator {
             return false;
         }
         self.instance.send_named(p, name);
+        // These can take the graph out of an idle with no unload event:
+        // seen with the woodchopper's on `IdleForceDefaultState` and the
+        // drummer's on `staggerStart`, `Ragdoll` and `bleedOutStart` (an
+        // essential actor struck down at work). A script may send the
+        // unload event itself.
+        let ends = [
+            DROP_POSE,
+            "WeapEquip",
+            "weapForceEquip",
+            "Magic_Equip",
+            "AnimObjectUnequip",
+            "staggerStart",
+            "Ragdoll",
+            "bleedOutStart",
+        ];
+        if ends.iter().any(|e| name.eq_ignore_ascii_case(e)) {
+            self.held.clear();
+        }
         if let Some(pair) = &mut self.pair {
             // Its owner puts the weapon away, or takes it out, meanwhile.
             match name.to_ascii_lowercase().as_str() {
@@ -1055,6 +1089,7 @@ impl Animator {
                 if exit == DROP_POSE {
                     // No clip leads out, so nothing would end a wait for one.
                     self.instance.send(e);
+                    self.held.clear();
                     self.rooted = None;
                     self.settle = Some(0.0);
                 } else {
@@ -1260,6 +1295,18 @@ impl Animator {
             }
         }
         crate::combat::shout::after_update(self);
+        // Up from furniture, whose exit may say nothing of what it held;
+        // first, as an unload goes before what is asked for next.
+        if self.stood_up() {
+            self.held.clear();
+        }
+        let events = &self.project.events;
+        let name = |e: u16| events.get(usize::from(e)).map(String::as_str);
+        let texts = self.instance.payloads().iter();
+        self.held.follow(
+            self.instance.raised().iter().filter_map(|&e| name(e)),
+            texts.filter_map(|(e, t)| Some((name(*e)?, t.as_str()))),
+        );
         if let Some(e) = self.attack_sent.take() {
             let taken = self.instance.taken().contains(&e);
             self.attack_taken = Some(taken);
@@ -1602,6 +1649,7 @@ impl Animator {
     fn restart(&mut self) {
         let first_person = self.variable("i1stPerson").unwrap_or(0.0);
         let p = &*self.project;
+        self.held.clear();
         let mut fresh = Instance::new(p);
         fresh.set_named(p, "i1stPerson", first_person);
         fresh.set_named(p, BODY_WEIGHT_VARIABLE, self.body_weight * 0.5);

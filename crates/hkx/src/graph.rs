@@ -122,6 +122,8 @@ const SWITCH_BONES: usize = 256;
 const MIN_WEIGHT: f32 = 1e-3;
 /// Sync leaders' and followers' events held in one update at most (each).
 const MAX_SYNC_EVENTS: usize = 1024;
+/// Event texts one update carries at most.
+const MAX_PAYLOADS: usize = 64;
 /// Length assumed for a clip whose length is unknown (seconds).
 const UNKNOWN_LENGTH: f32 = 1.0;
 /// Nodes one synchronised blender may look at to measure its cycle.
@@ -1707,6 +1709,7 @@ pub struct Instance {
     weightless: bool,
     /// Events for the next update.
     pending: Vec<u16>,
+    payloads: Vec<(u16, String)>,
     /// Events of this update.
     events: Vec<u16>,
     /// Events of this update that made a state machine change state.
@@ -1840,6 +1843,11 @@ impl Instance {
     /// are delivered to the graph on the next update.
     pub fn raised(&self) -> &[u16] {
         &self.pending
+    }
+
+    /// The events of the last update that carried a text, each with it.
+    pub fn payloads(&self) -> &[(u16, String)] {
+        &self.payloads
     }
 
     /// Events of the last update that made a state machine change state
@@ -2049,6 +2057,7 @@ impl Instance {
         self.events.clear();
         self.taken.clear();
         std::mem::swap(&mut self.events, &mut self.pending);
+        self.payloads.clear();
         self.out.clear();
         self.sequences.clear();
         self.visits = 0;
@@ -2688,7 +2697,7 @@ impl Instance {
         };
         if restart && active && !again {
             if let Some(i) = sm.state_index(current) {
-                self.raise(p, graph, &sm.states[i].exit_events);
+                self.leave(p, graph, &sm.states[i]);
             }
             current = start;
             fade = None;
@@ -2696,19 +2705,19 @@ impl Instance {
         if (!active || (restart && !again))
             && let Some(i) = sm.state_index(current)
         {
-            self.raise(p, graph, &sm.states[i].enter_events);
+            self.enter(p, graph, &sm.states[i]);
         }
         // The state a transition goes to this update, and what its effect
         // says about the machines still playing there.
         let mut entered = None;
         if let Some(to) = forced.filter(|&to| active && !again && to != current) {
             if let Some(i) = sm.state_index(current) {
-                self.raise(p, graph, &sm.states[i].exit_events);
+                self.leave(p, graph, &sm.states[i]);
             }
             current = to;
             fade = None;
             if let Some(i) = sm.state_index(current) {
-                self.raise(p, graph, &sm.states[i].enter_events);
+                self.enter(p, graph, &sm.states[i]);
             }
         } else if active && !again && !restart {
             if let Some(t) = self.pick_transition(p, graph, id, sm, current, &self.events) {
@@ -2735,10 +2744,10 @@ impl Instance {
                     duration,
                 });
                 if let Some(i) = sm.state_index(from) {
-                    self.raise(p, graph, &sm.states[i].exit_events);
+                    self.leave(p, graph, &sm.states[i]);
                 }
                 if let Some(i) = sm.state_index(current) {
-                    self.raise(p, graph, &sm.states[i].enter_events);
+                    self.enter(p, graph, &sm.states[i]);
                     if t.flags & transition_flags::TO_NESTED_STATE_ID_IS_VALID != 0
                         && let Some(g) = sm.states[i].generator
                         && let Some(inner) = self.first_machine(p, graph, g)
@@ -2938,6 +2947,29 @@ impl Instance {
             .copied()
     }
 
+    fn enter(&mut self, p: &Project, graph: u16, state: &crate::behavior::State) {
+        self.raise(p, graph, &state.enter_events);
+        for (e, text) in &state.enter_payloads {
+            self.carry(p, graph, *e, text);
+        }
+    }
+
+    fn leave(&mut self, p: &Project, graph: u16, state: &crate::behavior::State) {
+        self.raise(p, graph, &state.exit_events);
+        for (e, text) in &state.exit_payloads {
+            self.carry(p, graph, *e, text);
+        }
+    }
+
+    /// Notes the text a raised event carries ([`Instance::payloads`]).
+    fn carry(&mut self, p: &Project, graph: u16, event: i32, text: &str) {
+        if let Some(e) = Self::event_of(p, graph, event)
+            && self.payloads.len() < MAX_PAYLOADS
+        {
+            self.payloads.push((e, text.to_owned()));
+        }
+    }
+
     fn raise(&mut self, p: &Project, graph: u16, events: &[i32]) {
         for &e in events {
             if let Some(g) = Self::event_of(p, graph, e) {
@@ -3098,7 +3130,7 @@ impl Instance {
                 }
             };
             let mut fire = Vec::new();
-            for t in &c.triggers {
+            for (i, t) in c.triggers.iter().enumerate() {
                 let at = if t.relative_to_end {
                     len + t.local_time
                 } else {
@@ -3106,6 +3138,9 @@ impl Instance {
                 };
                 if passed(at) {
                     fire.extend(Self::event_of(p, graph, t.event));
+                    if let Some((_, text)) = c.payloads.iter().find(|x| x.0 == i) {
+                        self.carry(p, graph, t.event, text);
+                    }
                 }
             }
             for &(at, event) in notes {

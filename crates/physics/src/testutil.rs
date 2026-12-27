@@ -128,11 +128,21 @@ pub fn rigid_body(shape: i32, layer: u8, t: [f32; 3], mass: f32, motion: u8) -> 
 #[derive(Default)]
 pub struct NifWriter {
     blocks: Vec<(String, Vec<u8>)>,
+    strings: Vec<String>,
 }
 
 impl NifWriter {
     pub fn new() -> Self {
-        NifWriter { blocks: Vec::new() }
+        NifWriter {
+            blocks: Vec::new(),
+            strings: Vec::new(),
+        }
+    }
+
+    /// A string of the header's table: its index.
+    pub fn string(&mut self, s: &str) -> i32 {
+        self.strings.push(s.to_owned());
+        self.strings.len() as i32 - 1
     }
 
     pub fn block(&mut self, t: &str, data: Vec<u8>) -> i32 {
@@ -142,13 +152,59 @@ impl NifWriter {
 
     /// An `NiNode` with identity rotation.
     pub fn node(&mut self, children: &[i32], collision: i32, t: [f32; 3], scale: f32) -> i32 {
+        self.node_of(-1, children, collision, t, scale)
+    }
+
+    /// An `NiNode` named by the string `name`.
+    pub fn named_node(&mut self, name: i32, children: &[i32], collision: i32, t: [f32; 3]) -> i32 {
+        self.node_of(name, children, collision, t, 1.0)
+    }
+
+    fn node_of(
+        &mut self,
+        name: i32,
+        children: &[i32],
+        collision: i32,
+        t: [f32; 3],
+        scale: f32,
+    ) -> i32 {
         let mut w = Bytes::default();
-        w.i32(-1).refs(&[]).i32(-1).u32(14);
+        w.i32(name).refs(&[]).i32(-1).u32(14);
         w.f32s(&t)
             .f32s(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
         w.f32s(&[scale]).i32(collision);
         w.refs(children).refs(&[]);
         self.block("NiNode", w.0)
+    }
+
+    /// An `NiControllerSequence` named `name` that moves the node named
+    /// `node` with the interpolator `interpolator`.
+    pub fn sequence(&mut self, name: i32, node: i32, interpolator: i32) -> i32 {
+        let mut w = Bytes::default();
+        w.i32(name).u32(1).u32(1);
+        w.i32(interpolator).i32(-1).u8(0).i32(node);
+        w.i32(-1).i32(-1).i32(-1).i32(-1);
+        w.f32s(&[1.0]).i32(-1).u32(2).f32s(&[1.0, 0.0, 1.0]);
+        w.i32(-1).i32(-1).u16(0);
+        self.block("NiControllerSequence", w.0)
+    }
+
+    pub fn transform_interpolator(&mut self, data: i32) -> i32 {
+        let mut w = Bytes::default();
+        w.f32s(&[0.0; 3]).f32s(&[1.0, 0.0, 0.0, 0.0]).f32s(&[1.0]);
+        w.i32(data);
+        self.block("NiTransformInterpolator", w.0)
+    }
+
+    /// An `NiTransformData` with linear translation keys a second apart.
+    pub fn translation_data(&mut self, keys: &[[f32; 3]]) -> i32 {
+        let mut w = Bytes::default();
+        w.u32(0).u32(keys.len() as u32).u32(1);
+        for (i, k) in keys.iter().enumerate() {
+            w.f32s(&[i as f32]).f32s(k);
+        }
+        w.u32(0);
+        self.block("NiTransformData", w.0)
     }
 
     pub fn collision_object(&mut self, target: i32, body: i32) -> i32 {
@@ -483,7 +539,12 @@ impl NifWriter {
         for (_, b) in &self.blocks {
             w.u32(b.len() as u32);
         }
-        w.u32(0).u32(0); // strings
+        let longest = self.strings.iter().map(String::len).max().unwrap_or(0);
+        w.u32(self.strings.len() as u32).u32(longest as u32);
+        for s in &self.strings {
+            w.u32(s.len() as u32);
+            w.0.extend_from_slice(s.as_bytes());
+        }
         w.u32(0); // groups
         for (_, b) in &self.blocks {
             w.0.extend_from_slice(b);

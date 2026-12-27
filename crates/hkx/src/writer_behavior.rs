@@ -203,7 +203,13 @@ fn write_modifier(
     }
 }
 
-fn write_events(w: &mut DataWriter, field: u32, ids: &[i32]) {
+fn write_payload(w: &mut DataWriter, field: u32, text: &str) {
+    let p = w.object("hkbStringEventPayload", 32);
+    w.string(p + 16, text);
+    w.pointer(field, p);
+}
+
+fn write_events(w: &mut DataWriter, field: u32, ids: &[i32], payloads: &[(i32, String)]) {
     if ids.is_empty() {
         return;
     }
@@ -217,7 +223,16 @@ fn write_events(w: &mut DataWriter, field: u32, ids: &[i32]) {
             e
         })
         .collect();
-    w.array(arr + 16, &bytes, ids.len());
+    let start = w.reserve(bytes.len());
+    w.set(start, &bytes);
+    w.local.push((arr + 16, start));
+    w.set_u32(arr + 24, ids.len() as u32);
+    w.set_u32(arr + 28, ids.len() as u32 | 0x8000_0000);
+    for (i, id) in ids.iter().enumerate() {
+        if let Some((_, text)) = payloads.iter().find(|p| p.0 == *id) {
+            write_payload(w, start + 16 * i as u32 + 8, text);
+        }
+    }
 }
 
 fn type_byte(t: VariableType) -> u8 {
@@ -286,8 +301,8 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                     .iter()
                     .map(|s| {
                         let si = w.object("hkbStateMachineStateInfo", 128);
-                        write_events(&mut w, si + 64, &s.enter_events);
-                        write_events(&mut w, si + 72, &s.exit_events);
+                        write_events(&mut w, si + 64, &s.enter_events, &s.enter_payloads);
+                        write_events(&mut w, si + 72, &s.exit_events, &s.exit_payloads);
                         write_transitions(&mut w, si + 80, &s.transitions);
                         if let Some(target) = node(s.generator) {
                             w.pointer(si + 88, target);
@@ -318,7 +333,14 @@ pub fn write_behavior(g: &BehaviorGraph) -> Vec<u8> {
                             e
                         })
                         .collect();
-                    w.array(arr + 16, &bytes, c.triggers.len());
+                    let start = w.reserve(bytes.len());
+                    w.set(start, &bytes);
+                    w.local.push((arr + 16, start));
+                    w.set_u32(arr + 24, c.triggers.len() as u32);
+                    w.set_u32(arr + 28, c.triggers.len() as u32 | 0x8000_0000);
+                    for (i, text) in &c.payloads {
+                        write_payload(&mut w, start + 32 * *i as u32 + 16, text);
+                    }
                 }
                 w.set_f32(at + 88, c.crop_start);
                 w.set_f32(at + 92, c.crop_end);

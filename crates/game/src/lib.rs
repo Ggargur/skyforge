@@ -2,6 +2,7 @@
 
 pub mod adapt;
 pub mod ai;
+pub mod anim_objects;
 pub mod animation;
 pub mod archery;
 pub mod audio;

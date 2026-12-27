@@ -84,6 +84,8 @@ impl Player {
                 v.to_bits().hash(&mut h);
             }
             std::ptr::from_ref(c.shape()).cast::<u8>().hash(&mut h);
+            // A door that opens lets actors past its leaf where it is.
+            c.collision_groups().memberships.bits().hash(&mut h);
             sum = sum.wrapping_add(h.finish());
         }
         sum
