@@ -19,8 +19,9 @@
 //! Posing runs on the main thread: only animated actors within
 //! [`crate::scene::ANIMATION_DISTANCE`] of the camera are re-posed each
 //! frame (only their palette ranges are uploaded); farther ones keep their
-//! last pose. The scene does no frustum culling, so actors behind the
-//! camera but within the distance are still posed. The clock is absolute
+//! last pose. Posing does not ask what the view holds: an actor behind
+//! the camera but within the distance is still posed, and the box that
+//! decides whether it is drawn comes from the pose. The clock is absolute
 //! (scene time plus phase), so an actor coming back in range resumes
 //! where the others are, without accumulated drift.
 //!

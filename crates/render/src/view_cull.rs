@@ -17,9 +17,10 @@ use crate::skin::SkinVertex;
 const SLACK: f32 = 1.0;
 
 /// Units added around a posed actor shape, for what moves its vertices
-/// besides the bones: a moving face's offsets (`face.rs`). Ours, well over
-/// the few units an expression moves a vertex.
-pub(crate) const SKIN_SLACK: f32 = 16.0;
+/// besides the bones: a moving face's offsets (`face.rs`). Ours: the
+/// largest single morph of the vanilla character `.tri` files moves a
+/// vertex 9.8 units, and a face holds a few at once.
+pub(crate) const SKIN_SLACK: f32 = 32.0;
 
 /// The sides of a view: its left, right, bottom, top and near planes (the
 /// projection has no far one), each `(normal, distance)` facing inward.
