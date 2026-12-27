@@ -117,3 +117,20 @@ fn an_activation_is_not_heard_again_after_a_new_package_or_a_load() {
     assert!(loaded.sat_as_ordered(actor, gid(BED)));
     assert!(!loaded.sat_as_ordered(actor, gid(BED)), "once");
 }
+
+/// The way to the bed is saved as one for the night, not for a while.
+#[test]
+fn a_save_on_the_way_to_bed_keeps_the_night() {
+    let nav = floor_nav();
+    let centre = Vec3::new(500.0, 500.0, 0.0);
+    let (mut ai, s) = sleeper();
+    ai.add(s);
+    tick_at(&mut ai, &nav, centre, 2.0, 90);
+    assert!(!abed(&ai), "still on the way");
+    let (mut loaded, mut s) = sleeper();
+    s.feet = ai.actors()[0].feet();
+    loaded.restore(ai.memories());
+    loaded.add(s);
+    tick_at(&mut loaded, &nav, centre, 2.0, 60 * 120);
+    assert!(abed(&loaded));
+}
