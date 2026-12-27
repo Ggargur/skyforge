@@ -401,9 +401,9 @@ player's changes are sent: the page says the actor is "almost always the player"
 case of another. TODO(unverified): that it is sent when the new location is none (the page says
 "enters a new Location"), and where it comes beside `OnLocationChange`.
 
-An alias that matches among everything placed and needs its reference in a faction
-(`GetInFaction`) asks only the placed actors of that faction: asking every persistent reference
-cost up to half a second in the middle of play.
+An alias that matches among everything placed and needs its reference in a faction (a
+`GetInFaction` condition, or an OR group of nothing else) asks only the placed actors of those
+factions: asking every persistent reference cost up to half a second in the middle of play.
 
 A stopping quest takes back what its aliases made and nobody can have seen (disabled, in no
 inventory, in no other alias), and a quest that does not start leaves none of what it made: a

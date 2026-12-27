@@ -51,6 +51,7 @@ const NOWHERE: u32 = 0x0100_0903;
 const CLOC_ROOT: u32 = 0x0100_0F02;
 const PLAYER: u32 = 0x14;
 const GUILD: u32 = 0x0100_0850;
+const NOBODYS: u32 = 0x0100_0851;
 /// Any placed reference in [`GUILD`].
 const Q_GUILD: u32 = 0x0100_0D3A;
 /// Makes a reference, initially disabled.
@@ -360,6 +361,8 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
     let mut guild = sub(b"ALST", &u(0));
     guild.extend(sub(b"ALID", &zstr("Member")));
     guild.extend(sub(b"FNAM", &u(0)));
+    // Either of two factions, the first of which nobody is in.
+    guild.extend(ctda(EQ | 1, 1.0, 71, NOBODYS, 0));
     guild.extend(ctda(EQ, 1.0, 71, GUILD, 0));
     guild.extend(sub(b"ALED", &[]));
     quests.extend(quest(Q_GUILD, "Guild", &[guild]));

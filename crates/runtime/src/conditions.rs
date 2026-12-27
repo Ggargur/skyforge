@@ -131,24 +131,26 @@ pub(crate) struct Lookups {
 /// form list a voice type is looked up in, which is not allowed for.
 pub(crate) const SPEAKER_FIXED: [u16; 3] = [70, 72, 426];
 
-/// A faction nothing can pass `conditions` without: that of a
-/// `GetInFaction` on the reference itself which stands alone (no OR on
-/// either side).
-fn needed_faction(conditions: &[Cond]) -> Option<GlobalFormId> {
+/// Factions one of which `conditions` cannot do without: those of the
+/// first OR group (or lone condition) that is nothing but `GetInFaction ==
+/// 1` on the reference itself.
+fn needed_factions(conditions: &[Cond]) -> Option<Vec<GlobalFormId>> {
     const GET_IN_FACTION: u16 = 71;
-    let alone = |i: usize| !conditions[i].or && !(i > 0 && conditions[i - 1].or);
-    conditions.iter().enumerate().find_map(|(i, c)| {
-        let needed = alone(i)
-            && c.function == GET_IN_FACTION
+    let faction = |c: &Cond| {
+        let asks = c.function == GET_IN_FACTION
             && c.run_on == sky_records::condition::RunOn::Subject
             && !c.swap_subject_target
             && c.operator == Some(sky_records::condition::Operator::Equal)
             && c.against == sky_conditions::Against::Float(1.0);
         match c.params[0] {
-            sky_conditions::Param::Form(f) if needed => f,
+            sky_conditions::Param::Form(f) if asks => f,
             _ => None,
         }
-    })
+    };
+    // A group runs on to the first condition without the OR flag.
+    conditions
+        .split_inclusive(|c| !c.or)
+        .find_map(|group| group.iter().map(faction).collect())
 }
 
 /// Condition queries answered from the state, for conditions of `quest`.
@@ -958,20 +960,27 @@ impl State {
         }
     }
 
-    /// The placed actors that are in `faction`: by the factions of their
-    /// state where one is kept, else by their records'; and those a quest
-    /// alias makes members.
-    fn actors_of(&mut self, faction: GlobalFormId) -> Vec<GlobalFormId> {
+    /// The placed actors that are in one of `factions`: by the factions of
+    /// their state where one is kept, else by their records'; and those a
+    /// quest alias makes members.
+    fn actors_of(&mut self, factions: &[GlobalFormId]) -> Vec<GlobalFormId> {
         let mut out = Vec::new();
         for &r in self.persistent_actors().iter() {
             let member = match self.actors.states.get(&r) {
-                Some(a) => a.factions.get(&faction).is_some_and(|&rank| rank >= 0),
+                Some(a) => factions
+                    .iter()
+                    .any(|f| a.factions.get(f).is_some_and(|&rank| rank >= 0)),
                 None => self
                     .record_factions(r)
                     .iter()
-                    .any(|f| f.0 == faction && f.1 >= 0),
+                    .any(|f| f.1 >= 0 && factions.contains(&f.0)),
             };
-            if member || self.alias_factions(r).contains(&faction) {
+            if member
+                || self
+                    .alias_factions(r)
+                    .iter()
+                    .any(|f| factions.contains(f))
+            {
                 out.push(r);
             }
         }
@@ -1319,8 +1328,8 @@ impl State {
                             // Only the members of a faction the alias
                             // cannot do without, where it names one: an
                             // event must not ask everything placed.
-                            match needed_faction(&a.conditions) {
-                                Some(f) => c.extend(self.actors_of(f)),
+                            match needed_factions(&a.conditions) {
+                                Some(f) => c.extend(self.actors_of(&f)),
                                 None => c.extend(self.persistent_refs().iter().copied()),
                             }
                             c
