@@ -31,6 +31,7 @@ mod combat;
 mod combat_real;
 mod comer_real;
 mod common;
+mod console;
 mod constellation_real;
 mod controls;
 mod controls_real;

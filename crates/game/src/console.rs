@@ -1,0 +1,179 @@
+//! The command layer of the console (issue #607): a line of text in, text
+//! out, over a [`Session`](crate::session::Session). No menu of its own:
+//! whoever shows one calls [`Session::console`](crate::session::Session::console).
+//!
+//! Names and arguments are the original console's (UESP "Skyrim:Console";
+//! CK wiki "Category:Console Commands"); `state` is ours. This module reads
+//! the line, `session/console.rs` carries it out.
+
+/// Longest line taken.
+pub const MAX_LINE: usize = 512;
+
+/// The commands done: names (the first is the one `help` shows), the
+/// arguments and one line of help.
+pub const COMMANDS: &[(&[&str], &str, &str)] = &[
+    (&["help"], "", "the commands"),
+    (
+        &["state"],
+        "",
+        "frame, place, player, menu, weather and time",
+    ),
+    (
+        &["prid", "pickrefbyid"],
+        "<ref>",
+        "picks the reference later commands act on",
+    ),
+    (&["getstage"], "<quest>", "the quest's stage"),
+    (
+        &["sqs", "showqueststages"],
+        "<quest>",
+        "the quest's stages and which are done",
+    ),
+    (
+        &["sqv", "showquestvars"],
+        "<quest>",
+        "the variables of the quest's scripts",
+    ),
+    (&["getpos"], "<x|y|z>", "where the reference stands"),
+    (&["getav", "getactorvalue"], "<name>", "an actor value"),
+    (
+        &["showinventory", "inv"],
+        "",
+        "what the reference carries and wears",
+    ),
+];
+
+/// Commands the original has that are not done here.
+pub const NOT_DONE: &[&str] = &[
+    "tgm",
+    "tcl",
+    "tim",
+    "tai",
+    "tcai",
+    "tdetect",
+    "tfc",
+    "setstage",
+    "additem",
+    "equipitem",
+    "addspell",
+    "fw",
+    "forceweather",
+    "coc",
+    "centeroncell",
+    "tm",
+    "set",
+    "setav",
+    "moveto",
+    "kill",
+    "resurrect",
+    "unlock",
+    "setpos",
+    "forceav",
+    "modav",
+    "removeitem",
+    "addperk",
+    "addshout",
+    "teachword",
+    "placeatme",
+    "enable",
+    "disable",
+    "lock",
+    "movetoqt",
+    "fasttravel",
+    "getstagedone",
+    "completequest",
+    "resetquest",
+    "startquest",
+    "stopquest",
+];
+
+/// A line taken apart.
+#[derive(Debug, PartialEq)]
+pub struct Line {
+    /// The reference before the dot: `player` or a form id.
+    pub target: Option<String>,
+    /// Lowercase.
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+/// Words apart at spaces and commas; double quotes keep them together.
+fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut word, mut quoted) = (String::new(), false);
+    for c in line.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if !quoted && (c.is_whitespace() || c == ',') {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// The line's parts; `None` for an empty one.
+pub fn parse(line: &str) -> Option<Line> {
+    let mut words = words(line).into_iter();
+    let first = words.next()?;
+    let (target, command) = match first.split_once('.') {
+        Some((t, c)) => (Some(t.to_owned()), c),
+        None => (None, first.as_str()),
+    };
+    Some(Line {
+        target,
+        command: command.to_ascii_lowercase(),
+        args: words.collect(),
+    })
+}
+
+/// A form id as typed: hex, the leading zeros left out or not.
+pub fn form_number(word: &str) -> Option<u32> {
+    let hex = !word.is_empty() && word.len() <= 8 && word.bytes().all(|b| b.is_ascii_hexdigit());
+    hex.then(|| u32::from_str_radix(word, 16).ok()).flatten()
+}
+
+/// The text of `help`.
+pub fn help() -> String {
+    COMMANDS
+        .iter()
+        .map(|(names, args, text)| {
+            let usage = format!("{} {args}", names.join("/"));
+            format!("{:<36} {text}", usage.trim_end())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_a_target_a_command_and_arguments() {
+        let l = parse("  Player.SetAV carryweight, 1000 ").expect("a line");
+        assert_eq!(l.target.as_deref(), Some("Player"));
+        assert_eq!(l.command, "setav");
+        assert_eq!(l.args, ["carryweight", "1000"]);
+        let l = parse("\"000A2C94\".getpos x").expect("a line");
+        assert_eq!(l.target.as_deref(), Some("000A2C94"));
+        let l = parse("help \"elven sword\"").expect("a line");
+        assert_eq!((l.target, l.args), (None, vec!["elven sword".to_owned()]));
+        assert_eq!(parse(" \t\"\" "), None);
+    }
+
+    #[test]
+    fn form_numbers_are_hex_of_at_most_eight_digits() {
+        assert_eq!(form_number("f"), Some(15));
+        assert_eq!(form_number("000A2C94"), Some(0x000A_2C94));
+        for bad in ["", "-1", "+1", "1ffffffff", "MQ101"] {
+            assert_eq!(form_number(bad), None, "{bad}");
+        }
+    }
+}

@@ -247,6 +247,13 @@ pub fn canonical(name: &str) -> String {
     }
 }
 
+/// Whether `name`, as [`canonical`] gives it, is an actor value's.
+pub fn is_name(name: &str) -> bool {
+    (0..)
+        .map_while(crate::conditions::actor_value_name)
+        .any(|n| n == name)
+}
+
 /// What a name nobody set reads. TODO(unverified): the defaults besides
 /// the multipliers UESP gives (100%) and `CombatHealthRegenMult` (0.7).
 pub fn default_value(name: &str) -> f32 {

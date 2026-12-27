@@ -2849,6 +2849,22 @@ impl Runtime {
         lock(&self.shared).die(actor, killer)
     }
 
+    /// The form the vanilla runtime FormID `raw` stands for.
+    pub fn form_by_legacy_id(&mut self, raw: u32) -> Option<GlobalFormId> {
+        lock(&self.shared).form_by_legacy_id(raw)
+    }
+
+    /// The variables of the scripts on `quest`, as (script, variable,
+    /// value) sorted.
+    pub fn quest_variables(&self, quest: GlobalFormId) -> Vec<(String, String, String)> {
+        let handle = crate::handle::form_handle(quest);
+        let mut out: Vec<_> = (self.vm.variables_of(handle).into_iter())
+            .map(|(script, var, v)| (script, var, v.to_string()))
+            .collect();
+        out.sort();
+        out
+    }
+
     /// Perks scripts gave an actor, in order.
     pub fn actor_perks(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         lock(&self.shared).actor_perks(actor)
