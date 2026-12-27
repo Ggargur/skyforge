@@ -280,6 +280,11 @@ Effect"); `poisoned` on the weapon in hand. TODO(unverified): a scroll's card
 (its text goes in `description`, the movie's book layout being its type); a
 potion's `skillName` and books' descriptions are left empty.
 
+A movie stays loaded between openings. A later opening puts it back as a
+first one is (`HideItemsList`, the bar's first frame, no item on the card),
+so that an empty chest, body or pocket shows no card, model or buttons of the
+last item looked at. The magic menu shares that way back.
+
 The movies call back with `ItemSelect`, `ItemDrop`, `ItemTransfer`,
 `TakeAllItems`, `RequestItemCardInfo` and `CloseMenu`. Keys go to the movie,
 so its lists, focus and quantity slider work as in the original. R (drop,

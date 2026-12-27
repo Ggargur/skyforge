@@ -505,3 +505,121 @@ fn tab_escape_and_i_leave_the_item_menus() {
         }
     }
 }
+
+/// An item menu drawn frame by frame, to compare openings.
+struct Screen {
+    gpu: sky_render::Gpu,
+    texture: sky_ui::UiTexture,
+    menu: ItemMenu,
+}
+
+impl Screen {
+    fn new(kind: ItemMenuKind) -> Screen {
+        let gpu = pollster::block_on(sky_render::Gpu::headless()).expect("gpu");
+        let ui = sky_ui::UiGpu::new(&gpu.instance, &gpu.adapter, &gpu.device, &gpu.queue);
+        let (renderer, texture) = ui.renderer((1280, 720)).expect("renderer");
+        let menu = Menu::load(assets(), kind.path(), renderer, (1280, 720)).expect("menu");
+        let mut menu = ItemMenu::new(menu, kind);
+        if kind == ItemMenuKind::Barter {
+            menu.set_barter(barter_info(), &player_info());
+        }
+        Screen { gpu, texture, menu }
+    }
+
+    fn open(&mut self, items: &[MenuItem]) {
+        self.menu.take_down();
+        run_menu(&mut self.menu, 5);
+        match self.menu.kind() {
+            ItemMenuKind::Magic => self.menu.open_magic(&[], &player_info()),
+            _ => self.menu.open("Chest", items, &player_info()),
+        }
+        run_menu(&mut self.menu, 60);
+    }
+
+    fn pixels(&mut self) -> Vec<u8> {
+        self.menu.menu_mut().render();
+        let texture = self.texture.lock().unwrap().clone();
+        sky_ui::gpu::read_rgba(&self.gpu.device, &self.gpu.queue, &texture).expect("read")
+    }
+}
+
+/// The movie stays loaded between openings and clears neither the card nor
+/// the item's buttons and figure for a list with nothing in it (a chest, a
+/// body or a pocket): a later empty opening is drawn as a first one.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_empty_opening_after_a_full_one_shows_what_a_first_one_does() {
+    for kind in [
+        ItemMenuKind::Container,
+        ItemMenuKind::Barter,
+        ItemMenuKind::Inventory,
+    ] {
+        let two = kind != ItemMenuKind::Inventory;
+        // The player's own, and a chest or vendor with things or with none.
+        let full = match kind {
+            ItemMenuKind::Barter => barter_items(),
+            _ => sample_items(two),
+        };
+        let empty: Vec<MenuItem> = (full.iter().filter(|i| two && !i.in_container))
+            .cloned()
+            .collect();
+        let mut s = Screen::new(kind);
+        s.open(&empty);
+        let first = s.pixels();
+        for round in 0..2 {
+            s.open(&full);
+            if !two {
+                press(&mut s.menu, UiKey::Right);
+                run_menu(&mut s.menu, 40);
+            }
+            assert!(s.menu.model_item().is_some(), "{kind:?} {round}: a model");
+            let card = "_root.Menu_mc.ItemCardFadeHolder_mc.ItemCard_mc";
+            let visible = s.menu.menu_mut().get(&format!("{card}._visible"));
+            assert_eq!(visible, Value::Bool(true), "{kind:?} {round}: the card");
+            assert!(s.pixels() != first);
+            s.open(&empty);
+            assert_eq!(s.menu.selected(), None, "{kind:?} {round}");
+            assert_eq!(s.menu.model_item(), None, "{kind:?} {round}");
+            assert!(s.pixels() == first, "{kind:?} {round}: not as a first one");
+        }
+        // The last one taken while the menu is up takes card and model too.
+        s.open(&full);
+        if !two {
+            press(&mut s.menu, UiKey::Right);
+            run_menu(&mut s.menu, 40);
+        }
+        s.menu.set_items(&empty, &player_info());
+        run_menu(&mut s.menu, 60);
+        assert_eq!(s.menu.model_item(), None, "{kind:?}: the last one taken");
+        let alpha = s.menu.menu_mut().get(&format!(
+            "_root.Menu_mc.ItemCardFadeHolder_mc.ItemCard_mc._alpha"
+        ));
+        assert_eq!(alpha, Value::Number(0.0), "{kind:?}: the last one taken");
+    }
+}
+
+/// The magic menu shares the way back.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_magic_menu_opened_empty_again_shows_what_it_did_first() {
+    let mut s = Screen::new(ItemMenuKind::Magic);
+    s.open(&[]);
+    let first = s.pixels();
+    s.menu.take_down();
+    let spell = sky_ui::MagicEntry {
+        id: 1,
+        name: "Flames".into(),
+        section: sky_ui::MagicSection::Spell(None),
+        mark: sky_ui::EquipMark::None,
+        favorite: false,
+        description: "Burns.".into(),
+        card: sky_ui::MagicCard::Effect { remaining: None },
+    };
+    s.menu.open_magic(&[spell], &player_info());
+    run_menu(&mut s.menu, 60);
+    press(&mut s.menu, UiKey::Left);
+    run_menu(&mut s.menu, 40);
+    assert!(s.pixels() != first);
+    s.open(&[]);
+    assert!(s.pixels() == first);
+}
