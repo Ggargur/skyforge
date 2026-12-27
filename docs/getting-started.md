@@ -150,7 +150,7 @@ ini.
 | `--mesh <PATH>` | Mesh to show at the origin (repeatable) |
 | `--instances <FILE>` | Instance list |
 | `--plugins <FILE>` | `plugins.txt` with extra plugins |
-| `--ini <FILE>` | `Skyrim.ini` whose `sResourceArchiveList` gives the archive order (default: the SSE order), and whose `[Controls]` sets the mouse (see [Controls](#controls)) |
+| `--ini <FILE>` | `Skyrim.ini` whose `sResourceArchiveList` gives the archive order (default: the SSE order), whose `[Controls]` sets the mouse (see [Controls](#controls)), and whose view distances, with those of the `SkyrimPrefs.ini` beside it, set how far LOD, trees and grass are drawn (see [rendering](rendering.md)) |
 
 ### World
 
@@ -161,7 +161,7 @@ ini.
 | `--time-scale <N>` | 20 | Game seconds per real second (the original's `TimeScale`). 0 freezes the clock |
 | `--weather <EditorID>` | by chance | Hold this weather, e.g. `SkyrimClear`. Without it the region and climate pick, and it changes over time |
 | `--weather-to <EditorID> --weather-at <frame>` | off | Debug: fade to a weather at a frame (`--weather-fast` accelerates it) |
-| `--grass-fade-distance <units>` | 7000 | Where grass starts to fade (`fGrassStartFadeDistance`) |
+| `--grass-fade-distance <units>` | the ini's, else 7000 | Where grass starts to fade (`fGrassStartFadeDistance`) |
 | `--grass-size <units>` | 20 | Grass grid spacing (`iMinGrassSize`) |
 | `--fly` | off | Start flying (F1 toggles) |
 | `--third-person` | off | Start in third person: the player's body is drawn and the camera sits behind it (F and the mouse wheel switch). First person, with the arms and what they hold drawn, is the default |

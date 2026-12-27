@@ -22,12 +22,14 @@ use crate::travel::{Arrival, SpaceKey, Trip};
 /// `WhiterunWorld`), none in interiors.
 pub(super) struct LodView {
     pub(super) on: bool,
-    pub(super) stream: Option<LodStream>,
+    /// The ground and objects, then the trees when there are any.
+    pub(super) streams: Vec<LodStream>,
     /// The worldspace the stream was picked for.
     pub(super) space: Option<GlobalFormId>,
     /// When the stream was opened or last moved, until it settled.
     pub(super) since: Option<Instant>,
-    pub(super) failures_logged: usize,
+    /// Failed files already logged, per stream.
+    pub(super) failures_logged: [usize; 2],
 }
 
 impl<A: AudioOut> Session<A> {
@@ -280,17 +282,16 @@ impl<A: AudioOut> Session<A> {
             (None, SpaceKey::Exterior(ws)) => Some(ws),
             _ => None,
         };
-        let normal = LodConfig::default()
-            .distances
-            .covering(self.stream_config.unload_distance);
+        let view = self.settings.view;
+        let normal = view.lod.covering(self.stream_config.unload_distance);
         if here != lod.space {
             lod.space = here;
             // The same LOD (a child worldspace inheriting its parent's)
-            // keeps the stream and its blocks.
+            // keeps the streams and their blocks.
             let source = here.and_then(|ws| crate::lod::source(world, vfs, ws));
-            let same = matches!((&source, &lod.stream), (Some(s), Some(l)) if s.world.eq_ignore_ascii_case(l.world()));
+            let same = matches!((&source, lod.streams.first()), (Some(s), Some(l)) if s.world.eq_ignore_ascii_case(l.world()));
             if !same {
-                if let Some(mut old) = lod.stream.take() {
+                for mut old in lod.streams.drain(..) {
                     old.clear(&mut LodVia(&mut *scene));
                 }
                 if let Some(s) = source {
@@ -299,47 +300,63 @@ impl<A: AudioOut> Session<A> {
                         ..LodConfig::default()
                     };
                     eprintln!("lod: drawing {}'s distant LOD", s.world);
-                    lod.stream = Some(LodStream::new(
+                    let threads = self.threads.clamp(1, 2);
+                    let land = LodStream::new(
                         Arc::clone(vfs),
                         &s.world,
                         s.settings,
                         s.water,
                         cfg,
-                        self.threads.clamp(1, 2),
-                    ));
-                    lod.failures_logged = 0;
+                        threads,
+                    );
+                    lod.streams.push(land);
+                    let trees =
+                        LodStream::trees(Arc::clone(vfs), &s.world, s.settings, view.trees, 1);
+                    lod.streams.extend(trees);
+                    lod.failures_logged = [0; 2];
                 }
             }
         }
-        let Some(stream) = lod.stream.as_mut() else {
+        if lod.streams.is_empty() {
             return;
-        };
-        stream.set_distances(if map.is_some() {
-            LodDistances::MAP
-        } else {
-            normal
-        });
+        }
         let hidden = travel
             .exterior()
             .filter(|_| map.is_none())
             .map(|e| e.lod_hidden_cells())
             .unwrap_or_default();
+        let waiting = self
+            .travel
+            .exterior_mut()
+            .filter(|_| map.is_none())
+            .map(|e| e.lod_waiting_cells(scene))
+            .unwrap_or_default();
+        scene.set_lod_waiting(&waiting);
         let eye = map.map_or(self.camera.position, |(_, focus)| focus.extend(0.0));
         let before = Instant::now();
-        stream.update(&mut LodVia(&mut *scene), eye, &hidden);
-        if !stream.settled() {
+        for (i, stream) in lod.streams.iter_mut().enumerate() {
+            // The map draws no trees: one level, beyond theirs.
+            stream.set_distances(match (map.is_some(), i) {
+                (true, _) => LodDistances::MAP,
+                (false, 0) => normal,
+                (false, _) => LodDistances::trees(view.trees),
+            });
+            stream.update(&mut LodVia(&mut *scene), eye, &hidden);
+            let logged = &mut lod.failures_logged[i.min(1)];
+            for (b, e) in stream.failures().iter().skip(*logged) {
+                eprintln!("lod: block {b:?}: {e}");
+            }
+            *logged = stream.failures().len();
+        }
+        if !lod.streams.iter().all(LodStream::settled) {
             lod.since.get_or_insert(before);
         } else if let Some(t) = lod.since {
             lod.since = None;
             eprintln!(
                 "lod: {} blocks shown, settled in {:.2?}",
-                stream.shown().len(),
+                lod.streams[0].shown().len(),
                 t.elapsed()
             );
         }
-        for (b, e) in stream.failures().iter().skip(lod.failures_logged) {
-            eprintln!("lod: block {b:?}: {e}");
-        }
-        lod.failures_logged = stream.failures().len();
     }
 }

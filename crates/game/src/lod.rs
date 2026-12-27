@@ -32,6 +32,8 @@
 //! land drawn until then.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -45,6 +47,9 @@ use sky_render::lod_trees::{
 };
 use sky_render::{Scene, WaterPlane, WaterStyle};
 use sky_vfs::Vfs;
+
+/// `fTreeLoadDistance` of the High preset (`High.ini`).
+pub const DEFAULT_TREE_DISTANCE: f32 = 75000.0;
 
 /// Distances (game units) at which blocks split into the next finer level.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,6 +83,16 @@ impl LodDistances {
         level1: 0.0,
         maximum: f32::MAX,
     };
+
+    /// Level 4 within `reach`, only coarser blocks beyond: what the tree
+    /// stream selects by (`fTreeLoadDistance`; see [`LodStream::trees`]).
+    pub fn trees(reach: f32) -> LodDistances {
+        LodDistances {
+            level0: reach,
+            level1: reach,
+            maximum: reach,
+        }
+    }
 
     /// Raises the level-0 distance so level 4 covers every cell within
     /// `cells` (Chebyshev) of the camera's cell: the loaded grid.
@@ -131,6 +146,77 @@ pub fn select(s: &LodSettings, eye: Vec2, d: &LodDistances) -> BTreeSet<LodBlock
         }
     }
     out
+}
+
+/// How far things are drawn, from the game's ini settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewDistances {
+    /// `[TerrainManager]` `fBlockLevel0Distance`, `fBlockLevel1Distance`
+    /// and `fBlockMaximumDistance`.
+    pub lod: LodDistances,
+    /// `[TerrainManager] fTreeLoadDistance`.
+    pub trees: f32,
+    /// `[Grass] fGrassStartFadeDistance`.
+    pub grass_fade: f32,
+}
+
+impl Default for ViewDistances {
+    /// The High preset's.
+    fn default() -> Self {
+        ViewDistances {
+            lod: LodDistances::default(),
+            trees: DEFAULT_TREE_DISTANCE,
+            grass_fade: sky_render::grass::DEFAULT_GRASS_FADE_START,
+        }
+    }
+}
+
+/// A larger `SkyrimPrefs.ini` is not read past this.
+const MAX_PREFS: u64 = 1024 * 1024;
+
+impl ViewDistances {
+    /// The values `text` sets; the High preset's for those it lacks or
+    /// gives no number for. The upper bounds are the port's own, above
+    /// the Ultra preset's (60000, 90000, 250000, 75000, 7000), so that an
+    /// edited ini cannot ask for the whole map at full detail.
+    pub fn from_ini(text: &str) -> ViewDistances {
+        let values = crate::settings::ini_values(text);
+        let read = |key: &str, default: f32, max: f32| {
+            let v = values.get(key).and_then(|v| v.parse::<f32>().ok());
+            v.filter(|v| v.is_finite())
+                .map_or(default, |v| v.clamp(0.0, max))
+        };
+        let d = ViewDistances::default();
+        let block =
+            |name: &str, default, max| read(&format!("terrainmanager/{name}"), default, max);
+        ViewDistances {
+            lod: LodDistances {
+                level0: block("fblocklevel0distance", d.lod.level0, 150_000.0),
+                level1: block("fblocklevel1distance", d.lod.level1, 250_000.0),
+                maximum: block("fblockmaximumdistance", d.lod.maximum, 1_000_000.0),
+            },
+            trees: block("ftreeloaddistance", d.trees, 250_000.0),
+            grass_fade: read("grass/fgrassstartfadedistance", d.grass_fade, 20_000.0),
+        }
+    }
+
+    /// From the game's `ini` (`Skyrim.ini`, the player's or an
+    /// instance's) and the `SkyrimPrefs.ini` beside it, which goes over
+    /// it: the game writes these settings there.
+    pub fn read(ini: Option<&Path>) -> ViewDistances {
+        let text = |p: &Path| {
+            let mut bytes = Vec::new();
+            let file = std::fs::File::open(p).ok()?;
+            file.take(MAX_PREFS).read_to_end(&mut bytes).ok()?;
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let Some(ini) = ini else {
+            return ViewDistances::default();
+        };
+        let both = [ini.to_path_buf(), ini.with_file_name("SkyrimPrefs.ini")];
+        let both: Vec<String> = both.iter().filter_map(|p| text(p)).collect();
+        ViewDistances::from_ini(&both.join("\n"))
+    }
 }
 
 /// Blocks to start and stop drawing this frame.
@@ -259,24 +345,8 @@ pub struct LoadedLod {
     pub errors: Vec<String>,
 }
 
-/// Opens the LOD that worldspace `ws` draws: its own, or its parent's
-/// when it inherits LOD (`WhiterunWorld` draws `Tamriel`'s). `None` when
-/// that worldspace has no `lodsettings` file. The water is the LOD water
-/// type (`NAM3`), else the worldspace's, else the default water.
-pub fn open(
-    world: &sky_world::World<'_>,
-    vfs: Arc<Vfs>,
-    ws: sky_loadorder::GlobalFormId,
-    cfg: LodConfig,
-    threads: usize,
-) -> Option<LodStream> {
-    let s = source(world, &vfs, ws)?;
-    Some(LodStream::new(
-        vfs, &s.world, s.settings, s.water, cfg, threads,
-    ))
-}
-
-/// Which LOD a worldspace draws (see [`open`]).
+/// Which LOD a worldspace draws: its own, or its parent's when it
+/// inherits LOD (`WhiterunWorld` draws `Tamriel`'s).
 #[derive(Debug, Clone)]
 pub struct LodSource {
     /// EditorID of the worldspace whose files are drawn.
@@ -286,7 +356,8 @@ pub struct LodSource {
 }
 
 /// The LOD worldspace, settings and water style of `ws`; `None` without
-/// a `lodsettings` file.
+/// a `lodsettings` file. The water is the LOD water type (`NAM3`), else
+/// the worldspace's, else the default water.
 pub fn source(
     world: &sky_world::World<'_>,
     vfs: &Vfs,
@@ -318,6 +389,27 @@ pub fn tree_types(vfs: &Vfs, world: &str) -> Result<Option<TreeTypes>, String> {
     Ok(Some(TreeTypes::new(&list)))
 }
 
+/// A block's `.btt` alone, when it has one.
+fn load_trees(vfs: &Vfs, world: &str, b: LodBlock, types: &TreeTypes) -> LoadedLod {
+    let mut out = LoadedLod::default();
+    let path = b.trees_path(world);
+    if vfs.exists(&path) {
+        let r = vfs
+            .read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| parse_tree_block(&bytes).map_err(|e| e.to_string()));
+        match r {
+            Ok(refs) => {
+                if let Some(t) = TreeBillboards::build(&refs, types, &tree_atlas_path(world)) {
+                    out.meshes.push(LodMesh::trees(b, t));
+                }
+            }
+            Err(e) => out.errors.push(format!("{path}: {e}")),
+        }
+    }
+    out
+}
+
 /// Reads and converts a block's `.btr`, `.bto` and `.btt` (whichever
 /// exist), reading the tree types for the `.btt` (see [`load_block_with`]).
 pub fn load_block(vfs: &Vfs, world: &str, b: LodBlock) -> LoadedLod {
@@ -343,24 +435,7 @@ pub fn load_block_with(
     b: LodBlock,
     trees: Option<&TreeTypes>,
 ) -> LoadedLod {
-    let mut out = LoadedLod::default();
-    if let Some(types) = trees {
-        let path = b.trees_path(world);
-        if vfs.exists(&path) {
-            let r = vfs
-                .read(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| parse_tree_block(&bytes).map_err(|e| e.to_string()));
-            match r {
-                Ok(refs) => {
-                    if let Some(t) = TreeBillboards::build(&refs, types, &tree_atlas_path(world)) {
-                        out.meshes.push(LodMesh::trees(b, t));
-                    }
-                }
-                Err(e) => out.errors.push(format!("{path}: {e}")),
-            }
-        }
-    }
+    let mut out = trees.map_or_else(LoadedLod::default, |t| load_trees(vfs, world, b, t));
     for (kind, path) in [
         (LodKind::Terrain, b.terrain_path(world)),
         (LodKind::Objects, b.objects_path(world)),
@@ -440,7 +515,8 @@ pub struct LodStream {
 }
 
 impl LodStream {
-    /// Streams `world`'s LOD files from `vfs` with `threads` workers.
+    /// Streams `world`'s terrain and object LOD from `vfs` with `threads`
+    /// workers; its trees have a stream of their own ([`Self::trees`]).
     pub fn new(
         vfs: Arc<Vfs>,
         world: &str,
@@ -450,14 +526,42 @@ impl LodStream {
         threads: usize,
     ) -> LodStream {
         let w = world.to_lowercase();
+        LodStream::with_loader(&w.clone(), settings, water, cfg, threads, move |b| {
+            load_block_with(&vfs, &w, b, None)
+        })
+    }
+
+    /// Streams `world`'s tree LOD (level-4 `.btt`, which no coarser level
+    /// has) out to `reach`, whatever level its ground is drawn at there;
+    /// `None` when it has no tree LOD.
+    pub fn trees(
+        vfs: Arc<Vfs>,
+        world: &str,
+        settings: LodSettings,
+        reach: f32,
+        threads: usize,
+    ) -> Option<LodStream> {
+        let w = world.to_lowercase();
         // The tree types are read once; a broken list only loses the trees.
-        let trees = tree_types(&vfs, &w).unwrap_or_else(|e| {
+        let types = tree_types(&vfs, &w).unwrap_or_else(|e| {
             eprintln!("lod: {e}");
             None
-        });
-        LodStream::with_loader(&w.clone(), settings, water, cfg, threads, move |b| {
-            load_block_with(&vfs, &w, b, trees.as_ref())
-        })
+        })?;
+        let cfg = LodConfig {
+            distances: LodDistances::trees(reach),
+            ..LodConfig::default()
+        };
+        let finest = settings.min_level;
+        let loader = move |b: LodBlock| {
+            if b.level == finest {
+                load_trees(&vfs, &w, b, &types)
+            } else {
+                LoadedLod::default()
+            }
+        };
+        Some(LodStream::with_loader(
+            world, settings, None, cfg, threads, loader,
+        ))
     }
 
     /// [`new`](Self::new) with a custom block loader.

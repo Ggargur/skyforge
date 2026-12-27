@@ -9,9 +9,10 @@
 //! and `fGrassFadeRange`).
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3, Vec4};
+use glam::Vec3;
 
 use crate::mesh::Aabb;
+use crate::view_cull::Frustum;
 
 /// One grass instance as uploaded to the GPU (36 bytes).
 #[repr(C)]
@@ -162,28 +163,6 @@ impl GrassFrame {
     }
 }
 
-/// The left, right, bottom and top planes of a view-projection matrix
-/// (`dot(plane.xyz, p) + plane.w >= 0` inside). The near and far planes
-/// are left out: they depend on the depth convention, and distance is
-/// tested separately.
-pub fn side_planes(view_proj: &Mat4) -> [Vec4; 4] {
-    let (x, y, w) = (view_proj.row(0), view_proj.row(1), view_proj.row(3));
-    [w + x, w - x, w + y, w - y]
-}
-
-/// Whether `b` may be seen: not wholly outside one of `planes`.
-pub fn box_in_planes(planes: &[Vec4], b: &Aabb) -> bool {
-    planes.iter().all(|p| {
-        // The corner farthest along the plane normal.
-        let v = Vec3::new(
-            if p.x >= 0.0 { b.max.x } else { b.min.x },
-            if p.y >= 0.0 { b.max.y } else { b.min.y },
-            if p.z >= 0.0 { b.max.z } else { b.min.z },
-        );
-        p.truncate().dot(v) + p.w >= 0.0
-    })
-}
-
 /// Distance from `p` to the nearest point of `b` (0 inside).
 pub fn box_distance(b: &Aabb, p: Vec3) -> f32 {
     (p.clamp(b.min, b.max) - p).length()
@@ -191,8 +170,8 @@ pub fn box_distance(b: &Aabb, p: Vec3) -> f32 {
 
 /// Whether grass with `bounds` is drawn: within the fade distance of
 /// `eye` and inside the view.
-pub fn grass_visible(bounds: &Aabb, eye: Vec3, planes: &[Vec4], frame: &GrassFrame) -> bool {
-    box_distance(bounds, eye) < frame.fade_end() && box_in_planes(planes, bounds)
+pub fn grass_visible(bounds: &Aabb, eye: Vec3, view: &Frustum, frame: &GrassFrame) -> bool {
+    box_distance(bounds, eye) < frame.fade_end() && view.sees_box(bounds)
 }
 
 #[cfg(test)]
@@ -280,7 +259,7 @@ mod tests {
             pitch: 0.0,
             ..FlyCamera::default()
         };
-        let planes = side_planes(&cam.view_projection(16.0 / 9.0));
+        let planes = Frustum::sides(cam.view_projection(16.0 / 9.0));
         let f = GrassFrame::default();
         let cell = |x: f32, y: f32| Aabb {
             min: Vec3::new(x - 500.0, y - 500.0, 0.0),
