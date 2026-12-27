@@ -2,12 +2,17 @@
 //! a script or a launch flag already uses, so what it does is saved as the
 //! same thing done in play is.
 
+use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Teleport;
+use sky_runtime::actor_values::HitOutcome;
 use sky_runtime::inventory::MAX_COUNT;
 
 use super::Session;
+use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
+use crate::combat::console_strike::StrikeWith;
+use sky_world::actors::{ActorRecords, Form};
 use crate::console::{self, Line};
 use crate::crafting::MadeRecords;
 use crate::fast_travel::is_a_place;
@@ -108,6 +113,61 @@ impl<A: AudioOut> Session<A> {
             }
             _ => Err("not done yet".into()),
         }
+    }
+
+    /// `[<attacker>.]strike <ref> <weapon or spell>` (ours): the fight
+    /// lands it on `target` to kill ([`crate::combat::console_strike`]).
+    pub(super) fn console_strike(&mut self, by: &str, target: &str, with: &str) -> Reply {
+        let by = self.console_ref(by)?;
+        let target = self.console_ref(target)?;
+        if by == target {
+            return Err("nobody strikes himself".into());
+        }
+        let form = self.console_form(with, &[b"WEAP", b"SPEL"], "weapon or spell")?;
+        let spot = |s: &mut Self, r: GlobalFormId| {
+            let rt = s.rt()?;
+            if !rt.is_shown(r) || rt.actor_value(r, "health").is_none() || rt.is_dead(r) {
+                return Err(format!("{} is no living actor here", s.describe(r)));
+            }
+            let (feet, height) = if r == s.rt()?.player() {
+                let feet = s.camera.position - Vec3::Z * EYE_HEIGHT;
+                (feet, s.rig.player().config().height)
+            } else {
+                let actor = s.ai.as_ref().and_then(|ai| ai.driver.ai.actor(r));
+                let actor = actor.ok_or("the AI does not run it here")?;
+                (actor.feet(), actor.capsule().height)
+            };
+            Ok::<_, String>((r, feet + Vec3::Z * height * 0.6))
+        };
+        let (from, at) = (spot(self, by)?, spot(self, target)?);
+        let me = self.rt()?.player();
+        let player = (me, self.camera.position - Vec3::Z * EYE_HEIGHT);
+        let signature = self.signature(form);
+        let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
+            return Err("the actors are not running yet".into());
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return Err("the scripts are not running yet".into());
+        };
+        let with = if signature == Some(*b"SPEL") {
+            let item = rt.magic_item(form).filter(|i| i.hostile());
+            StrikeWith::Spell(item.ok_or("that spell does no harm")?)
+        } else {
+            let db = MadeRecords::new(&*self.world, rt, by);
+            match db.form(form) {
+                Some(Form::Weapon(info)) if info.damage > 0 => StrikeWith::Weapon(form, info),
+                _ => return Err("that weapon does no damage".into()),
+            }
+        };
+        let outcome = (ai.driver.combat)
+            .console_strike(&ai.driver.ai, rt, player, from, at, with)
+            .map_err(str::to_owned)?;
+        let came = match outcome {
+            HitOutcome::Killed => "killed",
+            HitOutcome::BleedingOut => "cannot die: it goes down",
+            _ => "lives",
+        };
+        Ok(format!("struck {}: {came}", self.describe(target)))
     }
 
     /// Refuses what is no actor.

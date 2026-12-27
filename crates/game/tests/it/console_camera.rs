@@ -212,3 +212,37 @@ fn cam_stands_before_a_face() {
     assert!((90.0..140.0).contains(&off.z), "{off}");
     assert!(camera.forward().dot(-off) > 0.0, "it looks back at him");
 }
+
+/// Over the game's data: `strike` kills as the fight does: a sword, and a
+/// spell, from the player; the corpse falls as a ragdoll and is thrown.
+#[test]
+#[ignore = "needs the game's data"]
+fn strike_kills_with_a_weapon_or_a_spell() {
+    // Camilla Valerius; Delphine, below, is essential.
+    for with in ["IronSword", "Firebolt"] {
+        let who = 0x0001_3488;
+        let Some(mut r) = real::start(Place::Cell("RiverwoodRiverwoodTrader"), |_| {}) else {
+            return;
+        };
+        let line = format!("strike {who:X} {with}");
+        r.until("her to be run", 60, |s, _| s.console_checked(&line).is_ok());
+        let id = sky_loadorder::GlobalFormId::new(0, who);
+        assert!(r.session.runtime().expect("runtime").is_dead(id), "{with}");
+        r.wait(30);
+        assert!(r.session.collision().ragdoll_places(id.0).is_some(), "{with}");
+    }
+    let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    r.until("Delphine to be run", 60, |s, _| {
+        s.console_checked("ai 13485").is_ok_and(|a| a.contains("alive"))
+    });
+    let health = r.console("13485.getav health");
+    assert!(r.session.console_checked("strike 13485 Healing").is_err());
+    assert_eq!(r.console("13485.getav health"), health);
+    let said = r.console("strike 13485 IronSword");
+    assert!(said.ends_with("cannot die: it goes down"), "{said}");
+    for line in ["strike player IronSword", "strike 13485 Gold001", "strike 0 IronSword"] {
+        assert!(r.session.console_checked(line).is_err(), "{line}");
+    }
+}

@@ -122,7 +122,7 @@ impl<A: AudioOut> Session<A> {
         let r = self.console_ref(word)?;
         let (feet, yaw, capsule) = if r == self.rt()?.player() {
             let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
-            (feet, self.camera.yaw, self.rig.player().config().clone())
+            (feet, self.camera.yaw, *self.rig.player().config())
         } else {
             let rt = self.rt()?;
             if !rt.is_shown(r) {
@@ -133,7 +133,7 @@ impl<A: AudioOut> Session<A> {
             }
             let actor = self.ai.as_ref().and_then(|ai| ai.driver.ai.actor(r));
             let actor = actor.ok_or("not an actor the AI runs here")?;
-            (actor.feet(), actor.yaw(), actor.capsule().clone())
+            (actor.feet(), actor.yaw(), *actor.capsule())
         };
         let eyes = feet + Vec3::Z * capsule.height * crate::combat::EYES;
         let away = (capsule.radius * FACE_RADII).max(FACE_AWAY);

@@ -71,6 +71,11 @@ impl<A: AudioOut> Session<A> {
             "lookat" => self.console_look_at(arg(0)?),
             "tfc" => self.console_tfc(line.args.first().map(String::as_str)),
             "cam" => self.console_cam(&line.args),
+            // The line's own reference is who strikes.
+            "strike" => {
+                let by = line.target.as_deref().unwrap_or("player");
+                self.console_strike(by, arg(0)?, arg(1)?)
+            }
             "ai" => self.console_ai(arg(0)?),
             "fw" => self.console_weather(arg(0)?, line.args.get(1).map(String::as_str)),
             "prid" => {

@@ -165,6 +165,7 @@ use sky_records::package::interrupt;
 pub mod attacks;
 mod blast;
 pub mod comer;
+pub mod console_strike;
 mod hull;
 pub use blast::WentOff;
 pub mod detection;
