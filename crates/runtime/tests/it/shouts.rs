@@ -306,3 +306,61 @@ fn push_actor_away_asks_the_game_to_push() {
     );
     assert_eq!(errors(&log), 0, "{}", log.text());
 }
+
+#[test]
+fn knock_area_effect_asks_the_game_to_knock_around() {
+    use sky_runtime::magic::MagicEvent;
+    let (mut rt, log) = booted();
+    let p = rt.player();
+    rt.take_magic_events();
+    for (magnitude, radius) in [
+        (3.0, 500.0),
+        // Nothing to knock with, or nobody within reach.
+        (0.0, 500.0),
+        (-1.0, 500.0),
+        (f32::NAN, 500.0),
+        (1.0, 0.0),
+        (1.0, f32::INFINITY),
+    ] {
+        let args = vec![Value::Float(magnitude), Value::Float(radius)];
+        call(&mut rt, actor(p), "KnockAreaEffect", args);
+    }
+    assert_eq!(
+        rt.take_magic_events(),
+        vec![MagicEvent::Knock {
+            source: p,
+            magnitude: 1.0,
+            radius: 500.0
+        }]
+    );
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}
+
+/// CK wiki "SetForcedLandingMarker - Actor" and "GetForcedLandingMarker -
+/// Actor": kept until set to None, through a save.
+#[test]
+fn a_forced_landing_marker_is_kept_until_cleared_and_saved() {
+    let (mut rt, log) = booted();
+    let (p, dragon) = (rt.player(), gid(GUARD));
+    let set = |rt: &mut Runtime, to: Value| {
+        call(rt, actor(dragon), "SetForcedLandingMarker", vec![to]);
+    };
+    set(&mut rt, Value::Object(actor(p)));
+    assert_eq!(rt.forced_landing_marker(dragon), Some(p));
+    let got = call(&mut rt, actor(dragon), "GetForcedLandingMarker", vec![]);
+    assert!(matches!(got, Value::Object(o) if o.handle == actor(p).handle));
+    let snap = rt.snapshot();
+    assert_eq!(snap.forced_landing, [(dragon, p)]);
+    set(&mut rt, Value::None);
+    assert_eq!(rt.forced_landing_marker(dragon), None);
+    let got = call(&mut rt, actor(dragon), "GetForcedLandingMarker", vec![]);
+    assert!(matches!(got, Value::None));
+    rt.restore(&snap);
+    assert_eq!(rt.forced_landing_marker(dragon), Some(p));
+    // A save from before has none, over a running game too.
+    let mut old = snap.clone();
+    old.forced_landing.clear();
+    rt.restore(&old);
+    assert_eq!(rt.forced_landing_marker(dragon), None);
+    assert_eq!(errors(&log), 0, "{}", log.text());
+}

@@ -67,8 +67,9 @@
 //!   loaded, so it has been there all along ("teleport when unloaded").
 //!   It never shows in its own cell.
 //! - **Running**: when the package of a running actor sends it to another
-//!   space, it walks to the shown load door toward that space whose far
-//!   side is nearest the place ([`Ways`], `AiHost::way_to`) and moves
+//!   space, it walks to the shown load door toward that space with the
+//!   shortest walk on both sides together ([`Ways`], `AiHost::way_to`,
+//!   [`crate::routes::walk_by`]) and moves
 //!   when it reaches it ([`LiveConfig::door_reach`]). With no door into
 //!   that space, a door into a space it is reached through does
 //!   ([`ways_toward`], [`Ways::toward`]: the Mare's front door on the way
@@ -2292,7 +2293,8 @@ impl LiveAi {
         if let Some(a) = known.scene.as_ref().map(|s| &s.given)
             && runtime.is_some_and(|rt| {
                 // Whatever the time of day.
-                rt.package_conditions_pass(Some(a.quest), actor, &a.package.conditions)
+                let p = &a.package;
+                rt.scene_package_passes(Some(a.quest), actor, p.id, &p.conditions)
             })
         {
             let at = place(&a.package, Some(a.quest), &a.places);

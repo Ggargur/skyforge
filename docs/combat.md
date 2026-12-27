@@ -90,7 +90,9 @@ records, following the template flags.
 - **The others** take the values in their `DNAM`.
 
 An NPC fights with the best melee weapon in its inventory, and carries the
-best bow or crossbow with the best ammunition that fits it. Worn armor carries
+best bow or crossbow with the best ammunition that fits it, out of the very
+roll its inventory is filled by (each entry's count, "Calculate for each item
+in count"). Worn armor carries
 its rating, type and biped slots; a shield is the armor on slot 39.
 
 The player starts at 100 health, magicka and stamina, at level 1. Hits,

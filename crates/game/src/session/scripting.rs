@@ -255,7 +255,12 @@ impl<A: AudioOut> Session<A> {
                         // keywords pick the recipes).
                         DefaultAction::UseFurniture => {
                             self.play.bench_activation = Some(a.target);
-                            self.furniture.sit_request = Some((a.target, SIT_WAIT));
+                            // A lever or chain he does not animate on: its
+                            // scripts have run, and he stays as he is.
+                            let rt = sc.host.runtime_mut();
+                            if !rt.is_some_and(|rt| rt.player_stays_off(a.target)) {
+                                self.furniture.sit_request = Some((a.target, SIT_WAIT));
+                            }
                             self.play.bed_activation = Some(a.target);
                         }
                         _ => {}

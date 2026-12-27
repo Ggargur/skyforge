@@ -684,6 +684,13 @@ pub enum MagicEvent {
         target: GlobalFormId,
         force: f32,
     },
+    /// `KnockAreaEffect`: a knock of `magnitude` (0..=1) to the actors
+    /// within `radius` of `source`.
+    Knock {
+        source: GlobalFormId,
+        magnitude: f32,
+        radius: f32,
+    },
 }
 
 /// A cast a script asked for (`Spell.Cast`, `RemoteCast`) that needs the
@@ -2463,6 +2470,18 @@ impl State {
                 source,
                 target,
                 force: force.min(1000.0),
+            });
+        }
+    }
+
+    /// `KnockAreaEffect` ([`MagicEvent::Knock`]); nothing for a magnitude
+    /// or radius that is not a positive number.
+    pub fn knock_area(&mut self, source: GlobalFormId, magnitude: f32, radius: f32) {
+        if magnitude > 0.0 && radius.is_finite() && radius > 0.0 {
+            self.magic_event(MagicEvent::Knock {
+                source,
+                magnitude: magnitude.min(1.0),
+                radius,
             });
         }
     }

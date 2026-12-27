@@ -323,3 +323,45 @@ impl Combat {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archery::{Arrow, ByOrder, Flight};
+
+    /// An exploding bolt of a practice (`DoNoDamage`) sets nothing off.
+    #[test]
+    fn a_practice_shot_does_not_explode() {
+        let order = |harmless| ByOrder {
+            target: None,
+            at: Vec3::ZERO,
+            harmless,
+            sure: false,
+            quiet: true,
+        };
+        let mut bolt = Arrow {
+            id: 1,
+            shooter: GlobalFormId::new(0, 1),
+            weapon: None,
+            ammo: GlobalFormId::new(0, 2),
+            model: String::new(),
+            position: Vec3::ZERO,
+            velocity: Vec3::X,
+            flight: Flight::of(None),
+            raw: 0.0,
+            age: 0.0,
+            flown: 0.0,
+            stuck: None,
+            spell: None,
+            trap: None,
+            burst: Some(GlobalFormId::new(0, 3)),
+            order: Some(order(true)),
+        };
+        let mut combat = Combat::default();
+        combat.burst(&bolt, Vec3::ZERO);
+        assert!(combat.spells.blasts.waiting.is_empty());
+        bolt.order = Some(order(false));
+        combat.burst(&bolt, Vec3::ZERO);
+        assert_eq!(combat.spells.blasts.waiting.len(), 1);
+    }
+}

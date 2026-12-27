@@ -425,6 +425,21 @@ NPCs cast no power: an NPC's spell book takes spells and shouts only. In the
 five masters 8 of 6362 `NPC_` records list a power themselves (spriggans'
 healing, a vampire's mist form) and 3693 more have one through their race.
 
+## Knocks around a reference
+
+`ObjectReference.KnockAreaEffect(magnitude, radius)` (CK wiki
+"KnockAreaEffect - ObjectReference": a knock effect on the actors within
+`radius`, magnitude 0 to 1) staggers with that magnitude every running actor
+within the radius, the player among them, but not the reference itself or the
+dead, and as a stagger effect does: not one down, paralysed, fleeing, drawing
+a weapon or in a killmove. The
+game's scripts call it a stagger (`dragonActorSCRIPT`,
+`HelgenHallCollapseScript`). The player's graph plays no stagger yet (as with
+a stagger effect): its swing ends. `TODO(unverified)`: whether the original
+also throws them back or down or moves loose things, which this does not. The
+dragons' and giants' calls take their radius from `GetLength`, which is not
+bound, so they knock nobody.
+
 ## Ragdoll pushes
 
 A push of force 5 or more (`PushActorAway`: Unrelenting Force's last word

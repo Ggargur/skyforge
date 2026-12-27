@@ -128,6 +128,7 @@ use sky_records::{
 
 use crate::face::{self, FaceChoice};
 use crate::index::World;
+use crate::items::LeveledItems;
 use crate::scene::normalize_model_path;
 use crate::tints::{
     self, MAX_LAYERS, MAX_PRESETS, NpcTint, Paint, TintChoice, TintLayer, TintPreset,
@@ -492,6 +493,20 @@ pub trait ActorRecords {
     /// The winning record `id`, reduced; `None` when missing, of another
     /// type, or undecodable.
     fn form(&self, id: GlobalFormId) -> Option<Form>;
+
+    /// The leveled item list `id` with its entries' counts; without a way
+    /// to know them, one of each.
+    fn leveled_items(&self, id: GlobalFormId) -> Option<LeveledItems> {
+        let Some(Form::LeveledItem(l)) = self.form(id) else {
+            return None;
+        };
+        Some(LeveledItems {
+            flags: l.flags,
+            chance_none: l.chance_none,
+            chance_none_global: None,
+            entries: l.entries.into_iter().map(|(v, f)| (v, f, 1)).collect(),
+        })
+    }
 
     /// `id` as the second of a stack: the left hand's when both hands
     /// hold one of it. Items of one form may differ (crafting improves
@@ -2268,6 +2283,10 @@ fn decode<'a, V: RecordView<'a>>(body: &'a RecordBody<'_>) -> Option<V> {
 impl ActorRecords for World<'_> {
     fn form(&self, id: GlobalFormId) -> Option<Form> {
         self.reduce(id)
+    }
+
+    fn leveled_items(&self, id: GlobalFormId) -> Option<LeveledItems> {
+        World::leveled_items(self, id)
     }
 
     fn exists(&self, path: &str) -> bool {

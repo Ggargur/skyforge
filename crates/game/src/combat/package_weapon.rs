@@ -46,6 +46,18 @@ const THING_SLACK: f32 = 64.0;
 /// Attacks in a volley, and volleys, at most.
 const MOST: f32 = 1000.0;
 
+/// `f` has its weapon out for an order: ready, also when it was putting
+/// it away, so that a fight that breaks the act off does not draw it again.
+fn draw_by_order(f: &mut Fighter, ranged: bool) {
+    f.drawn = true;
+    f.ranged = ranged;
+    // A ready fighter long at peace puts its weapon away.
+    f.calm = 0.0;
+    if matches!(f.phase, Phase::Calm | Phase::Sheathing) {
+        f.enter(Phase::Ready);
+    }
+}
+
 impl Combat {
     /// Whether `id` uses a ranged weapon for `arm`; None when it holds
     /// none that fits.
@@ -136,12 +148,7 @@ impl Combat {
                 u.drew = true;
                 u.left = DRAW;
                 let f = self.fighters.entry(id).or_insert_with(|| Fighter::new(0.0));
-                f.drawn = true;
-                f.ranged = ranged;
-                // It was on its way back.
-                if f.phase == Phase::Sheathing {
-                    f.enter(Phase::Ready);
-                }
+                draw_by_order(f, ranged);
                 self.weapon_changes.push((id, Some(u8::from(ranged))));
                 let draw = if ranged { "DrawRanged" } else { "DrawMelee" };
                 self.spells.owe(id, draw);
@@ -384,5 +391,29 @@ impl Combat {
                     || away <= line.length() && off.normalize_or_zero().dot(ahead) > cone)
                 && Self::open_to(collision, me.chest(), b.1, b.3)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_draw_by_order_leaves_the_fighter_ready() {
+        // Its first, and one that takes back a sheathing.
+        for phase in [Phase::Calm, Phase::Sheathing] {
+            let mut f = Fighter::new(0.0);
+            f.enter(phase);
+            f.calm = CALM_TIME * 2.0;
+            draw_by_order(&mut f, true);
+            assert!(f.drawn && f.ranged, "{phase:?}");
+            assert_eq!(f.calm, 0.0, "{phase:?}");
+            assert_eq!(f.phase, Phase::Ready, "{phase:?}");
+        }
+        // What has it busy goes on.
+        let mut f = Fighter::new(0.0);
+        f.enter(Phase::Staggered);
+        draw_by_order(&mut f, false);
+        assert_eq!(f.phase, Phase::Staggered);
     }
 }

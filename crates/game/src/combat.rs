@@ -2839,6 +2839,21 @@ impl Combat {
             if let Some(a) = anim.as_deref_mut() {
                 fighter.recover(a, armed);
             }
+            // Restrained: it has seen what there is to see, and does not
+            // fight (nor turn to a foe or a comer). TODO(unverified): the
+            // page says only that it does not move.
+            if rt.is_restrained(id) {
+                if fighter.stand_down()
+                    && let Some(a) = anim.as_deref_mut()
+                {
+                    a.set_variable("iWantBlock", 0.0);
+                    a.send_event("blockStop");
+                }
+                self.spells.cancel(id);
+                fighter.comer.leave();
+                ai.set_combat(id, None);
+                continue;
+            }
             if let (None, Some(faction)) = (fighter.target, arresting) {
                 // It comes up to the player and asks.
                 let near = player.distance(me.feet) <= ARREST_REACH;
@@ -3962,9 +3977,10 @@ impl Combat {
     }
 
     /// Sets off what `a` bursts into at `at`; a shot of an object is
-    /// nobody's doing.
+    /// nobody's doing. A practice shot (`DoNoDamage`) sets nothing off,
+    /// TODO(unverified): whether the game shows its explosion.
     fn burst(&mut self, a: &Arrow, at: Vec3) {
-        let Some(expl) = a.burst else {
+        let Some(expl) = a.burst.filter(|_| !a.order.is_some_and(|o| o.harmless)) else {
             return;
         };
         self.spells.blasts.add(blast::SetOff {
@@ -4131,6 +4147,8 @@ impl Combat {
                 }
                 (_, Some(w)) if a.burst.is_some() => {
                     // It goes off just off the surface: nothing is left.
+                    a.position = from + seg * w;
+                    self.order_ends(ai, scales, rt, player, &a);
                     self.burst(&a, from + seg * w - a.direction() * BACK_OFF);
                     self.arrows.drop_id(a.id);
                 }

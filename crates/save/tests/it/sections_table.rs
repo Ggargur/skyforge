@@ -449,6 +449,7 @@ fn full_save() -> SaveGame {
             after: vec![7],
             // Written only where there is one, so the bytes are those of before.
             without: Vec::new(),
+            asked: Vec::new(),
         }],
     };
     // `SGHT`

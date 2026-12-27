@@ -546,6 +546,39 @@ fn a_package_that_ignores_combat_keeps_the_foe_and_does_not_fight_it() {
     }
 }
 
+/// CK wiki "SetRestrained - Actor" and "KnockAreaEffect - ObjectReference":
+/// a restrained fighter does not fight; a knock staggers those within its
+/// radius.
+#[test]
+fn a_restrained_fighter_holds_its_blows_and_a_knock_staggers_the_near() {
+    let gear = Gear {
+        weapon: Some(weapon(&world(), SWORD)),
+        ..Gear::default()
+    };
+    let mut a = arena(gear, Vec3::new(100.0, 0.0, 0.0));
+    let (player, npc) = (a.rt.player(), a.npc);
+    a.tick();
+    a.driver.combat.start(npc, player);
+    a.rt.edit_controls(|c| {
+        c.restrained.insert(npc);
+    });
+    assert!(a.run(20.0, |_, b| !b.is_empty()).is_empty(), "restrained");
+    assert_eq!(a.rt.combat_target(npc), Some(player), "still knows its foe");
+    a.rt.edit_controls(|c| c.restrained.clear());
+    assert!(!a.run(30.0, |_, b| !b.is_empty()).is_empty(), "let go");
+
+    let staggered = |a: &Arena| {
+        let f = a.driver.combat.fighter(npc).expect("a fighter");
+        f.phase == sky_game::combat::Phase::Staggered
+    };
+    a.run(10.0, |a, _| !staggered(a));
+    for (radius, near) in [(50.0, false), (500.0, true)] {
+        a.rt.knock_area(player, 0.5, radius);
+        a.tick();
+        assert_eq!(staggered(&a), near, "radius {radius}");
+    }
+}
+
 #[test]
 fn the_players_armor_counts_its_skill_for_less() {
     let sword = weapon(&world(), SWORD);

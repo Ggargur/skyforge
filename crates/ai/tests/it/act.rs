@@ -81,3 +81,58 @@ fn a_fighter_s_act_is_not_waited_for() {
     tick_noon(&mut ai, &nav, player, 1);
     assert_eq!(ai.scene_package_activity(actor), Some(Activity::Going));
 }
+
+/// A dragon's hover with a shout: it is there once the game says it hangs
+/// over its place, not by standing, and done once the game has shouted.
+#[test]
+fn a_hover_s_shout_is_ready_in_the_air_and_ends_its_package() {
+    let nav = floor_nav();
+    let (mut ai, mut s) = shouting(Vec3::new(2000.0, 2000.0, 0.0));
+    let mut package = s.packages.remove(0);
+    package.procedure = ProcedureKind::Other("Hover".into());
+    package.allow.hover_height = Some(1200);
+    s.modes.flight = Some(sky_ai::FlightSpeeds::default());
+    ai.add(s);
+    let actor = gid(0x50);
+    assert!(ai.set_scene_package(actor, Some(package)));
+    let player = Vec3::new(1200.0, 1200.0, 0.0);
+    tick_noon(&mut ai, &nav, player, 1);
+    ai.set_flying(actor, true);
+    let wish = ai.actor(actor).expect("there").flight_wish();
+    assert!(
+        matches!(
+            wish,
+            Some(sky_ai::Wish::Hover {
+                height: Some(1200),
+                ..
+            })
+        ),
+        "{wish:?}"
+    );
+    tick_noon(&mut ai, &nav, player, 60);
+    assert_eq!(ai.ready_acts().count(), 0, "still on its way");
+    assert_eq!(ai.scene_package_activity(actor), Some(Activity::Going));
+
+    ai.set_hovering(actor, true);
+    // In the air over its place, whichever way it looks: it only turns
+    // its head (`JustHeadtrack`).
+    tick_noon(&mut ai, &nav, player, 1);
+    ai.fly(actor, Vec3::new(2000.0, 2000.0, 1200.0), 1.0);
+    tick_noon(&mut ai, &nav, player, 1);
+    let ready: Vec<_> = ai.ready_acts().collect();
+    assert_eq!(ready.len(), 1, "{ready:?}");
+    assert_eq!(
+        ai.scene_package_activity(actor),
+        Some(Activity::Going),
+        "the shout is still to come"
+    );
+    ai.acted(actor);
+    let events = tick_noon(&mut ai, &nav, player, 60);
+    assert_eq!(ends(&events), 1, "{events:?}");
+    assert_eq!(ai.scene_package_activity(actor), Some(Activity::Standing));
+
+    // Not hovering once handed back.
+    ai.set_flying(actor, false);
+    ai.set_hovering(actor, true);
+    assert_eq!(ai.ready_acts().count(), 0);
+}

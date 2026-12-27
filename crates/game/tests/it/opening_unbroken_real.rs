@@ -281,7 +281,7 @@ pub(crate) struct Follower {
     /// Whether it last walked to the carpet inside the tower's door.
     at_carpet: bool,
     /// The alias of `MQ101` it follows, when that is not Ralof.
-    other: Option<u32>,
+    pub(crate) other: Option<u32>,
     /// It comes up to the one followed, who has stopped.
     close: bool,
 }
@@ -336,7 +336,7 @@ impl Follower {
         }
     }
 
-    fn frame(&mut self, r: &mut Headless) {
+    pub(crate) fn frame(&mut self, r: &mut Headless) {
         use std::f32::consts::{PI, TAU};
         let me = r.session.runtime().expect("scripts").player();
         let here = position(r, me);
@@ -575,8 +575,9 @@ fn past_the_ruined_house(r: &mut Headless, follower: &mut Follower) {
 
 /// From past the ruined house after Hadvar: Alduin lands on the wall and
 /// shouts (stage 162), the player walks up to General Tullius (170) and
-/// goes on through the trigger of stage 190. By then the package after the
-/// shout, whose combat style neither lands nor perches, has Alduin gone.
+/// goes on through the trigger of stage 190. Alduin leaves the wall after
+/// the shout. By 190 his strafe is over and he circles the player in a
+/// fight, as near as 1250 units from the wall, but not back on it.
 fn past_the_yard(r: &mut Headless, turns: f32) {
     let me = r.session.runtime().expect("scripts").player();
     let alduin = alias(r, ALDUIN);
@@ -585,7 +586,7 @@ fn past_the_yard(r: &mut Headless, turns: f32) {
         turns,
         ..Follower::default()
     };
-    let (mut at_the_wall, mut frames) = (false, 0);
+    let (mut at_the_wall, mut gone, mut frames) = (false, false, 0);
     while !attack_done(r, 170) {
         assert!(
             frames < 3000,
@@ -594,7 +595,9 @@ fn past_the_yard(r: &mut Headless, turns: f32) {
             position(r, alias(r, HADVAR)),
             position(r, alduin)
         );
-        at_the_wall |= position(r, alduin).distance(YARD_WALL) < 600.0;
+        let off = position(r, alduin).distance(YARD_WALL);
+        at_the_wall |= off < 600.0;
+        gone |= attack_done(r, 162) && off > 1500.0;
         // The trigger of 170 is on General Tullius's side of the yard.
         after_him.close = position(r, alias(r, HADVAR)).distance(YARD) < 300.0;
         after_him.frame(r);
@@ -606,7 +609,7 @@ fn past_the_yard(r: &mut Headless, turns: f32) {
     after_him.stop(r);
     assert!(attack_done(r, 168), "the scene with Tullius did not end");
     let off = position(r, alduin).distance(YARD_WALL);
-    assert!(off > 1500.0, "Alduin is still on the wall: {off}");
+    assert!(gone && off > 600.0, "Alduin on the wall: {gone} {off}");
     assert!(!r.session.runtime().expect("scripts").is_dead(me));
 }
 

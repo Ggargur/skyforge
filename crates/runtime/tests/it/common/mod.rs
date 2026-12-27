@@ -914,6 +914,11 @@ pub fn library() -> Vec<Script> {
                 "",
                 "PushActorAway",
                 nat("None", &[("a", "Actor"), ("k", "Float")]),
+            )
+            .func(
+                "",
+                "KnockAreaEffect",
+                nat("None", &[("m", "Float"), ("r", "Float")]),
             ),
         Script::new("ActorBase")
             .extends("Form")
@@ -994,6 +999,12 @@ pub fn library() -> Vec<Script> {
             .func("", "SetGhost", nat("None", &[b]))
             .func("", "SetNotShowOnStealthMeter", nat("None", &[b]))
             .func("", "SetAllowFlying", nat("None", &[b]))
+            .func(
+                "",
+                "SetForcedLandingMarker",
+                nat("None", &[("m", "ObjectReference")]),
+            )
+            .func("", "GetForcedLandingMarker", nat("ObjectReference", &[]))
             .func("", "IsAllowedToFly", nat("Bool", &[]))
             .func("", "CanFlyHere", nat("Bool", &[]))
             .func("", "AllowPCDialogue", nat("None", &[b]))

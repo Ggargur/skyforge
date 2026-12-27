@@ -228,6 +228,9 @@ pub struct Allow {
     /// An escort's waiting distance, its fourth input (CK wiki "Escort
     /// (Procedure)", `EscortWaitDist`).
     pub escort_wait: Option<u16>,
+    /// A hover's "Height" (CK wiki "Hover (Procedure)": the height to
+    /// hover at, relative to the location), in whole units.
+    pub hover_height: Option<u16>,
     /// A patrol's "Static Pathing?" input: it walks straight from marker
     /// to marker, without the navmesh, and is there in plan view.
     pub static_path: bool,
@@ -252,6 +255,7 @@ impl Default for Allow {
             repeat: true,
             follow: None,
             escort_wait: None,
+            hover_height: None,
             static_path: false,
             nearest_start: false,
             ride: false,

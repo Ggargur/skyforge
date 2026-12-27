@@ -263,6 +263,8 @@ pub struct RuntimeSnapshot {
     pub cleared: Vec<(GlobalFormId, bool)>,
     /// References `Actor.SetAllowFlying` changed.
     pub flying: Vec<(GlobalFormId, bool)>,
+    /// `Actor.SetForcedLandingMarker`: actor, marker.
+    pub forced_landing: Vec<(GlobalFormId, GlobalFormId)>,
     pub quests: Vec<(GlobalFormId, QuestState)>,
     /// The last finished run of each quest reset since, by quest.
     pub earlier_runs: Vec<(GlobalFormId, EarlierRun)>,
@@ -724,6 +726,7 @@ impl Runtime {
             off_stealth_meter,
             cleared,
             flying,
+            forced_landing,
             // Asked again by the script that wants it.
             leveled_asked: _,
         } = actors;
@@ -907,6 +910,8 @@ impl Runtime {
         cleared.sort_unstable();
         let mut flying: Vec<_> = flying.iter().map(|(&k, &v)| (k, v)).collect();
         flying.sort_unstable();
+        let mut forced_landing: Vec<_> = forced_landing.iter().map(|(&k, &v)| (k, v)).collect();
+        forced_landing.sort_unstable();
         let stats: Vec<_> = stats.iter().map(|(k, &v)| (k.clone(), v)).collect();
         let mut packages: Vec<_> = packages.iter().map(|(&k, &v)| (k, v)).collect();
         packages.sort_unstable();
@@ -986,6 +991,7 @@ impl Runtime {
             off_stealth_meter,
             cleared,
             flying,
+            forced_landing,
             questions: questions.save(&self.vm),
             quests,
             earlier_runs,
@@ -1306,6 +1312,7 @@ impl Runtime {
         st.actors.off_stealth_meter = snap.off_stealth_meter.iter().copied().collect();
         st.actors.cleared = snap.cleared.iter().copied().collect();
         st.actors.flying = snap.flying.iter().copied().collect();
+        st.actors.forced_landing = snap.forced_landing.iter().copied().collect();
         st.actors.leveled_asked.clear();
         st.actors.stats = snap
             .stats
