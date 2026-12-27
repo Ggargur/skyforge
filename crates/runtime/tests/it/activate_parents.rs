@@ -22,6 +22,7 @@ const HIDDEN: u32 = 0x907;
 /// A trigger volume, and an actor it alone activates.
 const VOLUME: u32 = 0x908;
 const MANNEQUIN: u32 = 0x909;
+const CHAIR: u32 = 0x90A;
 
 /// A cell of doors: the lever's gate (parents only) opens the one beyond
 /// it, which in turn is a parent of the lever (a loop), and a slow one
@@ -56,13 +57,17 @@ fn booted() -> Runtime {
     contents.extend(group(label, 6, &group(label, 8, &refs)));
     let far = 0x910u32.to_le_bytes();
     contents.extend(record(b"CELL", 0, 0x910, &sub(b"EDID", &zstr("Far"))));
-    let there = placed(FAR, &[(LEVER, 0.0)], false);
+    let mut there = placed(FAR, &[(LEVER, 0.0)], false);
+    let mut chair = sub(b"NAME", &0x803u32.to_le_bytes());
+    chair.extend(sub(b"DATA", &[0; 24]));
+    there.extend(record(b"REFR", 0x400, CHAIR, &chair));
     contents.extend(group(far, 6, &group(far, 8, &there)));
     let subblock = group(0i32.to_le_bytes(), 3, &contents);
     f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &subblock)));
     let npc = record(b"NPC_", 0, 0x801, &sub(b"ACBS", &[0; 24]));
     f.extend(group(*b"NPC_", 0, &npc));
     f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, 0x802, &[])));
+    f.extend(group(*b"FURN", 0, &record(b"FURN", 0, 0x803, &[])));
     let mut volume = sub(b"NAME", &0x802u32.to_le_bytes());
     let mut xprm = [64f32; 7].map(f32::to_le_bytes).concat();
     xprm.extend(1u32.to_le_bytes());
@@ -327,4 +332,21 @@ fn a_locked_parent_activates_its_child_once_it_has_opened() {
     call(&mut rt, reference(LEVER), "Lock", vec![Value::Bool(false)]);
     rt.activate(gid(LEVER), Some(player));
     assert!(open(&mut rt, GATE), "once, so the gate does not end shut");
+}
+
+/// Furniture somebody else activates is for them to use: the host takes
+/// it once. The player's is in what `activate` returns, and a blocked
+/// chair seats nobody.
+#[test]
+fn furniture_activated_by_an_actor_is_handed_to_the_host() {
+    let mut rt = booted();
+    let (chair, sleeper) = (gid(CHAIR), gid(SLEEPER));
+    assert!(rt.take_furniture_uses().is_empty());
+    let a = rt.activate(chair, Some(sleeper));
+    assert_eq!(a.action, DefaultAction::UseFurniture);
+    let player = rt.player();
+    rt.activate(chair, Some(player));
+    rt.activate(chair, None);
+    assert_eq!(rt.take_furniture_uses(), [(sleeper, chair)]);
+    assert!(rt.take_furniture_uses().is_empty());
 }

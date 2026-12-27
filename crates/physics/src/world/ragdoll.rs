@@ -783,8 +783,9 @@ impl CollisionWorld {
         };
         let mass: f32 = bodies.iter().map(|b| b.1).sum();
         let weighed: f32 = bodies.iter().map(|b| b.1 * near(b.2)).sum();
+        // A place so far off that no body is near it: the whole body.
         if !(weighed > 0.0 && (mass / weighed).is_finite()) {
-            return;
+            return self.push_ragdoll(key, velocity);
         }
         for (i, &(h, m, centre)) in bodies.iter().enumerate() {
             let share = 1.0 - BY_PLACE + BY_PLACE * near(centre) * mass / weighed;
@@ -816,9 +817,12 @@ impl CollisionWorld {
             });
             let want = if settling { SETTLE_ITERATIONS } else { 0 };
             for &(_, h) in &r.bodies {
-                if let Some(b) = self.physics.bodies.get_mut(h)
-                    && !b.is_sleeping()
-                {
+                // `get_mut` marks a body as changed: only one that is to.
+                let due =
+                    self.physics.bodies.get(h).is_some_and(|b| {
+                        !b.is_sleeping() && b.additional_solver_iterations() != want
+                    });
+                if due && let Some(b) = self.physics.bodies.get_mut(h) {
                     b.set_additional_solver_iterations(want);
                 }
             }
@@ -1452,6 +1456,11 @@ mod tests {
         let head = w.ragdolls[&head_key(5)].bodies[0].1;
         let got = game_point(w.physics.bodies[head].linvel());
         assert!((got - v).length() < 0.5, "{got}");
+
+        // A finite place too far to be near any body: the whole body.
+        w.strike_ragdoll(head_key(5), v, Vec3::splat(f32::MAX));
+        let got = game_point(w.physics.bodies[head].linvel());
+        assert!((got - 2.0 * v).length() < 1.0, "{got}");
 
         w.strike_ragdoll(9, v, Vec3::ZERO);
         w.restore_ragdolls(Vec::new());

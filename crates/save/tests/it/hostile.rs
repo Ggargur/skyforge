@@ -1326,6 +1326,11 @@ fn the_game_s_own_state_round_trips() {
         world: world_state(),
         ..Default::default()
     };
+    // One who activated furniture and has no marker of it yet.
+    let mut ordered = save.world.ai[0].clone();
+    ordered.reference = gid(LEVER);
+    ordered.procedure.order_furniture(gid(BARE_LEVER));
+    save.world.ai.push(ordered);
     // Read back in reference order.
     save.world.ai.sort_by_key(|m| m.reference);
     let bytes = sky_save::write(&save, order.load_order());

@@ -55,6 +55,11 @@ pub const RAGS: u32 = 0x842;
 pub const RAGS_OUTFIT: u32 = 0x843;
 /// An explosion.
 pub const BOOM: u32 = 0x850;
+/// Plants: an apple bush, a purse (rolls [`LVL_COINS`]) and one that
+/// gives nothing in spring (season 0).
+pub const BUSH: u32 = 0x860;
+pub const PURSE: u32 = 0x861;
+pub const WINTER_BUSH: u32 = 0x862;
 
 pub const ROOM: u32 = 0x900;
 /// [`SWORD`], owned by [`NPC`].
@@ -65,6 +70,10 @@ pub const ROOM_TORCH: u32 = 0xA03;
 /// Twelve [`ARROW`]s (`XCNT`).
 pub const ROOM_ARROWS: u32 = 0xA04;
 pub const ROOM_NPC: u32 = 0xA05;
+/// [`BUSH`], [`NPC`]'s own; [`PURSE`]; [`WINTER_BUSH`].
+pub const ROOM_BUSH: u32 = 0xA06;
+pub const ROOM_PURSE: u32 = 0xA07;
+pub const ROOM_WINTER_BUSH: u32 = 0xA08;
 /// [`ROOM_CHEST`]'s position.
 pub const CHEST_AT: [f32; 3] = [100.0, 0.0, 0.0];
 
@@ -338,6 +347,19 @@ pub fn items_plugin_with(chest_extra: &[Vec<u8>]) -> Vec<u8> {
         ]
         .concat(),
     ));
+    let plant = |id, name, ingredient: u32, chance: [u8; 4]| {
+        let fields = [
+            sub(b"PFIG", &ingredient.to_le_bytes()),
+            sub(b"PFPC", &chance),
+        ];
+        rec(b"FLOR", 0, id, name, name, &fields)
+    };
+    let plants = [
+        plant(BUSH, "Bush", APPLE, [100; 4]),
+        plant(PURSE, "Purse", LVL_COINS, [0; 4]),
+        plant(WINTER_BUSH, "WinterBush", APPLE, [0, 100, 100, 100]),
+    ];
+    f.extend(group(*b"FLOR", 0, &plants.concat()));
     f.extend(group(
         *b"EXPL",
         0,
@@ -400,6 +422,14 @@ pub fn items_plugin_with(chest_extra: &[Vec<u8>]) -> Vec<u8> {
             &[sub(b"XCNT", &12i32.to_le_bytes())],
         ),
         placed(ROOM_NPC, NPC, [40.0, 0.0, 0.0], &[]),
+        placed(
+            ROOM_BUSH,
+            BUSH,
+            [50.0, 0.0, 0.0],
+            &[sub(b"XOWN", &le(&[NPC]))],
+        ),
+        placed(ROOM_PURSE, PURSE, [60.0, 0.0, 0.0], &[]),
+        placed(ROOM_WINTER_BUSH, WINTER_BUSH, [70.0, 0.0, 0.0], &[]),
     ]
     .concat();
     let body = [

@@ -283,3 +283,38 @@ fn walk_with_roots_keeps_the_stored_root_transform() {
         "{t:?}"
     );
 }
+
+/// A node, its switch of two children (with `index` active) and the
+/// children: the switch is block 0.
+fn switch(index: u32) -> Nif {
+    let mut b = NifBuilder::new();
+    let name = b.string("Plant");
+    let mut w = W::new();
+    w.node(name, &[1, 2]).u16(3).u32(index);
+    b.block("NiSwitchNode", w.take());
+    for _ in 0..2 {
+        let mut w = W::new();
+        w.node(name, &[]);
+        b.block("NiNode", w.take());
+    }
+    Nif::parse(&b.build()).unwrap()
+}
+
+#[test]
+fn a_switch_draws_its_active_child_and_a_picked_plant_its_second() {
+    assert_eq!(switch(0).undrawn(None), [false, false, true]);
+    assert_eq!(switch(1).undrawn(None), [false, true, false]);
+    for tree in [false, true] {
+        assert_eq!(switch(0).undrawn(Some(tree)), [false, true, false]);
+    }
+    // Out of range: neither.
+    assert_eq!(switch(9).undrawn(None), [false, true, true]);
+}
+
+#[test]
+fn a_picked_plant_with_no_switch_keeps_its_mesh_and_a_tree_does_not() {
+    let nif = tree();
+    assert!(nif.undrawn(None).iter().all(|&off| !off));
+    assert!(nif.undrawn(Some(false)).iter().all(|&off| !off));
+    assert!(nif.undrawn(Some(true)).iter().all(|&off| off));
+}

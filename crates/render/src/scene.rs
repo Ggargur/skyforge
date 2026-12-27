@@ -651,6 +651,13 @@ impl ModelLoader {
             quad
         } else if let Some((base, morphs)) = crate::actor::parse_morph_key(key) {
             load_morphed(v, &self.tris, &base, &morphs, opts)
+        } else if let (path, Some(tree)) = crate::model::split_harvested_key(key) {
+            let bytes = v.read(path).map_err(|e| e.to_string())?;
+            let opts = ModelOptions {
+                harvested: Some(tree),
+                ..opts
+            };
+            Model::from_nif_bytes_with(&bytes, opts).map_err(|e| e.to_string())
         } else if let Some((base, node, nodes)) = crate::model::parse_part_key(key) {
             // One part of a jointed model, drawn by its body's pose.
             let bytes = v.read(base).map_err(|e| e.to_string())?;

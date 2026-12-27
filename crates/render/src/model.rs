@@ -52,6 +52,8 @@ pub struct ModelOptions {
     /// describe them in [`ModelShape::sky`]. Only the sky dome sets this;
     /// everywhere else sky shapes stay hidden like any effect shape.
     pub sky_dome: bool,
+    /// A harvested plant, and whether it is a tree ([`harvested_key`]).
+    pub harvested: Option<bool>,
 }
 
 /// Whether a shape's shader property (by block type) needs a shader path
@@ -227,6 +229,34 @@ impl SkyShape {
             uv_offset: p.uv_offset,
             uv_scale: p.uv_scale,
         }
+    }
+}
+
+/// What the model of a harvested plant is told apart by: its key
+/// ([`harvested_key`]) ends in one of these.
+const PICKED: &str = "|picked";
+const GONE: &str = "|gone";
+
+/// The model key of a harvested plant with `model`. A `NiSwitchNode` draws
+/// its second child then (nifxml: only the active child is drawn; the
+/// meshes of the game's plants have the picked-over one second). A model
+/// with no switch keeps its look (UESP "Skyrim:Chaurus Eggs": the sacs
+/// have no harvested state), a tree's goes (UESP "Skyrim:Ingredients":
+/// "some or all of its flowers and stems disappear"; TODO(unverified):
+/// that this is what tells them apart).
+pub fn harvested_key(model: &str, tree: bool) -> String {
+    format!("{model}{}", if tree { GONE } else { PICKED })
+}
+
+/// The model's path, and for a harvested plant's key whether it is a
+/// tree's.
+pub fn split_harvested_key(key: &str) -> (&str, Option<bool>) {
+    if let Some(model) = key.strip_suffix(PICKED) {
+        (model, Some(false))
+    } else if let Some(model) = key.strip_suffix(GONE) {
+        (model, Some(true))
+    } else {
+        (key, None)
     }
 }
 
@@ -510,6 +540,7 @@ impl Model {
         keep: &dyn Fn(u32) -> bool,
     ) -> Result<Model> {
         let flags = cull_flags(nif);
+        let off = nif.undrawn(opts.harvested);
         let mut parts = Vec::new();
         let mut meshes = nif.meshes().collect::<std::result::Result<Vec<_>, _>>()?;
         morph_meshes(&mut meshes, morphs);
@@ -518,7 +549,7 @@ impl Model {
                 .block(mesh.block)
                 .and_then(|b| b.av_object())
                 .is_some_and(|av| av.flags & 1 != 0);
-            if hidden || !keep(mesh.block) {
+            if hidden || !keep(mesh.block) || off.get(mesh.block as usize) == Some(&true) {
                 continue;
             }
             let (marker, particles) = flags

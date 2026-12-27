@@ -59,6 +59,7 @@ mod dialogue;
 mod favorites;
 mod flights;
 mod followers;
+mod harvest;
 mod inventories;
 mod magic;
 mod markers;
@@ -154,6 +155,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // Ranks scripts set and the actors trades dressed.
     section!(b"FLWR", 1, followers),
     section!(b"FLYR", 1, flights),
+    // The plants harvested.
+    section!(b"HARV", 1, harvest),
     // Version 2 added the stolen counts and the item state, 3 the hands.
     section!(b"INVT", 3, inventories),
     section!(b"MAGI", 1, magic),

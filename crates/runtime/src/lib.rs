@@ -423,6 +423,7 @@ pub mod copies;
 pub mod crafting;
 mod created;
 mod greet;
+pub mod harvest;
 pub mod object_state;
 pub mod reset_natives;
 pub use created::{Blast, LooseItem};

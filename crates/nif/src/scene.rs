@@ -1,7 +1,7 @@
 //! Scene-graph traversal.
 
 use crate::math::Transform;
-use crate::{Block, Nif, Ref};
+use crate::{Block, Nif, NodeKind, Ref};
 
 /// One step of a [`Walk`].
 #[derive(Debug, Clone, Copy)]
@@ -140,6 +140,41 @@ impl Nif {
             on_path: vec![false; self.blocks().len()],
             budget: max_visits(self.blocks().len()),
         }
+    }
+
+    /// Per block: whether a `NiSwitchNode` above it leaves it undrawn
+    /// (nifxml: only the active child, its `Index`, is drawn).
+    /// `harvested` is for a harvested plant, and says whether it is a
+    /// `TREE`: its switches show their second child instead, which the
+    /// game's plants keep their picked-over mesh in, and a tree with no
+    /// switch shows nothing.
+    pub fn undrawn(&self, harvested: Option<bool>) -> Vec<bool> {
+        let mut out = vec![false; self.blocks().len()];
+        let mut switches = false;
+        for v in self.walk() {
+            let under = v.parent.and_then(|p| {
+                let above = out.get(p as usize).copied()?;
+                let other = match self.block(p) {
+                    Some(Block::Node(n)) => match n.kind {
+                        NodeKind::NiSwitchNode { index, .. } => {
+                            switches = true;
+                            let active = if harvested.is_some() { 1 } else { index };
+                            n.children.get(active as usize).copied().flatten() != Some(v.index)
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                Some(above || other)
+            });
+            if let Some(slot) = out.get_mut(v.index as usize) {
+                *slot = under.unwrap_or(false);
+            }
+        }
+        if harvested == Some(true) && !switches {
+            out.fill(true);
+        }
+        out
     }
 
     /// Child references of node `i` (empty for non-nodes).
