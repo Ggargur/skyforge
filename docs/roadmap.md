@@ -186,7 +186,7 @@ Done:
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
-- A blocking line that saying would use up is not called out as a hello (#516)
+- A blocking line that saying would use up, or whose script may close its choices, is not called out as a hello (#516)
 
 ### Survival Mode
 
