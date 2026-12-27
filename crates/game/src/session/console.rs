@@ -139,7 +139,14 @@ impl<A: AudioOut> Session<A> {
             }
             "showinventory" => self.console_inventory(r),
             "setangle" => self.console_set_angle(r, arg(0)?, arg(1)?),
-            "activate" => self.console_activate(r, line.args.first().map(String::as_str)),
+            "activate" => {
+                // The original's second word (RunOnActivateBlock, CK wiki
+                // "Activate") is not done: `OnActivate` always runs.
+                if line.args.len() > 1 {
+                    return Err("only the activator is taken: OnActivate always runs".into());
+                }
+                self.console_activate(r, line.args.first().map(String::as_str))
+            }
             _ => self.console_act(r, name, line),
         }
     }
