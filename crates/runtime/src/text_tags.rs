@@ -76,11 +76,12 @@ pub fn expand(text: &str, replace: &mut dyn FnMut(&Tag<'_>) -> Option<String>) -
 /// eight languages write, and the Chinese ones'.
 const SURVIVAL: [&str; 2] = ["[SURV=", "[生存模式="];
 
-/// `text` with every `[SURV=words]` (`[生存模式=words]` in Chinese) made `words` while Survival Mode runs
-/// and nothing while it does not. The data wraps in it the whole
-/// description of seven Survival magic effects (ids in Update.esm, text in
-/// its string tables and in ccqdrsse001's), and of no other; Skyrim VR,
-/// which has no Survival Mode, is reported to show the tag raw
+/// `text` with every `[SURV=words]` (`[生存模式=words]` in Chinese) made
+/// `words` while Survival Mode runs and nothing while it does not. The data
+/// wraps in it the whole description of seven Survival magic effects (ids in
+/// Update.esm, text in its string tables and in ccqdrsse001's), and of no
+/// other; Skyrim VR, which has no Survival Mode, is reported to show the tag
+/// raw
 /// (nexusmods.com/skyrimspecialedition/mods/177398, a web search's
 /// excerpt: the site refuses the fetch). TODO(unverified): the rule itself,
 /// which no public source states.
