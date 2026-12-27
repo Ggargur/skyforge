@@ -35,6 +35,7 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 Done:
 - Interior and exterior cells, streaming, grass, terrain, landscape skirts and decals
 - Distant LOD (terrain, objects, water, trees, noise, fades)
+- Trees to `fTreeLoadDistance`, view distances from the game's inis, a cell's LOD kept until its models are in (#602)
 
 Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
@@ -75,7 +76,7 @@ Done:
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
 - The story manager's change of location, sent for the player (#514)
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
-- In the keep, Hadvar's side plays to the first fight, Ralof's to the torture room
+- In the keep, Hadvar's side plays through the store room, Ralof's to the torture room
 
 Open:
 - The rest of the keep and the opening (#288)
@@ -130,6 +131,7 @@ Done:
 - Melee, blocking, bows with arrows and quiver, dual wielding, combat styles, killmoves, difficulty, perks
 - Detection and sneaking, crime, arrests and jail, death, bleedout, blood on screen, actors and ground
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
+- A fight on sight asks for a free line to the enemy
 
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
