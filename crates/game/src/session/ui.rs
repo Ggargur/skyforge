@@ -18,7 +18,7 @@ use crate::names::Names;
 use crate::physics::Mode;
 use crate::settings::{CROSSHAIR, HUD_OPACITY};
 use crate::sink::UiTarget;
-use crate::ui::{hud_state, ui_messages};
+use crate::ui::{hud_sound, hud_state, ui_messages};
 
 /// The files the menus read: `vfs`'s, the base game's to fall back to,
 /// and the interface translations for `plugins`.
@@ -177,6 +177,13 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let m = ui_messages(rt.take_messages());
+        let names = self.names.as_ref();
+        for update in crate::journal::quest_updates(rt, &self.world, names, &m.quests) {
+            match self.ui.as_mut() {
+                Some(ui) => ui.announce(update),
+                None => eprintln!("quest update: {update:?}"),
+            }
+        }
         for text in &m.notifications {
             match self.ui.as_mut() {
                 Some(ui) => ui.notify(text),
@@ -361,6 +368,12 @@ impl<A: AudioOut> Session<A> {
         state.mode = runtime.and_then(|rt| rt.player_controls().hud_mode);
         state.stealth = stealth;
         ui.update(Duration::from_secs_f32(dt), &state);
+        let sounds = ui.take_hud_sounds();
+        if let Some(audio) = self.audio.as_mut() {
+            for id in sounds.iter().filter_map(|s| hud_sound(s)) {
+                audio.play_ui(id);
+            }
+        }
         for a in ui.take_answers() {
             if let Some(ticket) = a.request.ticket {
                 if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {

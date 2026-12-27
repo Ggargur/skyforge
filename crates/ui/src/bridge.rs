@@ -365,6 +365,17 @@ fn text_getter(prop: &str) -> Vec<u8> {
     this_member(&mut a, prop);
     a.op(DEFINE_LOCAL);
     restore_proto(&mut a);
+    // if (r == null) r = this[DETACHED prop];
+    let mut detached = Asm::default();
+    detached.push_str("r");
+    this_member(&mut detached, &format!("{DETACHED}{prop}"));
+    detached.op(SET_VARIABLE);
+    a.var("r")
+        .push_null()
+        .op(EQUALS2)
+        .op(NOT)
+        .skip_if(detached.0.len());
+    a.0.extend_from_slice(&detached.0);
     if prop == "htmlText" {
         let mut call = Asm::default();
         call.push_str("r")
@@ -431,6 +442,12 @@ fn tag_end(tag: &str) -> Option<usize> {
     None
 }
 
+/// What a text field made with `new TextField()` keeps its text under:
+/// it is no display object, so the player's own `text` of it is nothing.
+/// `hudmenu.swf` has Scaleform translate a word so (read from its
+/// ActionScript), and reads it back.
+const DETACHED: &str = "__skyforge_";
+
 /// The setter of `prop` over the player's own:
 ///
 /// ```text
@@ -483,6 +500,10 @@ fn text_setter(prop: &str) -> Vec<u8> {
     swap_to_native_proto(&mut a);
     a.var("this").push_str(prop).var("v").op(SET_MEMBER);
     restore_proto(&mut a);
+    a.var("this")
+        .push_str(&format!("{DETACHED}{prop}"))
+        .var("v")
+        .op(SET_MEMBER);
     a.0
 }
 
