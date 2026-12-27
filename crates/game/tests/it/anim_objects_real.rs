@@ -44,7 +44,7 @@ fn sigurd_holds_his_axe_at_the_block_and_again_after_a_load() {
     r.until("his axe after the load", 90, held("animobjectaxe"));
     // Loaded over the running game and killed: nothing is left in the hand.
     r.session.console("prid 000CDD73");
-    println!("{}", r.session.console("kill"));
+    r.session.console("kill");
     r.wait(10);
     assert!(holds(&r).is_empty(), "the dead hold {:?}", holds(&r));
     r.quickload();

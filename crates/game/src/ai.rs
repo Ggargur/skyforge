@@ -3110,9 +3110,13 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
-            // The dead hold nothing.
-            if !anim.held().is_empty() && !runtime.is_some_and(|rt| rt.is_dead(a.reference)) {
-                self.holding.push(a.reference);
+            // The dead hold nothing, raised again or not.
+            if !anim.held().is_empty() {
+                if runtime.is_some_and(|rt| rt.is_dead(a.reference)) {
+                    anim.drop_held();
+                } else {
+                    self.holding.push(a.reference);
+                }
             }
             // An idle marker is not furniture.
             let on = a
