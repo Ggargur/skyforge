@@ -48,7 +48,7 @@ fn the_hud_is_drawn_again_only_when_something_in_it_changed() {
     assert_eq!(drawn(&mut ui), still, "nothing changed");
 
     type Change = fn(&mut UiLayer, &mut HudState);
-    let steps: [(&str, Change); 8] = [
+    let steps: [(&str, Change); 9] = [
         ("health", |_, s| s.health = 0.5),
         ("heading", |_, s| s.heading = 90.0),
         ("crosshair", |_, s| {
