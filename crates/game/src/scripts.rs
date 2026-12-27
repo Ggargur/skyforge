@@ -410,7 +410,8 @@ struct Table {
     /// Lying actors whose look changed: the scene draws the new one where
     /// they are.
     looks: Vec<GlobalFormId>,
-    /// Doors that are open (their collision is off).
+    /// Doors that are open: they can be gone through, their leaves solid
+    /// where they stand.
     open_doors: HashSet<GlobalFormId>,
     /// Door states waiting for the scene to have the instance.
     door_calls: Vec<DoorCall>,
@@ -820,8 +821,8 @@ impl Table {
         if !remove.is_empty() {
             scene.remove_references(&remove);
         }
-        // Doors added open have no collision, and stand open; objects
-        // added are posed.
+        // Doors added open are told so, for their leaves and collision to
+        // stand open; objects added are posed.
         for (k, _) in &add {
             let id = GlobalFormId(*k);
             if self.objects.contains(id) {

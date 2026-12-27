@@ -117,17 +117,18 @@ fn a_breezehome_door_swings_open_and_shut() {
         4,
         collision_layers(&setup.world).unwrap_or_default(),
     );
-    // A frame of the host, its collision following.
+    // A frame of the host, its collision following and stepped.
     macro_rules! frame {
-        ($t:expr) => {
+        ($t:expr) => {{
             host.frame(
                 &mut PhysicsSink {
                     scene: &mut scene,
                     world: Some(&mut collision),
                 },
                 &input($t),
-            )
-        };
+            );
+            collision.step();
+        }};
     }
     host.cell_loaded(CellKey::Interior, setup.refs.clone());
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -144,6 +145,8 @@ fn a_breezehome_door_swings_open_and_shut() {
         frame!(0.0);
     }
     assert!(collision.settle(Duration::from_secs(60)));
+    // The world's queries know what was built from the next step on.
+    collision.step();
     // Where the host placed it: the runtime's placement of the reference.
     let placed = host
         .runtime_mut()
@@ -233,31 +236,39 @@ fn a_breezehome_door_swings_open_and_shut() {
     let shut = draws(&scene);
     let shut_px = shot(&mut scene, &mut renderer, "1-shut");
 
+    // Where the door's own shapes are on a line, and whether they are
+    // solid there: `ray_hit` meets a collider that is off too, the
+    // world's ray does not.
+    let stands = |w: &CollisionWorld, from: Vec3, to: Vec3, solid: bool| {
+        let dir = (to - from).normalize();
+        let len = from.distance(to);
+        let Some(Some(own)) = w.ray_hit(door.0, from, dir, len) else {
+            return false;
+        };
+        let met = w.world_ray(from, dir, len);
+        !solid || met.is_some_and(|d| (d - own).abs() < 1.0)
+    };
+
     // Whether the door's own collision crosses a line along the doorway,
     // a step to one side of it or the other: an open leaf stands there.
     let wide = Vec3::X + Vec3::Y - thin;
-    let beside = |w: &CollisionWorld| {
+    let beside = |w: &CollisionWorld, solid: bool| {
         [-40.0f32, 40.0].iter().any(|&off| {
             let at = middle + thin * off - wide * (size.dot(wide) * 0.5);
             let from = xf.transform_point3(at);
             let to = xf.transform_point3(at + wide * size.dot(wide));
-            let dir = (to - from).normalize();
-            matches!(
-                w.ray_hit(door.0, from, dir, from.distance(to)),
-                Some(Some(_))
-            )
+            stands(w, from, to, solid)
         })
     };
-    let across = |w: &CollisionWorld| {
+    let across = |w: &CollisionWorld, solid: bool| {
         let from = xf.transform_point3(middle + thin * 100.0 + wide * 20.0);
         let to = xf.transform_point3(middle - thin * 100.0 + wide * 20.0);
-        let dir = (to - from).normalize();
-        matches!(
-            w.ray_hit(door.0, from, dir, from.distance(to)),
-            Some(Some(_))
-        )
+        stands(w, from, to, solid)
     };
-    assert!(across(&collision) && !beside(&collision), "shut");
+    assert!(
+        across(&collision, true) && !beside(&collision, false),
+        "shut"
+    );
 
     // Open it as the runtime does for an activation.
     host.runtime_mut().expect("runtime").activate(door, None);
@@ -271,7 +282,10 @@ fn a_breezehome_door_swings_open_and_shut() {
     scene.set_animation_time(203.0);
     frame!(203.0);
     // The doorway is clear, and the leaf is solid where it is drawn.
-    assert!(!across(&collision) && beside(&collision), "open");
+    assert!(
+        !across(&collision, false) && beside(&collision, true),
+        "open"
+    );
     let open = draws(&scene);
     assert_ne!(open, shut);
     assert_ne!(open, half);
@@ -294,7 +308,10 @@ fn a_breezehome_door_swings_open_and_shut() {
     for _ in 0..200 {
         frame!(303.0);
     }
-    assert!(across(&collision) && !beside(&collision), "shut again");
+    assert!(
+        across(&collision, true) && !beside(&collision, false),
+        "shut again"
+    );
     assert_eq!(draws(&scene), shut, "shut: the model is as it stood");
     let _ = shot(&mut scene, &mut renderer, "4-shut-again");
 
@@ -313,5 +330,8 @@ fn a_breezehome_door_swings_open_and_shut() {
     for _ in 0..60 {
         frame!(400.0);
     }
-    assert!(!across(&collision) && beside(&collision), "open as saved");
+    assert!(
+        !across(&collision, false) && beside(&collision, true),
+        "open as saved"
+    );
 }
