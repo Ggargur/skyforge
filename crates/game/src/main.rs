@@ -1667,6 +1667,7 @@ impl ApplicationHandler for App {
                 self.just_focused = focused;
                 if !focused {
                     self.input.focus_lost();
+                    self.console_accent = None;
                     self.hold_pointer();
                 }
             }

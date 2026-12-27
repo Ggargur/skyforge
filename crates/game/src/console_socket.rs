@@ -460,6 +460,23 @@ mod unix {
         c.chars().next().map(|c| c.to_ascii_lowercase())
     }
 
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A letter, digit or space held by a client types as a player's
+        /// key does; the console's own keys type nothing.
+        #[test]
+        fn a_held_key_types_what_it_does_on_a_us_layout() {
+            let typed = |name| key_code(name).and_then(key_text);
+            assert_eq!((typed("w"), typed("1")), (Some('w'), Some('1')));
+            assert_eq!(typed("space"), Some(' '));
+            for name in ["tilde", "enter", "backspace", "pageup", "escape"] {
+                assert!(key_code(name).is_some() && typed(name).is_none(), "{name}");
+            }
+        }
+    }
+
     fn accept(listener: &UnixListener, requests: &SyncSender<Request>) {
         let clients = Arc::new(AtomicUsize::new(0));
         for stream in listener.incoming() {
