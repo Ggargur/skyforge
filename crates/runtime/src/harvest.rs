@@ -7,8 +7,11 @@
 //! (`PFIG` the ingredient, `SNAM` the sound, `PFPC` spring, summer, fall
 //! and winter) are xEdit's and UESP's ("Skyrim Mod:Mod File Format/FLOR",
 //! "/TREE"). A leveled list is rolled at the player's level (coin purses).
-//! The perk entry point "Mod Ingredients Harvested" raises the count
-//! (`GreenThumb` sets it to 2).
+//! The perk entry point "Mod Ingredients Harvested" changes the count of
+//! an ingredient named outright, not of what a list rolls: `GreenThumb`
+//! *sets* it to 2 with no condition, for "two ingredients" (UESP
+//! "Skyrim:Alchemy"), and a coin purse would give 2 gold for its 20
+//! (TODO(unverified): what the original does with a purse).
 //!
 //! * A plant whose four chances are all 0 gives anyway: chicken nests and
 //!   the Skyrim cabbage have them so, and UESP "Skyrim:Chicken" has eggs
@@ -126,7 +129,8 @@ impl State {
         if self.random_fraction() * 100.0 >= f32::from(chance) {
             return Some(got);
         }
-        let items = if self.form_type(plant.ingredient) == "LeveledItem" {
+        let rolled = self.form_type(plant.ingredient) == "LeveledItem";
+        let items = if rolled {
             let seed = crate::items::hash(self.inventories.seed ^ r.0 ^ self.clock_game.to_bits());
             let level = self.player_level();
             self.roll_items(&[(plant.ingredient, 1)], level, seed)
@@ -140,14 +144,18 @@ impl State {
         }
         got.owner = self.stolen_from(r, taker);
         for (form, count) in items {
-            let more = self.perk_value(
-                taker,
-                sky_records::perk::entry_point::MOD_INGREDIENTS_HARVESTED,
-                count as f32,
-                [Some(r), None],
-            );
-            // A modded perk may name any number.
-            let count = more.clamp(0.0, 1000.0) as u32;
+            let count = if rolled {
+                count
+            } else {
+                let more = self.perk_value(
+                    taker,
+                    sky_records::perk::entry_point::MOD_INGREDIENTS_HARVESTED,
+                    count as f32,
+                    [Some(r), None],
+                );
+                // A modded perk may name any number.
+                more.clamp(0.0, 1000.0) as u32
+            };
             let how = Move {
                 other: None,
                 item_ref: None,

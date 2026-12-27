@@ -6,13 +6,14 @@ use crate::common;
 use std::sync::Arc;
 
 use common::{P, game_scripts, library, vmad};
-use sky_esp::testutil::sub;
+use sky_esp::testutil::{group, sub, tes4};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
 use sky_runtime::{Message, Runtime, form_handle};
 use sky_world::World;
 use sky_world::item_fixture::*;
+use sky_world::perk_fixture as px;
 
 fn chest_script() -> Script {
     let handler = |what: &str| {
@@ -734,4 +735,25 @@ fn a_harvest_rolls_leveled_lists_and_the_seasons_chance() {
     let got = rt.harvest(bush, me, 0).expect("a plant");
     assert_eq!(got.items, []);
     assert!(rt.is_harvested(bush));
+}
+
+/// Green Thumb sets the count to 2, with no condition: two apples, and
+/// a purse's coins as they were rolled.
+#[test]
+fn a_harvest_perk_doubles_the_ingredient_and_leaves_a_purse_alone() {
+    let harvested = sky_records::perk::entry_point::MOD_INGREDIENTS_HARVESTED;
+    let set_two = px::entry(harvested, px::FN_SET, 0, 2.0, &[]);
+    let perk = px::perk(0x0100_0800, "GreenThumbTest", true, &[set_two]);
+    let mut plugin = tes4(0, 0, &["Items.esm"], None);
+    plugin.extend(group(*b"PERK", 0, &perk));
+    let (mut rt, _) = runtime_over(common::world_of(vec![
+        ("Items.esm", items_plugin_with(&[])),
+        ("Thumb.esp", plugin),
+    ]));
+    let me = rt.player();
+    assert!(rt.add_perk(me, GlobalFormId::new(1, 0x800)));
+    let got = rt.harvest(iid(ROOM_BUSH), me, 0).expect("a plant");
+    assert_eq!(got.items, [(iid(APPLE), 2)]);
+    let got = rt.harvest(iid(ROOM_PURSE), me, 0).expect("a purse");
+    assert_eq!(got.items, [(iid(COIN), 5)]);
 }

@@ -195,7 +195,8 @@ flowers, bushes, nests, egg sacs, hung food and coin purses) harvests it
 - its ingredient (`PFIG`), or what a leveled list gives at the player's
   level, goes to the player, with the HUD's "added" line and the plant's
   sound (`SNAM`), if the season's chance (`PFPC`) comes up;
-- "Mod Ingredients Harvested" perks change the count (Green Thumb: two);
+- "Mod Ingredients Harvested" perks change the count (Green Thumb: two), not
+  that of what a leveled list gave (a purse's gold; unverified);
 - an owned one is [theft](#theft);
 - it runs `OnActivate` as any activation does;
 - it shows the harvested look of its model
