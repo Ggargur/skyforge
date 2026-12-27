@@ -377,7 +377,10 @@ mod tests {
         };
         let rays = Rays(HashMap::new());
         let see = |role| {
-            let c = Candidate { role, ..cand(1, true) };
+            let c = Candidate {
+                role,
+                ..cand(1, true)
+            };
             first(Vec3::ZERO, Vec3::X, 180.0, [c], &scene, &rays).map(|r| r.1)
         };
         assert_eq!(see(PickRole::Talker), Some(50.0));
