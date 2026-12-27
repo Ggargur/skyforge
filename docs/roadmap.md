@@ -3,6 +3,7 @@
 Issue numbers refer to the
 [issue tracker](https://github.com/Ggargur/skyforge/issues), which is the
 source of truth. This page is the overview.
+Each pull request updates the lines it changes.
 
 ## Phases
 
@@ -11,8 +12,8 @@ source of truth. This page is the overview.
 | 1. Data layer | Done |
 | 2. Asset formats | Done |
 | 3. Renderer and world streaming | Mostly done |
-| 4. Simulation: scripts, AI, physics, combat | In progress |
-| 5. Audio, UI, saves | First part of each done |
+| 4. Simulation: scripts, AI, physics, combat | In progress; the main quest cannot be played through yet (#514) |
+| 5. Audio, UI, saves | In progress; most menus are in |
 | 6. Asset optimiser, SKSE compatibility | Textures only; SKSE not started |
 
 ## 1. Data layer — done
@@ -29,40 +30,199 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 
 ## 3. Renderer and world streaming — mostly done
 
-| Done | Open |
-|---|---|
-| Interior and exterior cells, streaming, grass | Grass placement checks (#122) |
-| Alternate textures (`MODS`) on placed models | Placed decals (`TXST` references, #187) |
-| Terrain, landscape skirts and decals drawn as the original | In-game check of skirts and decals (#204) |
-| Sky, weather changes and transitions, rain and snow | Moons, lightning, aurora (#32); weather checks (#123) |
-| Water: screen-space reflections, refraction, weather water multiplier, the under-water view (fog, image space, surface from below), related waters, stream flow along the mesh UVs | Sun sparkle, off-screen reflections, water meshes as under-water volumes, swimming (#204) |
-| Distant LOD (terrain, objects, water, trees, noise, fades) | Large references, fades at the loaded grid, generated-LOD run (#160) |
-| Fog | Edge cases (#23) |
-| Skinned actors, faces | Tint layers on built heads (#92) |
-| Environment maps, parallax, BC fallback, distant alpha-tested coverage | Multilayer parallax, eye reflection centres (#194); refraction (#40) |
+### Cells, terrain and distant land
+
+Done:
+- Interior and exterior cells, streaming, grass, terrain, landscape skirts and decals
+- Distant LOD (terrain, objects, water, trees, noise, fades)
+
+Open:
+- Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
+- Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
+- Snow and moss over objects, shadows, trees in the wind (#516)
+- Frame rate in the open world (#602)
+
+### Sky, weather and water
+
+Done:
+- Sky, weather changes and transitions, rain, snow, fog
+- Water: reflections, refraction, the view from under water, flow of streams
+
+Open:
+- Moons, lightning, aurora (#32); weather checks (#123); fog edge cases (#23)
+- Sun sparkle, off-screen reflections, water meshes as under-water volumes (#204, #226, #293)
+
+### Lighting, materials and effects
+
+Done:
+- Alternate textures, environment maps, parallax, skinned actors, faces and skinned banners
+- Interior lighting templates, directional ambient, image spaces and the screen effects scripts ask for
+- Effect shaders, particles, hit art, glows of weapons, placed effects resting as their behavior graph starts
+
+Open:
+- Tint layers on built heads (#92); multilayer parallax and eye reflections (#194); refraction (#40)
+- Contrast, HDR, depth of field, exterior cells' image spaces (#421); placed light radius and flicker (#516)
+- Particle colliders, enchant particles over weapons, other effect leftovers (#208, #251)
+- Skinned placed models that move (#392); some effect shapes with no texture (#461)
 
 ## 4. Simulation — in progress
 
-| System | Done | Open |
-|---|---|---|
-| Papyrus VM | All opcodes, scheduler, snapshots | Review follow-ups (#45) |
-| Game state and natives | Quests, aliases, references, actors, actor values | Remaining natives, fill types, fragments (#47, #55) |
-| Physics | Static collision, player, clutter, joints, triggers, ragdolls | Skinned constraints, motors (#95); saving a ragdoll's pose (#156) |
-| Actor animation | Behavior graphs on every race's rig, creatures included, with bone-weighted layers; the player's own graph, its first person view model (own field of view and depth range) and its body wearing its armor; the third-person camera (zoom, walls); the player's furniture; animation events to scripts and footsteps; root motion for furniture enter and exit and for attacks, locomotion at the pace of the clips, the graph modifiers that write variables (expressions, dampers, event-driven lists, interpolators, active flags), additive body clips composed as deltas on the actor's build | Turn and stop root motion, the other modifiers and the events of expressions, the player's locomotion, flying beyond the dragon's take-off, circle, hover and landing (#196, #254) |
-| AI | Packages, procedures, movement types per race (the race's own links, the combat, sneaking and swimming types), dragons that take off, fly, hover and land, by their packages (orbit, hover, perch) and in a fight by their combat style's flight data, and that crash when they die in the air and keep their flight in a save, furniture animations from the idle tree, travel through doors, inner doors and stairs, doors that swing with their model's Open and Close sequences | Packages that lock doors, hours, NPCs honouring owned beds, door sounds (#249); furniture and navigation follow-ups: saved open doors, keys for locked doors, enter and exit root motion (#256) |
-| Combat | Melee, actor values, blocking, shields and bashes, bows and arrows, dual wielding, combat styles, killmoves, the player's gear and death, difficulty, perks, detection and sneak attacks, crime and arrests, bleedout, kill stats, hit sounds, blood sprays and decals, blood on the screen and on actors, jail time (serving and escaping), the jail outfit and the gear worn again, `GetDaysInJail`, saved beheadings, corpses in their placed pose | The victim's own graph in a killmove, guards opening cells, the head's ball saved across cell unloads, blood on actors that follows bones and stays on corpses, the screen blood flare (#156) |
-| Items | Pickups, containers and bodies, leveled lists, drops, theft, carry weight, the item natives and events, barter, lockpicking, pickpocketing, crafting (smithing, improving, alchemy, enchanting, soul trap) with the vanilla crafting menu at each bench, and its saves, books (skill books, spell tomes, notes, the book menu and model), owners given by script and the Steal prompt | Crafting menu follow-ups (the 3D preview, the smithing confirmations, bench animations; #173), book follow-ups (#276), barter follow-ups (the Fence and Investor perks; #278) |
-| Magic | Spells, enchantments, staves and poisons, effects on actors, resistances, effect scripts, NPCs that cast, shouts (the player's and NPCs'), Unrelenting Force's push, wards, summons (saved, Twin Souls), dual casting (NPCs' too, the Impact conditions, hand art), ragdoll pushes and get-ups, scrolls and potions for the player, casting art on the hand nodes (first person included), projectiles, impacts and explosions, hit art and effect shader membranes, particles and addon models, enchanted weapons' glow in hand and the enchantment art on weapons on the ground, soft particles, effects of placed references and creatures (fires, torches, glows), spell lights and sounds | The get-up's pose matcher, creatures' get-up (#236); particle colliders (#208); persistent enchant particles over weapons, the glow's strength, weapons dropped at play, addon sound (#251) |
-| Progression | Skill experience from use, character levels and the level-up menu, perk trees in the skills menu, legendary skills, trainers and the training menu, the tween menu (Tab), the 3D constellation behind the skills menu and its mouse, encounter zones, leveled lists and spells at the player's level, level modifiers, cells and zones resetting after the respawn hours with dead actors, persistent ones too, and respawning containers coming back, saved | The magic menu (#285) and the map (#286) behind the tween menu's Magic and Map entries, the tree's own sky coordinates and the sky's skill order (#200), the open cell reset rules (#228) |
-| Dialogue | Topics, responses, voice lines, the dialogue menu, lip sync and emotion, the speaker turning to the player, latent `Say`, HUD subtitles, service topics behind vendor hours and place, bribe and intimidate (cost, success, the favor scripts' natives, saved marks), the service and speech condition functions, ambient hellos, idle chatter and combat lines, scenes, the story manager (actor dialogue and script events start the town scene quests), text tags, the exit button, weather, health and lock conditions | Detection barks (`ALIL`, `LOTC`...), `BASH`, `FLEE`, repeating scene conditions (#234, #240) |
+### Quests and story
 
-## 5. Audio, UI, saves — first parts done
+Done:
+- Quests, stages, aliases (their items and packages), scenes and the story manager
+- Main quest mechanics: walk-through doors, force-greets, packages that shout, cast or use weapons, things that break
+- Word walls, claw doors, levers, gates, traps, explosions, burning oil
+- Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
+- In the keep, Hadvar's side plays to the first fight, Ralof's to the torture room
 
-| System | Done | Open |
-|---|---|---|
-| Audio | Decoders, mixer, reverb, ambience, weather, music with combat and conditions, footsteps by ground material | Speaker matrices, HRTF (#163) |
-| UI | HUD, notifications (skill increases with the level meter), message boxes, dialogue, inventory, container, barter, skills and level-up menus, interface translations, mods' menus by default under a script budget | Journal (#284), magic menu and favourites (#285), map and fast travel (#286), sleeping and waiting (#287), main menu, loading screens, new game and character menu (#288); CLIK keys and `Message.Show` answers (#177) |
-| Saves | Own format, quicksave, autosave; AI procedures, physics, ragdolls and waiting sounds restored; 1 ms load swap | Reading the original's `.ess` (#183), VM snapshot cost and other gaps (#184) |
+Open:
+- The rest of the keep and the opening (#288)
+- Main quest after Helgen: package procedures, events and natives still missing (#514)
+- Talking objects, quest item and script rules, story manager events, alias filling (#516)
+- Restarted quests and run-twice leftovers (#368, #503)
+
+### Papyrus VM and natives
+
+Done:
+- All opcodes, scheduler, snapshots
+- Actors, references, actor values, outfits, resets, line of sight, camera shake, effects, scripted controls
+
+Open:
+- Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
+
+### Physics
+
+Done:
+- Static collision, player, swimming and drowning, clutter, joints, triggers, ragdolls, dropped items, creature hulls, falling damage
+
+Open:
+- Skinned constraints and motors (#95); ragdoll weights look wrong (#602); killmove and ragdoll leftovers (#190)
+- Dropped items (#442), falling damage leftovers (#491), collision that is not waited for (#324), player movement (#311)
+
+### Actor animation
+
+Done:
+- Behavior graphs for every race, creatures included; first and third person player; furniture and crafting benches
+- Root motion for furniture and attacks, walking at the clips' pace, additive clips, head tracking, legs under a guard
+
+Open:
+- Turn and stop root motion, other graph modifiers (#254); flying leftovers (#267); additive and blend checks (#269, #307)
+- Idle markers and props held in animations (#516, #602); lips of some NPCs, legs when attacking on the move (#602)
+
+### AI
+
+Done:
+- Packages (own, default and quest alias), procedures, sandboxing, followers and their first orders
+- Travel through doors and load doors, jumping down ledges, flying dragons, animals that warn or attack
+- People of places never visited are where their packages put them; guides wait for the player
+
+Open:
+- Lock-door packages, hours, owned beds, saved open doors (#249, #256); doors can be walked through while moving (#602)
+- Follower follow-ups (#336); actors swimming (#260, #477); preferred speed (#494)
+
+### Combat
+
+Done:
+- Melee, blocking, bows with arrows and quiver, dual wielding, combat styles, killmoves, difficulty, perks
+- Detection and sneaking, crime, arrests and jail, death, bleedout, blood on screen, actors and ground
+- Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
+
+Open:
+- Guards opening the cell door, jail details (#263); blood follow-ups (#351)
+- Crime edge cases (#306, #369); stamina for sprinting and blocking, critical hits (#516); detection rules (#131, #493)
+- Guards do not attack when an arrest talk is left unanswered (#602)
+
+### Items
+
+Done:
+- Pickups, containers, looted bodies, leveled lists, drops, theft, carry weight, quest items
+- Barter and vendor lists, lockpicking, pickpocketing, books, item charge and improvement
+- Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
+
+Open:
+- Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
+- Harvesting, torches, weapon racks (#516); lockpicking leftovers (#150)
+- An empty container shows the last item's preview, to compare with the original (#602)
+
+### Magic
+
+Done:
+- Spells, enchantments, staves, poisons, scrolls, potions, resistances, effect scripts, NPC casters
+- Shouts (with Whirlwind Sprint), wards, summons, dual casting, ragdoll pushes, projectiles, impacts
+
+Open:
+- Get-up pose matcher, creatures' get-up (#236); bound weapons, reanimation, invisibility and other effects (#129)
+- Magic menu follow-ups (#313); runes and the other hazards (#516)
+- Area spells hurt the caster, no casting animation, a spell in one hand blocks the other's strike (#602)
+
+### Progression
+
+Done:
+- Skill experience, levels and level-up, perk trees and their sky, legendary skills, trainers, the tween menu
+- Encounter zones, leveled content at the player's level, cells and references resetting with their scripts
+
+Open:
+- Sky's skill order, trainers and zone follow-ups (#200); view inside a perk tree unchecked (#525)
+- Cell reset rules, clearing dungeons (#228, #248)
+
+### Dialogue
+
+Done:
+- Topics, voice lines, lip sync, emotion, subtitles, services, persuade and intimidate
+- Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
+
+Open:
+- Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
+- Which line is said, bribes cannot be paid (#516); a line of Hamal's is heard from anywhere (#602)
+
+### Survival Mode
+
+Done:
+- Needs and their penalties on the HUD, the settings switch, abilities, carry weight, warmth of clothes and fires
+
+Open:
+- Warmth in the inventory, levelling only while asleep, other leftovers (#464); tags shown raw in item text (#602)
+
+## 5. Audio, UI, saves — in progress
+
+### Audio
+
+Done:
+- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus
+
+Open:
+- Speaker matrices, HRTF, sound conditions (#163); many world sounds: fires, doors, containers, swings (#516)
+
+### Menus and HUD
+
+Done:
+- HUD with compass, message boxes, dialogue, inventory, container and barter with item models
+- Magic, favourites, skills, training, sleep and wait menus
+- Main menu, loading screens, character creation
+- Journal: quests, stats, save and load, settings, controls, help
+- Mouse wheel, interface translations, mods' menus under a script budget
+
+Open:
+- Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
+- Quest messages on the HUD (#516); menu pause leftovers (#322); CLIK keys (#177); controls (#297)
+
+### Map and travel
+
+Done:
+- Map markers and discovery, world and local map, quest targets, the player's marker, fast travel with followers
+
+Open:
+- Map clouds and other leftovers (#286, #336); camera tilt differs from the original (#602)
+
+### Saves
+
+Done:
+- Own format, quicksave, autosave; AI, physics, ragdolls and sounds restored; fast load swap
+- A picture and a card (name, race, level, time played, date) for each save
+
+Open:
+- Reading the original's `.ess` (#183); VM snapshot cost and other gaps (#184, #310, #412)
 
 ## 6. Optimiser and SKSE
 
@@ -74,14 +234,16 @@ Open: tighter checks for skinned shapes (#16), animation leftovers (#70).
 
 ## 7. Launcher
 
-`skyforge-launcher` manages instances and mods (#162). Mods are never copied
-into Data: the game mounts the instance's merged view directly.
+`skyforge-launcher` manages instances and mods. Mods are never copied into
+Data: the game mounts the instance's merged view directly.
 
-| Done | Open |
-|---|---|
-| Instances, profiles, versioned on-disk format, portable mode | Separators, categories, instance groups and icons (#162) |
-| Mod folders and zip installs, mod and plugin order, Overwrite | 7z and rar, FOMOD installers (#162 part 3) |
-| Window (egui): instance list, mod and plugin panes with drag-and-drop, conflict view, installs, live game log | |
-| Conflicts from the same providers list as the game's VFS | Downloads, Nexus, `nxm://` (#162 part 4) |
-| `skyforge-viewer --instance`, `launch` | Instance export and import, modlists (#162 part 5) |
-| MO2 profile import (`modlist.txt`, `plugins.txt`) | External tools on the merged view (#162 part 6) |
+Done:
+- Instances, profiles, versioned on-disk format, portable mode
+- Mod folders and zip installs, mod and plugin order, Overwrite, MO2 profile import
+- Window: instance list, mod and plugin panes with drag-and-drop, conflict view, installs, live game log
+- `skyforge-viewer --instance` and `launch`
+
+Open:
+- Separators, categories, instance groups and icons, past-run logs (#179)
+- Archive lists and encoding (#372); a missing mods folder wipes the mod list (#359)
+- Not started: 7z and rar, FOMOD, downloads and Nexus, instance export and import, external tools

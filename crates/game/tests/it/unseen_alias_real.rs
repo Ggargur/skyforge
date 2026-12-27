@@ -174,3 +174,25 @@ fn a_scene_package_moves_one_whose_cell_was_never_read() {
     });
     assert_eq!(rt(&mut r).moved_actor(ainethach), None);
 }
+
+/// A script moves her while she is away and still sent: she goes on to her
+/// place from where it put her.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_a_script_moves_while_away_goes_back_to_where_she_is_sent() {
+    let Some(mut r) = sent(MQ106, 50) else { return };
+    let road = marker(&mut r, ROAD);
+    let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+    let mut args = vec![Value::Object(object(ROAD))];
+    args.extend([2500.0, 0.0, 0.0].map(Value::Float));
+    args.push(Value::Bool(false));
+    let runtime = rt(&mut r);
+    runtime.vm_mut().call_method(object(IDDRA), "MoveTo", args);
+    runtime.run_ops(1_000_000);
+    let far = |ai: Option<&LiveAi>| {
+        let at = ai.and_then(|ai| ai.offstage(IDDRA)).map(|w| w.at);
+        at.map_or(f32::MAX, |at| at.distance(road))
+    };
+    r.until("her moved", 60, |s, _| far(s.ai()) > 1000.0);
+    r.until("her at the marker again", 60, |s, _| far(s.ai()) < 256.0);
+}
