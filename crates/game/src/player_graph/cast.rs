@@ -2,7 +2,7 @@
 //! file, read with this port's own reader) has a machine per hand
 //! (`MRh_ReadyCast_Behavior`, `MLh_...`) that waits in its ready state
 //! for a start event by the kind of spell
-//! ([`crate::combat::magic::cast_start_event`]; for both hands
+//! (`combat::cast_start_event`; for both hands
 //! `DualMagic_...`, which the left hand's machine takes). Then:
 //!
 //! * fire and forget: the charge loop goes on until `..._SpellReady_Event`
@@ -28,7 +28,7 @@ use crate::animation::Animator;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CastPose {
     /// The start event of this hand's machine
-    /// ([`crate::combat::magic::cast_start_event`]), or the dual one.
+    /// (`combat::cast_start_event`), or the dual one.
     pub start: &'static str,
     /// Both hands cast it as one.
     pub dual: bool,

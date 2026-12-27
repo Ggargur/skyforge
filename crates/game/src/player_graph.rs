@@ -31,7 +31,7 @@
 //!   (`attackStop` for a draw called off);
 //! * casting: `bWantCastRight` with `BeginCastRight` (the left hand's
 //!   `bWantCastLeft`, `BeginCastLeft`), then the events of the spell's
-//!   start, charge and release ([`cast`]); with no hand casting,
+//!   start, charge and release (`cast.rs`); with no hand casting,
 //!   `CastStop`, which the CK wiki's "Animation Events"
 //!   (<https://ck.uesp.net/wiki/Animation_Events>) lists as what a stopped
 //!   cast raises.
