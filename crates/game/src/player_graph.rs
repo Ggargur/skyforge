@@ -285,11 +285,13 @@ fn land_event(now: &Stance) -> &'static str {
 }
 
 /// Whether the hands are readied by the magic states: a spell or a staff
-/// in the right one, or in the left beside an empty right. Beside a weapon
-/// the left hand's spell goes with the weapon's states.
+/// in the right one, or a staff in the left beside an empty right. The
+/// left hand's spell goes with the weapon's states, beside a weapon or an
+/// empty right hand: only they take that fist's swing (`1hm_behavior.hkx`,
+/// `AttackStartH2HRight`).
 pub fn readies_magic(h: Hands) -> bool {
     let magic = |t| t == HAND_MAGIC || t == HAND_STAFF;
-    magic(h.right) || (h.right == 0 && magic(h.left))
+    magic(h.right) || (h.right == 0 && h.left == HAND_STAFF)
 }
 
 /// The event that raises `now`, with the hands down (`was` `None`) or up.
@@ -412,6 +414,25 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
     }
 }
 
+/// The empty hand's swing beside a spell or a staff in the other (UESP
+/// (<https://en.uesp.net/wiki/Skyrim:Unarmed_Combat>: that hand punches),
+/// by the events the graph takes it by there; `None` for any other swing.
+/// TODO(unverified): that the right fist's power attack is its forward
+/// one, moving or not.
+fn fist_beside_magic(h: Hands, swing: Swing, power: bool) -> Option<&'static str> {
+    let magic = |t| t == HAND_MAGIC || t == HAND_STAFF;
+    match swing {
+        Swing::Right if h.right == 0 && magic(h.left) => Some(if power {
+            "attackPowerStartForwardH2HRightHand"
+        } else {
+            "AttackStartH2HRight"
+        }),
+        // The magic states hear no power attack of the left fist.
+        Swing::Left if h.left == 0 && magic(h.right) => Some("AttackStartH2HLeft"),
+        _ => None,
+    }
+}
+
 /// The event of an attack from `stance`: a power attack while moving goes
 /// the way the player moves (forward, back, left or right; sprinting,
 /// the sprint's power attack), one standing is in place, as is the dual
@@ -419,6 +440,12 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
 /// attack is the right hand's forward one (TODO(unverified): which of the
 /// race's unarmed power attacks the engine picks).
 pub fn attack_event(swing: Swing, power: bool, stance: &Stance) -> &'static str {
+    if let Some(event) = stance
+        .drawn
+        .and_then(|h| fist_beside_magic(h, swing, power))
+    {
+        return event;
+    }
     let fists = stance.drawn.is_some_and(|h| h.right == 0 && h.left == 0);
     if power && fists && swing == Swing::Right {
         return "attackPowerStartForwardH2HRightHand";
@@ -1134,7 +1161,7 @@ mod tests {
         let (sword, spell) = (h(2, 0), h(HAND_MAGIC, 0));
         for (was, now, want) in [
             (None, spell, "Magic_Equip"),
-            (None, h(0, HAND_MAGIC), "Magic_Equip"),
+            (None, h(0, HAND_MAGIC), "WeapEquip"),
             (None, h(HAND_STAFF, 0), "Magic_Equip"),
             (None, h(0, HAND_STAFF), "Magic_Equip"),
             (None, h(HAND_MAGIC, HAND_SHIELD), "Magic_Equip"),
@@ -1146,7 +1173,7 @@ mod tests {
                 h(HAND_MAGIC, HAND_MAGIC),
                 "MagicForceEquipLeft",
             ),
-            (Some(sword), h(0, HAND_MAGIC), "MagicForceEquip"),
+            (Some(sword), h(0, HAND_MAGIC), "WeapEquip"),
             (Some(spell), sword, "MagicWeap_ForceEquip"),
             (Some(sword), h(2, HAND_MAGIC), "WeapEquip"),
         ] {

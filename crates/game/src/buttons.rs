@@ -33,16 +33,9 @@ pub struct Held {
 pub enum Use {
     /// A swing: let go soon it is `tap`; held, `power` (none: it has no
     /// power attack of its own).
-    Swing {
-        tap: Act,
-        power: Option<Act>,
-    },
+    Swing { tap: Act, power: Option<Act> },
     /// Lasts while held: a block, a draw, a charge.
-    Hold {
-        press: Act,
-        release: Act,
-    },
-    Nothing,
+    Hold { press: Act, release: Act },
 }
 
 /// What the button of a hand (`left`: the right mouse button) does.
@@ -72,8 +65,14 @@ pub fn hand_use(left: bool, held: Held) -> Use {
     } else if held.bow || held.two_handed || held.shield || held.torch || held.weapon {
         hold(Act::Block, Act::Unblock)
     } else if held.casts_right {
-        // A spell in the right hand and nothing in the left.
-        Use::Nothing
+        // A spell or a staff in the right hand and nothing in the left:
+        // the empty hand punches (UESP "Skyrim:Unarmed Combat").
+        // TODO(unverified): its power attack; the graph's magic states
+        // hear none.
+        Use::Swing {
+            tap: Act::Left,
+            power: None,
+        }
     } else {
         // Bare hands: the left fist.
         swing
@@ -110,7 +109,7 @@ impl Buttons {
             return None;
         }
         let what = hand_use(left, held);
-        if !drawn && what != Use::Nothing {
+        if !drawn {
             return Some(Act::Ready);
         }
         match what {
@@ -127,7 +126,6 @@ impl Buttons {
                 self.hands[slot] = Some(Down::Holding { release });
                 Some(press)
             }
-            Use::Nothing => None,
         }
     }
 

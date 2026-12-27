@@ -19,7 +19,9 @@
 //! - **Target location**: where the aim meets the world.
 //!
 //! Where a spell lands, the effects that have an **area** also reach
-//! everyone within it (feet, [`FEET`] units each) but the caster.
+//! everyone within it (feet, [`FEET`] units each) but the caster, who
+//! gets none of them even from a spell on himself
+//! ([`ItemEffect::spares_the_caster`]).
 //!
 //! A fire-and-forget spell is charged for its `SPIT` charge time and
 //! goes when let go; its magicka is taken then. A concentration spell
@@ -68,7 +70,7 @@ use std::sync::Arc;
 
 use sky_records::magic::{casting, delivery, sound_type, spell_type};
 use sky_runtime::magic::{
-    Applied, Cast, FEET, HAND_LEFT, HAND_RIGHT, MagicEvent, MagicItem, MagicKind,
+    Applied, Cast, FEET, HAND_LEFT, HAND_RIGHT, ItemEffect, MagicEvent, MagicItem, MagicKind,
 };
 
 use super::*;
@@ -316,6 +318,9 @@ pub(super) struct Spells {
     pub(super) knocks: Vec<(GlobalFormId, Vec3)>,
     /// Who the runtime holds as dual casting ([`Runtime::set_dual_casting`]).
     dual_on: HashSet<GlobalFormId>,
+    /// The charge time of the dual spell the player's two hands hold, for
+    /// its pose; [`Combat::sync_dual`] sets it each frame they cast.
+    dual_charge: Option<f32>,
     /// A push on the player, for the host.
     pub(super) player_knock: Option<Vec3>,
     /// What objects cast ([`super::object_magic`]).
@@ -1038,7 +1043,7 @@ impl Combat {
     }
 
     /// What `player`'s hands (left, right) cast, for its graph.
-    pub(crate) fn player_cast_poses(&self, player: GlobalFormId) -> [Option<CastPose>; 2] {
+    pub fn player_cast_poses(&self, player: GlobalFormId) -> [Option<CastPose>; 2] {
         let casts = &self.spells.player;
         let dual = self.spells.dual_on.contains(&player) && casts.iter().all(Option::is_some);
         [HAND_LEFT, HAND_RIGHT].map(|hand| {
@@ -1065,7 +1070,8 @@ impl Combat {
                 },
                 dual,
                 stream: c.item.concentration() || c.item.ward(),
-                charged: held >= c.item.charge_time,
+                charged: held
+                    >= (self.spells.dual_charge.filter(|_| dual)).unwrap_or(c.item.charge_time),
             })
         })
     }
@@ -1344,7 +1350,9 @@ impl Combat {
             .map(|(&id, _)| id)
             .chain(self.spells.acting.casts().filter(|c| c.2).map(|c| c.0))
             .collect();
-        if self.player_dual(rt).is_some() {
+        let dual = self.player_dual(rt);
+        self.spells.dual_charge = dual.as_ref().map(|d| d.charge_time);
+        if dual.is_some() {
             now.insert(rt.player());
         }
         for &gone in self.spells.dual_on.difference(&now) {
@@ -1779,8 +1787,17 @@ impl Combat {
         direct: Option<GlobalFormId>,
         at: Vec3,
     ) {
+        // A spell on oneself that is all area ([`ItemEffect::spares_the_caster`])
+        // puts nothing on its caster: the first it reaches is who it was
+        // cast on, for the school's experience.
+        let mut teaches = false;
         if let Some(t) = direct {
-            self.touch_shown(rt, d.caster, t, d.item, d.seconds, false);
+            let a = self.touch(rt, d.caster, t, d.item, d.seconds, false);
+            teaches = t == d.caster && a.effects == 0;
+            teaches &= d.item.effects.iter().all(ItemEffect::spares_the_caster);
+            if t != d.caster || a.effects > 0 {
+                self.show_hit(t, d.item, d.seconds.is_some());
+            }
         }
         if d.seconds.is_none() && self.impacts.len() < super::MAX_SPELL_EVENTS {
             self.impacts.push(super::SpellImpact {
@@ -1806,7 +1823,10 @@ impl Combat {
                 continue;
             }
             if distance_to_body(at, feet, height) <= reach + radius {
-                self.touch_shown(rt, d.caster, id, d.item, d.seconds, true);
+                let splash = !teaches;
+                let a = self.touch_in(rt, d.caster, id, d.item, d.seconds, splash, true);
+                teaches &= a.effects == 0;
+                self.show_hit(id, d.item, d.seconds.is_some());
             }
         }
     }

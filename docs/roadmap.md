@@ -150,11 +150,12 @@ Open:
 Done:
 - Spells, enchantments, staves, poisons, scrolls, potions, resistances, effect scripts, NPC casters
 - Shouts (with Whirlwind Sprint), wards, summons, dual casting, ragdoll pushes, projectiles, impacts
+- The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
 
 Open:
 - Get-up pose matcher, creatures' get-up (#236); bound weapons, reanimation, invisibility and other effects (#129)
 - Magic menu follow-ups (#313); runes and the other hazards (#516)
-- Area spells hurt the caster, no casting animation, a spell in one hand blocks the other's strike (#602)
+- NPC casters' cast animation (#329), ritual spells' animation, explosions scripts place around their caster (#602)
 
 ### Progression
 

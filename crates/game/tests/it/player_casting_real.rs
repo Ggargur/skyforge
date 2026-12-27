@@ -284,6 +284,27 @@ fn a_dual_cast_moves_both_arms() {
             at_rest(&r, &at);
         }
     }
+    // Let go and pressed again within one frame: both hands' keys, and the
+    // right one's alone. The right arm waits for no release of its own.
+    let both = [Act::Release, Act::Cast, Act::CastLeft];
+    for again in [&both[..], &both[..2]] {
+        let at = format!("again within a frame: {again:?}");
+        hold_spells(&mut r, Some(FIREBOLT), Some(FIREBOLT));
+        run(&mut r, 3.0);
+        act(&mut r, &[Act::Cast, Act::CastLeft]);
+        run(&mut r, 1.5);
+        act(&mut r, again);
+        run(&mut r, 1.5);
+        if again.len() == both.len() {
+            let held = right_hand_dual(&mut r, bone, 0.5);
+            assert!(held > 0.9, "{at}: held {held}");
+        } else {
+            saw(&playing(&r), &["mrh_readyloop"], &at);
+        }
+        act(&mut r, &[Act::Release]);
+        run(&mut r, 2.5);
+        at_rest(&r, &at);
+    }
     // One hand's cast after it wants its own hand only.
     hold_spells(&mut r, Some(FIREBOLT), Some(HEALING));
     run(&mut r, 3.0);
@@ -348,6 +369,19 @@ fn a_cast_beside_a_sword_and_one_broken_off() {
     run(&mut r, 3.0);
     at_rest(&r, "pressed again");
 
+    // Let go and pressed again within one frame: it goes, and charges
+    // again.
+    act(&mut r, &on);
+    run(&mut r, 1.5);
+    act(&mut r, &[off[0], on[0]]);
+    // The release is one frame long before the new charge takes over.
+    saw(&playing(&r), &["mlh_release"], "within a frame");
+    saw(&run(&mut r, 2.5), &["mlh_readyloop"], "within a frame");
+    act(&mut r, &off);
+    saw(&run(&mut r, 1.0), &["mlh_release"], "within a frame");
+    run(&mut r, 3.0);
+    at_rest(&r, "within a frame");
+
     // Saved mid charge and loaded.
     act(&mut r, &on);
     run(&mut r, 1.0);
@@ -386,4 +420,51 @@ fn a_staff_casts_and_a_ritual_moves_no_hand() {
     saw(&run(&mut r, 2.0), &["stfmagicright_readyloop"], "staff");
     act(&mut r, &[Act::Release]);
     saw(&run(&mut r, 1.0), &["stfmagicright_release"], "staff");
+}
+
+/// The hand beside a spell strikes: the empty one punches, the sword
+/// swings, whether the spell was taken in hand before the weapons came
+/// out or with a weapon already out.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_hand_beside_a_spell_strikes_in_both_views() {
+    let Some(mut r) = booted() else { return };
+    let world = std::sync::Arc::clone(r.session.world());
+    act(&mut r, &[Act::Ready]);
+    // The weapon out first, the hand a spell is then put in, the key of
+    // the other hand and the swing it must play.
+    const GREATSWORD: u32 = 0x0001_359D;
+    let cases: [(Option<u32>, usize, Act, &str); 6] = [
+        (None, HAND_RIGHT, Act::Left, "h2h_attackleft"),
+        (None, HAND_LEFT, Act::Attack, "h2h_attackright"),
+        (Some(IRON_SWORD), HAND_RIGHT, Act::Left, "h2h_attackleft"),
+        (Some(IRON_SWORD), HAND_LEFT, Act::Attack, "1hm_attackright"),
+        (Some(GREATSWORD), HAND_RIGHT, Act::Left, "h2h_attackleft"),
+        (Some(GREATSWORD), HAND_LEFT, Act::Attack, "h2h_attackright"),
+    ];
+    for (weapon, hand, key, clip) in cases {
+        hold_spells(&mut r, None, None);
+        let rt = r.session.runtime_mut().expect("a runtime");
+        let me = rt.player();
+        for w in [IRON_SWORD, GREATSWORD] {
+            sky_game::inventory::unequip(rt, me, id(w));
+        }
+        if let Some(w) = weapon {
+            rt.add_item(me, id(w), 1);
+            sky_game::inventory::equip(&*world, rt, me, id(w)).expect("the weapon");
+        }
+        run(&mut r, 3.0);
+        // As the magic menu does it, the weapons out.
+        let rt = r.session.runtime_mut().expect("a runtime");
+        if hand == HAND_RIGHT || weapon == Some(GREATSWORD) {
+            sky_game::inventory::free_hand(&*world, rt, me, HAND_RIGHT);
+        }
+        rt.add_spell(me, id(FLAMES));
+        assert!(rt.equip_spell(me, hand, Some(id(FLAMES))));
+        run(&mut r, 3.0);
+        let at = format!("{weapon:x?}, spell in hand {hand}");
+        act(&mut r, &[key]);
+        saw(&run(&mut r, 1.0), &[clip], &at);
+        run(&mut r, 2.0);
+    }
 }

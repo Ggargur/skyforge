@@ -11,7 +11,8 @@ use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
 use sky_game::combat::player_turn::{CombatFrame, PlayerTurn, player_turn};
-use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase};
+use sky_game::combat::swing::Press;
+use sky_game::combat::{Blow, BlowKind, Gear, NoCast, Phase, Swing};
 use sky_game::inventory::equip;
 use sky_game::item_menus::{ItemsContext, ItemsView};
 use sky_game::player::Act;
@@ -179,6 +180,17 @@ fn plugin() -> Vec<u8> {
                 mx::FIREBOLT_EFFECT,
             ),
             equip_spell(POWER, "Power", 3, (1, 0), 0, mx::HEAL_EFFECT),
+            // Cast on oneself: 30 fire damage within 10 feet.
+            mx::spel(
+                STORM,
+                "Storm",
+                mx::Spit {
+                    casting: 1,
+                    delivery: 0,
+                    ..Default::default()
+                },
+                &[mx::effect(mx::FIREBOLT_EFFECT, 30.0, 10, 0, &[])],
+            ),
         ]
         .concat(),
     ));
@@ -240,6 +252,7 @@ const ALLIES: u32 = 0x1b03;
 const FRIENDS: u32 = 0x1b04;
 const BLIZZARD: u32 = 0x1901;
 const POWER: u32 = 0x1902;
+const STORM: u32 = 0x1903;
 
 /// A spell of `kind` (`SPIT`) cast and delivered as `how`, in the `EQUP`
 /// `slot` (0 none).
@@ -713,6 +726,57 @@ fn an_area_reaches_those_near_where_the_spell_lands_but_not_its_caster() {
         )
         .expect("goes");
     assert_eq!(a.av(player, "Health"), 10_000.0);
+}
+
+#[test]
+fn an_area_spell_on_oneself_burns_the_others_and_teaches_for_them() {
+    let mut a = arena(bare, Vec3::new(8.0 * FEET, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, STORM);
+    for (health, learns) in [(470.0, true), (470.0, false)] {
+        let before = a.rt.skill_xp("destruction");
+        a.driver
+            .combat
+            .player_cast(&a.rt, HAND_RIGHT)
+            .expect("cast");
+        a.tick();
+        a.release(HAND_RIGHT).expect("goes");
+        assert_eq!(a.av(player, "Health"), 10_000.0);
+        close(a.av(a.npc, "Health"), health);
+        assert_eq!(a.rt.skill_xp("destruction") > before, learns);
+        // Nobody near: nothing lands, nothing is learnt.
+        a.player = Vec3::new(-2000.0, 0.0, 0.0);
+        a.tick();
+    }
+}
+
+#[test]
+fn the_empty_hand_beside_a_spell_or_a_staff_punches() {
+    let punch = |setup: &dyn Fn(&mut Arena)| {
+        let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+        let player = a.rt.player();
+        a.rt.set_actor_value(player, "UnarmedDamage", 4.0);
+        a.tick();
+        setup(&mut a);
+        a.tick();
+        let at = (a.player, 0.0);
+        let press = a
+            .driver
+            .player_press(&mut a.rt, at, Swing::Left, false, None);
+        assert_eq!(press, Press::Started);
+        a.driver.combat.player_swinging().expect("a swing").swing
+    };
+    let spell = punch(&|a| a.spell(HAND_RIGHT, mx::FIREBOLT));
+    let staff = punch(&|a| a.give_and_equip(STAFF));
+    assert_eq!((spell, staff), (Swing::Left, Swing::Left));
+    // Bare hands and a spell in that hand: the right one swings, as before.
+    assert_eq!(punch(&|_| {}), Swing::Right);
+    let both = punch(&|a| {
+        a.spell(HAND_RIGHT, mx::FIREBOLT);
+        a.spell(HAND_LEFT, mx::FIREBOLT);
+    });
+    assert_eq!(both, Swing::Right);
 }
 
 #[test]
@@ -1982,6 +2046,39 @@ fn the_player_dual_casts_while_both_hands_hold_the_spell() {
         .expect("cast");
     a.run(0.55, |_, _| false);
     assert!(!a.rt.is_dual_casting(player));
+}
+
+#[test]
+fn a_dual_cast_is_posed_charged_at_the_dual_spells_time() {
+    // `fMagicDualCastingTimeMult` 2: a firebolt's half second is one.
+    let mut gmst = tes4(0, 0, &[], None);
+    gmst.extend(group(
+        *b"GMST",
+        0,
+        &record(
+            b"GMST",
+            0,
+            0x900,
+            &[
+                sub(b"EDID", &zstr("fMagicDualCastingTimeMult")),
+                sub(b"DATA", &2.0f32.to_le_bytes()),
+            ]
+            .concat(),
+        ),
+    ));
+    let at = Vec3::new(1200.0, 0.0, 0.0);
+    let mut a = arena_with(vec![("Slow.esp", gmst)], bare, at);
+    let player = a.rt.player();
+    a.tick();
+    a.both_hands(mx::FIREBOLT, true);
+    let charged = |a: &Arena| {
+        let poses = a.driver.combat.player_cast_poses(player);
+        poses.map(|p| p.expect("a pose").charged)
+    };
+    a.run(0.75, |_, _| false);
+    assert_eq!(charged(&a), [false, false]);
+    a.run(0.35, |_, _| false);
+    assert_eq!(charged(&a), [true, true]);
 }
 
 // --------------------------------------------------------- ragdoll pushes

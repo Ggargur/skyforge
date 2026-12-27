@@ -191,7 +191,14 @@ whose `PROJ` is a beam, flame or cone, reaches its target at once within the
 `PROJ`'s range (Flames: 768 units).
 
 Where a spell lands, effects with an area also reach everyone within it but
-the caster. Areas are in feet (64/3 units).
+the caster. Areas are in feet (64/3 units). A spell, scroll or staff never
+puts an effect with an area on its caster, not even one cast on oneself (CK
+wiki "Spell" and "Effect Item"): Fire Storm burns those around, and Grand
+Healing heals its caster once, by its effect without an area. Two
+exceptions, TODO(unverified): a summon (the werewolf's howl has an area) and
+a hazard (Blizzard's, whose script places it) are still the caster's. A
+spell on oneself that is all area teaches its school once, for the first it
+reaches. Not spared: explosions a script places (Blizzard's `000B7A05`).
 
 A fire-and-forget spell is charged for its charge time and goes when let go;
 the magicka is taken then. A concentration spell is paid by the second and

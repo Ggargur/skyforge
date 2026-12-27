@@ -2917,7 +2917,9 @@ fn the_player_s_powers_are_cast_on_their_clip_s_mark() {
             let played = power_frames(&mut f, drawn, 0.6);
             let after = count(&f);
             eprintln!("{edid} drawn {}: {was} -> {after}", drawn.is_some());
-            assert_ne!(after, was, "{edid}");
+            // Battle Cry is all area: its caster gets none of it.
+            let on_self = item.effects.iter().any(|e| !e.spares_the_caster());
+            assert_eq!(after != was, on_self, "{edid}");
             assert!(after <= item.effects.len(), "{edid}: {after}");
             assert_eq!(f.rt.power_ready(item.id), !greater, "{edid}");
             for view in &played {
