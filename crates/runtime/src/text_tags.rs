@@ -95,7 +95,10 @@ pub fn survival(text: &str, running: bool) -> String {
     for (i, b) in text.bytes().enumerate() {
         if b == b'[' {
             let head = text.as_bytes().get(i..i + SURVIVAL.len());
-            open.push((i, head.is_some_and(|h| h.eq_ignore_ascii_case(SURVIVAL.as_bytes()))));
+            open.push((
+                i,
+                head.is_some_and(|h| h.eq_ignore_ascii_case(SURVIVAL.as_bytes())),
+            ));
         } else if b == b']'
             && let Some((start, true)) = open.pop()
         {
