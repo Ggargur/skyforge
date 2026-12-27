@@ -274,3 +274,32 @@ fn a_cast_beside_a_sword_and_one_broken_off() {
     act(&mut r, &on);
     saw(&run(&mut r, 2.0), &["mlh_readyloop"], "after the load");
 }
+
+/// A staff is cast by its own clips; a ritual, not animated yet (issue
+/// #602), takes no hand's.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_staff_casts_and_a_ritual_moves_no_hand() {
+    let Some(mut r) = booted() else { return };
+    // Fire Storm, a spell of both hands.
+    hold_spells(&mut r, Some(0x0007_A82B), None);
+    act(&mut r, &[Act::Ready]);
+    run(&mut r, 3.0);
+    act(&mut r, &[Act::Cast]);
+    run(&mut r, 2.0);
+    at_rest(&r, "ritual");
+    act(&mut r, &[Act::Release]);
+
+    hold_spells(&mut r, None, None);
+    let world = std::sync::Arc::clone(r.session.world());
+    let rt = r.session.runtime_mut().expect("a runtime");
+    let me = rt.player();
+    // The Staff of Fireballs.
+    rt.add_item(me, id(0x0002_9B82), 1);
+    sky_game::inventory::equip(&*world, rt, me, id(0x0002_9B82)).expect("the staff");
+    run(&mut r, 3.0);
+    act(&mut r, &[Act::Cast]);
+    saw(&run(&mut r, 2.0), &["stfmagicright_readyloop"], "staff");
+    act(&mut r, &[Act::Release]);
+    saw(&run(&mut r, 1.0), &["stfmagicright_release"], "staff");
+}

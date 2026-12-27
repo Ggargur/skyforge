@@ -1043,6 +1043,10 @@ impl Combat {
         let dual = self.spells.dual_on.contains(&player) && casts.iter().all(Option::is_some);
         [HAND_LEFT, HAND_RIGHT].map(|hand| {
             let c = casts[hand].as_ref()?;
+            // A ritual's animation is its own machine's, not a hand's.
+            if c.item.slot == sky_runtime::magic::SpellSlot::Both {
+                return None;
+            }
             // The dual spell starts when both hands have charged.
             let held = if dual {
                 casts
