@@ -225,6 +225,10 @@ fn the_players_death_runs_its_course_and_asks_for_the_reload_once() {
     assert_eq!(pushes.len(), 1);
     assert_eq!(pushes[0].0, player);
     assert!(pushes[0].1.truncate().length() > 0.0, "{:?}", pushes[0]);
+    // A weapon's lands somewhere: at the height its attacker swings.
+    let at = pushes[0].2.expect("a place");
+    let from = a.driver.ai.actor(a.npc).unwrap().feet();
+    assert!(at.z - from.z > 50.0, "{at} from {from}");
 
     // Dead: no act reaches the fight or the viewer, and nothing lands.
     let o = a.frame(vec![Act::Attack, Act::Walk, Act::Forward]);

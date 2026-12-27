@@ -18,9 +18,18 @@
 //!
 //! An actor's ragdoll ([`CollisionWorld::add_actor_ragdoll`]) starts
 //! from the pose the actor died in, its bones' world transforms by name,
-//! moving with the killing blow ([`CollisionWorld::push_ragdoll`]: a push
-//! given before the ragdoll exists waits for it). A severed head is a
-//! ragdoll of one ball ([`CollisionWorld::add_head`]).
+//! moving with the killing blow (a push given before the ragdoll exists
+//! waits for it). A severed head is a ragdoll of one ball
+//! ([`CollisionWorld::add_head`]).
+//!
+//! A push of the whole body ([`CollisionWorld::push_ragdoll`]: a blast, a
+//! shout, a spell) adds one velocity to every body. A blow with a place
+//! ([`CollisionWorld::strike_ragdoll`]: a weapon, an arrow) lands on the
+//! body nearest to it: the momentum is that of the whole body at the
+//! blow's velocity, half given to every body by its mass and half by how
+//! near it is to the place, the struck body's at the place itself, so it
+//! turns too. TODO(unverified): how the original shares a death force
+//! out; no public source says.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -96,6 +105,30 @@ pub(super) const PENDING_PUSH_STEPS: u64 = 120;
 const HEAD_RADIUS: f32 = 9.0;
 const HEAD_MASS: f32 = 5.0;
 const HEAD_DAMPING: f32 = 0.5;
+/// The share of a blow's momentum that goes by where it lands, the rest
+/// moving the whole body. TODO(unverified): a choice of ours.
+const BY_PLACE: f32 = 0.5;
+/// A ragdoll none of whose bodies is faster than this (Havok units a
+/// second) is settling: its bodies, and what they touch, get
+/// [`SETTLE_ITERATIONS`] solver iterations over the world's. With the
+/// world's alone long chains of joints never converged, and a corpse in
+/// five crept for good; with more while they still fly, the landing of
+/// some threw them back up. TODO(unverified): Havok's solver settings are
+/// not public; both measured here.
+const SETTLING_SPEED: f32 = 3.0;
+/// See [`SETTLING_SPEED`].
+const SETTLE_ITERATIONS: usize = 4;
+
+/// What waits for a ragdoll yet to be made.
+#[derive(Debug, Default)]
+pub(super) struct Push {
+    /// The velocity for every body.
+    all: Vec3,
+    /// A blow's velocity and where it lands.
+    blow: Option<(Vec3, Vec3)>,
+    /// The step it was last added to.
+    at: u64,
+}
 
 /// The bit a severed head's key has over its actor's ([`head_key`]).
 pub(super) const HEAD_BIT: u64 = 1 << 62;
@@ -289,10 +322,26 @@ fn authored_inertia(mass: MassProperties, inertia: Option<glam::Mat3>) -> MassPr
     let Some(i) = inertia else {
         return mass;
     };
-    let authored = MassProperties::with_inertia_matrix(
+    // The axes are sought on a tensor of about 1 and the moments scaled
+    // back: the search's tolerances are absolute, and lose the axes of a
+    // small actor's.
+    let size = i
+        .to_cols_array()
+        .into_iter()
+        .fold(0.0f32, |a, b| a.max(b.abs()));
+    if !(size.is_finite() && size > 0.0) {
+        return mass;
+    }
+    let unit = MassProperties::with_inertia_matrix(
         mass.local_com,
         mass.mass(),
-        Matrix::from_cols_array(&i.to_cols_array()),
+        Matrix::from_cols_array(&i.to_cols_array().map(|v| v / size)),
+    );
+    let authored = MassProperties::with_principal_inertia_frame(
+        mass.local_com,
+        mass.mass(),
+        unit.principal_inertia() * size,
+        unit.principal_inertia_local_frame,
     );
     let least = mass.principal_inertia().max_element() * LEAST_INERTIA;
     let moments = authored.principal_inertia();
@@ -329,7 +378,7 @@ impl CollisionWorld {
         velocity: Vec3,
     ) -> usize {
         self.remove_ragdoll(key);
-        self.make_ragdoll(key, model, xf, start, velocity)
+        self.make_ragdoll(key, model, xf, start, velocity, None)
     }
 
     /// [`CollisionWorld::add_ragdoll`], `key` having none.
@@ -340,6 +389,7 @@ impl CollisionWorld {
         xf: Mat4,
         start: &dyn Fn(u32) -> Option<Mat4>,
         velocity: Vec3,
+        blow: Option<(Vec3, Vec3)>,
     ) -> usize {
         let (scale, _, _) = xf.to_scale_rotation_translation();
         let scale = scale.x.abs();
@@ -370,7 +420,7 @@ impl CollisionWorld {
             let rb = RigidBodyBuilder::dynamic()
                 .pose(pose)
                 .linvel(havok_point(velocity))
-                .linear_damping(b.params.linear_damping.max(0.1))
+                .linear_damping(b.params.linear_damping.max(0.0))
                 // The skeleton's: a floor of our own slowed every limb.
                 // A negative one would feed the spin.
                 .angular_damping(b.params.angular_damping.max(0.0))
@@ -412,6 +462,9 @@ impl CollisionWorld {
                     tumble: None,
                 },
             );
+            if let Some((v, at)) = blow {
+                self.apply_blow(key, v, at);
+            }
             // A save's pose for it: it lies as it fell (the save's
             // velocity replaces the one given), its head where it
             // rolled.
@@ -441,10 +494,7 @@ impl CollisionWorld {
         velocity: Vec3,
     ) -> usize {
         let rig = self.skeleton_rig(path);
-        let push = self
-            .pending_pushes
-            .remove(&key)
-            .map_or(Vec3::ZERO, |(v, _)| v);
+        let push = self.pending_pushes.remove(&key).unwrap_or_default();
         // Made again (drawn again: beheaded) while it falls: it goes on
         // moving as it was.
         let moving = self.ragdoll_velocity(key).unwrap_or(Vec3::ZERO);
@@ -458,7 +508,8 @@ impl CollisionWorld {
             let m = inv * now * rest.inverse();
             m.is_finite().then_some(m)
         };
-        let n = self.make_ragdoll(key, &rig.model, xf, &start, velocity + push + moving);
+        let v = velocity + push.all + moving;
+        let n = self.make_ragdoll(key, &rig.model, xf, &start, v, push.blow);
         if let Some(r) = self.ragdolls.get_mut(&key) {
             let names: Vec<String> = r
                 .bodies
@@ -469,7 +520,7 @@ impl CollisionWorld {
             r.rig = Some(rig);
             r.tumble = tumble;
         }
-        if push != Vec3::ZERO {
+        if push.all != Vec3::ZERO || push.blow.is_some() {
             self.arm_tumble(key);
         }
         n
@@ -636,16 +687,8 @@ impl CollisionWorld {
             return;
         }
         let Some(r) = self.ragdolls.get(&key) else {
-            if self.pending_pushes.len() < MAX_PENDING_PUSHES
-                || self.pending_pushes.contains_key(&key)
-            {
-                let steps = self.steps;
-                let p = self
-                    .pending_pushes
-                    .entry(key)
-                    .or_insert((Vec3::ZERO, steps));
-                p.0 += velocity;
-                p.1 = steps;
+            if let Some(p) = self.pending_push(key) {
+                p.all += velocity;
             }
             return;
         };
@@ -656,6 +699,130 @@ impl CollisionWorld {
             }
         }
         self.arm_tumble(key);
+    }
+
+    /// Strikes `key`'s ragdoll with a blow that moves the whole body at
+    /// `velocity` (game units a second) and lands at `place` (world, game
+    /// units; it need not be on a body): see the module docs. Kept for it
+    /// when it is yet to be made. Without a finite place it is a push of
+    /// the whole body.
+    pub fn strike_ragdoll(&mut self, key: u64, velocity: Vec3, place: Vec3) {
+        if !velocity.is_finite() {
+            return;
+        }
+        if !place.is_finite() {
+            return self.push_ragdoll(key, velocity);
+        }
+        if !self.ragdolls.contains_key(&key) {
+            if let Some(p) = self.pending_push(key) {
+                let before = p.blow.map_or(Vec3::ZERO, |b| b.0);
+                p.blow = Some((before + velocity, place));
+            }
+            return;
+        }
+        self.apply_blow(key, velocity, place);
+        self.arm_tumble(key);
+    }
+
+    /// The entry of what waits for `key`'s ragdoll, unless too many wait.
+    fn pending_push(&mut self, key: u64) -> Option<&mut Push> {
+        if self.pending_pushes.len() >= MAX_PENDING_PUSHES
+            && !self.pending_pushes.contains_key(&key)
+        {
+            return None;
+        }
+        let at = self.steps;
+        let p = self.pending_pushes.entry(key).or_default();
+        p.at = at;
+        Some(p)
+    }
+
+    /// [`CollisionWorld::strike_ragdoll`] on the ragdoll there is.
+    fn apply_blow(&mut self, key: u64, velocity: Vec3, place: Vec3) {
+        let Some(r) = self.ragdolls.get(&key) else {
+            return;
+        };
+        let at = havok_point(place);
+        // Each body's handle, mass and centre, and the struck one: the
+        // nearest to the place, with the point of it met.
+        let mut bodies = Vec::with_capacity(r.bodies.len());
+        let mut struck: Option<(f32, usize, Vector)> = None;
+        for &(_, h) in &r.bodies {
+            let Some(b) = self.physics.bodies.get_mut(h) else {
+                continue;
+            };
+            // A body not stepped yet has no mass of its own so far.
+            b.recompute_mass_properties_from_colliders(&self.physics.colliders);
+            let Some(c) = b
+                .colliders()
+                .first()
+                .and_then(|&c| self.physics.colliders.get(c))
+            else {
+                continue;
+            };
+            let centre = b.position().transform_point(c.mass_properties().local_com);
+            let met = c.shape().project_point(c.position(), at, true).point;
+            let gap = (met - at).length();
+            if struck.is_none_or(|s| gap < s.0) {
+                struck = Some((gap, bodies.len(), met));
+            }
+            bodies.push((h, b.mass(), centre));
+        }
+        let Some((_, struck, met)) = struck else {
+            return;
+        };
+        // How far the place counts for: half the body's own reach.
+        let reach = bodies
+            .iter()
+            .map(|b| (b.2 - bodies[0].2).length())
+            .fold(0.0, f32::max)
+            * 0.5;
+        let near = |centre: Vector| {
+            let d = (centre - met).length() / reach.max(1.0e-3);
+            1.0 / (1.0 + d * d)
+        };
+        let mass: f32 = bodies.iter().map(|b| b.1).sum();
+        let weighed: f32 = bodies.iter().map(|b| b.1 * near(b.2)).sum();
+        if !(weighed > 0.0 && (mass / weighed).is_finite()) {
+            return;
+        }
+        for (i, &(h, m, centre)) in bodies.iter().enumerate() {
+            let share = 1.0 - BY_PLACE + BY_PLACE * near(centre) * mass / weighed;
+            let gain = havok_point(velocity * share);
+            if !gain.is_finite() {
+                continue;
+            }
+            let Some(b) = self.physics.bodies.get_mut(h) else {
+                continue;
+            };
+            if i == struck {
+                b.apply_impulse_at_point(gain * m, met, true);
+            } else {
+                let v = b.linvel();
+                b.set_linvel(v + gain, true);
+            }
+        }
+    }
+
+    /// After a step: the settling ragdolls get more of the solver
+    /// ([`SETTLING_SPEED`]). Those asleep are left alone.
+    pub(super) fn settle_ragdolls(&mut self) {
+        for r in self.ragdolls.values() {
+            let bodies = &self.physics.bodies;
+            let settling = r.bodies.iter().all(|&(_, h)| {
+                bodies
+                    .get(h)
+                    .is_none_or(|b| b.linvel().length() < SETTLING_SPEED)
+            });
+            let want = if settling { SETTLE_ITERATIONS } else { 0 };
+            for &(_, h) in &r.bodies {
+                if let Some(b) = self.physics.bodies.get_mut(h)
+                    && !b.is_sleeping()
+                {
+                    b.set_additional_solver_iterations(want);
+                }
+            }
+        }
     }
 
     /// The height of `r`'s lowest body and how fast its first goes up
@@ -760,7 +927,7 @@ impl CollisionWorld {
         }
         let now = self.steps;
         self.pending_pushes
-            .retain(|_, (_, at)| now <= *at + PENDING_PUSH_STEPS);
+            .retain(|_, p| now <= p.at + PENDING_PUSH_STEPS);
     }
 
     /// The mean velocity of `key`'s ragdoll's bodies (game units a
@@ -1120,6 +1287,7 @@ pub fn placed_pose(model: &ModelCollision, xf: Mat4, placed: &[PlacedBone]) -> H
 mod tests {
     use super::*;
     use crate::world::tests::{floor, steps, world};
+    use glam::Mat3;
 
     /// A standing chain: pelvis, spine, head.
     fn chain() -> ModelCollision {
@@ -1197,6 +1365,99 @@ mod tests {
         }
     }
 
+    /// The velocity (game units a second) of the pelvis and the head of
+    /// the chain standing still, after a blow or push of 100 along x.
+    fn hit(place: Option<Vec3>, made_after: bool) -> (Vec3, Vec3, f32) {
+        let mut w = world();
+        chain_rig(&mut w, "meshes/s.nif");
+        let v = Vec3::new(100.0, 0.0, 0.0);
+        let make = |w: &mut CollisionWorld| {
+            w.add_actor_ragdoll(3, "meshes/s.nif", Mat4::IDENTITY, &|_| None, Vec3::ZERO)
+        };
+        if !made_after {
+            make(&mut w);
+        }
+        match place {
+            Some(at) => w.strike_ragdoll(3, v, at),
+            None => w.push_ragdoll(3, v),
+        }
+        if made_after {
+            make(&mut w);
+        }
+        let bodies: Vec<_> = w.ragdolls[&3]
+            .bodies
+            .iter()
+            .map(|&(_, h)| &w.physics.bodies[h])
+            .collect();
+        let speed = |i: usize| game_point(bodies[i].linvel());
+        // All three weigh the same.
+        let mean = (speed(0) + speed(1) + speed(2)) / 3.0;
+        assert!((mean - v).length() < 0.5, "as strong on the whole: {mean}");
+        let spin = bodies
+            .iter()
+            .map(|b| b.angvel().length())
+            .fold(0.0, f32::max);
+        (speed(0), speed(2), spin)
+    }
+
+    #[test]
+    fn a_blow_moves_most_where_it_lands_and_a_push_moves_all_alike() {
+        for made_after in [false, true] {
+            let (pelvis, head, spin) = hit(Some(Vec3::new(-20.0, 0.0, 135.0)), made_after);
+            assert!(head.x > pelvis.x * 1.5, "head {head} pelvis {pelvis}");
+            assert!(spin > 0.5, "off its centre it turns: {spin}");
+            let (pelvis, head, _) = hit(Some(Vec3::new(-20.0, 0.0, 62.0)), made_after);
+            assert!(pelvis.x > head.x * 1.5, "head {head} pelvis {pelvis}");
+            let (pelvis, head, spin) = hit(None, made_after);
+            assert!(
+                (head - pelvis).length() < 1e-3 && spin == 0.0,
+                "{head} {pelvis}"
+            );
+        }
+    }
+
+    /// A flying ragdoll gets the world's iterations, one settling more.
+    #[test]
+    fn a_settling_ragdoll_gets_more_of_the_solver() {
+        let mut w = world();
+        floor(&mut w);
+        let at = Mat4::from_translation(Vec3::new(0.0, 0.0, 1000.0));
+        w.add_ragdoll(7, &chain(), at, &|_| None, Vec3::new(400.0, 0.0, 0.0));
+        let extra = |w: &CollisionWorld| {
+            w.physics.bodies[w.ragdolls[&7].bodies[0].1].additional_solver_iterations()
+        };
+        steps(&mut w, 1);
+        assert_eq!(extra(&w), 0);
+        steps(&mut w, 600);
+        assert_eq!(extra(&w), SETTLE_ITERATIONS);
+    }
+
+    /// A corpse asleep wakes to a blow, a lone ball takes it whole, and a
+    /// blow still waiting does not cross a load.
+    #[test]
+    fn a_blow_reaches_a_sleeping_corpse_and_a_lone_head_and_no_loaded_game() {
+        let mut w = world();
+        floor(&mut w);
+        chain_rig(&mut w, "meshes/s.nif");
+        w.add_actor_ragdoll(3, "meshes/s.nif", Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        steps(&mut w, 900);
+        assert!(w.ragdoll_asleep(3));
+        let v = Vec3::new(100.0, 0.0, 0.0);
+        w.strike_ragdoll(3, v, Vec3::new(0.0, 0.0, 500.0));
+        assert!(!w.ragdoll_asleep(3));
+
+        let at = Mat4::from_translation(Vec3::new(200.0, 0.0, 150.0));
+        assert!(w.add_head(5, at, Vec3::ZERO));
+        w.strike_ragdoll(head_key(5), v, Vec3::new(0.0, 0.0, 150.0));
+        let head = w.ragdolls[&head_key(5)].bodies[0].1;
+        let got = game_point(w.physics.bodies[head].linvel());
+        assert!((got - v).length() < 0.5, "{got}");
+
+        w.strike_ragdoll(9, v, Vec3::ZERO);
+        w.restore_ragdolls(Vec::new());
+        assert!(w.pending_pushes.is_empty());
+    }
+
     #[test]
     fn a_load_ends_the_falls_under_way() {
         let mut w = world();
@@ -1225,6 +1486,30 @@ mod tests {
             .collect()
     }
 
+    /// A small actor's tensors are tiny, and no less exact for it.
+    #[test]
+    fn a_tiny_tensor_keeps_its_moments_and_axes() {
+        for size in [1.0f32, 1e-3, 1e-5, 1e-7] {
+            for k in 0..40 {
+                let k = k as f32;
+                let turn = Mat3::from_euler(glam::EulerRot::XYZ, k * 0.7, k * 0.31, k * 1.3);
+                let moments = Vec3::new(3.0, 2.9, 1.0) * size;
+                let tensor = turn * Mat3::from_diagonal(moments) * turn.transpose();
+                let mass = MassProperties::new(Vector::ZERO, 1.0, Vector::splat(size));
+                let got = authored_inertia(mass, Some(tensor));
+                let frame = Mat3::from_quat(quat_of(&got.principal_inertia_local_frame));
+                let m = got.principal_inertia();
+                let back =
+                    frame * Mat3::from_diagonal(Vec3::new(m.x, m.y, m.z)) * frame.transpose();
+                let off = (back - tensor)
+                    .to_cols_array()
+                    .into_iter()
+                    .fold(0.0f32, |a, b| a.max(b.abs()));
+                assert!(off < 1e-3 * size, "{size} {k}: off by {off}");
+            }
+        }
+    }
+
     /// A limb turns by what its skeleton says, not by the capsule's shape
     /// nor with a damping of our own.
     #[test]
@@ -1235,10 +1520,15 @@ mod tests {
             for p in &mut model.parts {
                 p.inertia = inertia.map(glam::Mat3::from_diagonal);
                 p.body.angular_damping = damping;
+                p.body.linear_damping = damping;
             }
             let mut w = world();
             let xf = Mat4::from_scale(Vec3::splat(scale));
             assert_eq!(w.add_ragdoll(7, &model, xf, &|_| None, Vec3::ZERO), 3);
+            for &(_, h) in &w.ragdolls[&7].bodies {
+                let b = &w.physics.bodies[h];
+                assert_eq!(b.linear_damping(), b.angular_damping());
+            }
             turning(&w, 7)
         };
         let sorted = |v: Vec3| {
@@ -1544,6 +1834,28 @@ mod tests {
         w.remove_ragdoll(head_key(5));
         assert!(w.head(5).is_none());
         assert!(w.ragdoll(5).is_some(), "the body stays");
+    }
+
+    /// Nothing hostile in a blow reaches the bodies.
+    #[test]
+    fn a_blow_from_nowhere_or_of_nothing_breaks_nothing() {
+        let mut w = world();
+        chain_rig(&mut w, "meshes/s.nif");
+        let v = Vec3::new(100.0, 0.0, 0.0);
+        w.add_actor_ragdoll(3, "meshes/s.nif", Mat4::IDENTITY, &|_| None, Vec3::ZERO);
+        for place in [
+            Vec3::NAN,
+            Vec3::INFINITY,
+            Vec3::splat(1e30),
+            Vec3::splat(f32::MAX),
+            Vec3::ZERO,
+        ] {
+            w.strike_ragdoll(3, v, place);
+            w.strike_ragdoll(3, Vec3::NAN, place);
+        }
+        steps(&mut w, 5);
+        let places = w.ragdoll_places(3).unwrap();
+        assert!(places.iter().all(|p| p.is_finite()), "{places:?}");
     }
 
     /// A push for a ragdoll that never comes is dropped after a while,

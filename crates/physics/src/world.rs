@@ -704,7 +704,7 @@ pub struct CollisionWorld {
     skeletons: HashMap<String, Arc<ragdoll::SkeletonRig>>,
     /// Pushes for ragdolls yet to be made ([`CollisionWorld::push_ragdoll`])
     /// and the step each was last given at.
-    pending_pushes: HashMap<u64, (Vec3, u64)>,
+    pending_pushes: HashMap<u64, ragdoll::Push>,
     /// Ragdolls' falls ended and not yet taken
     /// ([`CollisionWorld::take_ragdoll_falls`]).
     ragdoll_falls: Vec<(u64, f32)>,
@@ -2135,6 +2135,7 @@ impl CollisionWorld {
         self.physics.step_with_events(&Hooks, &());
         self.break_joints();
         self.after_step();
+        self.settle_ragdolls();
         self.step_falls();
         let took = t.elapsed();
         self.steps += 1;

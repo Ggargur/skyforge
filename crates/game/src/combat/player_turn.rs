@@ -35,7 +35,7 @@ use crate::ai::AiDriver;
 use crate::buttons::{Buttons, Held};
 use crate::combat::swing::Press;
 use crate::combat::world_blow::WorldBlow;
-use crate::combat::{Blow, BlowKind, Swing, death_push};
+use crate::combat::{Blow, BlowKind, PLAYER_HEIGHT, Swing, death_push};
 use crate::controls::ControlSettings;
 use crate::crime::{Law, LawEvent, Notice};
 use crate::player::{Act, Death, DeathStep};
@@ -205,8 +205,9 @@ pub struct PlayerTurnOutcome {
     /// The swings and arrows that met the world since the last turn.
     pub world_blows: Vec<WorldBlow>,
     /// The velocity each killing blow gives the corpse it makes, by
-    /// victim.
-    pub kill_pushes: Vec<(GlobalFormId, Vec3)>,
+    /// victim, and where it lands on it (a weapon's; none for a spell,
+    /// which throws the whole body).
+    pub kill_pushes: Vec<(GlobalFormId, Vec3, Option<Vec3>)>,
     /// The camera moves of this turn, in order.
     pub camera: Vec<CameraMove>,
     /// The acts that are the viewer's own, in the order they came.
@@ -284,7 +285,9 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
             && let (Some(from), Some(to)) = (l.from, l.to)
         {
             let push = death_push(&f.driver.combat.config, b, to - from);
-            out.kill_pushes.push((b.target, push));
+            let tall = f.driver.ai.actor(b.attacker).map(|a| a.capsule().height);
+            let at = blow_place(b, from, tall.unwrap_or(PLAYER_HEIGHT));
+            out.kill_pushes.push((b.target, push, at));
         }
         // A stream lands a little every frame: by the ten points.
         if b.kind == BlowKind::Spell
@@ -491,6 +494,17 @@ fn landed(f: &CombatFrame<'_, '_>, blows: &[Blow]) -> Vec<Landed> {
             to: feet_of(f, blow.target),
         })
         .collect()
+}
+
+/// How high up its attacker, as a share of its height, a blow with no
+/// known place comes from. TODO(unverified): where a swing lands is not
+/// followed; a tall attacker's lands high on a small body.
+const BLOW_HEIGHT: f32 = 0.75;
+
+/// Where a killing `b` lands, its attacker standing at `feet`, `tall`
+/// units high; `None` for a spell, which throws the whole body.
+fn blow_place(b: &Blow, feet: Vec3, tall: f32) -> Option<Vec3> {
+    (b.kind != BlowKind::Spell).then(|| b.at.unwrap_or(feet + Vec3::Z * tall * BLOW_HEIGHT))
 }
 
 /// The nearest living actor (the armed before the rest: horses and

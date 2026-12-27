@@ -2025,6 +2025,7 @@ impl Combat {
             sneak: 1.0,
             source: None,
             blocked_with: None,
+            at: None,
         };
         if self.blows.len() < MAX_BLOWS {
             self.blows.push(blow);
