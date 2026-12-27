@@ -138,7 +138,8 @@ An actor farther than the full radius from the player walks the navmesh without
 collision, so no shut gate or locked door holds it. One running a package from
 a default list therefore does not walk for it until there is collision under it
 (the caged wolves of `CragslaneCavern01`, the spiders of `Harmugstahl01`). Its
-own, alias and scene packages walk at any distance.
+own, alias and scene packages walk at any distance. A horse with a cart tied
+to it is the exception ([Carts](physics.md#carts)): it waits for the ground.
 
 An actor whose race has "Can't Open Doors" (CK wiki
 [Race](https://ck.uesp.net/wiki/Race): skeevers, spiders, chaurus, dogs) opens

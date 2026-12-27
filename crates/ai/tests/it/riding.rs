@@ -24,6 +24,8 @@ const STAY: u32 = 0x202;
 
 struct Host {
     refs: HashMap<GlobalFormId, Vec3>,
+    /// The horse has a cart tied to it.
+    cart: bool,
 }
 
 impl AiHost for Host {
@@ -39,6 +41,9 @@ impl AiHost for Host {
         _: Option<GlobalFormId>,
     ) -> Option<GlobalFormId> {
         None
+    }
+    fn draws_cart(&mut self, actor: GlobalFormId) -> bool {
+        self.cart && actor == gid(HORSE)
     }
 }
 
@@ -73,6 +78,8 @@ struct World {
     nav: NavWorld,
     host: Host,
     player: Vec3,
+    /// The ground is loaded up to this far along x.
+    ground: f32,
 }
 
 impl World {
@@ -100,12 +107,15 @@ impl World {
             nav: floor_nav(),
             host: Host {
                 refs: HashMap::from([(gid(MARKER), Vec3::new(2400.0, 500.0, 0.0))]),
+                cart: false,
             },
+            ground: f32::INFINITY,
         }
     }
 
     fn tick(&mut self, seconds: f32) -> Vec<AiEvent> {
         let mut events = Vec::new();
+        let ground = self.ground;
         for _ in 0..(seconds * 30.0) as usize {
             let (e, _) = self.ai.tick(
                 Frame {
@@ -114,7 +124,7 @@ impl World {
                     nav: &self.nav,
                     collision: None,
                     player: self.player,
-                    ground_ready: &|_| true,
+                    ground_ready: &|p| p.x < ground,
                 },
                 &mut self.host,
             );
@@ -434,4 +444,27 @@ fn a_far_rider_goes_by_its_own_package_not_its_horses_default_one() {
     w.tick(10.0);
     assert!(w.mounted());
     assert!(w.feet(HORSE).x > 1000.0, "{}", w.feet(HORSE));
+}
+
+/// A cart stays where the ground under it is not loaded: the horse that
+/// draws it waits there too, near the player or far, rather than walk on
+/// alone.
+#[test]
+fn a_horse_drawing_a_cart_waits_for_the_ground_to_load() {
+    for (cart, player) in [(true, 1500.0), (true, 100_000.0), (false, 100_000.0)] {
+        let mut w = World::new();
+        w.host.cart = cart;
+        w.player.x = player;
+        w.ground = 1000.0;
+        w.tick(40.0);
+        let at = w.feet(HORSE).x;
+        if cart {
+            assert!((900.0..1100.0).contains(&at), "{at}");
+            w.ground = f32::INFINITY;
+            w.tick(40.0);
+            assert!(w.feet(HORSE).x > 2300.0, "{}", w.feet(HORSE));
+        } else {
+            assert!(at > 2300.0, "no cart: {at}");
+        }
+    }
 }
