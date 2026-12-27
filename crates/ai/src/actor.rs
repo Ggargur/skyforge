@@ -76,7 +76,10 @@ use crate::greet::Greet;
 use crate::locomotion::{ClipBlend, GaitBlend, Mover, Steer, turn_toward, within};
 use crate::navmesh::{NavWorld, Path, PathError, PathLimits, PathSearch, STAND_TOLERANCE};
 use crate::package::{Choice, Location, Package, ProcedureKind, Target, select};
-use crate::procedure::{ACTIVATE_REACH, Activity, Allow, Links, MoveStatus, Order, Phase, ProcInput, Procedure, arrival_tolerance, Ordered};
+use crate::procedure::{
+    ACTIVATE_REACH, Activity, Allow, Links, MoveStatus, Order, Ordered, Phase, ProcInput,
+    Procedure, arrival_tolerance,
+};
 use crate::rng::Rng;
 use crate::time::{GameTime, SleepHours};
 use sky_records::package::PackageSchedule;

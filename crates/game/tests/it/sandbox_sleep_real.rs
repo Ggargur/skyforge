@@ -48,7 +48,12 @@ fn a_sandbox_sleeps_at_night_through_a_talk_and_a_save_and_gets_up() {
     assert_eq!(activity(&r).1, bed, "longer than a timed use");
 
     // Spoken to, she stays where she is.
-    r.session.ai_mut().expect("ai").driver.ai.talk(FRALIA, Some(0.0));
+    r.session
+        .ai_mut()
+        .expect("ai")
+        .driver
+        .ai
+        .talk(FRALIA, Some(0.0));
     run(&mut r, 5);
     assert_eq!(activity(&r).1, bed);
     r.session.ai_mut().expect("ai").driver.ai.talk(FRALIA, None);
