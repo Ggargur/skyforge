@@ -5,6 +5,7 @@ use crate::common;
 
 use common::real::{self, Place};
 use common::{Headless, boot};
+use sky_game::session::{Input, Pointer};
 use sky_world::testutil as fx;
 use winit::keyboard::KeyCode;
 
@@ -101,4 +102,113 @@ fn a_global_set_from_the_console_is_saved() {
     });
     r.wait(2);
     assert_eq!(value(&mut r), Some(7.0));
+}
+
+/// The free camera moves the picture and takes the movement keys and the
+/// mouse; the player stays.
+#[test]
+fn the_camera_goes_where_it_is_put_and_the_player_stays() {
+    let mut r = ready();
+    let player = *r.session.camera();
+    assert!(r.console("cam").contains("on the player"));
+    let said = r.console("cam 10 20 300 90 30");
+    assert!(said.contains("10.0 20.0 300.0, heading 90, pitch 30, not drawn"), "{said}");
+    let seen = r.step(&Input::default()).camera;
+    assert_eq!(seen.position, glam::Vec3::new(10.0, 20.0, 300.0));
+    assert!((seen.pitch + 30f32.to_radians()).abs() < 1e-4);
+    assert!(r.console("state").contains("models in"));
+    r.hold(KeyCode::KeyW, 10);
+    r.step(&Input {
+        pointer: vec![Pointer::Motion { dx: 40.0, dy: 0.0 }],
+        ..Input::default()
+    });
+    let flown = r.step(&Input::default()).camera;
+    assert!(flown.position.distance(seen.position) > 1.0);
+    assert!(flown.yaw != seen.yaw);
+    let now = *r.session.camera();
+    // The inn has no floor, so he may settle; he does not walk.
+    assert!(now.position.truncate().distance(player.position.truncate()) < 1.0, "{now:?} {player:?}");
+    assert_eq!((now.yaw, now.pitch), (player.yaw, player.pitch));
+    r.console("tfc");
+    assert!(!r.console("state").contains("camera free"));
+    assert_eq!(r.step(&Input::default()).camera.position.x, now.position.x);
+}
+
+/// `tfc 1` stops the world; leaving the space puts the camera back and
+/// starts it again. A load does too.
+#[test]
+fn a_stopped_world_waits_and_the_camera_does_not_follow_a_load_or_a_trip() {
+    let mut r = ready();
+    r.console("set timescale to 3600");
+    r.console("tfc 1");
+    assert!(r.session.world_paused());
+    let hour = |r: &mut Headless| {
+        let state = r.console("state");
+        state.lines().find(|l| l.starts_with("day")).map(str::to_owned)
+    };
+    let still = hour(&mut r);
+    r.wait(20);
+    assert_eq!(hour(&mut r), still);
+    r.console("tfc");
+    r.wait(20);
+    assert_ne!(hour(&mut r), still);
+
+    r.quicksave();
+    r.console("cam 1 2 3 0 0");
+    r.console("tfc");
+    r.console("tfc 1");
+    r.tap(KeyCode::F9);
+    r.until("the load", 60, |s, _| !s.world_paused());
+    assert!(!r.console("state").contains("camera free"));
+
+    for line in [
+        "tfc 2",
+        "cam 1 2 3",
+        "cam 1 2 3 NaN 0",
+        "cam 1e30 0 0 0 0",
+        "cam 0 face",
+        "cam ffffffff face",
+    ] {
+        assert!(r.session.console_checked(line).is_err(), "{line}");
+    }
+    r.console("cam 0 0 100 1e30 -1e30");
+    assert!(r.step(&Input::default()).camera.pitch.abs() < 1.6);
+}
+
+/// Going through a door leaves the camera's space: it is put away.
+#[test]
+fn a_trip_puts_the_camera_back_on_the_player() {
+    let mut r = ready();
+    let door = format!("{:X}", fx::INN_CELLAR_DOOR);
+    r.console(&format!("{door}.unlock"));
+    r.console("cam 0 0 100 0 0");
+    r.console(&format!("{door}.activate"));
+    let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < by && place(&mut r) == "place interior Inn" {
+        r.wait(1);
+    }
+    assert_ne!(place(&mut r), "place interior Inn");
+    r.wait(2);
+    assert_eq!(r.console("cam"), "camera on the player");
+}
+
+/// Over the game's data: before Orgnar's face, at his eyes' height, and
+/// his own place unchanged.
+#[test]
+#[ignore = "needs the game's data"]
+fn cam_stands_before_a_face() {
+    let Some(mut r) = real::start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    r.until("Orgnar to be run", 60, |s, _| {
+        s.console_checked("cam 13486 face").is_ok()
+    });
+    let orgnar = sky_loadorder::GlobalFormId::new(0, 0x13486);
+    let camera = r.step(&Input::default()).camera;
+    let rt = r.session.runtime().expect("runtime");
+    let feet = glam::Vec3::from(rt.position(orgnar).expect("placed"));
+    let off = camera.position - feet;
+    assert!(off.truncate().length() < 120.0, "{off}");
+    assert!((90.0..140.0).contains(&off.z), "{off}");
+    assert!(camera.forward().dot(-off) > 0.0, "it looks back at him");
 }

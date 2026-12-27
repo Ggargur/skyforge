@@ -153,14 +153,14 @@ Pull requests that could change frame cost report these numbers.
 `Session::console(line)` runs one line of the console and returns its answer:
 there is no menu yet (#607), and a program reaches it by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state`, `lookat` and `ai` are ours. Forms are hex ids through the load order (leading zeros
+`state`, `lookat`, `ai` and `cam` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
 
 | Command | Does |
 |---|---|
-| `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time |
+| `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, and the free camera while it is out |
 | `prid <ref>` | picks the reference |
 | `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
@@ -168,6 +168,8 @@ the commands.
 | `setstage <quest> <stage>` | as `SetStage` |
 | `setav <name> <value>`, `kill`, `resurrect`, `unlock` | the actor value's base; as `Kill` with no killer; as `Resurrect` (refused once the player's death is under way); unlocks |
 | `coc <cell>`, `player.moveto <ref> [x y z]` | one trip, as a load door's; refused while fast travel could not start. `coc` arrives at the `COCMarkerHeading`, else the newest `XMarkerHeading` or `XMarker` (CK wiki "CenterOnCell") |
+| `tfc [1]` | the original's free camera (UESP "Skyrim:Console"), and back: the movement keys and the mouse fly it, the player stands; `1` also stops the world. Only the picture moves: aim, ears, scripts' sight and the loaded cells stay the player's, whose body is drawn. A load or going to another space puts it back |
+| `cam [<x> <y> <z> <yaw> <pitch>]`, `cam <ref> face` | ours: the free camera to a place (angles as `player.setangle`'s), or level before an actor's face at its standing eye height (a seated or lying one's is lower; the dead are refused). Answers where it is and whether the scene's models are in (`not drawn yet` until a frame), as `state` does: wait for `models in`, then `look` |
 | `fw <weather> [1]` | as `ForceActive`; `1` keeps the place from replacing it |
 | `ai <ref>` | ours: of an actor, one thing a line: alive, dead or off and where; package, procedure and activity; the move, its goal and path; furniture held and in use; combat target and order; scene and phase; hands; the graph's states and clips with weights; what an idle has it hold. One the AI does not run (its cell is not loaded) says so; the player is `state`'s |
 | `set <global> to <value>` | `gamehour`, `timescale` (0 freezes the hour) and `gamedayspassed` set the clock; a load goes back to the launch's `timescale`. Days set forward move the game-time clock too (cell resets, vendors, update registrations; no actor is moved to where its day would have it); days set back, and `gamehour`, move the date and hour only. Any other global is kept in the save |
