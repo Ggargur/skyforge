@@ -118,7 +118,7 @@ fn god_mode_and_no_collision_are_the_players_and_a_load_ends_them() {
     let costs = |r: &mut Headless| {
         let rt = r.session.runtime_mut().expect("runtime");
         rt.set_voice_recovery(me, 30.0);
-        rt.damage_actor_value(me, "health", 5.0);
+        rt.damage_health(me, None, 5.0);
         rt.spend_magicka(me, 5.0);
         rt.spend_stamina(me, 5.0);
         rt.voice_recovery(me)
@@ -127,6 +127,10 @@ fn god_mode_and_no_collision_are_the_players_and_a_load_ends_them() {
     let before = ["health", "magicka", "stamina"].map(|n| av(&r, n));
     assert_eq!(costs(&mut r), 0.0);
     assert_eq!(["health", "magicka", "stamina"].map(|n| av(&r, n)), before);
+    // A script's damage is not kept off.
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.damage_actor_value(me, "health", 5.0);
+    assert_eq!(av(&r, "health"), before[0].map(|h| h - 5.0));
 
     assert_eq!(r.console("tcl"), "collision off");
     r.wait(1);

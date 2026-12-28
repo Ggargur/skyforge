@@ -670,7 +670,13 @@ impl State {
     pub fn av_damage(&mut self, id: GlobalFormId, name: &str, amount: f32) -> HitOutcome {
         let n = canonical(name);
         if n == HEALTH {
-            return self.damage_health(id, None, amount);
+            // God mode does not keep scripted damage off (UESP
+            // "Skyrim:Console": the Soul Cairn's lightning, the harmful
+            // light and darkness).
+            let god = std::mem::take(&mut self.god);
+            let outcome = self.damage_health(id, None, amount);
+            self.god = god;
+            return outcome;
         }
         if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
             s.damage -= amount.max(0.0);
