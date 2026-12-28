@@ -6,9 +6,11 @@ use std::sync::Arc;
 use glam::Vec3;
 use sky_audio::Listener;
 use sky_loadorder::GlobalFormId;
+use sky_ui::ItemMenuKind;
 
 use super::Session;
 use super::ai::PLAYER_BASE;
+use crate::audio::objects::Act;
 use crate::audio::{AudioFrame, AudioOut, GameAudio};
 use crate::physics::Mode;
 use crate::sky::Sky;
@@ -52,9 +54,23 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let out = start(&self.vfs);
-        self.audio = Some(GameAudio::new(out, Arc::clone(&self.world)));
+        self.audio = Some(GameAudio::with_files(
+            out,
+            Arc::clone(&self.world),
+            Arc::clone(&self.vfs),
+        ));
         self.load_sound_sliders();
         self.apply_volumes();
+    }
+
+    /// The reference whose container menu is up, its base and its place.
+    fn open_container_place(&self) -> Option<(GlobalFormId, GlobalFormId, Vec3)> {
+        let up = self.ui.as_ref()?.open_item_menu()?;
+        let id = self.items.container();
+        let id = id.filter(|_| up == ItemMenuKind::Container)?;
+        let sc = self.scripts.as_ref()?;
+        let at = sc.host.runtime()?.position(id)?;
+        Some((id, sc.host.base_of(id)?, Vec3::from(at)))
     }
 
     /// One frame of sound, heard from the camera. `world_dt` is the time
@@ -64,6 +80,10 @@ impl<A: AudioOut> Session<A> {
     // TODO(unverified): no public source says which of the original's
     // world sounds are held or muted under a menu.
     pub(super) fn update_audio(&mut self, dt: f32, world_dt: f32) {
+        // Taken whether or not there is audio to hear them.
+        let swings = self.scripts.as_mut().map(|s| s.host.take_door_swings());
+        let swings = swings.unwrap_or_default();
+        let container = self.open_container_place();
         let Some(audio) = self.audio.as_mut() else {
             return;
         };
@@ -107,6 +127,11 @@ impl<A: AudioOut> Session<A> {
         for s in &mut footsteps {
             s.ground = ground_under(&rig.world, s.feet, height);
         }
+        for (base, at, open) in swings {
+            let act = if open { Act::Open } else { Act::Close };
+            audio.play_object(base, act, at);
+        }
+        audio.show_container(container);
         let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
         // The weather is heard outdoors only.
         let weather = self

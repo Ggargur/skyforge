@@ -211,10 +211,10 @@ Open:
 ### Audio
 
 Done:
-- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus
+- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus, doors, containers, fires and other placed loops
 
 Open:
-- Speaker matrices, HRTF, sound conditions (#163); many world sounds: fires, doors, containers, swings (#516)
+- Speaker matrices, HRTF, sound conditions (#163); world sounds still unheard: picking up, eating, equipping, swings and what else animations raise (#516)
 
 ### Menus and HUD
 

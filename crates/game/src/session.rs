@@ -1286,6 +1286,9 @@ impl<A: AudioOut> Session<A> {
         }
         if !self.loading.up {
             self.update_audio(dt, world_dt);
+        } else if let Some(sc) = self.scripts.as_mut() {
+            // What swings under it is not heard, nor kept for later.
+            sc.host.take_door_swings();
         }
         self.go(scene);
         self.scripted_travel(scene);

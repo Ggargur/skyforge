@@ -1,6 +1,6 @@
-//! Ambient sound: the looping sound markers near the listener, the
-//! ambient loop of the acoustic space the listener is in, and the region
-//! sounds of the exterior cell the player stands in.
+//! Ambient sound: the looping sound markers and placed objects near the
+//! listener, the ambient loop of the acoustic space the listener is in, and
+//! the region sounds of the exterior cell the player stands in.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
