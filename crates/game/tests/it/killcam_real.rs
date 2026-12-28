@@ -217,7 +217,11 @@ fn the_first_and_last_filmed_frames_show_the_body() {
         let arms = r.scene.has_actor(VIEW_MODEL_KEY);
         assert_eq!(body, outside, "frame {frame}");
         assert_eq!(arms, !outside, "frame {frame}");
-        assert_eq!(outside, frame >= 5 && r.session.killcam_shot().is_some(), "{frame}");
+        assert_eq!(
+            outside,
+            frame >= 5 && r.session.killcam_shot().is_some(),
+            "{frame}"
+        );
         filmed += usize::from(outside);
         after += usize::from(filmed > 0 && !outside);
         if after > 5 {
@@ -248,7 +252,11 @@ fn a_refused_save_keeps_the_view_and_a_short_move_is_not_undone() {
     let mut to = [0.0f32; 3];
     for (axis, at) in ["x", "y", "z"].into_iter().zip(&mut to) {
         let said = r.console(&format!("{BANDIT}.getpos {axis}"));
-        *at = said.rsplit(' ').next().and_then(|w| w.parse().ok()).expect("number");
+        *at = said
+            .rsplit(' ')
+            .next()
+            .and_then(|w| w.parse().ok())
+            .expect("number");
     }
     let off = from + Vec3::X * 30.0 - Vec3::from(to);
     r.console(&format!(
@@ -280,7 +288,10 @@ fn a_killmove_on_the_player_is_filmed_through_its_death() {
             dead += usize::from(r.session.is_dead());
         }
     }
-    assert!(filmed > 60 && dead > 0, "filmed {filmed}, {dead} of them dead");
+    assert!(
+        filmed > 60 && dead > 0,
+        "filmed {filmed}, {dead} of them dead"
+    );
 }
 
 /// A load ends the filming of the player's death.
@@ -307,8 +318,12 @@ fn a_named_path_is_for_the_players_pair_alone() {
     let Some(mut r) = armed(true) else { return };
     let path = "KillCamSlowFrontSideFarA";
     let other = format!("000b6fdb.killmove {BANDIT} pa_KillMove1HMDecap {path}");
-    r.session.console_checked(&other).expect_err("no player in it");
-    r.console(&format!("player.killmove {BANDIT} pa_KillMove1HMDecap {path}"));
+    r.session
+        .console_checked(&other)
+        .expect_err("no player in it");
+    r.console(&format!(
+        "player.killmove {BANDIT} pa_KillMove1HMDecap {path}"
+    ));
     r.session
         .console_checked(&format!("player.killmove {BANDIT}"))
         .expect_err("one is playing");

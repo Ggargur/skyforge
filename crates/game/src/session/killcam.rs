@@ -185,9 +185,7 @@ impl<A: AudioOut> Session<A> {
                 .killcam
                 .pair
                 .as_ref()
-                .is_none_or(|p| {
-                    p.killer != k.attacker || p.victim != k.victim || p.since.is_some()
-                })
+                .is_none_or(|p| p.killer != k.attacker || p.victim != k.victim || p.since.is_some())
         {
             let killer_at = if k.attacker == me {
                 (self.rig.player().feet(), self.camera.yaw)
@@ -261,8 +259,7 @@ impl<A: AudioOut> Session<A> {
             *since += dt;
         }
         let playing = pair.clip.is_some_and(|clip| {
-            graph_of(pair.killer)
-                .is_some_and(|g| g.clips().iter().any(|c| c.animation == clip))
+            graph_of(pair.killer).is_some_and(|g| g.clips().iter().any(|c| c.animation == clip))
         });
         let over = pair.since.is_some_and(|s| !playing || s > LINGER);
         if let Some(camera) = &mut pair.camera {

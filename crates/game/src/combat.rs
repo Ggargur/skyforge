@@ -4723,9 +4723,7 @@ impl Combat {
     ) -> Option<String> {
         let player = rt.player();
         let clip = match graph {
-            Some(a) if a.would_play(&event) => {
-                Some(killmove::paired_file(a.project(), &event)?)
-            }
+            Some(a) if a.would_play(&event) => Some(killmove::paired_file(a.project(), &event)?),
             Some(_) => return None,
             None => None,
         };
