@@ -125,8 +125,9 @@ fn seen_from_the_block(r: &mut Headless) {
     assert!((20.0..60.0).contains(&over), "the eye {over} over the feet");
     let along = seen.position.truncate().distance(feet.truncate());
     assert!((60.0..130.0).contains(&along), "{along}");
-    assert!(seen.roll.abs() > 1.2, "roll {}", seen.roll);
-    assert!(seen.pitch.abs() < 0.5, "pitch {}", seen.pitch);
+    // The first person camera's: some 40 degrees over and 27 up.
+    assert!((0.5..0.9).contains(&seen.roll.abs()), "roll {}", seen.roll);
+    assert!((0.3..0.65).contains(&seen.pitch), "pitch {}", seen.pitch);
     let body = sky_game::player_body::PLAYER_KEY;
     assert!(!r.scene.instances.iter().any(|i| i.model == body));
 }
@@ -172,8 +173,8 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     for _ in 0..15 {
         step(r);
     }
-    // `FurnitureForce1stPerson`: from the head, low over the block and on
-    // its side, with no body to fill the view.
+    // `FurnitureForce1stPerson`: low over the block, rolled and looking up
+    // at the headsman, with no body to fill the view.
     seen_from_the_block(r);
 
     // Lying there, the AI still driving.
