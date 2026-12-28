@@ -194,6 +194,16 @@ fn the_player_staggers_in_both_views() {
         assert!(stamina(&r) < full - 30.0, "{} {full}", stamina(&r));
         r.wait(1500);
     }
+    // Staggered again while it reels: it still ends, and fights after.
+    say(&mut r, "player.stagger");
+    r.wait(30);
+    say(&mut r, "player.stagger");
+    r.wait(240);
+    assert!(!reels(&r), "a second blow does not hold it for good");
+    r.step(&Input::act(Act::Power));
+    r.wait(2);
+    assert!(stamina(&r) < 70.0, "{}", stamina(&r));
+    r.wait(1500);
     // Raised block, staggered: it comes down, and a load ends the reel.
     r.step(&Input::act(Act::Block));
     r.wait(30);

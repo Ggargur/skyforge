@@ -43,8 +43,9 @@ impl Combat {
         if self.in_killmove(player) {
             return;
         }
-        let owed = self.player.stagger.is_some_and(|s| s.lower_block);
-        let lower_block = std::mem::take(&mut self.player.blocking) || owed;
+        // Begun over, the graph may still play the one before.
+        let was = self.player.stagger.unwrap_or_default();
+        let lower_block = std::mem::take(&mut self.player.blocking) || was.lower_block;
         self.break_player_acts(player);
         let magnitude = magnitude
             .filter(|m| m.is_finite())
@@ -52,7 +53,8 @@ impl Combat {
         self.player.stagger = Some(Stagger {
             lower_block,
             tell: Some(magnitude),
-            ..Stagger::default()
+            playing: was.playing,
+            timer: 0.0,
         });
     }
 
