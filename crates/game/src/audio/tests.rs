@@ -1877,16 +1877,16 @@ fn cue(actor: u32, kind: cues::CueKind, name: &str) -> AnimSound {
 
 /// Asks, reads what is asked, and gives the frame that follows.
 fn cued(a: &mut GameAudio<Fake>, new: Vec<AnimSound>, at: Option<Vec3>) {
-    a.play_cues(new, &|_| at, &|_, _| None, Vec3::ZERO, 0.0);
+    a.play_cues(new, &|_, _| at, &|_, _| None, Vec3::ZERO, 0.0);
     for _ in 0..3 {
         a.settle(Duration::from_secs(5));
         let mut f = frame(Vec3::ZERO, &[], None);
         f.dt = 0.0;
         a.update(f);
-        a.play_cues(Vec::new(), &|_| at, &|_, _| None, Vec3::ZERO, 0.0);
+        a.play_cues(Vec::new(), &|_, _| at, &|_, _| None, Vec3::ZERO, 0.0);
     }
     // Long enough for the same event to count again.
-    a.play_cues(Vec::new(), &|_| at, &|_, _| None, Vec3::ZERO, 1.0);
+    a.play_cues(Vec::new(), &|_, _| at, &|_, _| None, Vec3::ZERO, 1.0);
 }
 
 #[test]
@@ -1903,6 +1903,22 @@ fn an_animations_sound_plays_once_where_its_actor_is_if_it_can_be_heard() {
     cued(&mut a, vec![cue(0xB00, Play, "Step")], Some(Vec3::X * 1e6));
     cued(&mut a, vec![cue(0xB00, Play, "Step")], None);
     assert_eq!(a.out.played.len(), 1);
+}
+
+#[test]
+fn the_dead_still_cry_out_but_keep_no_loop() {
+    let mut a = audio();
+    let dead = |_, looping: bool| (!looping).then_some(Vec3::X);
+    let both = |k| vec![cue(0xB00, k, "Step"), cue(0xB00, k, "Fire")];
+    for _ in 0..3 {
+        let new = both(cues::CueKind::Play);
+        a.play_cues(new, &dead, &|_, _| None, Vec3::ZERO, 1.0);
+        a.settle(Duration::from_secs(5));
+        a.update(frame(Vec3::ZERO, &[], None));
+    }
+    assert!(!a.out.played.is_empty());
+    let loops = a.out.played.iter().filter(|p| p.1.contains("fire")).count();
+    assert_eq!(loops, 0, "{:?}", a.out.played);
 }
 
 #[test]
@@ -1940,7 +1956,7 @@ fn an_animations_loop_plays_once_until_stopped_released_or_its_actor_goes() {
     // Stopped before it was read: it never starts.
     let mut b = audio();
     let now = vec![cue(0xB00, Play, "Fire")];
-    b.play_cues(now, &|_| at, &|_, _| None, Vec3::ZERO, 0.0);
+    b.play_cues(now, &|_, _| at, &|_, _| None, Vec3::ZERO, 0.0);
     cued(&mut b, vec![cue(0xB00, Stop, "Fire")], at);
     assert!(b.out.played.is_empty());
 }

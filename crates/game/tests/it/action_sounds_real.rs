@@ -114,5 +114,20 @@ fn the_sounds_of_a_crowd_and_of_a_fight_are_counted() {
             (now.update_time - before.update_time) / (now.frames - before.frames) as u32,
             now.update_max,
         );
+        // A save made mid fight: the load brings no sound of the fight
+        // left behind. The bandit does draw again (the port's load starts
+        // its fight over), and that draw is heard once.
+        if n == 2 {
+            assert!(now.cues_heard > before.cues_heard);
+            r.quicksave();
+            let from = asked(&r);
+            r.quickload();
+            r.wait(120);
+            let after = played(&r, from);
+            let has = |what| after.iter().filter(|p| p.contains(what)).count();
+            println!("after the load: {after:?}");
+            assert!(has("_draw") <= 1, "{after:?}");
+            assert_eq!(has("_sheathe") + has("/swing/"), 0, "{after:?}");
+        }
     }
 }

@@ -115,13 +115,14 @@ impl Cues {
 
 impl<O: AudioOut> GameAudio<O> {
     /// One frame of the animations' sounds: `place` says where an actor
-    /// sounds from now (`None`: it is gone or dead), `weapon` what its left
+    /// sounds from now, for a loop or not (`None`: it is gone; for a loop,
+    /// dead too, while a dying one still cries out), `weapon` what its left
     /// or right hand holds, `ear` where the listener is, `dt` the time the
     /// world moved.
     pub fn play_cues(
         &mut self,
         new: Vec<AnimSound>,
-        place: &dyn Fn(GlobalFormId) -> Option<Vec3>,
+        place: &dyn Fn(GlobalFormId, bool) -> Option<Vec3>,
         weapon: &dyn Fn(GlobalFormId, bool) -> Option<GlobalFormId>,
         ear: Vec3,
         dt: f32,
@@ -134,7 +135,7 @@ impl<O: AudioOut> GameAudio<O> {
                 return false;
             }
             if v.looping {
-                let Some(at) = place(v.actor) else {
+                let Some(at) = place(v.actor, true) else {
                     out.stop(v.voice, FADE);
                     return false;
                 };
@@ -160,7 +161,7 @@ impl<O: AudioOut> GameAudio<O> {
             }
             match cue.kind {
                 CueKind::Weapon { act, left } => {
-                    if let (Some(at), Some(held)) = (place(cue.actor), weapon(cue.actor, left)) {
+                    if let (Some(at), Some(held)) = (place(cue.actor, false), weapon(cue.actor, left)) {
                         self.play_object(held, act, at);
                     }
                 }
@@ -194,10 +195,10 @@ impl<O: AudioOut> GameAudio<O> {
     fn cue(
         &mut self,
         cue: &AnimSound,
-        place: &dyn Fn(GlobalFormId) -> Option<Vec3>,
+        place: &dyn Fn(GlobalFormId, bool) -> Option<Vec3>,
         ear: Vec3,
     ) -> bool {
-        let Some(at) = place(cue.actor) else {
+        let Some(at) = place(cue.actor, false) else {
             return true;
         };
         let Some(names) = &self.cues.names else {
@@ -220,7 +221,7 @@ impl<O: AudioOut> GameAudio<O> {
             && def
                 .attenuation
                 .is_some_and(|a| at.distance(ear) > a.max);
-        if again || far {
+        if again || far || (def.looping && place(cue.actor, true).is_none()) {
             return true;
         }
         let voice = play(

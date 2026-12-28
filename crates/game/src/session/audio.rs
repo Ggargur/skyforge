@@ -147,20 +147,20 @@ impl<A: AudioOut> Session<A> {
         }
         audio.show_container(container);
         // Where each sounds from, at head height: the player's graph's at
-        // the player. None for the dead and the gone.
+        // the player. None for the gone, and a loop of the dead.
         // TODO(unverified): no public source says from which point of an
         // actor its sounds come.
         let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
         let player = rig.player().feet() + Vec3::Z * EYE_HEIGHT;
         let driver = self.ai.as_ref().map(|a| &a.driver);
         let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
-        let place = |who| {
+        let place = |who, looping: bool| {
             if who == me {
                 return Some(player);
             }
             let feet = driver?.actor_feet(who)?;
             let dead = rt.is_some_and(|rt| rt.is_dead(who));
-            (!dead).then(|| feet + Vec3::Z * EYE_HEIGHT)
+            (!(looping && dead)).then(|| feet + Vec3::Z * EYE_HEIGHT)
         };
         // The weapon in the hand asked about; a draw or a sheathing with
         // none there is the other hand's.
