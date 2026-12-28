@@ -332,11 +332,10 @@ impl<A: AudioOut> Session<A> {
                 let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
                 let shake = rt.and_then(|rt| rt.camera_shake());
                 // The free camera is not shaken.
-                self.free_camera()
-                    .unwrap_or_else(|| {
-                        let seen = self.killcam_view().unwrap_or_else(|| self.view_camera());
-                        crate::view::shaken(seen, shake)
-                    })
+                self.free_camera().unwrap_or_else(|| {
+                    let seen = self.killcam_view().unwrap_or_else(|| self.view_camera());
+                    crate::view::shaken(seen, shake)
+                })
             }),
             eye: self
                 .free_camera()

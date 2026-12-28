@@ -84,10 +84,18 @@ fn the_first_leaf_that_passes_and_a_question_without_answer_fails() {
     let last = shot("failsafe", 0, 0, 0.0, 1.0);
     // Listed out of order: the previous links order them.
     let tree = CameraTree::from_nodes(vec![
-        (node(10, vec![cond(313, none.clone(), Equal, 1.0)], &[]), id(0), id(0)),
+        (
+            node(10, vec![cond(313, none.clone(), Equal, 1.0)], &[]),
+            id(0),
+            id(0),
+        ),
         (node(13, vec![], &[&last]), id(10), id(12)),
         (
-            node(12, vec![cond(518, none.clone(), GreaterOrEqual, 150.0)], &[&front]),
+            node(
+                12,
+                vec![cond(518, none.clone(), GreaterOrEqual, 150.0)],
+                &[&front],
+            ),
             id(10),
             id(11),
         ),
@@ -158,9 +166,14 @@ fn the_camera_stands_in_the_killers_frame_and_stops_at_walls() {
     let (at, look) = p.view(attacker, victim, &|_, _, _| None).expect("a view");
     // Facing +y: its right is +x, behind it -y.
     let up = Vec3::Z * ORIGIN_HEIGHT;
-    assert!(at.distance(Vec3::new(100.0, -50.0, 0.0) + up) < 0.01, "{at}");
+    assert!(
+        at.distance(Vec3::new(100.0, -50.0, 0.0) + up) < 0.01,
+        "{at}"
+    );
     assert!(look.distance(victim.0 + up) < 0.01, "{look}");
-    let (near, _) = p.view(attacker, victim, &|_, _, _| Some(60.0)).expect("a view");
+    let (near, _) = p
+        .view(attacker, victim, &|_, _, _| Some(60.0))
+        .expect("a view");
     assert!((near.distance(look) - (60.0 - WALL_GAP)).abs() < 0.01);
     let fp = Playback::new(&[shot("1st", 0, FIRST_PERSON, 0.0, 1.0)]).expect("shot");
     assert!(!fp.takes_view());

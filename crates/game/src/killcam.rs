@@ -146,7 +146,10 @@ impl CameraTree {
         let mut groups: HashMap<GlobalFormId, Vec<(usize, GlobalFormId)>> = HashMap::new();
         let mut nodes = Vec::with_capacity(list.len());
         for (node, parent, previous) in list {
-            groups.entry(parent).or_default().push((nodes.len(), previous));
+            groups
+                .entry(parent)
+                .or_default()
+                .push((nodes.len(), previous));
             nodes.push(node);
         }
         let children = groups
@@ -180,7 +183,13 @@ impl CameraTree {
         for id in world.ids_with_signature(*b"CAMS") {
             let shot = world.with_record(id, |_, body| {
                 let v = CameraShot::decode(body, false).ok()?;
-                let finite = |x: f32| if x.is_finite() { x.clamp(0.0, MAX_SHOT) } else { 0.0 };
+                let finite = |x: f32| {
+                    if x.is_finite() {
+                        x.clamp(0.0, MAX_SHOT)
+                    } else {
+                        0.0
+                    }
+                };
                 let model = v.model.replace('\\', "/").to_ascii_lowercase();
                 let path = (!model.is_empty()).then(|| {
                     let read = || {
@@ -431,7 +440,9 @@ impl Playback {
         let at = feet + Vec3::Z * ORIGIN_HEIGHT + turn * path.at(self.model_time);
         let ((aim, _), (other, _)) = pick(shot.target);
         let look = aim.lerp(other, shot.between / 100.0) + Vec3::Z * ORIGIN_HEIGHT;
-        let (dir, far) = (at - look).try_normalize().map(|d| (d, look.distance(at)))?;
+        let (dir, far) = (at - look)
+            .try_normalize()
+            .map(|d| (d, look.distance(at)))?;
         let kept = match ray(look, dir, far) {
             Some(hit) => (hit - WALL_GAP).max(1.0),
             None => far,

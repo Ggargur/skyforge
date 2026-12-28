@@ -17,7 +17,11 @@ fn killmove(third_person: bool) -> Option<Headless> {
     let mut r = start(Place::Cell("EmbershardMine01"), |c| {
         c.third_person = third_person;
     })?;
-    for line in ["tgm", "player.additem 00012eb7 1", "player.equipitem 00012eb7"] {
+    for line in [
+        "tgm",
+        "player.additem 00012eb7 1",
+        "player.equipitem 00012eb7",
+    ] {
         r.console(line);
     }
     r.wait(30);
@@ -83,7 +87,10 @@ fn in_first_person_the_tree_takes_a_first_person_shot_or_films_it() {
     let shot = r.session.killcam_shot().expect("a shot").to_owned();
     let view = r.step(&Input::default());
     let eye = r.session.camera().position;
-    eprintln!("first person: {shot}, {}", view.camera.position.distance(eye));
+    eprintln!(
+        "first person: {shot}, {}",
+        view.camera.position.distance(eye)
+    );
     assert_eq!(shot == "1stPCam", view.camera.position.distance(eye) < 20.0);
 }
 

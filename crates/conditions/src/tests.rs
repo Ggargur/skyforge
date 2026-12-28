@@ -1439,7 +1439,10 @@ fn camera_functions() {
         target: None,
     };
     for a in &asks {
-        assert!(!strict.evaluate(std::slice::from_ref(a), who, &mut m), "{a:?}");
+        assert!(
+            !strict.evaluate(std::slice::from_ref(a), who, &mut m),
+            "{a:?}"
+        );
     }
     assert_eq!(strict.unknown_functions().len(), 4);
     m.first_person = Some(true);

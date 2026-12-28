@@ -95,4 +95,6 @@ mod eval;
 mod tests;
 
 pub use cond::{Against, Cond, Param};
-pub use eval::{Crafting, Evaluator, FurnitureUse, IMPLEMENTED, Persuasion, Queries, Side, Subjects};
+pub use eval::{
+    Crafting, Evaluator, FurnitureUse, IMPLEMENTED, Persuasion, Queries, Side, Subjects,
+};
