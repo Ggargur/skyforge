@@ -298,3 +298,21 @@ fn a_load_ends_the_filming_of_the_players_death() {
     assert_eq!(r.session.killcam_shot(), None);
     assert!(!r.session.is_dead());
 }
+
+/// A path named for a pair the camera does not film is refused, and a
+/// refused line leaves an earlier one's path as it was.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_named_path_is_for_the_players_pair_alone() {
+    let Some(mut r) = armed(true) else { return };
+    let path = "KillCamSlowFrontSideFarA";
+    let other = format!("000b6fdb.killmove {BANDIT} pa_KillMove1HMDecap {path}");
+    r.session.console_checked(&other).expect_err("no player in it");
+    r.console(&format!("player.killmove {BANDIT} pa_KillMove1HMDecap {path}"));
+    r.session
+        .console_checked(&format!("player.killmove {BANDIT}"))
+        .expect_err("one is playing");
+    r.wait(1);
+    let shot = r.session.killcam_shot();
+    assert_eq!(shot, Some("KillCam_FrontSideFarA"));
+}

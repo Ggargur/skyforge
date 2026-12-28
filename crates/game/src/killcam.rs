@@ -487,7 +487,7 @@ fn clear_of_walls(
     far: f32,
     ray: &dyn Fn(Vec3, Vec3, f32) -> Option<f32>,
 ) -> Vec3 {
-    let room = |d: Vec3| ray(look, d, far).map_or(far, |hit| (hit - WALL_GAP).clamp(1.0, far));
+    let room = |d: Vec3| ray(look, d, far).map_or(far, |hit| (hit - WALL_GAP).max(1.0).min(far));
     let enough = MIN_DISTANCE.min(far);
     let mut best = (dir, room(dir));
     let level = dir.truncate().normalize_or_zero().extend(0.0);

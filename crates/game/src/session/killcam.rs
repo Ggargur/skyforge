@@ -92,16 +92,15 @@ impl KillCamera {
         }
     }
 
-    /// The console's: the next pair is filmed by `path`, else as the
-    /// tree picks.
-    pub(super) fn force(&mut self, path: Option<&str>) -> Result<(), String> {
-        if let Some(p) = path
-            && self.tree.path(p).is_none()
-        {
-            return Err(format!("no camera path {p} with shots"));
-        }
+    /// Whether the console may name `path`.
+    pub(super) fn has_path(&self, path: &str) -> bool {
+        self.tree.path(path).is_some()
+    }
+
+    /// The console's, once its pair has started: it is filmed by `path`,
+    /// else as the tree picks.
+    pub(super) fn force(&mut self, path: Option<&str>) {
         self.forced = path.map(str::to_owned);
-        Ok(())
     }
 
     pub(super) fn forget(&mut self) {

@@ -237,3 +237,26 @@ fn the_free_area_is_that_of_the_actor_asked_about() {
     assert_eq!(q.vats_area_free(id(2), Side::Left), Some(AREA_REACH));
     assert_eq!(q.vats_area_free(id(3), Side::Left), None);
 }
+
+/// A mod's model may put the camera on, or next to, what it looks at:
+/// no panic, walled or not.
+#[test]
+fn a_camera_at_what_it_looks_at_does_not_panic() {
+    for off in [0.0, 1e-6, 0.5, 1e30, f32::NAN] {
+        let mut s = (*shot("s", 0, 0, 0.0, 1.0)).clone();
+        s.location = 2;
+        s.path = Some(Arc::new(CamPath {
+            rest: Vec3::new(0.0, off, 0.0),
+            ..CamPath::default()
+        }));
+        let p = Playback::new(&[Arc::new(s)]).expect("shot");
+        let at = |ray: &dyn Fn(Vec3, Vec3, f32) -> Option<f32>| {
+            p.view((Vec3::ZERO, 0.0), (Vec3::X * 80.0, 0.0), ray)
+        };
+        for hit in [None, Some(0.0), Some(f32::NAN)] {
+            if let Some((eye, _)) = at(&|_, _, _| hit) {
+                assert!(eye.is_finite(), "{off}");
+            }
+        }
+    }
+}

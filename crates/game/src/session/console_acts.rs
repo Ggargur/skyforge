@@ -220,7 +220,17 @@ impl<A: AudioOut> Session<A> {
             true => ahead.y.atan2(ahead.x),
             false => self.camera.yaw,
         };
-        self.killcam.force(path)?;
+        if let Some(p) = path {
+            if !self.killcam.has_path(p) {
+                return Err(format!("no camera path {p} with shots"));
+            }
+            if by != me && target != me {
+                return Err("the camera films the player's killmoves alone".into());
+            }
+        }
+        if (by == me || target == me) && self.furniture.busy() {
+            return Err("the player is on furniture".into());
+        }
         let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
             return Err("the actors are not running yet".into());
         };
@@ -233,11 +243,11 @@ impl<A: AudioOut> Session<A> {
         let event = ai
             .driver
             .console_killmove(rt, (by, from, yaw), target, event)
-            .map_err(str::to_owned);
-        if event.is_err() {
-            self.killcam.force(None)?;
+            .map_err(str::to_owned)?;
+        if by == me || target == me {
+            self.killcam.force(path);
         }
-        Ok(format!("killmove {} on {}", event?, self.describe(target)))
+        Ok(format!("killmove {event} on {}", self.describe(target)))
     }
 
     /// Refuses what is no actor.
