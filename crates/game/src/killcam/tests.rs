@@ -59,7 +59,8 @@ fn pick(tree: &CameraTree, first_person: bool, free: f32, graph: Option<f32>) ->
         inner: &mut inner,
         killer: id(1),
         victim: id(2),
-        victim_at: (Vec3::ZERO, 0.0),
+        killer_at: (Vec3::ZERO, 0.0),
+        victim_at: (Vec3::X * 80.0, std::f32::consts::PI),
         first_person,
         graph: &graph,
         ray: &ray,
@@ -197,4 +198,27 @@ fn a_models_keys_move_the_camera() {
     assert_eq!(path.at(1e30).x, 30.0);
     assert!(path.at(f32::NAN).is_finite());
     assert_eq!(CamPath::default().at(1.0), Vec3::ZERO);
+}
+
+/// The two face each other, a wall to the killer's left: the area is that
+/// of the actor asked about, so the victim's right is the walled one.
+#[test]
+fn the_free_area_is_that_of_the_actor_asked_about() {
+    let ray = |_: Vec3, dir: Vec3, _: f32| (dir.y > 0.5).then_some(40.0);
+    let mut q = CameraQueries {
+        inner: &mut Nothing,
+        killer: id(1),
+        victim: id(2),
+        killer_at: (Vec3::ZERO, 0.0),
+        victim_at: (Vec3::X * 80.0, std::f32::consts::PI),
+        first_person: false,
+        graph: &|_| None,
+        ray: &ray,
+        rng: &mut Rng::new(1),
+    };
+    assert_eq!(q.vats_area_free(id(1), Side::Left), Some(40.0));
+    assert_eq!(q.vats_area_free(id(1), Side::Right), Some(AREA_REACH));
+    assert_eq!(q.vats_area_free(id(2), Side::Right), Some(40.0));
+    assert_eq!(q.vats_area_free(id(2), Side::Left), Some(AREA_REACH));
+    assert_eq!(q.vats_area_free(id(3), Side::Left), None);
 }

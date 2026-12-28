@@ -1,6 +1,7 @@
 //! The camera of the player's melee killing blows on the real data.
 
 use glam::Vec3;
+use sky_game::killcam::CamPath;
 use sky_game::player::Act;
 use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
@@ -76,6 +77,25 @@ fn a_killmove_is_filmed_and_the_view_given_back() {
         }
     }
     panic!("never given back: {shots:?}");
+}
+
+/// A shot's model without keys holds the camera where its node is, behind
+/// the killer and to its left; one with keys starts at the first.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_camera_model_without_keys_still_films() {
+    let Some(r) = start(Place::Cell("EmbershardMine01"), |_| {}) else {
+        return;
+    };
+    let at = |name: &str| {
+        let bytes = r.session.vfs().read(&format!("meshes/cameras/{name}.nif"));
+        let nif = sky_nif::Nif::parse(&bytes.expect("the model")).expect("a nif");
+        CamPath::from_nif(&nif).expect("a path").at(1.0)
+    };
+    let still = at("killcam_frontsidefara");
+    assert!(still.x < -100.0 && still.y < -100.0, "{still}");
+    let moved = at("rsidecam01");
+    assert!(moved.x > 100.0, "{moved}");
 }
 
 /// In first person the tree asks the graph whether the move has a first

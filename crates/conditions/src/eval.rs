@@ -449,8 +449,10 @@ pub trait Queries {
         None
     }
     /// `GetVATS{Front,Back,Left,Right}AreaFree`: how far that camera can
-    /// move from the target, away from that side of it (the CK wiki).
-    fn vats_area_free(&mut self, side: Side) -> Option<f32> {
+    /// move away from that side of `actor`, the one the condition runs on.
+    /// The CK wiki says "the target"; the masters ask it of both, for one
+    /// place: the killer's left with the victim's right.
+    fn vats_area_free(&mut self, actor: GlobalFormId, side: Side) -> Option<f32> {
         None
     }
     /// `GetAttackState`: 0 none, 1 drawing, 2 swinging, 3 hitting, 6
@@ -543,7 +545,7 @@ pub trait Queries {
     }
 }
 
-/// A side of the target ([`Queries::vats_area_free`]).
+/// A side of an actor ([`Queries::vats_area_free`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     Front,
@@ -1247,10 +1249,10 @@ fn function(
             (&Param::Number(kind), &Param::Number(value)) => q.vats_value(kind, value)?,
             _ => return None,
         },
-        515 => q.vats_area_free(Side::Right)?,
-        516 => q.vats_area_free(Side::Left)?,
-        517 => q.vats_area_free(Side::Back)?,
-        518 => q.vats_area_free(Side::Front)?,
+        515 => q.vats_area_free(on?, Side::Right)?,
+        516 => q.vats_area_free(on?, Side::Left)?,
+        517 => q.vats_area_free(on?, Side::Back)?,
+        518 => q.vats_area_free(on?, Side::Front)?,
         674 => b(match on {
             Some(s) => q.is_last_hostile_actor(s)?,
             None => false,

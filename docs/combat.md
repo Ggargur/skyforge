@@ -680,7 +680,8 @@ The conditions answered: `GetPairedAnimation`, `IsPC1stPerson`,
 `GetRandomPercent`, `GetIsRace`, `HasKeyword`, `GetGraphVariableInt`,
 `GetVATSValue` for "Vats Action" (a melee blow is none of magic, ranged or
 the player's death; other kinds are not answered) and the four
-`GetVATS...AreaFree` (a ray from the victim, from that side of it, CK wiki).
+`GetVATS...AreaFree` (a ray from that side of the actor the condition runs
+on, for the melee paths the killer).
 One nobody answers fails, and the tree ends at `FailSafeCamera`.
 
 In first person the data itself decides: the leaves `1stPRandom` and
@@ -701,7 +702,9 @@ the tree; the frame a shot's model moves in (x right, y ahead, the origin
 68.9 units over the feet) and the rotation its keys also hold, left out; a
 hit shot starting as the blow lands; times in real seconds; the player's and
 target's time multipliers (1 in every melee shot), left out; that the player
-is held. Not done: the shots' image space modifiers, the camera's own field
+is held; whose side the area conditions look from (the CK wiki says the
+target's, but the paths ask for the side of the actor they run on where the
+camera is to stand). Not done: the shots' image space modifiers, the camera's own field
 of view, ranged and magic kills, and the player as victim (#642).
 
 ## Ghosts and the invulnerable

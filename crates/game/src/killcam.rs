@@ -19,7 +19,10 @@
 //! time; that the times are real seconds, the model's clock too; that the
 //! global time multiplier slows the game and the player's and target's,
 //! 1 in every melee shot, are left out; that the camera keeps
-//! [`WALL_GAP`] from a wall.
+//! [`WALL_GAP`] from a wall; that the area conditions look from the actor
+//! they run on. The CK wiki has them start "at the target", but only from
+//! the one they run on are they about where the shots stand: the paths ask
+//! for the killer's left where the camera is to its left (x below 0).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,7 +44,7 @@ use crate::audio::Rng;
 pub const ORIGIN_HEIGHT: f32 = 68.9;
 /// How far the camera stays from a wall it would cross. TODO(unverified).
 pub const WALL_GAP: f32 = 10.0;
-/// How far the area around the target is probed; the masters ask for at
+/// How far the area around an actor is probed; the masters ask for at
 /// most 320.
 const AREA_REACH: f32 = 4096.0;
 const MAX_DEPTH: usize = 64;
@@ -96,7 +99,8 @@ impl CamPath {
         }
     }
 
-    /// The path of the node `nif` animates.
+    /// The path of the node `nif` animates; one with no keys (the
+    /// masters' `KillCam_FrontSideFarA.nif`) stays where the node is.
     pub fn from_nif(nif: &Nif) -> Option<CamPath> {
         nif.walk_with_roots().find_map(|v| {
             let node = v.block.as_node()?;
@@ -110,14 +114,15 @@ impl CamPath {
             let Interpolator::Transform { data, .. } = &**i else {
                 return None;
             };
-            let Some(Block::AnimData(a)) = nif.resolve(*data) else {
-                return None;
-            };
-            let AnimData::Transform(keys) = &**a else {
-                return None;
+            let keys = match nif.resolve(*data) {
+                Some(Block::AnimData(a)) => match &**a {
+                    AnimData::Transform(keys) => keys.translation.clone(),
+                    _ => return None,
+                },
+                _ => KeyGroup::default(),
             };
             Some(CamPath {
-                keys: keys.translation.clone(),
+                keys,
                 rest: Vec3::from(node.av.transform.translation),
             })
         })
@@ -301,7 +306,8 @@ pub struct CameraQueries<'a> {
     pub inner: &'a mut dyn Queries,
     pub killer: GlobalFormId,
     pub victim: GlobalFormId,
-    /// Feet and yaw of the victim.
+    /// Feet and yaw of the two.
+    pub killer_at: (Vec3, f32),
     pub victim_at: (Vec3, f32),
     pub first_person: bool,
     /// The killer's graph variable of a name.
@@ -340,8 +346,14 @@ impl Queries for CameraQueries<'_> {
     fn vats_value(&mut self, kind: i32, value: i32) -> Option<f32> {
         (kind == VATS_ACTION && NOT_MELEE.contains(&value)).then_some(0.0)
     }
-    fn vats_area_free(&mut self, side: Side) -> Option<f32> {
-        let (feet, yaw) = self.victim_at;
+    fn vats_area_free(&mut self, actor: GlobalFormId, side: Side) -> Option<f32> {
+        let (feet, yaw) = if actor == self.killer {
+            self.killer_at
+        } else if actor == self.victim {
+            self.victim_at
+        } else {
+            return None;
+        };
         let turn = match side {
             Side::Front => 0.0,
             Side::Left => 0.5,

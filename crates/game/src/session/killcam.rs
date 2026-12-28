@@ -151,6 +151,7 @@ impl<A: AudioOut> Session<A> {
                     inner,
                     killer: me,
                     victim: k.victim,
+                    killer_at,
                     victim_at,
                     first_person,
                     graph: &variable,

@@ -118,7 +118,7 @@ impl C {
 struct Mock {
     first_person: Option<bool>,
     vats: HashMap<(i32, i32), f32>,
-    areas: HashMap<Side, f32>,
+    areas: HashMap<(GlobalFormId, Side), f32>,
     actors: HashSet<GlobalFormId>,
     friend_hits: std::collections::HashMap<GlobalFormId, u32>,
     /// Those with their 3D, where the host knows.
@@ -221,8 +221,8 @@ impl Queries for Mock {
     fn vats_value(&mut self, kind: i32, value: i32) -> Option<f32> {
         self.vats.get(&(kind, value)).copied()
     }
-    fn vats_area_free(&mut self, side: Side) -> Option<f32> {
-        self.areas.get(&side).copied()
+    fn vats_area_free(&mut self, actor: GlobalFormId, side: Side) -> Option<f32> {
+        self.areas.get(&(actor, side)).copied()
     }
     fn has_3d(&mut self, reference: GlobalFormId) -> Option<bool> {
         self.loaded.as_ref().map(|l| l.contains(&reference))
@@ -1447,8 +1447,8 @@ fn camera_functions() {
     assert_eq!(strict.unknown_functions().len(), 4);
     m.first_person = Some(true);
     m.vats.insert((6, 3), 0.0);
-    m.areas.insert(Side::Back, 200.0);
-    m.areas.insert(Side::Front, 50.0);
+    m.areas.insert((g(PLAYER), Side::Back), 200.0);
+    m.areas.insert((g(PLAYER), Side::Front), 50.0);
     assert!(strict.evaluate(&asks, who, &mut m));
 }
 
