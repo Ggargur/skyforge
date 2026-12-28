@@ -152,6 +152,22 @@ fn a_killing_blow_throws_the_players_body() {
     assert!(thrown > 3.0, "no push: {thrown}");
 }
 
+/// A spell's death falls the same way.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_spell_that_kills_leaves_the_body_on_the_floor() {
+    let Some(mut r) = beside_the_bandit() else {
+        return;
+    };
+    // Firebolt.
+    let said = r.console(&format!("{BANDIT}.strike player 0001c789"));
+    r.wait(600);
+    assert!(r.session.is_dead(), "{said}");
+    // Thrown back against the rocks, it rests with them higher; a
+    // standing Nord's are near 70 units up.
+    assert!((0.0..45.0).contains(&hips(&r)), "{}", hips(&r));
+}
+
 /// The killmove's victim stands while the pair holds it, then falls.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
