@@ -375,6 +375,7 @@ impl Scene {
         placed: bool,
     ) {
         self.models.request(&key);
+        self.residency_due = true;
         if let Some(old) = self.fx.effects.remove(&id) {
             // Its addon children go with it.
             let children = old.children.clone();

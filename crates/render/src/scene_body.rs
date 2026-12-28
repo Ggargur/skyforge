@@ -126,6 +126,7 @@ impl Scene {
         };
         let model = normalize_path(model);
         self.models.request(&model);
+        self.residency_due = true;
         self.body_blood.insert(
             id,
             BodyDecal {

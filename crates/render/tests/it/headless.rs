@@ -627,3 +627,78 @@ fn a_texture_that_comes_back_returns_to_every_material() {
         assert_eq!(scene.texture_users(STONE), 0);
     }
 }
+
+/// A scene where nothing changes is not walked each frame for what it
+/// uses, and what it draws survives the next cut all the same, though it
+/// was not looked at for long.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn an_idle_scene_is_looked_over_in_turns_and_keeps_what_it_draws() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    let pine = pine_path();
+    scene.add_instances([barrel_at(0.0), Instance::new(&pine, Mat4::IDENTITY)]);
+    stream(&mut scene, &mut renderer, "idle");
+    let idle = |scene: &mut Scene, renderer: &mut Renderer| {
+        let before = scene.stats().residency_passes;
+        for _ in 0..100 {
+            scene.update(renderer, usize::MAX);
+        }
+        scene.stats().residency_passes - before
+    };
+    let passes = idle(&mut scene, &mut renderer);
+    assert!((1..=4).contains(&passes), "{passes} passes in 100 frames");
+
+    scene.retain_instances(|k, _| k.ends_with("barrel01.nif"));
+    idle(&mut scene, &mut renderer);
+    scene.set_gpu_budget(1);
+    scene.update(&mut renderer, usize::MAX);
+    let after = scene.stats();
+    assert_eq!((after.models_evicted, after.models_resident), (1, 1));
+    let (_, coverage) = draw(&gpu, &mut renderer, &scene, 256, "idle-barrel");
+    assert!(coverage > 0.05, "what is drawn was evicted");
+    // Over the budget it is looked over every frame.
+    assert_eq!(idle(&mut scene, &mut renderer), 100);
+}
+
+/// A model that stayed on the GPU while one of its textures left it asks
+/// for the texture at the first frame it is drawn again, however long the
+/// scene stood idle.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn an_instance_added_to_an_idle_scene_asks_for_its_textures_at_once() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let vfs = vanilla_vfs();
+    let arches = mesh_path(&vfs, "nordwelling03extpylons01.nif");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(Arc::clone(&vfs), 4);
+    scene.add_instances([Instance {
+        alternate: Some(without_stone(&vfs, &arches)),
+        ..Instance::new(&arches, Mat4::IDENTITY)
+    }]);
+    stream(&mut scene, &mut renderer, "idle-dirt");
+    scene.set_gpu_budget(1);
+    scene.update(&mut renderer, usize::MAX);
+    scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
+    assert!(!renderer.has_texture(STONE), "the stone left the GPU");
+    // One frame short of a turn, so that the next is none.
+    for _ in 0..100 {
+        scene.update(&mut renderer, usize::MAX);
+    }
+    let passes = scene.stats().residency_passes;
+    for _ in 0..100 {
+        scene.update(&mut renderer, usize::MAX);
+        if scene.stats().residency_passes != passes {
+            break;
+        }
+    }
+    assert_ne!(scene.stats().residency_passes, passes, "no turn in 100 frames");
+    scene.add_instances([Instance::new(&arches, Mat4::IDENTITY)]);
+    scene.update(&mut renderer, usize::MAX);
+    let s = scene.stats();
+    assert!(
+        s.textures_pending > 0 || renderer.has_texture(STONE),
+        "not asked for: {s:?}"
+    );
+}

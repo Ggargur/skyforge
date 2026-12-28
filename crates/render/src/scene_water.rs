@@ -80,6 +80,7 @@ impl Scene {
         }
         self.water.slots.remove(&id);
         self.water.types.insert(id, style);
+        self.residency_due = true;
     }
 
     /// An instance names water type `id`.
@@ -103,12 +104,15 @@ impl Scene {
         self.water.resident.len()
     }
 
-    pub(super) fn update_water(&mut self, r: &mut Renderer) {
+    /// `look`: the noise textures are marked and asked for, as they are
+    /// whenever a plane or a style came.
+    pub(super) fn update_water(&mut self, r: &mut Renderer, look: bool) {
         for key in std::mem::take(&mut self.water.removed) {
             if let Some((id, _)) = self.water.resident.remove(&key) {
                 r.remove_water_plane(id);
             }
         }
+        let mut came = !self.water.queued.is_empty();
         for (key, plane) in std::mem::take(&mut self.water.queued) {
             let id = r.add_water_plane(&plane);
             self.water.resident.insert(key, (id, plane.style));
@@ -117,6 +121,7 @@ impl Scene {
             && let Some(s) = &self.water.mesh_style
         {
             r.set_mesh_water_style(s);
+            came = true;
             self.water.mesh_style_dirty = false;
         }
         for id in &self.water.used {
@@ -126,7 +131,11 @@ impl Scene {
             if let Some(style) = self.water.types.get(id) {
                 let slot = r.register_water_style(style);
                 self.water.slots.insert(*id, slot);
+                came = true;
             }
+        }
+        if !(look || came) {
+            return;
         }
         let used_types = self
             .water

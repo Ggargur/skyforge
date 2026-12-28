@@ -65,14 +65,16 @@ impl Scene {
         self.terrain.queued.len()
     }
 
-    /// Frees removed landscapes, uploads queued ones, touches their
-    /// textures and rebinds quadrants whose textures arrived.
-    pub(super) fn update_terrain(&mut self, r: &mut Renderer) {
+    /// Frees removed landscapes, uploads queued ones and, with `look` or
+    /// after an upload, touches their textures and rebinds quadrants whose
+    /// textures arrived.
+    pub(super) fn update_terrain(&mut self, r: &mut Renderer, look: bool) {
         for key in std::mem::take(&mut self.terrain.removed) {
             for q in self.terrain.resident.remove(&key).unwrap_or_default() {
                 r.remove_terrain(q.id);
             }
         }
+        let came = !self.terrain.queued.is_empty();
         while let Some((key, mesh)) = self.terrain.queued.pop_front() {
             // Hidden quadrants are not drawn: nothing to upload.
             let quads = mesh
@@ -90,6 +92,9 @@ impl Scene {
                 })
                 .collect();
             self.terrain.resident.insert(key, quads);
+        }
+        if !(look || came) {
+            return;
         }
         let mut rebind = Vec::new();
         for q in self.terrain.resident.values_mut().flatten() {

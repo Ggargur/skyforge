@@ -171,7 +171,9 @@ impl Scene {
         (self.lod.resident.len(), self.lod.queued.len())
     }
 
-    pub(super) fn update_lod(&mut self, r: &mut Renderer) {
+    /// `look`: the blocks' textures are marked, asked for and bound, as
+    /// they are after an upload.
+    pub(super) fn update_lod(&mut self, r: &mut Renderer, look: bool) {
         for key in std::mem::take(&mut self.lod.removed) {
             let Some(l) = self.lod.resident.remove(&key) else {
                 continue;
@@ -235,7 +237,8 @@ impl Scene {
         }
         let mut rebind = Vec::new();
         let mut rebind_trees = Vec::new();
-        for l in self.lod.resident.values_mut() {
+        let blocks = (look || uploaded > 0).then(|| self.lod.resident.values_mut());
+        for l in blocks.into_iter().flatten() {
             let mut settled = true;
             for t in &mut l.textures {
                 self.lru.touch(&t.key, self.frame);
