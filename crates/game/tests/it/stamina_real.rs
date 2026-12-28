@@ -218,7 +218,11 @@ fn the_player_staggers_in_both_views() {
     r.wait(120);
     r.step(&Input::act(Act::Power));
     r.wait(2);
-    assert!(stamina(&r) < 70.0, "it fights after the load: {}", stamina(&r));
+    assert!(
+        stamina(&r) < 70.0,
+        "it fights after the load: {}",
+        stamina(&r)
+    );
 }
 
 /// Over a second, after half a second to get going: how far the player
