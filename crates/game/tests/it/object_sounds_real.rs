@@ -116,8 +116,8 @@ fn a_door_is_heard_at_its_place_as_it_opens_and_shuts_and_not_after_a_load() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_container_is_heard_as_its_menu_opens_and_closes() {
-    for (cell, chest) in [("WhiterunBanneredMare", BARREL), ("WhiterunBanneredMare", CHEST)] {
-        let Some(mut r) = start(Place::Cell(cell), |c| c.ui.on = true) else {
+    for chest in [BARREL, CHEST] {
+        let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |c| c.ui.on = true) else {
             return;
         };
         r.wait(120);
@@ -146,7 +146,11 @@ const FIRE: u64 = 0x0006_02CB;
 fn loops_at(r: &Headless, at: Vec3) -> usize {
     let out = &r.session.audio().expect("audio").out;
     (out.playing.values())
-        .filter(|(_, p)| p.position.map(Vec3::from).is_some_and(|x| x.distance(at) < 1.0))
+        .filter(|(_, p)| {
+            p.position
+                .map(Vec3::from)
+                .is_some_and(|x| x.distance(at) < 1.0)
+        })
         .count()
 }
 
@@ -198,6 +202,9 @@ fn loops_within_earshot_are_counted() {
         let audio = r.session.audio().expect("audio");
         let (markers, voices) = (audio.ambience.markers_playing(), audio.out.playing.len());
         println!("place {n}: {markers} placed loops, {voices} voices");
-        assert!(markers >= 1 && markers <= voices && voices < 128, "{markers}");
+        assert!(
+            markers >= 1 && markers <= voices && voices < 128,
+            "{markers}"
+        );
     }
 }
