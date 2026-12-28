@@ -107,12 +107,13 @@ fn a_script_takes_the_view_and_the_switch_takes_it_back() {
     r.step(&Input::press(KeyCode::KeyF));
     r.step(&Input::release(KeyCode::KeyF));
     assert!(!behind(&mut r, &Input::default()));
-    // Dead, the view is not the player's to move behind.
+    // Dead, the view is behind the body, whatever is asked.
     let rt = r.session.runtime_mut().expect("scripts");
     let me = rt.player();
     assert!(rt.kill(me, None));
-    edit(&mut r, |c| c.view = Some(true));
-    assert!(!behind(&mut r, &Input::default()));
+    r.step(&Input::default());
+    edit(&mut r, |c| c.view = Some(false));
+    assert!(behind(&mut r, &Input::default()));
 }
 
 #[test]
