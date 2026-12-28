@@ -2457,7 +2457,9 @@ impl LiveAi {
                 .known
                 .get(&id)
                 .and_then(|k| Self::chosen(k, id, Some(rt), time));
-            if self.away.remove(&id).is_some() {
+            // One that was away is where its way brought it.
+            let was_away = self.away.remove(&id).is_some();
+            if was_away {
                 h.set_away(id, false);
             }
             if disabled {
@@ -2476,7 +2478,7 @@ impl LiveAi {
                         .zip(player)
                         .is_some_and(|((p, ..), player)| p.leads(player))
                 });
-                if guides {
+                if guides || was_away {
                     run.push(a);
                     continue;
                 }

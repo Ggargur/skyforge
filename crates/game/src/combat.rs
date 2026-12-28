@@ -4699,10 +4699,31 @@ impl Combat {
         let node = rt.with_queries(|q| {
             killmove::pick(&tree, behavior, &ask, (swing, power), q, rng).cloned()
         })?;
+        let decapitation = killmove::decapitates(&node);
+        self.push_killmove(
+            rt,
+            (attacker, target),
+            swing,
+            (node.id, node.event, decapitation),
+            project,
+            graph,
+        )
+    }
+
+    /// The pair of `idle`'s paired event starts, if the killer's graph
+    /// plays it.
+    fn push_killmove(
+        &mut self,
+        rt: &mut Runtime,
+        (attacker, target): (GlobalFormId, GlobalFormId),
+        swing: Swing,
+        (idle, event, decapitation): (GlobalFormId, String, bool),
+        project: Option<&Arc<sky_hkx::graph::Project>>,
+        graph: Option<&Animator>,
+    ) -> Option<String> {
+        let player = rt.player();
         let clip = match graph {
-            Some(a) if a.would_play(&node.event) => {
-                Some(killmove::paired_file(a.project(), &node.event)?)
-            }
+            Some(a) if a.would_play(&event) => Some(killmove::paired_file(a.project(), &event)?),
             Some(_) => return None,
             None => None,
         };
@@ -4713,14 +4734,14 @@ impl Combat {
         let pairing = self
             .pairings
             .as_ref()
-            .and_then(|p| p.pairing(project, &node.event))
+            .and_then(|p| p.pairing(project, &event))
             .unwrap_or_else(killmove::Pairing::fallback);
         self.killmoves.push(killmove::Killmove {
             attacker,
             victim: target,
-            idle: node.id,
-            event: node.event.clone(),
-            decapitation: killmove::decapitates(&node),
+            idle,
+            event: event.clone(),
+            decapitation,
             weapon,
             pairing,
             clip,
@@ -4736,7 +4757,7 @@ impl Combat {
             // is let go.
             self.release_player();
         }
-        Some(node.event)
+        Some(event)
     }
 
     /// What `attacker`'s attack would take off `target`'s health, unblocked:

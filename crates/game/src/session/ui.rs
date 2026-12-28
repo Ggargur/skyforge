@@ -367,6 +367,7 @@ impl<A: AudioOut> Session<A> {
         state.markers = markers;
         state.mode = runtime.and_then(|rt| rt.player_controls().hud_mode);
         state.stealth = stealth;
+        state.filmed = self.killcam.takes_view();
         ui.update(Duration::from_secs_f32(dt), &state);
         let sounds = ui.take_hud_sounds();
         if let Some(audio) = self.audio.as_mut() {

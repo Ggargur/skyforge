@@ -3415,6 +3415,40 @@ impl AiDriver {
         press
     }
 
+    /// The console's `killmove` ([`crate::combat::Combat::console_killmove`]):
+    /// the pair starts and the attacker's graphs are told.
+    pub(crate) fn console_killmove(
+        &mut self,
+        rt: &mut Runtime,
+        (attacker, feet, yaw): (GlobalFormId, Vec3, f32),
+        target: GlobalFormId,
+        event: Option<&str>,
+    ) -> Result<String, &'static str> {
+        let me = rt.player();
+        let graph = if attacker == me {
+            self.player.as_ref().map(PlayerGraph::animator)
+        } else {
+            self.animators.get(&attacker)
+        };
+        let event = self.combat.console_killmove(
+            &self.ai,
+            rt,
+            (attacker, feet, yaw),
+            target,
+            event,
+            graph,
+        )?;
+        if attacker == me {
+            self.play_player_pair(&event);
+        } else {
+            self.ai.set_yaw(attacker, yaw);
+            if let Some(a) = self.animators.get_mut(&attacker) {
+                a.play_pair(&event, true);
+            }
+        }
+        Ok(event)
+    }
+
     /// Tells the player's graphs of the swing that started.
     fn tell_player_swing(&mut self, rt: &Runtime) {
         let Some(s) = self.combat.player_swinging() else {

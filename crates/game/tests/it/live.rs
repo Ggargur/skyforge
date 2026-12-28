@@ -649,6 +649,37 @@ fn in_the_morning_she_walks_back_through_the_door_near_the_player() {
     assert!(g.host.is_shown(gid(ACTOR)));
 }
 
+/// Her cell loads while she is on her way through it and her package is
+/// elsewhere again (Hadvar coming out of the keep ahead of the player,
+/// #288): she goes on from where her way brought her, not moved there.
+#[test]
+fn one_on_its_way_is_not_moved_when_its_cell_loads() {
+    // A read that is never in by the frame that asks for it.
+    let read = records();
+    let slow: CellReader = Arc::new(move |cell| {
+        std::thread::sleep(Duration::from_millis(50));
+        read(cell)
+    });
+    let mut g = Game::with(5.9, slow);
+    g.until(|g| g.ai.away(gid(ACTOR)).is_some());
+    g.go_to_town();
+    g.until(|g| g.running());
+    g.hour = 6.0;
+    // Through the door and walking on to the bar, the inn not shown.
+    g.until(|g| g.ai.away(gid(ACTOR)).is_none());
+    assert!(g.ai.offstage(gid(ACTOR)).is_some());
+    // The inn's read is in but not applied when the night's package is
+    // back, so her cell is added under it.
+    g.go_to_inn();
+    g.frame();
+    assert!(!g.running());
+    std::thread::sleep(Duration::from_millis(500));
+    g.hour = 5.9;
+    g.frame();
+    // She goes on through the door she is at, and walks from there.
+    assert_ne!(g.position(), Some(BED), "moved to her bed");
+}
+
 #[test]
 fn far_from_the_player_she_goes_at_once_and_comes_back_offscreen() {
     let mut g = Game::new(21.99);

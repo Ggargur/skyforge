@@ -9,7 +9,10 @@
 //!
 //! A shot's model (`meshes/cameras/*.nif`) moves a node; its translation
 //! is where the camera stands in the frame of the actor the shot names as
-//! its location: x to its right, y ahead. It looks at its target.
+//! its location: x to its right, y ahead. It looks at its target: the
+//! flag for that ([`sky_records::camera::FOLLOWS_TARGET`]) is set in every
+//! `CAMS` of the masters but `1stPCam`, so it is not asked (a mod's shot
+//! without it would turn as its model's rotation keys say).
 //!
 //! TODO(unverified), none said by a public source (the CK wiki has no page
 //! on the camera paths' playback): the walk; the frame's origin, taken as
@@ -19,7 +22,8 @@
 //! time; that the times are real seconds, the model's clock too; that the
 //! global time multiplier slows the game and the player's and target's,
 //! 1 in every melee shot, are left out; that the camera keeps
-//! [`WALL_GAP`] from a wall; that the area conditions look from the actor
+//! [`WALL_GAP`] from a wall and looks from higher rather than come nearer
+//! than [`MIN_DISTANCE`]; that the area conditions look from the actor
 //! they run on. The CK wiki has them start "at the target", but only from
 //! the one they run on are they about where the shots stand: the paths ask
 //! for the killer's left where the camera is to its left (x below 0).
@@ -44,6 +48,12 @@ use crate::audio::Rng;
 pub const ORIGIN_HEIGHT: f32 = 68.9;
 /// How far the camera stays from a wall it would cross. TODO(unverified).
 pub const WALL_GAP: f32 = 10.0;
+/// A wall that would bring the camera nearer to what it looks at than this
+/// has it look from higher instead: nearer, it stands in the body.
+/// TODO(unverified).
+pub const MIN_DISTANCE: f32 = 60.0;
+/// The heights (degrees over level) it is then tried from, in turn.
+const RAISED: [f32; 3] = [30.0, 60.0, 85.0];
 /// How far the area around an actor is probed; the masters ask for at
 /// most 320.
 const AREA_REACH: f32 = 4096.0;
@@ -133,6 +143,7 @@ impl CamPath {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub id: GlobalFormId,
+    pub edid: String,
     pub conditions: Vec<Cond>,
     pub shots: Vec<Arc<Shot>>,
 }
@@ -239,6 +250,7 @@ impl CameraTree {
                 };
                 let node = Node {
                     id,
+                    edid: v.edid.to_string(),
                     conditions: v
                         .conditions
                         .iter()
@@ -258,6 +270,13 @@ impl CameraTree {
             }
         }
         CameraTree::from_nodes(list)
+    }
+
+    /// The shots of the path of editor id `edid`, its conditions unasked
+    /// (the console's `killmove`).
+    pub fn path(&self, edid: &str) -> Option<&[Arc<Shot>]> {
+        let node = (self.nodes.iter()).find(|n| n.edid.eq_ignore_ascii_case(edid))?;
+        (!node.shots.is_empty()).then_some(node.shots.as_slice())
     }
 
     /// The shots the tree picks, conditions run on `who`.
@@ -455,12 +474,35 @@ impl Playback {
         let (dir, far) = (at - look)
             .try_normalize()
             .map(|d| (d, look.distance(at)))?;
-        let kept = match ray(look, dir, far) {
-            Some(hit) => (hit - WALL_GAP).max(1.0),
-            None => far,
-        };
-        Some((look + dir * kept, look))
+        Some((look + clear_of_walls(look, dir, far, ray), look))
     }
+}
+
+/// From `look`, the way to a camera `far` along `dir`, short of any wall.
+/// Where the wall is nearer than [`MIN_DISTANCE`], the first of [`RAISED`]
+/// with that much room, else the one with the most.
+fn clear_of_walls(
+    look: Vec3,
+    dir: Vec3,
+    far: f32,
+    ray: &dyn Fn(Vec3, Vec3, f32) -> Option<f32>,
+) -> Vec3 {
+    let room = |d: Vec3| ray(look, d, far).map_or(far, |hit| (hit - WALL_GAP).max(1.0).min(far));
+    let enough = MIN_DISTANCE.min(far);
+    let mut best = (dir, room(dir));
+    let level = dir.truncate().normalize_or_zero().extend(0.0);
+    for up in RAISED {
+        if best.1 >= enough {
+            break;
+        }
+        let (sin, cos) = up.to_radians().sin_cos();
+        let raised = level * cos + Vec3::Z * sin;
+        let got = room(raised);
+        if got > best.1 {
+            best = (raised, got);
+        }
+    }
+    best.0 * best.1
 }
 
 #[cfg(test)]

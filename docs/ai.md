@@ -962,6 +962,21 @@ such as Helgen's cave mouth, lets out some 700 units in).
 | It is offstage | Walks its route at walking speed, crossing each door at once |
 | No route is known | Moves at once |
 
+**One that was away is not moved when its cell loads.** An actor running for
+the first time is put at its package's place (above), but one that was on its
+way, or offstage, when its cell loads runs from where the runtime has it, and
+leaves through a door as any running actor. Hadvar comes out of Helgen's cave
+ahead of the player while `MQ102A`'s stage 10 force greet still waits at a
+marker in the keep; moved there, he was left behind, and the road to Riverwood
+started without him.
+
+**A guide walks on without a player far behind.** Hadvar's escort package is
+built on `EscortPlayerWhenNear` (Skyrim.esm), whose tree escorts while the
+player is within its "Travel if player is outside this radius:" input (1500
+for Hadvar) and travels to the destination otherwise. The escort waits past
+600. So a player who turns back or falls more than 1500 behind is not waited
+for, until within that distance again.
+
 **A guide waits on the other side of a load door.** While the player is in
 another space, the `GetWithinDistance` branch of a guide's template is false
 and its tree turns to `Travel`. A guide (a package that escorts the player)

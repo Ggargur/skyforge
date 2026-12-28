@@ -271,6 +271,16 @@ animation (posing and the player's body), scene upload, draw planning, recording
 swap chain, the present, the time between frames under vsync and, with `--no-vsync`, the wait for the GPU) and
 `other`, what none of these covers. The worst of each part is its own frame, so the worst row does not add up.
 
+Under vsync on Wayland the window asks for the compositor's frame callback with each present, and the next picture is
+presented when it comes; a window the compositor does not show is asked nothing, and the game ticks without presenting.
+A frame's work starts with the callback, and a light one is done well before the next refresh. Work that takes 80 % of
+a refresh or more (70 % once it has; ours, from timings on a test compositor) would miss that refresh and cost two:
+then the next frame is drawn right after a present and its picture kept for the callback
+(`crates/game/src/frame_pace.rs`). The frame rate then follows the work; work of between 70 % of a refresh and the
+whole of it is shown a refresh later than it could be if the compositor would still have taken it in time. Where the
+compositor does not say which screen the window is on, the rate all screens share counts, and with screens of different
+rates nothing is drawn ahead. `--no-vsync` draws nothing ahead, and on Wayland is still held to the frame callbacks.
+
 To time a change, build both binaries, run with `--no-vsync` on X11 (`WAYLAND_DISPLAY=`), close any box that
 pauses the game (in a new exterior game the Survival box comes up once the scripts are running, at no fixed frame: repeat
 `--ui-key-at <N>:enter` until one press lands, and look at the screenshot), and run the two

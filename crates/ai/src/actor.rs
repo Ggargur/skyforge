@@ -430,9 +430,8 @@ pub struct AiActor {
     search: Option<PathSearch>,
     status: MoveStatus,
     centre: Option<Vec3>,
-    /// Seconds left of the rest after a search beyond the loaded mesh
-    /// found no way ([`FAR_REST`]).
-    far_rest: f32,
+    /// The rest after a search beyond the loaded mesh found no way.
+    far_rest: FarRest,
     /// The centre is the package's own place, not the way out toward it
     /// nor what stands in for a place not found.
     at_place: bool,
@@ -952,7 +951,7 @@ impl Ai {
             status: MoveStatus::Idle,
             centre: None,
             at_place: false,
-            far_rest: 0.0,
+            far_rest: FarRest::default(),
             target: None,
             body: Body::Kinematic(spec.feet),
             yaw: spec.yaw,
@@ -1942,6 +1941,22 @@ const STRAIGHT_REACH: f32 = 512.0;
 /// follows asks again at once. TODO(unverified): the port's own.
 const FAR_REST: f32 = 1.0;
 
+/// What rests: the goal whose far search failed and the seconds left of
+/// [`FAR_REST`]. A walk to somewhere else is searched at once.
+#[derive(Debug, Default, Clone, Copy)]
+struct FarRest {
+    goal: Vec3,
+    left: f32,
+}
+
+impl FarRest {
+    /// A goal within [`STRAIGHT_REACH`] of the failed one is that walk
+    /// still (one who is followed moves on a little).
+    fn holds(&self, goal: Vec3) -> bool {
+        self.left > 0.0 && self.goal.distance(goal) < STRAIGHT_REACH
+    }
+}
+
 /// Runs the actor's path search to `goal` for what is left of the
 /// frame's budget, beginning one when none is under way: `None` while it
 /// needs more frames (or no budget is left).
@@ -1951,7 +1966,7 @@ fn run_search(
     (feet, goal, stuck): (Vec3, Vec3, bool),
     // Whether a goal off the loaded mesh may be walked toward, and the
     // rest set when such a search finds no way.
-    (elsewhere, rest): (bool, &mut f32),
+    (elsewhere, rest): (bool, &mut FarRest),
     cfg: &AiConfig,
     budget: &mut PathBudget,
     stats: &mut TickStats,
@@ -1968,7 +1983,7 @@ fn run_search(
             // Far off what is loaded: as far toward it as the mesh leads.
             Err(PathError::NoGoal)
                 if !elsewhere
-                    && *rest <= 0.0
+                    && !rest.holds(goal)
                     && feet.truncate().distance(goal.truncate()) >= STRAIGHT_REACH =>
             {
                 nav.begin_path_toward(feet, goal)
@@ -1993,7 +2008,10 @@ fn run_search(
     stats.path_nodes += spent;
     if r.is_some() {
         if matches!(r, Some(Err(_))) && s.is_toward() {
-            *rest = FAR_REST;
+            *rest = FarRest {
+                goal,
+                left: FAR_REST,
+            };
         }
         *search = None;
     }
@@ -2642,7 +2660,7 @@ fn walk_body(a: &mut AiActor, order: Order, how: How, listed: bool, t: &mut Tick
     } = t;
     let (dt, near) = (*dt, *near);
     let feet = a.feet();
-    a.far_rest = (a.far_rest - dt).max(0.0);
+    a.far_rest.left = (a.far_rest.left - dt).max(0.0);
     // Without collision under it a shut cage or gate would not hold it: a
     // walk only a default list asks for (`listed`: the list of the package
     // walked for, a rider's for its horse) waits until there is.
@@ -3254,5 +3272,64 @@ mod tests {
         assert!(!on_mesh_at(&nav, at, -Vec2::X), "off the edge");
         assert!(!on_mesh_at(&nav, at + Vec3::Z * 200.0, Vec2::X), "below");
         assert!(!on_mesh_at(&nav, at, Vec2::NAN));
+    }
+
+    #[test]
+    fn a_far_walk_elsewhere_does_not_wait_out_the_rest_of_another() {
+        // A strip of eight triangles going east.
+        let corner = |i: u32| Vec3::new((i / 2) as f32, (i % 2) as f32, 0.0) * 200.0;
+        let mut nav = NavWorld::new();
+        nav.add(Arc::new(NavMeshData {
+            id: GlobalFormId(1),
+            vertices: (0..10).map(corner).collect(),
+            triangles: (0..8)
+                .map(|i| {
+                    // Each shares its edge 1 or 2 with the next.
+                    let vs = if i % 2 == 0 {
+                        [i, i + 2, i + 1]
+                    } else {
+                        [i, i + 1, i + 2]
+                    };
+                    let link = |t: i32| match u32::try_from(t) {
+                        Ok(t) if t < 8 => Edge::Local(t),
+                        _ => Edge::None,
+                    };
+                    let (back, on) = (link(i as i32 - 1), link(i as i32 + 1));
+                    let edges = if i % 2 == 0 {
+                        [back, on, Edge::None]
+                    } else {
+                        [Edge::None, on, back]
+                    };
+                    NavTri {
+                        vertices: vs,
+                        edges,
+                        flags: 0,
+                    }
+                })
+                .collect(),
+            doors: Vec::new(),
+        }));
+        let (cfg, mut rest) = (AiConfig::default(), FarRest::default());
+        let mut run = |goal: Vec3| {
+            let (mut search, mut stats) = (None, TickStats::default());
+            let mut budget = PathBudget {
+                nodes: 100,
+                searches: 1,
+            };
+            let ends = (Vec3::new(50.0, 100.0, 0.0), goal, false);
+            let far = (false, &mut rest);
+            let r = run_search(&mut search, &nav, ends, far, &cfg, &mut budget, &mut stats);
+            (r.expect("ended"), budget.searches)
+        };
+        // West of the mesh: the walk there gains nothing, and rests.
+        let west = Vec3::new(-9000.0, 100.0, 0.0);
+        assert!(run(west).0.is_err());
+        assert!(
+            run(west + Vec3::Y * 100.0).0.is_err(),
+            "the same walk rests"
+        );
+        // East of it the mesh leads some of the way.
+        let east = Vec3::new(9000.0, 100.0, 0.0);
+        assert!(run(east).0.is_ok(), "another walk is searched");
     }
 }

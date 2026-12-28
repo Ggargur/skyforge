@@ -156,6 +156,11 @@ pub struct HudState {
     /// The movie's mode the game wants (`ShowElements`): `CartMode`,
     /// `MovementDisabled`, or none.
     pub mode: Option<&'static str>,
+    /// The view is not from the player's eye (a killmove's camera): no
+    /// crosshair, and nothing named by it. TODO(unverified): no public
+    /// source says what the original's HUD shows then; `hudmenu.swf` has
+    /// no mode for it, so the rest stays.
+    pub filmed: bool,
     /// Survival Mode's parts, while it runs.
     pub survival: Option<SurvivalHud>,
     /// The eye in the crosshair's place, while the player sneaks.
@@ -210,6 +215,7 @@ impl Default for HudState {
             crosshair: None,
             markers: Vec::new(),
             mode: None,
+            filmed: false,
             survival: None,
             stealth: None,
         }
@@ -379,15 +385,19 @@ impl Hud {
                 &[heading.into(), heading.into(), true.into()],
             );
         }
-        if old.as_ref().is_none_or(|o| o.crosshair != s.crosshair) {
-            let args: Vec<Value> = match &s.crosshair {
+        if old
+            .as_ref()
+            .is_none_or(|o| o.crosshair != s.crosshair || o.filmed != s.filmed)
+        {
+            let shown = Value::from(!s.filmed);
+            let args: Vec<Value> = match s.crosshair.as_ref().filter(|_| !s.filmed) {
                 Some(t) => vec![
                     true.into(),
                     Value::String(t.text.clone()),
                     true.into(),
                     false.into(),
                     false.into(),
-                    true.into(),
+                    shown.clone(),
                     Value::Undefined,
                     Value::Undefined,
                     Value::Undefined,
@@ -399,7 +409,7 @@ impl Hud {
                     false.into(),
                     false.into(),
                     false.into(),
-                    true.into(),
+                    shown.clone(),
                     Value::Undefined,
                     Value::Undefined,
                     Value::Undefined,
