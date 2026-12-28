@@ -1136,10 +1136,7 @@ impl Rig {
                 continue;
             }
             if let Some((names, bones)) = self.world.ragdoll_bones(key) {
-                scene.set_ragdoll(
-                    &ragdoll_key(key),
-                    Some(BonePose { names, bones }),
-                );
+                scene.set_ragdoll(&ragdoll_key(key), Some(BonePose { names, bones }));
             }
         }
         updates
@@ -1495,7 +1492,10 @@ mod tests {
         assert_eq!(rig.world.actor_feet(PLAYER), None);
         assert_ne!(rig.fallen(), Some(rig.player().feet()), "seen as moved");
         rig.stand(&mut scene);
-        assert_eq!((rig.fallen(), rig.world.actor_feet(PLAYER)), (None, Some(moved)));
+        assert_eq!(
+            (rig.fallen(), rig.world.actor_feet(PLAYER)),
+            (None, Some(moved))
+        );
     }
 
     /// A save from before a beheading loaded in the same space: the

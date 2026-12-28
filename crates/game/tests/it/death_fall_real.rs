@@ -51,7 +51,10 @@ fn die_and_load(third_person: bool) {
     let height = hips(&r);
     let from_eye = view.camera.position.distance(r.session.camera().position);
     eprintln!("third {third_person}: hips {height}, the view {from_eye} from the eye");
-    assert!((0.0..30.0).contains(&height), "the hips are {height} over the floor");
+    assert!(
+        (0.0..30.0).contains(&height),
+        "the hips are {height} over the floor"
+    );
     assert!(from_eye > 50.0, "the view stays in the head: {from_eye}");
     assert!(r.scene.has_actor(PLAYER_KEY));
     assert!(!r.scene.has_actor(VIEW_MODEL_KEY), "the arms stay");
@@ -197,7 +200,10 @@ fn after_a_killmove_on_the_player_the_body_falls() {
     assert!((0.0..30.0).contains(&hips(&r)), "{}", hips(&r));
     let places = r.session.collision().ragdoll_places(u64::from(PLAYER_REF));
     let lies = places.expect("a ragdoll")[0];
-    assert!((lies - feet).truncate().length() < 150.0, "{lies} from {feet}");
+    assert!(
+        (lies - feet).truncate().length() < 150.0,
+        "{lies} from {feet}"
+    );
 }
 
 /// A fall's damage kills as a blow does: the body lies on the floor.
