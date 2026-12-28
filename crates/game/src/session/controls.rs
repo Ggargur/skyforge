@@ -122,6 +122,7 @@ impl<A: AudioOut> Session<A> {
         // the heading it was first seen with.
         let seat = self
             .ride_heading
+            .map(|r| r.0)
             .or_else(|| rt.seat_heading())
             .unwrap_or(self.camera.yaw);
         rt.set_seat_heading((limit.is_some() || riding).then_some(seat));

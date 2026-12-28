@@ -509,8 +509,9 @@ pub struct Session<A: AudioOut> {
     furniture: crate::player_furniture::PlayerFurniture,
     /// Where the tied carts were put this frame.
     carts: carts::CartPoses,
-    /// The way the seat the player rides faces (`rides.rs`).
-    ride_heading: Option<f32>,
+    /// The way the seat the player rides faces, and that less its
+    /// vehicle's heading (`rides.rs`).
+    ride_heading: Option<(f32, f32)>,
     /// Where the view is from while the player rides.
     ride_eye: Option<Vec3>,
     /// Walking instead of running (Caps Lock).

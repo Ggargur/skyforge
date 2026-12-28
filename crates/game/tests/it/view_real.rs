@@ -3,7 +3,13 @@
 //! about the way the seated player faces now, through the road's bends and
 //! a save and load on the way.
 
-use sky_game::session::{Input, Pointer};
+use std::path::Path;
+
+use sky_game::audio::fake::FakeAudio;
+use sky_game::boot::GameLog;
+use sky_game::exterior::open_worldspace;
+use sky_game::session::{Input, Pointer, Session, SessionConfig};
+use sky_game::sink::RecordingScene;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -36,6 +42,24 @@ fn holds(r: &Headless, on_cart: f32) {
     assert!(apart(off, on_cart).abs() < 8.0, "seat {off} from the cart");
     let turned = apart(view, seat);
     assert!((turned - 55.0).abs() < 1.0, "view {turned} from the seat");
+}
+
+/// A session over `r`'s saves that started no game of its own.
+fn session_in(r: &Headless) -> Headless {
+    let data = std::env::var("SKYRIM_DATA").expect("checked");
+    let setup = open_worldspace(Path::new(&data), None, None, "Tamriel", (0, 0)).expect("Tamriel");
+    let mut config = SessionConfig::<FakeAudio>::default();
+    config.saves.dir = r.dir.path().to_path_buf();
+    config.saves.autosave = false;
+    config.scripts = Some(GameLog::new(None).expect("log"));
+    config.audio = Some(Box::new(|_| FakeAudio::default()));
+    config.ui.on = false;
+    config.lod = false;
+    Headless {
+        session: Session::exterior(setup, config),
+        scene: RecordingScene::default(),
+        dir: tempfile::tempdir().expect("temp dir"),
+    }
 }
 
 #[test]
@@ -91,6 +115,25 @@ fn the_seat_turns_with_the_cart_and_the_view_keeps_its_turn() {
     let (cart, _, view) = headings(&r);
     let kept = apart(view - cart, saved.2 - saved.0);
     assert!(kept.abs() < 8.0, "the load turned the view {kept}");
+
+    // Into a session that never played the cart idles: the view comes
+    // back where it was on the cart, and turns with it.
+    let mut fresh = session_in(&r);
+    fresh.until("the data", 120, |s, _| s.runtime().is_some());
+    fresh.step(&Input::press(KeyCode::F9));
+    fresh.until("the save in a fresh session", 120, |s, _| {
+        let me = s.runtime().map(|rt| rt.player());
+        !s.world_paused() && me.is_some_and(|me| s.ride_pose(me).is_some())
+    });
+    let before = headings(&fresh);
+    let kept = apart(before.2 - before.0, saved.2 - saved.0);
+    assert!(kept.abs() < 8.0, "a fresh load turned the view {kept}");
+    for _ in 0..300 {
+        step(&mut fresh, &Input::default());
+    }
+    let after = headings(&fresh);
+    let kept = apart(after.2 - after.0, saved.2 - saved.0);
+    assert!(kept.abs() < 8.0, "the view left the cart by {kept}");
 
     // The look is held 150 degrees about the face.
     // To the right, 220 degrees from 55 left: 15 past the limit.
