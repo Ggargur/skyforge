@@ -328,6 +328,13 @@ impl<A: AudioOut> Session<A> {
                 _ => {}
             }
         }
+        // A script had the player activate someone, or a talking activator.
+        if let Some(t) = sc.host.take_player_talk() {
+            let rt = sc.host.runtime();
+            if rt.and_then(|rt| rt.approach(t)) == Some(Approach::Talk) {
+                talk_to = talk_to.or(Some(t));
+            }
+        }
         // A script activated a load door for the player.
         if let Some(t) = sc.host.take_player_teleport() {
             self.play.teleport = Some((t, Instant::now()));

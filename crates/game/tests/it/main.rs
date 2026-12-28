@@ -166,6 +166,7 @@ mod survival_text_real;
 mod swing_legs_real;
 mod swings_real;
 mod talk_real;
+mod talking_objects_real;
 mod test_layout;
 mod textures_real;
 mod traps_casting_real;

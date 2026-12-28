@@ -18,6 +18,8 @@ pub struct PickMesh {
     positions: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
     bounds: Option<Aabb>,
+    /// The model's hidden shapes, kept when it has no other triangle.
+    hidden: Option<Box<PickMesh>>,
 }
 
 fn index_list(i: &Indices) -> Vec<u32> {
@@ -52,7 +54,20 @@ impl PickMesh {
             }
         }
         out.bounds = Aabb::from_points(out.positions.iter().copied());
+        if out.triangles.is_empty() && !model.hidden.is_empty() {
+            let positions: Vec<Vec3> = model.hidden.iter().flatten().copied().collect();
+            let triangles = (0..model.hidden.len() as u32)
+                .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+                .collect();
+            out.hidden = Some(Box::new(PickMesh::from_triangles(positions, triangles)));
+        }
         out
+    }
+
+    /// [`PickMesh::ray_placed`] against the hidden shapes of a model that
+    /// has nothing else for a ray to meet; `None` for any other.
+    pub fn ray_hidden(&self, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32> {
+        self.hidden.as_ref()?.ray_placed(xf, origin, dir)
     }
 
     /// A mesh from raw triangles (tests, tools).
@@ -67,6 +82,7 @@ impl PickMesh {
             positions,
             triangles,
             bounds,
+            hidden: None,
         }
     }
 
@@ -252,6 +268,7 @@ mod tests {
                 effect: false,
             }],
             unshaded: Vec::new(),
+            hidden: Vec::new(),
             bounds: None,
             weight_heavy: None,
             hangs_from: None,
@@ -262,6 +279,28 @@ mod tests {
         assert_eq!(p.triangle_count(), 1);
         let t = p.ray(Vec3::ZERO, Vec3::X).expect("hit");
         assert!((t - 7.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hidden_shapes_are_met_only_where_nothing_else_is() {
+        let corners = [[5.0, -1.0, -1.0], [5.0, 1.0, -1.0], [5.0, 0.0, 1.0]];
+        let mut model = Model {
+            hidden: vec![corners.map(Vec3::from)],
+            ..Model::default()
+        };
+        let p = PickMesh::from_model(&model, false);
+        let at = |p: &PickMesh| p.ray_hidden(&Mat4::IDENTITY, Vec3::ZERO, Vec3::X);
+        assert_eq!(p.triangle_count(), 0);
+        assert_eq!(at(&p), Some(5.0));
+        let solid = sky_nif::Mesh {
+            positions: corners.map(Into::into).to_vec(),
+            indices: vec![0, 1, 2],
+            ..sky_nif::Mesh::default()
+        };
+        model.shapes = Model::from_meshes([(solid, crate::Material::water())])
+            .unwrap()
+            .shapes;
+        assert_eq!(at(&PickMesh::from_model(&model, false)), None);
     }
 
     #[test]

@@ -18,6 +18,10 @@
 //! ([`SceneSink::ray_hit`]); otherwise the box does, which can hit the
 //! corner of a box beside a thin object.
 //!
+//! A talking activator whose model has no such triangle (the Augur of
+//! Dunlain draws only effects) is met on the shapes the model hides.
+//! TODO(unverified): what the original's pick meets on it.
+//!
 //! Statics never activate, but their collision (or triangles) stops the
 //! ray: a reference behind a wall is not picked (#55). A static with
 //! neither known yet does not occlude. The same goes for references the
@@ -72,6 +76,9 @@ pub enum PickRole {
     /// The player can activate it: the crosshair shows its prompt.
     #[default]
     Activate,
+    /// [`PickRole::Activate`] of a talking activator: one whose model has
+    /// nothing for the ray to meet is met on its hidden shapes.
+    Talker,
     /// It stops the ray but cannot be activated (statics, nameless
     /// bases).
     Occlude,
@@ -158,7 +165,7 @@ pub fn first<'a>(
         if c.role == PickRole::Ignore {
             continue;
         }
-        let activatable = c.role == PickRole::Activate;
+        let activatable = matches!(c.role, PickRole::Activate | PickRole::Talker);
         // Collision first, where the reference has some.
         let pose = || scene.actor_pose(c.model);
         let solid = collision
@@ -174,6 +181,15 @@ pub fn first<'a>(
                 }
             } else {
                 wall = wall.min(t);
+            }
+            continue;
+        }
+        // A model with no bounds of its own may still have these.
+        if c.role == PickRole::Talker
+            && let Some(t) = scene.hidden_hit(c.model, &c.transform, origin, dir)
+        {
+            if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
+                best = Some((c.id, t));
             }
             continue;
         }
@@ -351,6 +367,24 @@ mod tests {
         dummy.role = PickRole::Occlude;
         assert_eq!(pick(vec![cand(1, true), dummy], &rays), None);
         assert_eq!(pick(vec![dummy], &rays), None);
+    }
+
+    #[test]
+    fn only_a_talker_is_met_on_its_hidden_shapes() {
+        let scene = RecordingScene {
+            hidden: Some(50.0),
+            ..RecordingScene::default()
+        };
+        let rays = Rays(HashMap::new());
+        let see = |role| {
+            let c = Candidate {
+                role,
+                ..cand(1, true)
+            };
+            first(Vec3::ZERO, Vec3::X, 180.0, [c], &scene, &rays).map(|r| r.1)
+        };
+        assert_eq!(see(PickRole::Talker), Some(50.0));
+        assert_eq!(see(PickRole::Activate), None);
     }
 
     /// Living actors by key, met where `.0` says.

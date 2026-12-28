@@ -83,7 +83,7 @@ Done:
 Open:
 - The rest of the keep and the opening (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Talking objects, quest item and script rules, story manager events, alias filling (#516)
+- Quest item and script rules, story manager events, alias filling (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)
 
@@ -187,10 +187,12 @@ Done:
 - Backing out of a conversation says its walk-away topic: an arrest left unanswered is resisted
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
 - Which line is said: reset hours and Say Once for each speaker, blocking lines as hellos, exclusive branches
+- Talking activators are talked to; objects and markers speak in scenes
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
 - A blocking line that saying would use up, or whose script may close its choices, is not called out as a hello (#516)
+- `Say` on an object as another actor; hellos of talking activators (#516)
 
 ### Survival Mode
 

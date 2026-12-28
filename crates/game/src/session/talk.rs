@@ -124,8 +124,9 @@ pub fn turns_to_target(stage: &SayStage, with_player: bool, holds_package: bool)
 /// its script goes on.
 pub const MAX_SCRIPTED: usize = 16;
 
-/// Height of a speaker's mouth over its feet, for where its voice comes
-/// from (the head node's own position is not used yet).
+/// Height of an actor's mouth over its feet, for where its voice comes
+/// from (the head node's own position is not used yet). An object's voice
+/// comes from where it lies ([`voice_at`]).
 pub(super) const SPEAKER_MOUTH_HEIGHT: f32 = 110.0;
 
 /// What a speaker's face is driven by while a line is said.
@@ -250,8 +251,18 @@ pub fn out_of_range(player: Vec3, speaker: Vec3) -> bool {
     player.distance(speaker) > TALK_RANGE
 }
 
-/// Whether a speaker's line is cut: the actor is dead, or the runtime no
-/// longer places it (its cell went).
+/// Where the voice of `speaker` comes from.
+fn voice_at(rt: &Runtime, speaker: GlobalFormId) -> Option<[f32; 3]> {
+    let mouth = match rt.object_gone(speaker) {
+        Some(_) => 0.0,
+        None => SPEAKER_MOUTH_HEIGHT,
+    };
+    rt.position(speaker).map(|p| [p[0], p[1], p[2] + mouth])
+}
+
+/// Whether a speaker's line is cut: the actor is dead, the runtime no
+/// longer places it (its cell went), or the object that speaks was disabled
+/// or deleted (TODO(unverified): the original may let the line end).
 pub fn speaker_gone(position: Option<[f32; 3]>, dead: bool) -> bool {
     position.is_none() || dead
 }
@@ -340,13 +351,22 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         menu.open(&name);
+        // An object can be far larger than a person, and be talked to from
+        // farther than the range of a person (a script's `Activate` too):
+        // walking away counts from where the player began.
+        // TODO(unverified): the original's distance.
+        let from = (rt.object_gone(speaker).is_some())
+            .then(|| rt.position(speaker))
+            .flatten()
+            .map(|p| (self.camera.position - Vec3::Z * EYE_HEIGHT).distance(p.into()) + TALK_RANGE);
+        let reach = from.or_else(|| self.play.greeting.reach(speaker));
         self.talk = Some(Talk {
             conversation: Conversation::new(speaker, lines).with_pause(self.line_pause),
             choices: Vec::new(),
             voice: None,
             speech: None,
             space: self.travel.current(),
-            reach: self.play.greeting.reach(speaker).unwrap_or(0.0),
+            reach: reach.unwrap_or(0.0),
             warmed: false,
         });
     }
@@ -521,9 +541,7 @@ impl<A: AudioOut> Session<A> {
             if !std::mem::replace(&mut s.warmed, true) {
                 scene.warm_actor_face(&actor_key(s.speaker));
             }
-            let mouth = rt
-                .position(s.speaker)
-                .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT]);
+            let mouth = voice_at(rt, s.speaker);
             if let Some(v) = s.voice
                 && let Some(&(_, played)) = ended.iter().find(|(id, _)| *id == v)
             {
@@ -540,7 +558,8 @@ impl<A: AudioOut> Session<A> {
             if speaker_gone(
                 rt.position(s.speaker),
                 rt.is_dead(s.speaker) && !s.stage.dying,
-            ) || s.free.is_some_and(|began| began != space)
+            ) || rt.object_gone(s.speaker) == Some(true)
+                || s.free.is_some_and(|began| began != space)
             {
                 s.conversation.abort();
             }
@@ -705,13 +724,10 @@ impl<A: AudioOut> Session<A> {
             self.talk = None;
             return;
         };
-        let mouth = |rt: &Runtime, speaker| {
-            rt.position(speaker)
-                .map(|p| [p[0], p[1], p[2] + SPEAKER_MOUTH_HEIGHT])
-        };
         // Walking away (or out of the space) ends it without a goodbye.
         let feet = self.camera.position - Vec3::Z * EYE_HEIGHT;
-        let died = rt.is_dead(speaker);
+        // Dead, or an object that was disabled or deleted.
+        let died = rt.is_dead(speaker) || rt.object_gone(speaker) == Some(true);
         let away = self.travel.current() != talk.space
             || rt
                 .position(speaker)
@@ -722,7 +738,7 @@ impl<A: AudioOut> Session<A> {
                 eprintln!(
                     "dialogue: {}",
                     if died {
-                        "the speaker died"
+                        "the speaker is gone"
                     } else {
                         "the player walked away"
                     }
@@ -786,7 +802,7 @@ impl<A: AudioOut> Session<A> {
                     );
                     let shown = self.settings.on(DIALOGUE_SUBTITLES);
                     menu.subtitle(if shown { &text } else { "" });
-                    talk.voice = match (self.audio.as_mut(), &voice, mouth(rt, speaker)) {
+                    talk.voice = match (self.audio.as_mut(), &voice, voice_at(rt, speaker)) {
                         (Some(audio), Some(v), Some(at)) => Some(audio.speak(v, Some(at), output)),
                         _ => None,
                     };
