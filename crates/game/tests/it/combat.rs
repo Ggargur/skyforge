@@ -3040,6 +3040,8 @@ fn moving_fighter(circle: f32, fallback: f32, body: impl Fn(&mut sky_physics::Mo
     (t.circle, t.fallback, t.flank, t.stalk_time) = (circle, fallback, None, 0.0);
     (t.block_chance, t.avoid_threat) = (0.0, 0.0);
     t.attack_pause = (2.0, 2.0);
+    // Its power attacks stagger the player: that cuts no pause short here.
+    t.attack_staggered = 0.0;
     a.driver.combat.set_tactics(a.npc, t);
     let player = a.rt.player();
     a.rt.set_actor_value(player, "Health", 100_000.0);

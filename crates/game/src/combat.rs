@@ -2439,6 +2439,7 @@ impl Combat {
             rt.set_held(id, hands);
         }
         self.advance_killmoves(ai, animators, scales, rt, (player_id, player), dt);
+        self.advance_player_stagger(dt);
         self.aim_summons(ai, scales, rt, (player_id, player));
         // Who fought whom last frame, for those who help.
         let fights: Vec<(GlobalFormId, GlobalFormId)> = self
