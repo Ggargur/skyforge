@@ -359,6 +359,21 @@ impl<A: AudioOut> Session<A> {
             .filter(|_| self.furniture.busy() && self.rig.mode() == Mode::Walk)
     }
 
+    /// The view from the posed head, while the player is on furniture
+    /// that keeps it in first person.
+    fn head_camera(&self) -> Option<FlyCamera> {
+        let (position, ahead, up) = self.furniture.head_view?;
+        let walking = self.furniture.busy() && self.rig.mode() == Mode::Walk;
+        walking.then(|| {
+            let mut camera = FlyCamera {
+                position,
+                ..self.camera
+            };
+            camera.aim(ahead, up);
+            camera
+        })
+    }
+
     /// Third person: the view from behind the body, stopped by walls; the
     /// player's eye (what it aims, hears and activates from) stays where
     /// it is. On furniture the view is third person whatever the key, and
@@ -375,6 +390,8 @@ impl<A: AudioOut> Session<A> {
                 pitch,
                 ..self.camera
             }
+        } else if let Some(camera) = self.head_camera() {
+            camera
         } else if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk
         {
             let rig = &self.rig;

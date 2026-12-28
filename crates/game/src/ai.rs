@@ -1973,6 +1973,12 @@ impl AiDriver {
         self.pelvis.as_ref()?.camera_bone(project, clips, name)
     }
 
+    /// How the bone `name` is turned at rest
+    /// ([`crate::pelvis::PelvisHeights::rest`]).
+    pub fn bone_rest(&self, project: &Project, name: &str) -> Option<glam::Quat> {
+        self.pelvis.as_ref()?.rest(project, name)
+    }
+
     /// Plays the first person view model through `graph`, or not.
     pub fn set_view_graph(&mut self, graph: Option<PlayerGraph>) {
         self.view_graph = graph;

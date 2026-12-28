@@ -448,7 +448,15 @@ impl<A: AudioOut> Session<A> {
         // The free camera sees the body too.
         let free = self.play.free_camera.is_some();
         let third = self.view.third_person || self.furniture.busy() || creating || free;
-        let show = third && walking && ai.driver.player_graph().is_some();
+        // Seen from its own head, the body would fill the view.
+        let inside = self.furniture.busy() && self.furniture.first_person && !free;
+        let show = third && !inside && walking && ai.driver.player_graph().is_some();
+        // Its height still scales the head's place, a load on the block
+        // included.
+        if inside && self.player_body.scale <= 0.0 {
+            let made = player_appearance(world, gear.as_ref(), chosen, &features);
+            self.player_body.scale = made.map_or(0.0, |a| a.height);
+        }
         // TODO(unverified): the original shows the body from a seat in first
         // person too; its head would fill the view here.
         if show {

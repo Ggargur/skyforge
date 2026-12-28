@@ -1473,6 +1473,7 @@ fn the_player_is_held_until_its_exit_clip_ends() {
         },
         marker,
         pose: (MarkerUse::Sit, Side::Front, false),
+        first_person: false,
     };
     let mut g = PlayerGraph::new(project_with_root_motion());
     let mut on = PlayerFurniture {

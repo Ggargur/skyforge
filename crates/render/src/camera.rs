@@ -25,6 +25,9 @@ pub struct FlyCamera {
     pub yaw: f32,
     /// Radians above the horizon.
     pub pitch: f32,
+    /// Radians turned about the line of sight, clockwise as seen: a head
+    /// on its side.
+    pub roll: f32,
     /// Units per second.
     pub speed: f32,
     pub fov_y: f32,
@@ -37,6 +40,7 @@ impl Default for FlyCamera {
             position: Vec3::ZERO,
             yaw: 0.0,
             pitch: 0.0,
+            roll: 0.0,
             speed: 400.0,
             fov_y: 65f32.to_radians(),
             near: 1.0,
@@ -88,8 +92,34 @@ impl FlyCamera {
         Vec3::new(sy, -cy, 0.0)
     }
 
+    /// The picture's up: world up, turned by the roll.
+    pub fn up(&self) -> Vec3 {
+        let right = self.right();
+        let level = right.cross(self.forward());
+        let (s, c) = self.roll.sin_cos();
+        level * c + right * s
+    }
+
     pub fn view(&self) -> Mat4 {
-        glam::camera::rh::view::look_to_mat4(self.position, self.forward(), Vec3::Z)
+        let up = if self.roll == 0.0 {
+            Vec3::Z
+        } else {
+            self.up()
+        };
+        glam::camera::rh::view::look_to_mat4(self.position, self.forward(), up)
+    }
+
+    /// Looks along `forward` with `up` as the picture's up, as far as the
+    /// pitch goes. Nothing for a `forward` of no direction.
+    pub fn aim(&mut self, forward: Vec3, up: Vec3) {
+        let Some(f) = forward.try_normalize() else {
+            return;
+        };
+        self.yaw = f.y.atan2(f.x);
+        self.pitch = f.z.clamp(-1.0, 1.0).asin().clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        let right = self.right();
+        let roll = up.dot(right).atan2(up.dot(right.cross(self.forward())));
+        self.roll = if roll.is_finite() { roll } else { 0.0 };
     }
 
     /// Reverse-Z (near → 1, infinity → 0): clear depth to 0, test `Greater`.
@@ -157,6 +187,23 @@ mod tests {
 
     use super::*;
     use glam::Vec4Swizzles;
+
+    #[test]
+    fn a_rolled_camera_has_its_up_to_the_side_and_aim_finds_it() {
+        let mut c = FlyCamera::default();
+        // Along +X with the head's up to the right (-Y).
+        c.aim(Vec3::X, Vec3::NEG_Y);
+        assert!((c.roll - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "{}", c.roll);
+        assert!((c.up() - Vec3::NEG_Y).length() < 1e-5);
+        // What is over the camera in the world is then left of the picture.
+        let above = c.view().transform_point3(Vec3::new(10.0, 0.0, 1.0));
+        assert!(above.x < -0.9 && above.y.abs() < 1e-4, "{above}");
+        c.aim(Vec3::new(0.0, 1.0, 1.0), Vec3::Z);
+        assert!(c.roll.abs() < 1e-5 && (c.pitch - 45f32.to_radians()).abs() < 1e-5);
+        let kept = c;
+        c.aim(Vec3::ZERO, Vec3::Z);
+        assert_eq!((c.yaw, c.pitch, c.roll), (kept.yaw, kept.pitch, kept.roll));
+    }
 
     #[test]
     fn default_looks_along_x_with_z_up() {
