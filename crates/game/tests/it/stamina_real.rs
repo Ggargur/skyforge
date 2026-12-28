@@ -141,7 +141,10 @@ fn a_raised_guard_stops_the_sprint() {
         let (run, _) = pace(&mut r);
         step(&mut r, Act::Sprint);
         let (sprint, paid) = pace(&mut r);
-        assert!(run > 300.0 && sprint > run + 50.0 && paid > 5.0, "{run} {sprint}");
+        assert!(
+            run > 300.0 && sprint > run + 50.0 && paid > 5.0,
+            "{run} {sprint}"
+        );
         // Raised in the sprint: the guard's pace, nothing paid.
         step(&mut r, Act::Block);
         let (under, paid) = pace(&mut r);
