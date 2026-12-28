@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec3;
+use sky_ai::infomap::InfoMap;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld, PathError, PathLimits, funnel};
 use sky_loadorder::GlobalFormId;
 
@@ -670,4 +671,57 @@ fn a_walk_keeps_to_the_preferred_triangles() {
     assert!(highest(&mesh) < 100.0);
     road(&mut mesh);
     assert!(highest(&mesh) >= 200.0, "{}", highest(&mesh));
+}
+
+/// With the info map, a walk toward a goal beyond the loaded mesh takes
+/// the arm that leads there, not the one that ends nearest it.
+#[test]
+fn a_far_walk_follows_the_info_map() {
+    // Two arms from the start: east, toward the goal but a dead end, and
+    // north, from which the info map knows the way goes on.
+    let meshes = || {
+        vec![
+            grid(1, Vec3::ZERO, 2, 2, 100.0, &[]),
+            grid(2, Vec3::new(200.0, 0.0, 0.0), 8, 2, 100.0, &[]),
+            grid(3, Vec3::new(0.0, 200.0, 0.0), 2, 8, 100.0, &[]),
+        ]
+    };
+    let mut ms = meshes();
+    let link = |mesh: u32, triangle| Edge::Link {
+        mesh: gid(mesh),
+        triangle,
+    };
+    for i in 0..2u32 {
+        // East edge of the start's east cells, and the arm's west edge.
+        ms[0].triangles[(i as usize * 2 + 1) * 2].edges[1] = link(2, i * 16 + 1);
+        ms[1].triangles[i as usize * 16 + 1].edges[2] = link(1, (i * 2 + 1) * 2);
+        // North edge of its north cells, and the other arm's south edge.
+        ms[0].triangles[(2 + i as usize) * 2 + 1].edges[1] = link(3, i * 2);
+        ms[2].triangles[i as usize * 2].edges[0] = link(1, (2 + i) * 2 + 1);
+    }
+    let mut w = world(ms);
+    let from = Vec3::new(50.0, 50.0, 0.0);
+    let goal = Vec3::new(9000.0, 1000.0, 0.0);
+    let end = |w: &NavWorld| {
+        let mut s = w.begin_path_toward(from, goal).expect("on the mesh");
+        let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+        *r.expect("ended").expect("a way").points.last().expect("end")
+    };
+    assert!(end(&w).x > 900.0);
+    let mut info = InfoMap::default();
+    let here = gid(1000);
+    for (id, at, links) in [
+        (1, [100.0, 100.0], vec![2, 3]),
+        (2, [600.0, 100.0], vec![1]),
+        (3, [100.0, 600.0], vec![1, 4]),
+        (4, [8000.0, 1000.0], vec![3]),
+    ] {
+        let links = links.into_iter().map(|l| (gid(l), false)).collect();
+        info.insert(gid(id), here, Vec3::new(at[0], at[1], 0.0), links);
+    }
+    let cell = Arc::new(std::sync::OnceLock::new());
+    cell.set(info).expect("empty");
+    w.set_info(cell);
+    let north = end(&w);
+    assert!(north.y > 900.0 && north.x < 300.0, "{north}");
 }

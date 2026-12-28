@@ -43,13 +43,14 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_records::FormRef;
 use sky_records::navmesh::{NavMeshGeometry, TRI_PREFERRED};
 
+use crate::infomap::InfoMap;
 use crate::rng::Rng;
 
 /// Grid cell edge (game units) of the triangle lookup.
@@ -299,8 +300,11 @@ pub struct PathSearch {
     start: TriRef,
     /// None for a search toward a goal off the mesh.
     goal: Option<TriRef>,
-    /// Then the triangle reached that lies nearest it, and how near.
-    closest: Option<(f32, TriRef)>,
+    /// Then the way there by the info map ([`InfoMap::route`]), if it
+    /// knows one, and the best triangle reached: how far along that way,
+    /// how near its next place (with no way, the goal).
+    route: HashMap<GlobalFormId, (u32, Vec3)>,
+    furthest: Option<(u32, f32, TriRef)>,
     /// Per triangle: best cost, its point, the triangle it came from.
     best: HashMap<TriRef, (f32, Vec3, Option<TriRef>)>,
     open: BinaryHeap<Reverse<(u32, TriRef)>>,
@@ -358,6 +362,8 @@ pub struct NavWorld {
     doors: HashMap<GlobalFormId, Vec<TriRef>>,
     /// Loaded meshes with a preferred triangle.
     roads: usize,
+    /// What leads where beyond the loaded meshes, once it is read.
+    info: Arc<OnceLock<InfoMap>>,
 }
 
 /// Whether `mesh` has a triangle marked preferred.
@@ -572,6 +578,12 @@ impl NavWorld {
         self.mesh(t.slot).map(|m| m.id)
     }
 
+    /// The info map a walk beyond the loaded meshes is planned over, filled
+    /// when it has been read.
+    pub fn set_info(&mut self, info: Arc<OnceLock<InfoMap>>) {
+        self.info = info;
+    }
+
     /// The flags of a triangle.
     pub fn flags(&self, t: TriRef) -> Option<u16> {
         self.tri(t).map(|(_, tri)| tri.flags)
@@ -719,17 +731,21 @@ impl NavWorld {
 
     /// [`NavWorld::begin_path`] for a goal off the loaded navmesh (in a cell
     /// not read, far along the road): the whole of the mesh reached is
-    /// searched, and the way is to where it comes nearest to `to`, marked
-    /// [`Path::short`]. [`PathError::NoGoal`] when that is no nearer than
-    /// `from`. TODO(unverified): the original plans such a walk over its
-    /// navmesh info map (`NAVI`); this one takes no account of what lies
-    /// beyond the cells read.
+    /// searched, and the way is to the point reached furthest along the info
+    /// map's way there ([`NavWorld::set_info`]; with none, nearest to `to`),
+    /// marked [`Path::short`]. [`PathError::NoGoal`] when the walk there
+    /// would gain nothing.
     pub fn begin_path_toward(&self, from: Vec3, to: Vec3) -> Result<PathSearch, PathError> {
         let (start, from) = self.locate(from).ok_or(PathError::NoStart)?;
         if !to.is_finite() {
             return Err(PathError::NoGoal);
         }
-        Ok(self.seek(start, from, None, to))
+        let mut s = self.seek(start, from, None, to);
+        let way = self.mesh_id(start).zip(self.info.get());
+        s.route = way
+            .and_then(|(mesh, info)| info.route(mesh, to))
+            .unwrap_or_default();
+        Ok(s)
     }
 
     fn seek(&self, start: TriRef, from: Vec3, goal: Option<TriRef>, to: Vec3) -> PathSearch {
@@ -747,7 +763,8 @@ impl NavWorld {
             to,
             start,
             goal,
-            closest: None,
+            route: HashMap::new(),
+            furthest: None,
             best,
             open,
             closed: std::collections::HashSet::new(),
@@ -965,9 +982,17 @@ impl NavWorld {
             if goal.is_none()
                 && let Some(at) = self.centre(t)
             {
-                let off = at.truncate().distance(to.truncate());
-                if s.closest.is_none_or(|(near, _)| off < near) {
-                    s.closest = Some((off, t));
+                let step = match self.mesh_id(t).and_then(|m| s.route.get(&m)) {
+                    Some(&(rank, next)) => Some((rank, next)),
+                    None => s.route.is_empty().then_some((0, to)),
+                };
+                if let Some((rank, next)) = step {
+                    let off = at.truncate().distance(next.truncate());
+                    let better =
+                        |(r, o, _): (u32, f32, TriRef)| (rank, -off) > (r, -o);
+                    if s.furthest.is_none_or(better) {
+                        s.furthest = Some((rank, off, t));
+                    }
                 }
             }
             let Some(&(g, p, _)) = s.best.get(&t) else {
@@ -1007,9 +1032,16 @@ impl NavWorld {
     /// Of a search toward a goal off the mesh: the way to where it came
     /// nearest, if that is nearer than where it began.
     fn nearest_found(&self, s: &PathSearch) -> Option<Vec<TriRef>> {
-        let (off, t) = s.closest?;
-        let began = s.from.truncate().distance(s.to.truncate());
-        (off < began - NEARER).then(|| way_back(s, t))
+        let (rank, off, t) = s.furthest?;
+        let next = self.mesh_id(s.start).and_then(|m| s.route.get(&m));
+        let next = next.map_or(s.to, |&(_, next)| next);
+        // Worth the walk: it gets nearer, or on to a navmesh further along.
+        let nearer = off < s.from.truncate().distance(next.truncate()) - NEARER;
+        let on = rank > 0
+            && self
+                .centre(t)
+                .is_some_and(|c| c.truncate().distance(s.from.truncate()) > NEARER);
+        (nearer && rank == 0 || on).then(|| way_back(s, t))
     }
 
     /// A point on the navmesh within `radius` (plan view) of `centre`,

@@ -146,6 +146,7 @@
 
 mod dress;
 mod followers;
+mod info_map;
 mod people;
 mod scenes;
 mod sent;
@@ -1003,9 +1004,13 @@ impl LiveAi {
         // The census is read beside the cells, so none waits for it.
         let census = Arc::new(OnceLock::<Census>::new());
         let (beside, beside_world) = (Arc::clone(&census), Arc::clone(&world));
+        // So is the info map, which long walks are planned over.
+        let info = Arc::new(OnceLock::new());
+        let beside_info = Arc::clone(&info);
         std::thread::Builder::new()
             .name("ai-census".to_owned())
             .spawn(move || {
+                beside_info.get_or_init(|| info_map::read(&beside_world));
                 beside.get_or_init(|| Census::read(&beside_world));
             })?;
         let graph = Arc::new(std::sync::Mutex::new(SpaceGraph::new()));
@@ -1050,6 +1055,7 @@ impl LiveAi {
             actors,
             people,
         )?;
+        live.driver.nav.set_info(info);
         live.driver.combat.config = combat;
         if let Some(p) = pairings {
             live.driver.combat.set_pairings(p);

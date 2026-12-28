@@ -45,6 +45,7 @@ pub mod dragon;
 pub mod flight;
 pub mod furniture;
 pub mod greet;
+pub mod infomap;
 pub mod locomotion;
 pub mod navmesh;
 pub mod package;
