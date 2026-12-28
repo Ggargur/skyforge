@@ -234,7 +234,8 @@ fn cam_stands_before_a_face() {
 #[ignore = "needs the game's data"]
 fn strike_kills_with_a_weapon_or_a_spell() {
     // Camilla Valerius; Delphine, below, is essential.
-    for with in ["IronSword", "Firebolt"] {
+    // Frostbite is a concentration spell whose damage lasts a second.
+    for with in ["IronSword", "Firebolt", "Frostbite"] {
         let who = 0x0001_3488;
         let Some(mut r) = real::start(Place::Cell("RiverwoodRiverwoodTrader"), |_| {}) else {
             return;
