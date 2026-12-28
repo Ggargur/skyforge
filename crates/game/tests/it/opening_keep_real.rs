@@ -3,7 +3,8 @@
 //! first fight of each side, then down through the store room to the torture
 //! room and, after Hadvar, over the bridge and through the cave with the
 //! spiders and the bear to the way out, where `MQ102` starts, with no stage
-//! set, and on to Riverwood (`opening_road_real.rs`). The tests here
+//! set, and on to Riverwood (`opening_road_real.rs`, and after Ralof
+//! `opening_gerdur_real.rs`). The tests here
 //! play each side with the menus from a save made at the choice, and load
 //! at the stages on the way; the walk from a new game goes on into the keep
 //! in `opening_unbroken_real.rs`.
@@ -20,6 +21,7 @@ use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 use crate::common::real::{self, Place};
+use crate::opening_gerdur_real;
 use crate::opening_road_real;
 use crate::opening_unbroken_real::{
     Follower, alias, done, new_game, position, save_as, step, to_the_choice,
@@ -679,9 +681,10 @@ fn from_the_choice_out(side: Side) {
         }
     };
     way_out(&mut r, side, follower);
-    // And on down the road with Hadvar.
-    if side == Side::Hadvar {
-        opening_road_real::to_riverwood(&mut r);
+    // And on down the road with him.
+    match side {
+        Side::Hadvar => opening_road_real::to_riverwood(&mut r),
+        Side::Ralof => opening_gerdur_real::to_gerdur(&mut r),
     }
 }
 
