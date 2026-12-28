@@ -260,10 +260,11 @@ impl<A: AudioOut> Session<A> {
                 Some((at, yaw))
             }
             Rise::Up { clip_end, marker } => {
-                // The view stays where the head left it.
-                if let Some((_, ahead, up)) = self.furniture.head_view {
-                    self.camera.aim(ahead, up);
-                    self.camera.roll = 0.0;
+                // Seen from the head until now: the view ends the way the
+                // body faces, with what the mouse had turned it by.
+                if let Some(head) = self.furniture.head_view {
+                    let free = (self.camera.yaw - marker.yaw + PI).rem_euclid(TAU) - PI;
+                    self.camera.yaw = head.3 + free;
                 }
                 let at = self.spot_off(&marker, clip_end);
                 self.put_player(at);
@@ -314,7 +315,7 @@ impl<A: AudioOut> Session<A> {
                 );
                 let at = body.transform_point3(at);
                 if at.is_finite() && ahead.is_finite() && up.is_finite() {
-                    self.furniture.head_view = Some((at, ahead, up));
+                    self.furniture.head_view = Some((at, ahead, up, yaw));
                 }
             }
         }

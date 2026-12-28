@@ -362,7 +362,7 @@ impl<A: AudioOut> Session<A> {
     /// The view from the posed head, while the player is on furniture
     /// that keeps it in first person.
     fn head_camera(&self) -> Option<FlyCamera> {
-        let (position, ahead, up) = self.furniture.head_view?;
+        let (position, ahead, up, _) = self.furniture.head_view?;
         let walking = self.furniture.busy() && self.rig.mode() == Mode::Walk;
         walking.then(|| {
             let mut camera = FlyCamera {

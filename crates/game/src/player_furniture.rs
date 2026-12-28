@@ -231,9 +231,9 @@ pub struct PlayerFurniture {
     /// The furniture taken keeps the view in first person, until the
     /// player is up.
     pub first_person: bool,
-    /// The posed head there this frame: its place, the way it looks and
-    /// its up.
-    pub head_view: Option<(Vec3, Vec3, Vec3)>,
+    /// The posed head there this frame: its place, the way it looks, its
+    /// up and the body's yaw.
+    pub head_view: Option<(Vec3, Vec3, Vec3, f32)>,
     /// The furniture last sat on, while still on or getting off it.
     pub used: Option<GlobalFormId>,
 }

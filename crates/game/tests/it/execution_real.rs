@@ -122,7 +122,6 @@ fn seen_from_the_block(r: &mut Headless) {
     let seen = view(r);
     let feet = at(r);
     let over = seen.position.z - feet.z;
-    eprintln!("BLOCK eye {} feet {feet} cam {} roll {} pitch {} yaw {}", seen.position, r.session.camera().position, seen.roll, seen.pitch, seen.yaw);
     assert!((20.0..60.0).contains(&over), "the eye {over} over the feet");
     let along = seen.position.truncate().distance(feet.truncate());
     assert!((60.0..130.0).contains(&along), "{along}");
@@ -214,6 +213,7 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     let up = view(r);
     let over = up.position.z - at(r).z;
     assert!(up.roll == 0.0 && over > 90.0, "{over} {}", up.roll);
+    assert!(up.pitch.abs() < 0.1, "left looking {} up", up.pitch);
     // A shout of the dragon's may have him in the air just now.
     wait(r, "player on the ground", |r| r.session.player_grounded());
     let up = at(r);
