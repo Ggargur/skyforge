@@ -1,4 +1,4 @@
-//! Doors and containers heard, over the game's data: what is asked of the
+//! Doors, containers and the loops of placed objects heard, over the game's data: what is asked of the
 //! mixer.
 //!
 //! ```sh
@@ -7,6 +7,7 @@
 //! ```
 
 use glam::Vec3;
+use sky_papyrus::ObjRef;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -111,5 +112,68 @@ fn a_container_is_heard_as_its_menu_opens_and_closes() {
         println!("{chest}: {open:?} {close:?}");
         assert_eq!(close.len(), 1, "{chest}: {close:?}");
         assert_ne!(open[0].0, close[0].0);
+    }
+}
+
+/// A fireplace of the Bannered Mare (`FireplaceWood01Burning`, an `MSTT`).
+const FIRE: u64 = 0x0006_02CB;
+
+/// How many voices play a file with `part` in its path at `at`.
+fn loops_at(r: &Headless, at: Vec3) -> usize {
+    let out = &r.session.audio().expect("audio").out;
+    (out.playing.values())
+        .filter(|(_, p)| p.position.map(Vec3::from).is_some_and(|x| x.distance(at) < 1.0))
+        .count()
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fire_is_heard_once_until_disabled_and_not_twice_after_a_load() {
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    r.wait(120);
+    let at = place(&mut r, "000602CB");
+    assert_eq!(loops_at(&r, at), 1);
+    let call = |r: &mut Headless, method: &str| {
+        let id = sky_loadorder::GlobalFormId(FIRE);
+        let fire = ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.vm_mut().call_method(fire, method, vec![]);
+        r.wait(30);
+    };
+    call(&mut r, "Disable");
+    assert_eq!(loops_at(&r, at), 0, "disabled");
+    r.quicksave();
+    call(&mut r, "Enable");
+    assert_eq!(loops_at(&r, at), 1);
+    r.quickload();
+    r.wait(60);
+    assert_eq!(loops_at(&r, at), 0, "the save has it off");
+    call(&mut r, "Enable");
+    r.quicksave();
+    r.quickload();
+    r.wait(60);
+    assert_eq!(loops_at(&r, at), 1, "twice after a load");
+}
+
+/// How many placed loops play at once where many are.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn loops_within_earshot_are_counted() {
+    let places = [
+        Place::Cell("WhiterunBanneredMare"),
+        Place::Spot("WhiterunWorld", Vec3::new(25669.7, -7632.93, -3237.44)),
+        Place::Cell("BleakFallsBarrow01"),
+    ];
+    for (n, place) in places.into_iter().enumerate() {
+        let Some(mut r) = start(place, |_| {}) else {
+            return;
+        };
+        r.wait(600);
+        let audio = r.session.audio().expect("audio");
+        let (markers, voices) = (audio.ambience.markers_playing(), audio.out.playing.len());
+        println!("place {n}: {markers} placed loops, {voices} voices");
+        assert!(markers >= 1 && markers <= voices && voices < 128, "{markers}");
     }
 }
