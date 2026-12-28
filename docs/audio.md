@@ -132,8 +132,9 @@ actor's head height (the player's at the player, from its third-person
 graph, which runs in first person too), `SoundStop.` cuts it and
 `SoundRelease.` ends its loop (voices, taunts, shields, bows, work at
 benches, wing beats). A looping sound plays once per actor, follows it and
-goes with it. A one-shot that starts out of earshot is not started, and one
-whose record is not read within half a second is dropped.
+goes with it, or stops when the actor dies; a one-shot of one that dies (its
+cry) is still heard. A one-shot that starts out of earshot is not started,
+and one whose record is not read within half a second is dropped.
 
 A weapon's draw, sheathe and swing are its record's (`WEAP` `NAM9`, `NAM8`,
 `TNAM`: xEdit's "Equip Sound", "Unequip Sound" and "Attack Fail Sound"),
