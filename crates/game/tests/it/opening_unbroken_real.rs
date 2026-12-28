@@ -176,6 +176,17 @@ fn the_dragon_lands_and_the_headsman_hears_it(r: &mut Headless) {
         step(r, &Input::default());
         frames += 1;
     }
+    // From the block the player sees him on the tower, as UESP's picture of
+    // it has him: the view up and rolled far less than a quarter turn.
+    let camera = r.step(&Input::default()).camera;
+    let on = camera.view_projection(16.0 / 9.0).project_point3(PERCH);
+    assert!(
+        on.x.abs() < 1.0 && on.y.abs() < 1.0 && (0.0..=1.0).contains(&on.z),
+        "the perch is not seen: {on}"
+    );
+    let (up, over) = (camera.pitch.to_degrees(), camera.roll.to_degrees().abs());
+    assert!((15.0..40.0).contains(&up), "{up}");
+    assert!((25.0..55.0).contains(&over), "{over}");
 }
 
 /// A session from a new game, with no window and no menus.

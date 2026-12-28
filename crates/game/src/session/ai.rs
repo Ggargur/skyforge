@@ -457,7 +457,9 @@ impl<A: AudioOut> Session<A> {
         let show = third && !inside && walking && ai.driver.player_graph().is_some();
         // Its height still scales the head's place, a load on the block
         // included.
-        if inside && self.player_body.scale <= 0.0 {
+        // Once a seat: broken data is not read again every frame.
+        if inside && self.player_body.scale <= 0.0 && !self.furniture.height_asked {
+            self.furniture.height_asked = true;
             let made = player_appearance(world, gear.as_ref(), chosen, &features);
             self.player_body.scale = made.map_or(0.0, |a| a.height);
         }

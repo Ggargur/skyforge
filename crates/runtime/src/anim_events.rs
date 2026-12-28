@@ -386,7 +386,9 @@ fn unregister(st: &mut State, c: &NativeCall<'_>) -> Res {
 
 fn send_animation_event(st: &mut State, c: &NativeCall<'_>) -> Res {
     if let Some(r) = form_arg(c, 0) {
-        st.anim.send(r, &string(c, 1));
+        let event = string(c, 1);
+        crate::vehicle::heard(st, r, &event);
+        st.anim.send(r, &event);
     }
     Ok(Value::None)
 }
@@ -418,6 +420,7 @@ fn play_idle(st: &mut State, c: &NativeCall<'_>) -> Res {
     for other in st.scene_idles.play(me, &event) {
         st.anim.send(other, &event);
     }
+    crate::vehicle::heard(st, me, &event);
     Ok(Value::Bool(st.anim.send(me, &event)))
 }
 

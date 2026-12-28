@@ -115,13 +115,13 @@ Done:
 - Behavior graphs for every race, creatures included; first and third person player; furniture and crafting benches
 - Root motion for furniture and attacks, walking at the clips' pace, additive clips, head tracking, legs under a guard
 - The props of idles in hand: axe, broom, tankard, lute, pickaxe (`ANIO` records)
-- The view in the opening: the seat turns with the cart, and the executioner's block is seen in first person from the head
+- The view in the opening: the seat turns with the cart, and the executioner's block is seen from the first person camera, Alduin on his tower
 - The opening's prisoners stand and walk with their hands bound once off the carts (#642)
 
 Open:
 - Turn and stop root motion, other graph modifiers (#254); flying leftovers (#267); additive and blend checks (#269, #307)
 - Idle markers (#516); the 13 props the human `mt_behavior.hkx` does not name (#602); lips of some NPCs, legs when attacking on the move (#602)
-- After a load into a new session the riders of a cart no longer play their idles (#642)
+- After a load into a new session the player's cart may stay where it stood (#642)
 - Behavior graphs are not saved: after any load the bound prisoners' hands hang free (#642)
 
 ### AI

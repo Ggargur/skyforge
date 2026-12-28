@@ -499,6 +499,10 @@ pub(crate) struct State {
     pub(crate) tethers: std::collections::BTreeMap<GlobalFormId, crate::tether::Tether>,
     /// Actors tied to vehicles, by rider (`vehicle.rs`).
     pub(crate) riders: std::collections::BTreeMap<GlobalFormId, GlobalFormId>,
+    /// The cart idle each rider was last told, and the riders a load has
+    /// still to tell theirs ([`crate::vehicle`]).
+    pub(crate) cart_idles: std::collections::BTreeMap<GlobalFormId, String>,
+    pub(crate) cart_replay: std::collections::BTreeSet<GlobalFormId>,
     /// The player's favourites and hotkeys (`favorites.rs`).
     pub(crate) favorites: crate::favorites::FavoritesData,
     /// Map markers whose flags play or scripts changed (`markers.rs`).
@@ -622,6 +626,8 @@ impl State {
             scene_idles: Default::default(),
             tethers: Default::default(),
             riders: Default::default(),
+            cart_idles: Default::default(),
+            cart_replay: Default::default(),
             favorites: Default::default(),
             markers: Default::default(),
             player_marker: None,

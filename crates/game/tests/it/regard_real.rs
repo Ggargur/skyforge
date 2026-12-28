@@ -135,22 +135,27 @@ fn by_adrianne() -> Option<Headless> {
     Some(r)
 }
 
-/// One blow at Adrianne: whether it landed (her health fell).
+/// One blow at Adrianne: whether it landed. A hit is a fall of her health
+/// from one frame to the next: she regains health between blows and misses,
+/// by more than a fist takes, so the health from before the first try tells
+/// nothing.
 fn strike(r: &mut Headless) -> bool {
     let health = |r: &Headless| {
         let rt = r.session.runtime().expect("runtime");
         rt.actor_value(ADRIANNE, "health").expect("health")
     };
-    let before = health(r);
     for _ in 0..3 {
         let chest = position(r, ADRIANNE) + Vec3::Z * 80.0;
         r.face(chest);
         r.step(&Input::act(Act::Attack));
+        let mut last = health(r);
         for _ in 0..60 {
             r.step(&Input::default());
-            if health(r) < before {
+            let now = health(r);
+            if now < last {
                 return true;
             }
+            last = now;
         }
     }
     false
@@ -180,6 +185,12 @@ fn a_friend_by_a_scripts_rank_forgives_in_a_fight() {
     rt.set_actor_value(ADRIANNE, "Health", 10_000.0);
     rt.set_actor_value(ULFBERTH, "Health", 10_000.0);
     rt.set_actor_value(ADRIANNE, "Confidence", 4.0);
+    // He stands where he was called: left to his packages he walks back
+    // into the shop, she runs after him, out of the blow's way, and her
+    // fight ends with him gone.
+    let him = ObjRef::new(form_handle(ULFBERTH), "Actor");
+    rt.vm_mut()
+        .call_method(him, "SetRestrained", vec![Value::Bool(true)]);
     // A fight of her own, as a script starts one.
     let it = ObjRef::new(form_handle(ADRIANNE), "Actor");
     let foe = ObjRef::new(form_handle(ULFBERTH), "Actor");
@@ -195,6 +206,7 @@ fn a_friend_by_a_scripts_rank_forgives_in_a_fight() {
     assert_eq!(target(&r), Some(ULFBERTH));
     let mut turned = None;
     for blow in 1..=5 {
+        assert_eq!(target(&r), Some(ULFBERTH), "no fight left at blow {blow}");
         assert!(strike(&mut r), "blow {blow} did not land");
         for _ in 0..60 {
             r.step(&Input::default());

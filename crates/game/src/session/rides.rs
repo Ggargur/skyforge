@@ -86,6 +86,8 @@ impl<A: AudioOut> Session<A> {
             }) else {
                 continue;
             };
+            // A graph made since a load has no cart idle of its own.
+            rt.replay_cart_idle(rider);
             let graph = if rider == me {
                 ai.driver.player_graph().map(|g| g.animator())
             } else {
