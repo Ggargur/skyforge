@@ -65,7 +65,8 @@
 //! - **On load**: an actor whose package (schedule and conditions now)
 //!   sends it to another space is moved there at once: it was not
 //!   loaded, so it has been there all along ("teleport when unloaded").
-//!   It never shows in its own cell.
+//!   It never shows in its own cell. One that was away (it had gone
+//!   elsewhere in this game) is left where it is and walks from there.
 //! - **Running**: when the package of a running actor sends it to another
 //!   space, it walks to the shown load door toward that space with the
 //!   shortest walk on both sides together ([`Ways`], `AiHost::way_to`,

@@ -135,7 +135,8 @@ put elsewhere (a script's `MoveTo`).
 
 The place is that of the branch the tree runs, not of the main procedure: an
 actor never moved, farther from it than the location's radius and a margin, is
-put there as its cell loads. A patrol whose "Start At Nearest?" input is set
+put there as its cell loads. One that was away from it (it had gone elsewhere
+in this game) is left where it is. A patrol whose "Start At Nearest?" input is set
 has for its place the marker of its chain nearest where the actor was recorded
 (when the first marker is in the actor's own space), so one standing along its
 patrol is left there; the walk itself still starts at the first marker.
@@ -749,8 +750,8 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
   Riverwood, where the point nearest the goal would have led him east.
   Without an info map (or a way in it) the walk goes to where the loaded mesh
   comes nearest the goal. After a search that found no way, the actor waits
-  a second before its next (a follower at the end of the mesh would search it
-  every frame). Only a goal in the actor's own space is walked toward this
+  a second before its next for a goal near the failed one (a follower at the
+  end of the mesh would search it every frame). Only a goal in the actor's own space is walked toward this
   way, judged by where the reference is now: an interior's coordinates are no
   place in the worldspace, and one who follows somebody gone indoors stays
   where he is. TODO(unverified): that the original plans long walks this way.

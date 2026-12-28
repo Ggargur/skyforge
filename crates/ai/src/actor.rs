@@ -3319,15 +3319,15 @@ mod tests {
             let ends = (Vec3::new(50.0, 100.0, 0.0), goal, false);
             let far = (false, &mut rest);
             let r = run_search(&mut search, &nav, ends, far, &cfg, &mut budget, &mut stats);
-            (r.expect("ended"), budget.searches)
+            (r.expect("ended"), stats.path_nodes)
         };
         // West of the mesh: the walk there gains nothing, and rests.
         let west = Vec3::new(-9000.0, 100.0, 0.0);
-        assert!(run(west).0.is_err());
-        assert!(
-            run(west + Vec3::Y * 100.0).0.is_err(),
-            "the same walk rests"
-        );
+        let (first, expanded) = run(west);
+        assert!(first.is_err() && expanded > 0);
+        let (again, expanded) = run(west + Vec3::Y * 100.0);
+        assert!(again.is_err());
+        assert_eq!(expanded, 0, "the same walk rests");
         // East of it the mesh leads some of the way.
         let east = Vec3::new(9000.0, 100.0, 0.0);
         assert!(run(east).0.is_ok(), "another walk is searched");
