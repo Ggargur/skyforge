@@ -4,8 +4,8 @@
 use sky_game::player::Act;
 use sky_game::session::Input;
 
-use crate::common::{DT, Headless};
 use crate::common::real::{Place, start};
+use crate::common::{DT, Headless};
 
 fn stamina(r: &Headless) -> f32 {
     let rt = r.session.runtime().expect("runtime");
@@ -70,7 +70,10 @@ fn a_sprint_lasts_as_the_armor_lets_it() {
         assert!((got - lasts(weight)).abs() < 0.3, "{name}: {got}");
     }
     // The clothes of the start weigh little.
-    assert!(clothes > lasts(10.0) && clothes <= lasts(0.0) + 0.1, "{clothes}");
+    assert!(
+        clothes > lasts(10.0) && clothes <= lasts(0.0) + 0.1,
+        "{clothes}"
+    );
 
     // Saved in a sprint, loaded over what came after.
     r.step(&Input::act(Act::Stop));
@@ -82,5 +85,9 @@ fn a_sprint_lasts_as_the_armor_lets_it() {
     r.wait(120);
     assert!(stamina(&r) < saved - 10.0);
     r.quickload();
-    assert!((stamina(&r) - saved).abs() < 10.0, "{} {saved}", stamina(&r));
+    assert!(
+        (stamina(&r) - saved).abs() < 10.0,
+        "{} {saved}",
+        stamina(&r)
+    );
 }

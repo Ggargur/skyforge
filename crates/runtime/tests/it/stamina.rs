@@ -46,7 +46,11 @@ fn sprint_lasts(rt: &mut Runtime, weight: f32) -> f32 {
 #[test]
 fn a_sprint_lasts_by_the_worn_weight() {
     let mut rt = booted();
-    for (weight, seconds) in [(0.0, 100.0 / 7.0), (50.0, 100.0 / 14.0), (-5.0, 100.0 / 7.0)] {
+    for (weight, seconds) in [
+        (0.0, 100.0 / 7.0),
+        (50.0, 100.0 / 14.0),
+        (-5.0, 100.0 / 7.0),
+    ] {
         let lasted = sprint_lasts(&mut rt, weight);
         assert!((lasted - seconds).abs() < 0.05, "{weight}: {lasted}");
     }

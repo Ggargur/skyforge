@@ -4482,7 +4482,12 @@ impl Combat {
             return 0.0;
         };
         let weapons = [&gear.weapon, &gear.left, &gear.ranged];
-        let held: f32 = weapons.iter().copied().flatten().map(|w| w.info.weight).sum();
+        let held: f32 = weapons
+            .iter()
+            .copied()
+            .flatten()
+            .map(|w| w.info.weight)
+            .sum();
         let worn: f32 = gear
             .armor
             .iter()
