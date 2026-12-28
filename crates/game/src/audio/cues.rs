@@ -10,7 +10,7 @@
 //! and `weaponLeftSwing`: the vanilla player graph raises no `SoundPlay`
 //! for them with a sword, dagger, mace, war axe or bow in hand.
 //!
-//! An event raised again within [`AGAIN`] is one: the clips raise a swing
+//! An event raised again within a tenth of a second is one: the clips raise a swing
 //! on two frames in a row.
 //!
 //! A sound with a loop is played once per actor and follows it, until it is
