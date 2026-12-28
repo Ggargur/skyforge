@@ -49,10 +49,9 @@ fn follow(r: &mut Headless, follower: &mut Follower) {
     let me = r.session.runtime().expect("scripts").player();
     for wolf in WOLVES {
         let rt = r.session.runtime().expect("scripts");
-        if !rt.is_dead(wolf) && rt.combat_target(wolf) == Some(me) {
-            if position(r, wolf).distance(position(r, me)) < 500.0 {
-                r.console(&format!("{:08x}.kill", wolf.0));
-            }
+        let after_him = !rt.is_dead(wolf) && rt.combat_target(wolf) == Some(me);
+        if after_him && position(r, wolf).distance(position(r, me)) < 500.0 {
+            r.console(&format!("{:08x}.kill", wolf.0));
         }
     }
     follower.frame(r);
