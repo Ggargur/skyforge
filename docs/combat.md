@@ -180,6 +180,8 @@ documented), and a power attack is the dual power attack.
 | Bash damage | `base × (min + Block/100 × (max − min))`; base is half the shield's rating, or the weapon's damage |
 | Power attack stamina | `40 + 2 × weapon weight` |
 | Bash stamina | 35 |
+| Sprint stamina | `7 × (1 + 0.02 × worn weight)` a second (CK wiki "Category:Settings"; UESP "Skyrim:Stamina") |
+| Blocked blow stamina | a quarter of the incoming damage (`fStaminaBlockDmgMult`, plus `fStaminaBlockBase`, 0) |
 | Difficulty | damage the player deals ×2, 1.5, 1, 0.75, 0.5, 0.25 and takes ×0.5, 0.75, 1, 1.5, 2, 3 from Novice to Legendary |
 
 The numbers are the game settings (`fArmorRatingMax`, `fArmorRatingPCMax`,
@@ -190,6 +192,33 @@ a load order that changes them changes the result. The bash range is 5% to
 Block raises a shield block as it does a weapon block (UESP "Skyrim:Block").
 How much is open: the data has 0.02 a point (`fBlockSkillMult`) and a cap of
 70% (`fBlockMax`), which are used here; that page has 0.015 and 85% (#127).
+
+## Stamina
+
+A power attack, a bash, a blocked blow and a sprint spend it; one point is
+enough to do any of them, and they take what there is. What an action lacked
+comes back as a pause, the time it would take to regenerate and 5 s at most
+(`fStaminaRegenDelayMax`); stamina restored by an amount ends the pause (UESP
+"Skyrim:Stamina"). That page speaks of the player: that everybody else pauses
+alike is TODO(unverified). So are the 0.5 s an emptied bar waits at least
+(`fDamagedStaminaRegenDelay`, read from its name), which damage the block's
+cost is taken from (here the attack's, after perks and the sneak multiplier,
+before armor and block) and that a block still holds with no stamina left.
+A blocked spell costs nothing. Somebody fighting the player puts its health,
+stamina and magicka on their combat rates.
+
+The player sprints forward only (UESP "Skyrim:Transport"), not sneaking,
+swimming or over-encumbered, and needs a point to start. Worn weight is the
+armor and the weapons equipped, after the perks on each armor piece's weight
+(Conditioning, Unhindered). The Steed Stone's is not applied yet: it comes
+from its effect's perk, which is not given (#516). Once out of stamina the
+sprint ends and the key is pressed anew (TODO(unverified)). Nobody else
+sprints here, and the player rides no horse of its own.
+
+With the game's records 100 stamina lasts 14.3 s in the starting clothes,
+7.5 s in iron (weight 46) and 5.5 s in daedric (81).
+
+## Swings
 
 A swing lasts as long as its clip does, for the player as for the NPCs. It
 lands on the behavior graph's `HitFrame`, on the target within the weapon's
