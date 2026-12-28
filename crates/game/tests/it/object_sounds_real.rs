@@ -87,6 +87,30 @@ fn a_door_is_heard_at_its_place_as_it_opens_and_shuts_and_not_after_a_load() {
     r.wait(180);
     let again = played(&r, from, "fx/drs");
     assert!(again.is_empty(), "{again:?}");
+    // Nor for a load that shuts it: the save had it closed. A script's
+    // `SetOpen` is heard as the key is.
+    let call = |r: &mut Headless, open: bool| {
+        let id = sky_loadorder::GlobalFormId(0x000C_8FB9);
+        let door = ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.vm_mut()
+            .call_method(door, "SetOpen", vec![sky_papyrus::Value::Bool(open)]);
+        r.wait(30);
+    };
+    call(&mut r, false);
+    r.quicksave();
+    let from = asked(&r);
+    call(&mut r, true);
+    once(&mut r, from, "fx/drs");
+    let from = asked(&r);
+    r.quickload();
+    r.wait(180);
+    let again = played(&r, from, "fx/drs");
+    assert!(again.is_empty(), "{again:?}");
+    // The load door out, which does not swing: its record's open sound.
+    let from = asked(&r);
+    r.console("00016072.activate");
+    once(&mut r, from, "fx/drs");
 }
 
 #[test]

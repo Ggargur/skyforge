@@ -57,7 +57,8 @@ under 1e-9 relative error on the sampled files.
 
 **Doors and containers.** A door of a shown cell that swings (the
 activate key, a person, `SetOpen`, its closing behind whoever opened it)
-is heard at its place; so is a load door the player goes through, placeless.
+is heard at its place; so is a load door the player activates or walks into,
+placeless.
 A container is heard as its menu comes up and as it goes. The record's
 sounds are `DOOR` `SNAM`/`ANAM` and `CONT` `SNAM`/`QNAM`; a model whose
 `Open` and `Close` sequences name a sound (`Sound: DRScBarrelOpen` in a
