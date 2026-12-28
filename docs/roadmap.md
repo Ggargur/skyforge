@@ -122,7 +122,7 @@ Open:
 - Turn and stop root motion, other graph modifiers (#254); flying leftovers (#267); additive and blend checks (#269, #307)
 - Idle markers (#516); the 13 props the human `mt_behavior.hkx` does not name (#602); lips of some NPCs, legs when attacking on the move (#602)
 - After a load into a new session the riders of a cart no longer play their idles (#642)
-- Behavior graphs are not saved: after such a load the bound prisoners' hands hang free (#642)
+- Behavior graphs are not saved: after any load the bound prisoners' hands hang free (#642)
 
 ### AI
 
