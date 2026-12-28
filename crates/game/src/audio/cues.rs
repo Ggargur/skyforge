@@ -15,8 +15,9 @@
 //! on two frames in a row.
 //!
 //! A sound with a loop is played once per actor and follows it, until it is
-//! stopped or the actor is gone or dead. A one-shot that starts farther
-//! than it can be heard is not started. The mixer has no limit on voices.
+//! stopped or the actor is gone or dead. A one-shot an event names that
+//! starts farther than it can be heard is not started. The mixer has no
+//! limit on voices.
 //
 // TODO(unverified): no public source says whether `SoundRelease` lets the
 // loop's last pass finish (here it is cut), nor who hears the `2_` and
@@ -165,9 +166,13 @@ impl<O: AudioOut> GameAudio<O> {
             }
             match cue.kind {
                 CueKind::Weapon { act, left } => {
-                    if let (Some(at), Some(held)) =
-                        (place(cue.actor, false), weapon(cue.actor, left))
-                    {
+                    // A draw or a sheathing with none in that hand is the
+                    // other's; a swing of a bare fist is no weapon's.
+                    let held = weapon(cue.actor, left).or_else(|| {
+                        let other = act != Act::Swing;
+                        other.then(|| weapon(cue.actor, !left)).flatten()
+                    });
+                    if let (Some(at), Some(held)) = (place(cue.actor, false), held) {
                         self.play_object(held, act, at);
                     }
                 }

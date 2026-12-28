@@ -219,7 +219,8 @@ pub struct AudioStats {
     pub footsteps_silent: u64,
     /// Footsteps whose ground material was known.
     pub footsteps_on_material: u64,
-    /// Sounds the animations asked for, and those that played.
+    /// Sounds the animations asked for, and those that played of the ones
+    /// they name (not the weapon records').
     pub cues_raised: u64,
     pub cues_heard: u64,
     pub script_plays: u64,

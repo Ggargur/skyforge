@@ -1916,6 +1916,24 @@ fn an_animations_sound_plays_once_where_its_actor_is_if_it_can_be_heard() {
 }
 
 #[test]
+fn a_bare_fists_swing_is_not_the_other_hands_weapons() {
+    let asks = |held_left: bool, act, left| {
+        let mut a = audio();
+        let weapon = |_, left| (left == held_left).then_some(gid(0xE00));
+        let new = vec![cue(0xB00, cues::CueKind::Weapon { act, left }, "weapon")];
+        a.play_cues(new, &|_, _| Some(Vec3::X), &weapon, Vec3::ZERO, 0.0);
+        a.objects.waiting.len()
+    };
+    assert_eq!(asks(true, Act::Swing, false), 0, "a right fist");
+    assert_eq!(asks(false, Act::Swing, true), 0, "a left fist");
+    assert_eq!(asks(true, Act::Swing, true), 1);
+    assert_eq!(asks(false, Act::Swing, false), 1);
+    // One event draws or sheathes for both hands.
+    assert_eq!(asks(true, Act::Draw, false), 1);
+    assert_eq!(asks(true, Act::Sheathe, false), 1);
+}
+
+#[test]
 fn the_dead_still_cry_out_but_keep_no_loop() {
     let mut a = audio();
     let dead = |_, looping: bool| (!looping).then_some(Vec3::X);

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use sky_audio::Listener;
 use sky_loadorder::GlobalFormId;
+use sky_runtime::inventory::{HAND_LEFT, HAND_RIGHT};
 use sky_ui::ItemMenuKind;
 
 use super::Session;
@@ -162,17 +163,11 @@ impl<A: AudioOut> Session<A> {
             let dead = rt.is_some_and(|rt| rt.is_dead(who));
             (!(looping && dead)).then(|| feet + Vec3::Z * EYE_HEIGHT)
         };
-        // The weapon in the hand asked about; a draw or a sheathing with
-        // none there is the other hand's.
+        // What the hand asked about holds.
         let weapon = |who: GlobalFormId, left: bool| {
             let rt = rt?;
             let who = if who == me { rt.player() } else { who };
-            let hands = rt.hands_of(who);
-            let held = if left {
-                hands[0]
-            } else {
-                hands[1].or(hands[0])
-            };
+            let held = rt.hands_of(who)[if left { HAND_LEFT } else { HAND_RIGHT }];
             held.map(|h| rt.base_item(h))
         };
         let cues = cues.unwrap_or_default();

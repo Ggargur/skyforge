@@ -133,18 +133,19 @@ graph, which runs in first person too), `SoundStop.` cuts it and
 `SoundRelease.` ends its loop (voices, taunts, shields, bows, work at
 benches, wing beats). A looping sound plays once per actor, follows it and
 goes with it, or stops when the actor dies; a one-shot of one that dies (its
-cry) is still heard. A one-shot that starts out of earshot is not started,
-and one whose record is not read within half a second is dropped.
+cry) is still heard. A one-shot named so that starts out of earshot is not
+started, and one whose record is not read within half a second is dropped.
 
 A weapon's draw, sheathe and swing are its record's (`WEAP` `NAM9`, `NAM8`,
 `TNAM`: xEdit's "Equip Sound", "Unequip Sound" and "Attack Fail Sound"),
 on the graph's `weaponDraw`, `weaponSheathe`, `weaponSwing` and
-`weaponLeftSwing`. The same event again within 0.1 s is one.
+`weaponLeftSwing`. A swing of a bare fist has no weapon's sound, whatever the
+other hand holds. The same event again within 0.1 s is one.
 
 How often: in 30 s at a spot in Whiterun the graphs asked for 18 sounds, 3
 of them in earshot (wood chopping), and in the Bannered Mare for none;
-beside a bandit in Embershard Mine for 47, 17 of them heard (swings, a draw
-and others' pickaxes). The mixer has no limit on voices.
+beside a bandit in Embershard Mine for 47, of which 17 named sounds (others'
+pickaxes), 12 swings and a draw were heard. The mixer has no limit on voices.
 
 **Scripts.** `Sound.Play`, `PlayAndWait`, `StopInstance`, `SetInstanceVolume`,
 `MusicType.Add` and `Remove`, and the `SoundCategory` functions are bound.
