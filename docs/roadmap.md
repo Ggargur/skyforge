@@ -138,12 +138,14 @@ Open:
 Done:
 - Melee, blocking, bows with arrows and quiver, dual wielding, combat styles, killmoves, difficulty, perks
 - Detection and sneaking, crime, arrests and jail, death, bleedout, blood on screen, actors and ground
+- Sprinting and blocking cost stamina, with a pause when it runs short
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
 
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
-- Crime edge cases (#306, #369); stamina for sprinting and blocking, critical hits (#516); detection rules (#131, #493)
+- Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
+- Worn weight does not slow anybody, and the player is never staggered (#516)
 
 ### Items
 
@@ -209,10 +211,10 @@ Open:
 ### Audio
 
 Done:
-- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus
+- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus, doors, containers, fires and other placed loops
 
 Open:
-- Speaker matrices, HRTF, sound conditions (#163); many world sounds: fires, doors, containers, swings (#516)
+- Speaker matrices, HRTF, sound conditions (#163); world sounds still unheard: picking up, eating, equipping, swings and what else animations raise (#516)
 
 ### Menus and HUD
 

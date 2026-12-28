@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use glam::{Mat3, Vec3};
 use sky_audio::ReverbParams;
+use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::sound::RegionSound;
 use sky_records::world::{Primitive, PrimitiveKind, rotation_matrix};
@@ -14,15 +15,19 @@ use sky_records::{
     Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, Ltex, RecordBody, RecordView, Refr,
     Regn, Revb,
 };
+use sky_vfs::Vfs;
 use sky_world::{PartKind, World};
 
 use super::bank::{Answer, Ask, answer};
+use super::objects::{BaseSounds, Names, read_base_sounds};
 
 /// Record header flags of references that are not there.
 const DELETED: u32 = 0x20;
 const INITIALLY_DISABLED: u32 = 0x800;
 
-/// A placed sound marker (a reference to a `SOUN`).
+/// A placed thing with a sound of its own: a sound marker (a reference to
+/// a `SOUN`), or a movable static, activator or light whose `SNAM` names
+/// one. Only loops play from it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Emitter {
     pub reference: GlobalFormId,
@@ -237,6 +242,8 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
     if out.music.is_none() {
         out.music = region_music.map(|m| m.1);
     }
+    // Many references share a base: its record is read once.
+    let mut loops: HashMap<GlobalFormId, Option<GlobalFormId>> = HashMap::new();
     for reference in world.cell_refs(cell).unwrap_or_default() {
         let placed = with(world, reference, b"REFR", |b, l, r, flags| {
             if flags & DELETED != 0 {
@@ -260,6 +267,15 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
                 position,
                 off,
             }),
+            Some(s) if matches!(&s, b"MSTT" | b"ACTI" | b"LIGH") => {
+                let sound = *loops.entry(base).or_insert_with(|| base_loop(world, base));
+                out.emitters.extend(sound.map(|sound| Emitter {
+                    reference,
+                    sound,
+                    position,
+                    off,
+                }));
+            }
             Some(s) if &s == b"ASPC" && !off => {
                 let Some(volume) = xprm else { continue };
                 let volume = match volume {
@@ -285,6 +301,23 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
         }
     }
     out
+}
+
+/// The looping sound (`SNAM`) of an `MSTT`, `ACTI` or `LIGH` record (UESP
+/// "Skyrim Mod:Mod File Format/MSTT", "/ACTI", "/LIGH"). UESP calls a
+/// light's the "Holding Sound", the CK wiki ("Light") the object's sound:
+/// that a placed one is heard is TODO(unverified).
+fn base_loop(world: &World<'_>, base: GlobalFormId) -> Option<GlobalFormId> {
+    world
+        .with_record(base, |info, body| {
+            let raw = Subrecords::new(body.data())
+                .filter_map(Result::ok)
+                .find(|s| &s.signature.0 == b"SNAM")?;
+            let raw = u32::from_le_bytes(*raw.data.first_chunk::<4>()?);
+            let id = world.load_order().resolve(info.plugin, raw).ok()?;
+            (raw != 0).then_some(id)
+        })?
+        .ok()?
 }
 
 /// Footstep sets are split by gait (`FSTS` `XCNT`).
@@ -568,6 +601,8 @@ pub enum Job {
     Record(Ask),
     /// The ground materials of an exterior cell: worldspace, grid.
     Land(GlobalFormId, i32, i32),
+    /// The sounds of a base object.
+    Base(GlobalFormId),
 }
 
 /// An exterior cell: worldspace, grid.
@@ -579,6 +614,7 @@ pub enum Done {
     Feet(GlobalFormId, Arc<FootSounds>),
     Record(Answer),
     Land(LandKey, Arc<LandMaterials>),
+    Base(GlobalFormId, Arc<BaseSounds>),
 }
 
 /// Reads cells and actors on a worker thread.
@@ -589,8 +625,21 @@ pub struct Reader {
 
 /// Reads one job against `world` (footstep sets are kept once read).
 pub fn reading(world: Arc<World<'static>>) -> impl FnMut(Job) -> Done + Send + 'static {
+    reading_with(world, None)
+}
+
+/// The same, with the files a base object's model is read from.
+pub fn reading_with(
+    world: Arc<World<'static>>,
+    vfs: Option<Arc<Vfs>>,
+) -> impl FnMut(Job) -> Done + Send + 'static {
+    let mut names = Names::default();
     let mut sets: HashMap<(GlobalFormId, bool), Arc<FootSounds>> = HashMap::new();
     move |job| match job {
+        Job::Base(b) => {
+            let sounds = read_base_sounds(&world, vfs.as_deref(), &mut names, b);
+            Done::Base(b, Arc::new(sounds))
+        }
         Job::Cell(c) => Done::Cell(Arc::new(read_cell_sounds(&world, c))),
         Job::Record(ask) => Done::Record(answer(&world, ask)),
         Job::Land(ws, x, y) => {
@@ -624,6 +673,7 @@ pub fn missing(job: Job) -> Done {
         Job::Feet(a, _) => Done::Feet(a, Arc::new(FootSounds::default())),
         Job::Record(ask) => Done::Record(Answer::missing(ask)),
         Job::Land(ws, x, y) => Done::Land((ws, x, y), Arc::new(LandMaterials::default())),
+        Job::Base(b) => Done::Base(b, Arc::new(BaseSounds::default())),
     }
 }
 

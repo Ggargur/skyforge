@@ -297,6 +297,7 @@ fn hostile_actor_values_are_refused() {
             bleeding_out: false,
             bleedout_default,
             no_bleedout_recovery: false,
+            stamina_wait: 2.5,
         }];
         let bytes = sky_save::write(&save, order.load_order());
         sky_save::read(&bytes, order.load_order())

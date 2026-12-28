@@ -127,6 +127,8 @@ pub struct ActorValuesSnapshot {
     pub bleedout_default: f32,
     /// `SetNoBleedoutRecovery`: held down.
     pub no_bleedout_recovery: bool,
+    /// Seconds until stamina comes back again.
+    pub stamina_wait: f32,
 }
 
 /// An update registration.
@@ -903,6 +905,7 @@ impl Runtime {
                     bleedout_default,
                     bleedout_time: _,
                     no_bleedout_recovery,
+                    stamina_wait,
                 } = v;
                 ActorValuesSnapshot {
                     id,
@@ -910,6 +913,7 @@ impl Runtime {
                     bleeding_out: *bleeding_out,
                     bleedout_default: *bleedout_default,
                     no_bleedout_recovery: *no_bleedout_recovery,
+                    stamina_wait: *stamina_wait,
                 }
             })
             .collect();
@@ -1326,6 +1330,7 @@ impl Runtime {
                         bleedout_default: a.bleedout_default,
                         bleedout_time: 0.0,
                         no_bleedout_recovery: a.no_bleedout_recovery,
+                        stamina_wait: a.stamina_wait,
                     },
                 )
             })

@@ -65,6 +65,8 @@ const FIRE_REF: u32 = 0xA00;
 const CAVE_REF: u32 = 0xA01;
 const FAR_FIRE_REF: u32 = 0xA02;
 const DISABLED_FIRE_REF: u32 = 0xA03;
+const DOOR: u32 = 0x190;
+const CHEST: u32 = 0x191;
 
 fn gid(local: u32) -> GlobalFormId {
     GlobalFormId::new(0, local)
@@ -603,6 +605,15 @@ fn plugin() -> Vec<u8> {
     ]
     .concat();
     f.extend(group(*b"REGN", 0, &regions));
+    let sounds = |sig: &[u8; 4], id, open: &[u8; 4], close: &[u8; 4]| {
+        let subs = [
+            sub(open, &u32s(&[FIRE_SOUN])),
+            sub(close, &u32s(&[STEP_SOUN])),
+        ];
+        rec(sig, id, "Thing", &subs)
+    };
+    f.extend(sounds(b"DOOR", DOOR, b"SNAM", b"ANAM"));
+    f.extend(sounds(b"CONT", CHEST, b"SNAM", b"QNAM"));
     let mut xprm = f32s(&[200.0, 100.0, 100.0, 1.0, 1.0, 1.0, 1.0]);
     xprm.extend(u32s(&[1]));
     let room_refs = [
@@ -1123,6 +1134,53 @@ fn a_load_stops_what_scripts_played_pushed_and_changed() {
     a.update(frame(Vec3::ZERO, &cells, Some(gid(ROOM))));
     assert_eq!(a.music.current(), Some(gid(EXPLORE)));
     assert_eq!(a.out.categories[&key].0, changed * 2.0);
+}
+
+#[test]
+fn doors_and_containers_are_heard_once_their_records_are_read() {
+    let mut a = audio();
+    let at = Vec3::new(5.0, 6.0, 7.0);
+    let none: [GlobalFormId; 0] = [];
+    let heard = |a: &mut GameAudio<Fake>| {
+        a.update(frame(Vec3::ZERO, &none, None));
+        a.settle(Duration::from_secs(5));
+        a.update(frame(Vec3::ZERO, &none, None));
+        a.settle(Duration::from_secs(5));
+        a.update(frame(Vec3::ZERO, &none, None));
+        let out = &mut a.out;
+        let played = std::mem::take(&mut out.played);
+        for (id, _) in &played {
+            assert_eq!(out.playing[id].1.position, Some(at.to_array()));
+        }
+        played.into_iter().map(|p| p.1).collect::<Vec<_>>()
+    };
+    a.play_object(gid(DOOR), Act::Open, at);
+    let open = heard(&mut a);
+    assert_eq!(open.len(), 1, "{open:?}");
+    a.play_object(gid(DOOR), Act::Close, at);
+    let close = heard(&mut a);
+    assert_eq!(close.len(), 1);
+    assert_ne!(open, close);
+    // A container: once as its menu comes up, once as it goes.
+    let chest = Some((gid(0xB00), gid(CHEST), at));
+    a.show_container(chest);
+    a.show_container(chest);
+    assert_eq!(heard(&mut a), open);
+    a.show_container(None);
+    a.show_container(None);
+    assert_eq!(heard(&mut a), close);
+    // Up when another game is loaded: it goes without a sound.
+    a.show_container(chest);
+    heard(&mut a);
+    a.forget_game();
+    a.show_container(None);
+    assert!(heard(&mut a).is_empty());
+    // A record with no such sounds, and more asks than are kept.
+    for _ in 0..100 {
+        a.play_object(gid(ROOM_SPACE), Act::Open, at);
+    }
+    assert!(a.objects.waiting.len() <= MAX_QUEUED);
+    assert!(heard(&mut a).is_empty());
 }
 
 #[test]

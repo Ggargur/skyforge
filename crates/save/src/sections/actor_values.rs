@@ -2,7 +2,7 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::ActorValuesSnapshot;
-use sky_runtime::actor_values::{AvState, MAX_VALUES};
+use sky_runtime::actor_values::{AvState, MAX_STAMINA_WAIT, MAX_VALUES};
 
 use super::common::*;
 use crate::SaveGame;
@@ -12,7 +12,8 @@ use crate::error::{Error, Result};
 /// The `AVAL` section: every actor's values (base, permanent, temporary
 /// and damage modifiers by name), whether it bleeds out, and who fights
 /// whom; version 2 adds the actors held down (`SetNoBleedoutRecovery`)
-/// and the bases whose protected flag scripts set.
+/// and the bases whose protected flag scripts set. After them, when there
+/// are any, the pauses of stamina's regeneration.
 pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     let s = &save.runtime;
     w.records(&s.actor_values, |w, a| {
@@ -42,6 +43,18 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
         w.form(b);
         w.bool(p);
     });
+    let waits: Vec<(GlobalFormId, f32)> = s
+        .actor_values
+        .iter()
+        .filter(|a| a.stamina_wait > 0.0)
+        .map(|a| (a.id, a.stamina_wait))
+        .collect();
+    if !waits.is_empty() {
+        w.list(&waits, |w, &(id, t)| {
+            w.form(id);
+            w.f32(t);
+        });
+    }
 }
 
 /// A saved number that must be finite.
@@ -82,6 +95,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             bleeding_out,
             bleedout_default,
             no_bleedout_recovery: false,
+            stamina_wait: 0.0,
         }))
     })?;
     s.combat_targets = r.list_some(|r| {
@@ -107,6 +121,31 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             return Err(Error::Corrupt(format!("{:?} protected twice", w[0])));
         }
     }
+    if !r.at_end() {
+        read_waits(r, s)?;
+    }
+    Ok(())
+}
+
+/// The pauses of stamina's regeneration, one an actor.
+fn read_waits(r: &mut Reader<'_>, s: &mut sky_runtime::RuntimeSnapshot) -> Result<()> {
+    let list = r.list_some(|r| {
+        let id = r.form()?;
+        let t = finite(r.f32()?)?;
+        if !(0.0..=MAX_STAMINA_WAIT).contains(&t) {
+            return Err(Error::Corrupt(format!("stamina waits {t} s")));
+        }
+        Ok(id.map(|id| (id, t)))
+    })?;
+    let mut waits = std::collections::HashMap::new();
+    for (id, t) in list {
+        if waits.insert(id, t).is_some() {
+            return Err(Error::Corrupt(format!("{id:?} waits twice")));
+        }
+    }
+    for a in &mut s.actor_values {
+        a.stamina_wait = waits.get(&a.id).copied().unwrap_or(0.0);
+    }
     Ok(())
 }
 
@@ -114,6 +153,46 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
 mod tests {
     use super::*;
     use crate::codec::{Slot, Strings};
+
+    /// A stamina pause comes back from a save; a section without the list
+    /// (from before it) has none; hostile ones are refused.
+    #[test]
+    fn a_stamina_pause_is_saved() {
+        let plugins = [Some(Slot {
+            index: 0,
+            max_local: 0xFF_FFFF,
+        })];
+        let a = GlobalFormId::new(0, 0x900);
+        let section = |waits: &[f32]| {
+            let mut strings = Strings::default();
+            let mut w = Writer::new(&mut strings);
+            let mut save = SaveGame::default();
+            save.runtime.actor_values = waits
+                .iter()
+                .map(|&t| ActorValuesSnapshot {
+                    id: a,
+                    values: Vec::new(),
+                    bleeding_out: false,
+                    bleedout_default: 0.0,
+                    no_bleedout_recovery: false,
+                    stamina_wait: t,
+                })
+                .collect();
+            write(&mut w, &save);
+            (w.buf, strings)
+        };
+        let back = |waits: &[f32]| {
+            let (bytes, strings) = section(waits);
+            let mut save = SaveGame::default();
+            read(&mut Reader::new(&bytes, &strings.list, &plugins), &mut save)
+                .map(|()| save.runtime.actor_values[0].stamina_wait)
+        };
+        assert_eq!(back(&[3.5]).expect("saved"), 3.5);
+        assert_eq!(back(&[0.0]).expect("none"), 0.0);
+        for hostile in [&[f32::INFINITY][..], &[1e30], &[1.0, 1.0]] {
+            assert!(back(hostile).is_err(), "{hostile:?}");
+        }
+    }
 
     /// A base whose protected flag is saved twice is a corrupt `AVAL`.
     #[test]

@@ -563,6 +563,7 @@ impl<A: AudioOut> Session<A> {
         // The keys are the free camera's: the player stands.
         let free = self.play.free_camera.is_some();
         if self.rig.mode() == Mode::Fly {
+            self.play.sprinting = false;
             if !free {
                 self.camera.update(&self.input, dt);
             }
@@ -591,6 +592,7 @@ impl<A: AudioOut> Session<A> {
             held = MoveInput::default();
             jump = false;
         }
+        self.sprint(&mut held, dt);
         let mut input = move_input(&held, self.camera.yaw, jump);
         // Run is the other gait while held.
         if self.walk_toggle != self.binds.holds(Event::Run) && !held.fast {
@@ -644,6 +646,44 @@ impl<A: AudioOut> Session<A> {
         self.update_swimming();
         self.update_water(dt, ready);
         self.update_fall();
+    }
+
+    /// Whether the sprint key in `held` makes a sprint this frame, its
+    /// stamina paid; the key is taken off it when not. Forward only, with
+    /// a point of stamina to start on (UESP "Skyrim:Transport",
+    /// "Skyrim:Stamina"). TODO(unverified): that one run out of stamina
+    /// needs the key pressed anew.
+    fn sprint(&mut self, held: &mut sky_render::MoveInput, dt: f32) {
+        let was = std::mem::take(&mut self.play.sprinting);
+        self.play.winded &= held.fast;
+        let can = held.fast
+            && held.forward
+            && !held.back
+            && !self.sneaking
+            && !self.rig.swimming()
+            && !self.rig.player().dashing()
+            && !self.furniture.busy()
+            && !self.items.over_encumbered()
+            && !self.turn.is_dead()
+            && !self.play.winded;
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let me = rt.player();
+        let left = |rt: &sky_runtime::Runtime| rt.actor_value(me, "stamina").unwrap_or(0.0);
+        // It goes on to the last drop; a start takes a whole point.
+        let stamina = left(rt);
+        if can && (stamina >= 1.0 || was && stamina > 0.0) {
+            let weight = self
+                .ai
+                .as_ref()
+                .map_or(0.0, |ai| ai.driver.combat.worn_weight(rt, me));
+            rt.sprint(me, weight, dt);
+            self.play.sprinting = true;
+            self.play.winded = left(rt) <= 0.0;
+        } else {
+            held.fast = false;
+        }
     }
 
     /// The player's landing costs what its fall does

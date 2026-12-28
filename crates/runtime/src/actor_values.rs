@@ -42,8 +42,23 @@
 //! regenerates health `fEssentialNonCombatHealRateBonus` (5) times as
 //! fast, and only gets up from bleedout with `fEssentialHealthPercentReGain`
 //! (0.3) of its health back ([`crate::bleedout`]; TODO(unverified): the
-//! settings' roles are read from their names). Stamina waits after it was spent: TODO(unverified) not
-//! modelled.
+//! settings' roles are read from their names).
+//!
+//! # Stamina spent ([`Runtime::spend_stamina`](crate::Runtime::spend_stamina))
+//!
+//! Any action goes ahead with a point of stamina left and takes what
+//! there is. What it lacks becomes a pause: the seconds the missing
+//! stamina would take to come back, at most `fStaminaRegenDelayMax` (5);
+//! stamina restored by an amount ends it (UESP "Skyrim:Stamina").
+//! Emptied, it waits `fDamagedStaminaRegenDelay` (0.5) at least:
+//! TODO(unverified), that setting's role is read from its name, as
+//! magicka's. Sprinting costs `fSprintStaminaDrainMult` ×
+//! (`fSprintStaminaWeightBase` + worn weight ×
+//! `fSprintStaminaWeightMult`) a second (CK wiki "Category:Settings";
+//! UESP "Skyrim:Stamina": 7 a second, 2% more a unit of weight), and
+//! nothing regenerates meanwhile. A blocked blow costs
+//! `fStaminaBlockBase` + `fStaminaBlockDmgMult` × the incoming damage
+//! (the same CK page).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -106,6 +121,10 @@ pub const NAMES: [&str; 45] = [
 pub const HEALTH: &str = "health";
 pub const MAGICKA: &str = "magicka";
 pub const STAMINA: &str = "stamina";
+/// The longest pause stamina takes, whatever the settings or a save say.
+pub const MAX_STAMINA_WAIT: f32 = 60.0;
+/// How long a frame of sprinting holds stamina's regeneration.
+const SPRINT_HOLD: f32 = 0.1;
 /// The player's health regeneration multiplier in combat (UESP:
 /// `CombatHealthRegenMult` 0.7).
 pub const COMBAT_HEALTH_REGEN: f32 = 0.7;
@@ -120,6 +139,17 @@ pub struct AvSettings {
     pub combat_stamina_regen: f32,
     /// `fCombatMagickaRegenRateMult`.
     pub combat_magicka_regen: f32,
+    /// `fSprintStaminaDrainMult`, `fSprintStaminaWeightBase` and
+    /// `Mult`: see [`AvSettings::sprint_cost`].
+    pub sprint_drain: f32,
+    pub sprint_weight_base: f32,
+    pub sprint_weight_mult: f32,
+    /// `fDamagedStaminaRegenDelay` and `fStaminaRegenDelayMax`.
+    pub stamina_delay: f32,
+    pub stamina_delay_max: f32,
+    /// `fStaminaBlockBase` and `fStaminaBlockDmgMult`.
+    pub block_stamina_base: f32,
+    pub block_stamina_mult: f32,
     /// `fBleedoutDefault`: health share to get up at, when the class has
     /// none.
     pub bleedout_default: f32,
@@ -148,6 +178,13 @@ impl Default for AvSettings {
             combat_health_regen: 0.0,
             combat_stamina_regen: 0.35,
             combat_magicka_regen: 0.33,
+            sprint_drain: 7.0,
+            sprint_weight_base: 1.0,
+            sprint_weight_mult: 0.02,
+            stamina_delay: 0.5,
+            stamina_delay_max: 5.0,
+            block_stamina_base: 0.0,
+            block_stamina_mult: 0.25,
             bleedout_default: 0.15,
             bleedout_recover: 0.05,
             bleedout_min: 5.0,
@@ -171,6 +208,21 @@ impl Default for AvSettings {
 }
 
 impl AvSettings {
+    /// Stamina a second of sprinting costs with `weight` worn.
+    pub fn sprint_cost(&self, weight: f32) -> f32 {
+        let weight = if weight.is_finite() {
+            weight.max(0.0)
+        } else {
+            0.0
+        };
+        self.sprint_drain * (self.sprint_weight_base + weight * self.sprint_weight_mult)
+    }
+
+    /// Stamina blocking a blow of `damage` costs.
+    pub fn block_cost(&self, damage: f32) -> f32 {
+        self.block_stamina_base + self.block_stamina_mult * damage.max(0.0)
+    }
+
     pub fn from_world(world: &sky_world::World<'_>) -> AvSettings {
         let d = AvSettings::default();
         let v = sky_world::settings::float_settings(
@@ -193,6 +245,13 @@ impl AvSettings {
                 "fJumpFallHeightMinNPC",
                 "fJumpFallHeightMultNPC",
                 "fJumpFallHeightExponentNPC",
+                "fSprintStaminaDrainMult",
+                "fSprintStaminaWeightBase",
+                "fSprintStaminaWeightMult",
+                "fDamagedStaminaRegenDelay",
+                "fStaminaRegenDelayMax",
+                "fStaminaBlockBase",
+                "fStaminaBlockDmgMult",
             ],
         );
         let or = |i: usize, x: f32| v[i].filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(x);
@@ -200,6 +259,13 @@ impl AvSettings {
             combat_health_regen: or(0, d.combat_health_regen),
             combat_stamina_regen: or(1, d.combat_stamina_regen),
             combat_magicka_regen: or(2, d.combat_magicka_regen),
+            sprint_drain: or(17, d.sprint_drain),
+            sprint_weight_base: or(18, d.sprint_weight_base),
+            sprint_weight_mult: or(19, d.sprint_weight_mult),
+            stamina_delay: or(20, d.stamina_delay).min(MAX_STAMINA_WAIT),
+            stamina_delay_max: or(21, d.stamina_delay_max).min(MAX_STAMINA_WAIT),
+            block_stamina_base: or(22, d.block_stamina_base),
+            block_stamina_mult: or(23, d.block_stamina_mult),
             bleedout_default: or(3, d.bleedout_default),
             bleedout_recover: or(4, d.bleedout_recover),
             bleedout_min: or(5, d.bleedout_min),
@@ -313,6 +379,8 @@ pub struct ActorValues {
     pub bleedout_time: f32,
     /// `SetNoBleedoutRecovery`: kept down, not regenerating.
     pub no_bleedout_recovery: bool,
+    /// Seconds until stamina comes back again (see the module docs).
+    pub stamina_wait: f32,
 }
 
 impl ActorValues {
@@ -352,6 +420,7 @@ impl ActorValues {
             ),
             bleedout_time: 0.0,
             no_bleedout_recovery: false,
+            stamina_wait: 0.0,
         }
     }
 
@@ -587,6 +656,13 @@ impl State {
         if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
             s.damage = (s.damage + amount.max(0.0)).min(0.0);
         }
+        // Stamina given back by an amount ends its pause.
+        if n == STAMINA
+            && amount > 0.0
+            && let Some(v) = self.actors.values.get_mut(&id)
+        {
+            v.stamina_wait = 0.0;
+        }
         self.after_change(id, &n);
     }
 
@@ -601,6 +677,64 @@ impl State {
             return HitOutcome::Damaged(s.current());
         }
         HitOutcome::Ignored
+    }
+
+    /// `actor` pays `cost` stamina for an action; returns what it had
+    /// of it to give (see the module docs).
+    pub fn spend_stamina(&mut self, actor: GlobalFormId, cost: f32) -> f32 {
+        if !(cost.is_finite() && cost > 0.0) {
+            return 0.0;
+        }
+        let set = self.av_settings();
+        let fighting = self.fighting(actor);
+        let Some(v) = self.actor_values(actor) else {
+            return 0.0;
+        };
+        let rate = v.get("staminarate") / 100.0 * v.get("staminaratemult") / 100.0;
+        let factor = if fighting {
+            set.combat_stamina_regen
+        } else {
+            1.0
+        };
+        let Some(s) = v.entry(STAMINA) else {
+            return 0.0;
+        };
+        let (had, per_second) = (s.current().max(0.0), s.maximum().max(0.0) * rate * factor);
+        let taken = cost.min(had);
+        s.damage -= taken;
+        if cost >= had {
+            let lack = cost - had;
+            // Without regeneration the lack would last for good.
+            let pause = if lack <= 0.0 {
+                0.0
+            } else if per_second > 0.0 {
+                (lack / per_second).min(set.stamina_delay_max)
+            } else {
+                set.stamina_delay_max
+            };
+            v.stamina_wait = v.stamina_wait.max(pause.max(set.stamina_delay));
+        }
+        taken
+    }
+
+    /// `dt` seconds of `actor` sprinting with `weight` worn.
+    pub fn sprint(&mut self, actor: GlobalFormId, weight: f32, dt: f32) {
+        if !(dt.is_finite() && dt > 0.0) {
+            return;
+        }
+        let cost = self.av_settings().sprint_cost(weight) * dt;
+        self.spend_stamina(actor, cost);
+        if let Some(v) = self.actors.values.get_mut(&actor) {
+            v.stamina_wait = v.stamina_wait.max(SPRINT_HOLD);
+        }
+    }
+
+    /// Whether `actor` is in combat: it has a target, or (the player,
+    /// who is given none) somebody has it for one.
+    fn fighting(&self, actor: GlobalFormId) -> bool {
+        let targets = &self.actors.combat.targets;
+        targets.contains_key(&actor)
+            || actor == self.player && targets.values().any(|&t| t == actor)
     }
 
     /// Health 0 or below after a change kills (or downs) the actor.
@@ -730,12 +864,14 @@ impl State {
     pub fn regenerate(&mut self, dt: f32) {
         let set = self.av_settings();
         let rules = set.bleedout();
+        let player_fought = self.fighting(self.player);
         let ids: Vec<GlobalFormId> = self
             .actors
             .values
             .iter()
             .filter(|(_, v)| {
                 v.bleeding_out
+                    || v.stamina_wait > 0.0
                     || [HEALTH, MAGICKA, STAMINA]
                         .iter()
                         .any(|n| v.values.get(*n).is_some_and(|s| s.damage < 0.0))
@@ -746,14 +882,17 @@ impl State {
             if self.reference(id).is_some_and(|r| r.dead) {
                 continue;
             }
-            let fighting = self.actors.combat.targets.contains_key(&id);
             let player = id == self.player;
+            let fighting = self.actors.combat.targets.contains_key(&id) || player && player_fought;
             let essential = !player && self.is_essential(id).unwrap_or(false);
             // Magicka just spent waits (`fDamagedMagickaRegenDelay`).
             let magicka_waits = self.magicka_waits(id);
             let Some(v) = self.actors.values.get_mut(&id) else {
                 continue;
             };
+            // Stamina's pause runs out, and it comes back for what is left.
+            let stamina_dt = (dt - v.stamina_wait).max(0.0);
+            v.stamina_wait = (v.stamina_wait - dt).max(0.0);
             let health_combat = if player {
                 v.get("combathealthregenmult")
             } else {
@@ -790,6 +929,7 @@ impl State {
                     continue;
                 }
                 if s.damage < 0.0 {
+                    let dt = if name == STAMINA { stamina_dt } else { dt };
                     let gain = s.maximum().max(0.0) * per_second * factor * dt;
                     s.damage = (s.damage + gain.max(0.0)).min(0.0);
                 }
