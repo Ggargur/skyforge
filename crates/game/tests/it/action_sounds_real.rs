@@ -40,8 +40,12 @@ fn the_players_weapon_is_heard_in_both_views_and_not_after_a_load() {
         return;
     };
     r.wait(120);
-    // An iron sword, dagger and war axe, and a long bow.
-    for weapon in ["00012EB7", "0001397E", "00013790", "0003B562"] {
+    // An iron sword, dagger, war axe, mace, greatsword and warhammer, and a
+    // long bow.
+    let weapons = [
+        "00012EB7", "0001397E", "00013790", "00013982", "0001359D", "00013981", "0003B562",
+    ];
+    for weapon in weapons {
         r.console(&format!("player.additem {weapon} 1"));
         r.console(&format!("player.equipitem {weapon}"));
         r.wait(60);

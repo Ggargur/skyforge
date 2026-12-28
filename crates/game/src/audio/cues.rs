@@ -8,7 +8,8 @@
 //! `NAM8`, `TNAM`: xEdit "Equip Sound", "Unequip Sound", "Attack Fail
 //! Sound"), on the graph's `weaponDraw`, `weaponSheathe`, `weaponSwing`
 //! and `weaponLeftSwing`: the vanilla player graph raises no `SoundPlay`
-//! for them with a sword, dagger, mace, war axe or bow in hand.
+//! for them with a sword, dagger, mace, war axe, greatsword, warhammer or
+//! bow in hand (the iron ones, tried in both views).
 //!
 //! An event raised again within a tenth of a second is one: the clips raise a swing
 //! on two frames in a row.
