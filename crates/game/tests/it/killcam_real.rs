@@ -12,9 +12,8 @@ use crate::common::real::{Place, start};
 /// The bandit nearest the start, whom `meet` picks.
 const BANDIT: &str = "000b6dbb";
 
-/// The player with an iron sword beside a bandit about to fall, who
-/// swings until the blow is a killmove the camera films.
-fn killmove(third_person: bool) -> Option<Headless> {
+/// The player with an iron sword beside the bandit.
+fn armed(third_person: bool) -> Option<Headless> {
     let mut r = start(Place::Cell("EmbershardMine01"), |c| {
         c.third_person = third_person;
     })?;
@@ -28,6 +27,13 @@ fn killmove(third_person: bool) -> Option<Headless> {
     r.wait(30);
     r.step(&Input::act(Act::Meet));
     r.wait(60);
+    Some(r)
+}
+
+/// [`armed`], swinging at the bandit about to fall until the blow is a
+/// killmove the camera films.
+fn killmove(third_person: bool) -> Option<Headless> {
+    let mut r = armed(third_person)?;
     r.console(&format!("prid {BANDIT}"));
     r.console("setav health 1");
     for _ in 0..40 {
@@ -144,4 +150,45 @@ fn a_save_a_load_and_the_console_end_the_filming() {
         r.wait(30);
         assert_eq!(r.session.killcam_shot(), None, "{how}");
     }
+}
+
+/// `killmove` starts one on a named bandit, whole and among foes; a
+/// named camera path films it, and what it refuses changes nothing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_console_starts_a_killmove_and_names_its_path() {
+    let Some(mut r) = armed(true) else { return };
+    let ask = |r: &mut Headless, line: &str| r.session.console_checked(line);
+    for refused in [
+        format!("killmove {BANDIT} NoSuchPath"),
+        "killmove player".to_owned(),
+        format!("killmove {BANDIT} pa_NoSuchKillMove"),
+    ] {
+        ask(&mut r, &refused).expect_err(&refused);
+    }
+    r.wait(10);
+    assert_eq!(r.session.killcam_shot(), None);
+    let said = r.console(&format!(
+        "killmove {BANDIT} pa_KillMove1HMDecap KillCamSlowFrontSideFarA"
+    ));
+    assert!(said.contains("pa_KillMove1HMDecap"), "{said}");
+    r.step(&Input::default());
+    let shot = r.session.killcam_shot().expect("a shot").to_owned();
+    let ai = r.console(&format!("ai {BANDIT}"));
+    assert!(ai.contains("alive"), "{ai}");
+    r.wait(600);
+    let ai = r.console(&format!("ai {BANDIT}"));
+    assert!(ai.contains("dead"), "{shot}: {ai}");
+    ask(&mut r, &format!("killmove {BANDIT}")).expect_err("dead already");
+}
+
+/// The tree picks the pair when the line names none.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_consoles_killmove_is_picked_by_the_idle_tree() {
+    let Some(mut r) = armed(false) else { return };
+    let said = r.console(&format!("player.killmove {BANDIT}"));
+    assert!(said.starts_with("killmove pa_"), "{said}");
+    r.step(&Input::default());
+    assert!(r.session.killcam_shot().is_some());
 }

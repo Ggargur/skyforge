@@ -133,6 +133,7 @@ impl CamPath {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub id: GlobalFormId,
+    pub edid: String,
     pub conditions: Vec<Cond>,
     pub shots: Vec<Arc<Shot>>,
 }
@@ -239,6 +240,7 @@ impl CameraTree {
                 };
                 let node = Node {
                     id,
+                    edid: v.edid.to_string(),
                     conditions: v
                         .conditions
                         .iter()
@@ -258,6 +260,13 @@ impl CameraTree {
             }
         }
         CameraTree::from_nodes(list)
+    }
+
+    /// The shots of the path of editor id `edid`, its conditions unasked
+    /// (the console's `killmove`).
+    pub fn path(&self, edid: &str) -> Option<&[Arc<Shot>]> {
+        let node = (self.nodes.iter()).find(|n| n.edid.eq_ignore_ascii_case(edid))?;
+        (!node.shots.is_empty()).then_some(node.shots.as_slice())
     }
 
     /// The shots the tree picks, conditions run on `who`.

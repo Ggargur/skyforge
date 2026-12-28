@@ -28,6 +28,8 @@ pub(super) struct KillCamera {
     tree: CameraTree,
     rng: Rng,
     pair: Option<Pair>,
+    /// The path the console asked for, for the next pair alone.
+    forced: Option<String>,
 }
 
 struct Pair {
@@ -58,6 +60,7 @@ impl KillCamera {
             tree: CameraTree::read(world, vfs),
             rng: Rng::new(0x6361_6D73),
             pair: None,
+            forced: None,
         }
     }
 
@@ -74,7 +77,20 @@ impl KillCamera {
         }
     }
 
+    /// The console's: the next pair is filmed by `path`, else as the
+    /// tree picks.
+    pub(super) fn force(&mut self, path: Option<&str>) -> Result<(), String> {
+        if let Some(p) = path
+            && self.tree.path(p).is_none()
+        {
+            return Err(format!("no camera path {p} with shots"));
+        }
+        self.forced = path.map(str::to_owned);
+        Ok(())
+    }
+
     pub(super) fn forget(&mut self) {
+        self.forced = None;
         self.pair = None;
     }
 
@@ -141,7 +157,10 @@ impl<A: AudioOut> Session<A> {
             let first_person = !(self.view.third_person || self.furniture.busy());
             let variable = |name: &str| graph.and_then(|g| g.animator().variable(name));
             let ray = |from, dir, max| self.rig.world.camera_ray(from, dir, max);
-            let KillCamera { tree, rng, .. } = &mut self.killcam;
+            let KillCamera {
+                tree, rng, forced, ..
+            } = &mut self.killcam;
+            let forced = forced.take();
             let who = Subjects {
                 subject: Some(me),
                 target: Some(k.victim),
@@ -158,7 +177,11 @@ impl<A: AudioOut> Session<A> {
                     ray: &ray,
                     rng,
                 };
-                tree.pick(who, &mut q).and_then(Playback::new)
+                match &forced {
+                    Some(path) => tree.path(path),
+                    None => tree.pick(who, &mut q),
+                }
+                .and_then(Playback::new)
             });
             self.killcam.pair = Some(Pair {
                 victim: k.victim,

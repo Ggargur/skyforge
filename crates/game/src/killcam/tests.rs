@@ -42,6 +42,7 @@ fn shot(name: &str, action: u32, flags: u32, min: f32, max: f32) -> Arc<Shot> {
 
 fn node(n: u32, conditions: Vec<Cond>, shots: &[&Arc<Shot>]) -> Node {
     Node {
+        edid: String::new(),
         id: id(n),
         conditions,
         shots: shots.iter().map(|&s| Arc::clone(s)).collect(),

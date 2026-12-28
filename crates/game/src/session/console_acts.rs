@@ -190,6 +190,56 @@ impl<A: AudioOut> Session<A> {
         Ok(format!("struck {}: {came}", self.describe(target)))
     }
 
+    /// `[<attacker>.]killmove <victim> [pa_event] [camera path]`: the
+    /// attacker faces the victim and its killmove starts.
+    pub(super) fn console_killmove(&mut self, by: &str, target: &str, words: &[String]) -> Reply {
+        let by = self.console_ref(by)?;
+        let target = self.console_ref(target)?;
+        let is_event = |w: &&String| w.to_ascii_lowercase().starts_with("pa_");
+        let event = words.iter().find(is_event).map(String::as_str);
+        let path = words.iter().find(|w| !is_event(w)).map(String::as_str);
+        if words.len() > usize::from(event.is_some()) + usize::from(path.is_some()) {
+            return Err("it is killmove <victim> [pa_event] [camera path]".into());
+        }
+        let me = self.rt()?.player();
+        let feet = |s: &mut Self, r: GlobalFormId| {
+            let rt = s.rt()?;
+            if !rt.is_shown(r) || rt.actor_value(r, "health").is_none() {
+                return Err(format!("{} is no actor here", s.describe(r)));
+            }
+            if r == me {
+                return Ok(s.rig.player().feet());
+            }
+            let actor = s.ai.as_ref().and_then(|ai| ai.driver.ai.actor(r));
+            let actor = actor.ok_or_else(|| "the AI does not run it here".to_owned())?;
+            Ok::<_, String>(actor.feet())
+        };
+        let (from, at) = (feet(self, by)?, feet(self, target)?);
+        let ahead = at - from;
+        let yaw = match ahead.truncate().length_squared() > 1.0 {
+            true => ahead.y.atan2(ahead.x),
+            false => self.camera.yaw,
+        };
+        self.killcam.force(path)?;
+        let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
+            return Err("the actors are not running yet".into());
+        };
+        let Some(rt) = sc.host.runtime_mut() else {
+            return Err("the scripts are not running yet".into());
+        };
+        if by == me {
+            self.camera.yaw = yaw;
+        }
+        let event = ai
+            .driver
+            .console_killmove(rt, (by, from, yaw), target, event)
+            .map_err(str::to_owned);
+        if event.is_err() {
+            self.killcam.force(None)?;
+        }
+        Ok(format!("killmove {} on {}", event?, self.describe(target)))
+    }
+
     /// Refuses what is no actor.
     fn actor(&mut self, r: GlobalFormId) -> Result<(), String> {
         match self.rt()?.actor_value(r, "health") {
