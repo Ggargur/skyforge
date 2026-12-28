@@ -7,16 +7,20 @@ use sky_game::player::Act;
 use sky_game::player_body::{PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY};
 use sky_game::session::Input;
 use sky_game::sink::SceneSink;
+use sky_loadorder::GlobalFormId;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 use crate::common::real::{Place, start};
 
-/// How high over `feet` the corpse's pelvis (its ragdoll's first body) lies.
-fn hips(r: &Headless, feet: Vec3) -> f32 {
-    let places = r.session.collision().ragdoll_places(u64::from(PLAYER_REF));
-    let places = places.expect("the dead player has a ragdoll");
-    places[0].z - feet.z
+/// How high the corpse's pelvis (its ragdoll's first body) lies over the
+/// floor under it.
+fn hips(r: &Headless) -> f32 {
+    let collision = r.session.collision();
+    let places = collision.ragdoll_places(u64::from(PLAYER_REF));
+    let at = places.expect("the dead player has a ragdoll")[0];
+    let floor = collision.fixed_ground_below(at + Vec3::Z * 8.0, 512.0);
+    at.z - floor.expect("a floor under the body")
 }
 
 fn fallen(r: &Headless) -> bool {
@@ -36,19 +40,18 @@ fn die_and_load(third_person: bool) {
     r.console("player.equipitem 00012eb7");
     r.wait(90);
     r.quicksave();
-    let feet = r.feet();
     assert!(!fallen(&r));
 
     let said = r.console("player.kill");
     let view = {
-        r.wait(150);
+        r.wait(240);
         r.step(&Input::default())
     };
     assert!(r.session.is_dead(), "{said}");
-    let height = hips(&r, feet);
+    let height = hips(&r);
     let from_eye = view.camera.position.distance(r.session.camera().position);
     eprintln!("third {third_person}: hips {height}, the view {from_eye} from the eye");
-    assert!(height < 30.0, "the hips are {height} over the floor");
+    assert!((0.0..30.0).contains(&height), "the hips are {height} over the floor");
     assert!(from_eye > 50.0, "the view stays in the head: {from_eye}");
     assert!(r.scene.has_actor(PLAYER_KEY));
     assert!(!r.scene.has_actor(VIEW_MODEL_KEY), "the arms stay");
@@ -76,10 +79,9 @@ fn die_and_load(third_person: bool) {
     assert!(r.scene.weapons_drawn.contains_key(body), "cannot draw");
 
     // And it dies and falls again.
-    let feet = r.feet();
     r.console("player.kill");
-    r.wait(150);
-    assert!(hips(&r, feet) < 30.0);
+    r.wait(240);
+    assert!((0.0..30.0).contains(&hips(&r)), "{}", hips(&r));
 }
 
 #[test]
@@ -102,12 +104,97 @@ fn with_no_save_the_body_stays_and_the_arms_and_the_prompt_go() {
     let Some(mut r) = start(Place::Cell("EmbershardMine01"), |_| {}) else {
         return;
     };
-    let feet = r.feet();
     r.console("player.kill");
     r.wait(600);
     let view = r.step(&Input::default());
     assert!(r.session.is_dead());
-    assert!(hips(&r, feet) < 30.0);
+    assert!((0.0..30.0).contains(&hips(&r)), "{}", hips(&r));
     assert!(!r.scene.has_actor(VIEW_MODEL_KEY));
     assert_eq!(view.prompt, None);
+}
+
+/// The bandit beside the player in Embershard Mine.
+const BANDIT: &str = "000b6dbb";
+
+/// The player beside the bandit, in third person.
+fn beside_the_bandit() -> Option<Headless> {
+    let mut r = start(Place::Cell("EmbershardMine01"), |c| c.third_person = true)?;
+    r.wait(30);
+    r.step(&Input::act(Act::Meet));
+    r.wait(60);
+    Some(r)
+}
+
+/// The killing blow throws the player's body away from who struck it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_killing_blow_throws_the_players_body() {
+    let Some(mut r) = beside_the_bandit() else {
+        return;
+    };
+    let feet = r.feet();
+    let id = GlobalFormId::new(0, 0x000B_6DBB);
+    let bandit = r.session.ai().and_then(|a| a.driver.ai.actor(id));
+    let bandit = bandit.expect("the bandit").feet();
+    let away = (feet - bandit).truncate().normalize_or_zero();
+    let said = r.console(&format!("{BANDIT}.strike player 00012eb7"));
+    r.until("the fall", 180, |s, _| {
+        s.collision().ragdoll(u64::from(PLAYER_REF)).is_some()
+    });
+    let pelvis = |r: &Headless| {
+        let places = r.session.collision().ragdoll_places(u64::from(PLAYER_REF));
+        places.expect("a ragdoll")[0]
+    };
+    let from = pelvis(&r);
+    r.wait(10);
+    let thrown = (pelvis(&r) - from).truncate().dot(away);
+    eprintln!("{said}: thrown {thrown} in 10 frames");
+    assert!(thrown > 3.0, "no push: {thrown}");
+}
+
+/// The killmove's victim stands while the pair holds it, then falls.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn after_a_killmove_on_the_player_the_body_falls() {
+    let Some(mut r) = beside_the_bandit() else {
+        return;
+    };
+    let said = r.console(&format!("{BANDIT}.killmove player pa_KillMove1HMDecap"));
+    r.wait(10);
+    let me = GlobalFormId::new(0, PLAYER_REF);
+    let paired = |r: &Headless| {
+        let ai = r.session.ai().expect("the ai");
+        ai.driver.combat.in_pair(me)
+    };
+    assert!(paired(&r), "{said}");
+    let mut feet = r.feet();
+    for _ in 0..900 {
+        if !paired(&r) {
+            break;
+        }
+        assert!(!fallen(&r), "it falls in the pair");
+        feet = r.feet();
+        r.step(&Input::default());
+    }
+    r.wait(240);
+    assert!(r.session.is_dead(), "{said}");
+    assert!((0.0..30.0).contains(&hips(&r)), "{}", hips(&r));
+    let places = r.session.collision().ragdoll_places(u64::from(PLAYER_REF));
+    let lies = places.expect("a ragdoll")[0];
+    assert!((lies - feet).truncate().length() < 150.0, "{lies} from {feet}");
+}
+
+/// A fall's damage kills as a blow does: the body lies on the floor.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fall_that_kills_leaves_the_body_on_the_floor() {
+    let Some(mut r) = beside_the_bandit() else {
+        return;
+    };
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    rt.fall(me, 5000.0, 1.0);
+    r.wait(300);
+    assert!(r.session.is_dead());
+    assert!((0.0..30.0).contains(&hips(&r)), "{}", hips(&r));
 }
