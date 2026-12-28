@@ -782,6 +782,11 @@ fn a_bash_costs_stamina_staggers_and_hurts_a_little() {
     close(a.av(player, "Stamina"), 0.0);
     // With none, nothing happens.
     assert!(a.swing(false).is_none());
+    // In god mode it needs none, and takes none.
+    a.rt.set_god(true);
+    assert!(a.swing(false).is_some());
+    close(a.av(player, "Stamina"), 0.0);
+    a.rt.set_god(false);
     // Out of reach it still costs.
     a.rt.restore_actor_value(player, "Stamina", 1000.0);
     a.player = Vec3::new(-400.0, 0.0, 0.0);

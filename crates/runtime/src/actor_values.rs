@@ -691,8 +691,9 @@ impl State {
         if !(cost.is_finite() && cost > 0.0) {
             return 0.0;
         }
+        // Nothing taken, nothing to give back.
         if self.is_god(actor) {
-            return cost;
+            return 0.0;
         }
         let set = self.av_settings();
         let fighting = self.fighting(actor);

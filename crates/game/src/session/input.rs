@@ -682,14 +682,16 @@ impl<A: AudioOut> Session<A> {
         let left = |rt: &sky_runtime::Runtime| rt.actor_value(me, "stamina").unwrap_or(0.0);
         // It goes on to the last drop; a start takes a whole point.
         let stamina = left(rt);
-        if can && (stamina >= 1.0 || was && stamina > 0.0) {
+        // In god mode nothing is spent, so nothing is needed.
+        let god = rt.god();
+        if can && (god || stamina >= 1.0 || was && stamina > 0.0) {
             let weight = self
                 .ai
                 .as_ref()
                 .map_or(0.0, |ai| ai.driver.combat.worn_weight(rt, me));
             rt.sprint(me, weight, dt);
             self.play.sprinting = true;
-            self.play.winded = left(rt) <= 0.0;
+            self.play.winded = !god && left(rt) <= 0.0;
         } else {
             held.fast = false;
         }

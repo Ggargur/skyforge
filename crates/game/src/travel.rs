@@ -360,12 +360,12 @@ impl Travel {
         self.key
     }
 
-    /// The current space's exterior stream, in a worldspace.
     /// The setting of every stream of this game.
     pub fn slow_disk(&self) -> &SlowDisk {
         &self.cfg.slow_disk
     }
 
+    /// The current space's exterior stream, in a worldspace.
     pub fn exterior(&self) -> Option<&ExteriorStream> {
         match &self.space {
             Space::Exterior { stream, .. } => Some(stream),

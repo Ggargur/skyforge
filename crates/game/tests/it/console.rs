@@ -5,6 +5,7 @@ use crate::common;
 
 use common::real::{self, Place};
 use common::{Headless, boot};
+use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 use sky_world::testutil as fx;
 use winit::keyboard::KeyCode;
@@ -164,6 +165,21 @@ fn god_mode_and_no_collision_are_the_players_and_a_load_ends_them() {
     assert!(up.z > 30.0 && up.z > up.truncate().length(), "{up}");
     r.hold(KeyCode::KeyS, 10);
     assert!(r.feet().z - from.z < up.z, "back is down the look");
+    // With no stamina left he sprints on (left Alt).
+    let went = |r: &mut Headless| {
+        let from = r.feet();
+        r.hold(KeyCode::KeyW, 20);
+        r.feet().distance(from)
+    };
+    let run = went(&mut r);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.damage_actor_value(me, "stamina", 1e6);
+    assert_eq!(rt.spend_stamina(me, 5.0), 0.0, "nothing to give back");
+    r.step(&Input::press(KeyCode::AltLeft));
+    let sprint = went(&mut r);
+    r.step(&Input::release(KeyCode::AltLeft));
+    assert!(sprint > run * 1.1, "{sprint} {run}");
+
     let chest = format!("{:X}", fx::INN_CHEST);
     has(&mut r, &format!("{chest}.tcl"), "only the player's");
     has(&mut r, &format!("{chest}.tgm"), "only the player's");
