@@ -247,6 +247,13 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
         assert_ne!(rt.combat_target(ralof), Some(me), "Ralof turned");
     };
     up(&mut r);
+    // And stage 100 lets Ralof and Ulfric loose (`OffsetStop`).
+    for prisoner in [RALOF, ULFRIC] {
+        let id = alias(&r, prisoner);
+        let ai = r.console(&format!("ai {:08x}", id.0));
+        assert!(!ai.contains("offsetboundstanding.hkx"), "{ai}");
+        assert!(!ai.contains("AnimObjectCuff"), "{ai}");
+    }
 
     load(&mut r, "flying", 120);
     // The save keeps the quest's registration for the landing. The clip is

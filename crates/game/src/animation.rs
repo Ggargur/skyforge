@@ -208,6 +208,8 @@ pub const MAX_ROOT_OFFSET: f32 = 4096.0;
 
 /// The state of the vanilla human graph that holds the cart idles.
 pub(crate) const CART_STATE: &str = "Cart_State";
+/// How the events that bind the arms begin.
+const BOUND_OFFSET: &str = "OffsetBoundStanding";
 /// The vanilla human graph's state of standing, walking and running.
 const STANDING_STATE: &str = "MT_Standing_State";
 /// Longest wait, once up, for the graph to fade out of the furniture
@@ -767,7 +769,8 @@ impl Animator {
         let p = &*self.project;
         let asked = self.instance.raised().iter().copied().find(|&e| {
             let name = p.events.get(usize::from(e));
-            name.is_some_and(|n| n.to_ascii_lowercase().starts_with("offsetboundstanding"))
+            let head = name.and_then(|n| n.as_bytes().get(..BOUND_OFFSET.len()));
+            head.is_some_and(|h| h.eq_ignore_ascii_case(BOUND_OFFSET.as_bytes()))
         });
         if asked.is_none() && self.cart_offset.is_none() {
             return;
