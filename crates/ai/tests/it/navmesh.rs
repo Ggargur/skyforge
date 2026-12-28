@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec3;
+use sky_ai::infomap::InfoMap;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri, NavWorld, PathError, PathLimits, funnel};
 use sky_loadorder::GlobalFormId;
 
@@ -610,4 +611,185 @@ fn a_ledge_is_jumped_down_and_not_climbed() {
         w.find_path(down, up, PathLimits::default()),
         Err(PathError::Unreachable { .. })
     ));
+}
+
+/// A goal in a cell not loaded: the way goes as far toward it as the loaded
+/// navmesh leads, and is marked short of it.
+#[test]
+fn a_far_goal_off_the_loaded_mesh_is_walked_toward() {
+    let w = world(vec![grid(1, Vec3::ZERO, 10, 2, 100.0, &[])]);
+    let from = Vec3::new(50.0, 100.0, 0.0);
+    let far = Vec3::new(9000.0, 100.0, 0.0);
+    assert!(matches!(w.begin_path(from, far), Err(PathError::NoGoal)));
+    let mut s = w.begin_path_toward(from, far).expect("on the mesh");
+    let path = loop {
+        if let Some(r) = w.continue_path(&mut s, PathLimits::default(), 3) {
+            break r.expect("a way toward it");
+        }
+    };
+    let end = *path.points.last().expect("points");
+    assert!(path.short, "{path:?}");
+    assert!(end.x > 900.0 && end.x <= 1000.0, "{end}");
+    // Already there: nothing is nearer, so there is no way.
+    let mut s = w.begin_path_toward(end, far).expect("on the mesh");
+    let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+    assert!(matches!(r, Some(Err(PathError::NoGoal))), "{r:?}");
+    // A limit ends the search with the best found so far.
+    let mut s = w.begin_path_toward(from, far).expect("on the mesh");
+    let limits = PathLimits { max_nodes: 12 };
+    let path = w.continue_path(&mut s, limits, usize::MAX);
+    let path = path.expect("ended").expect("a part of the way");
+    assert!(path.short && path.points.last().expect("points").x > from.x + 64.0);
+    // A goal nowhere at all is still refused.
+    let nowhere = Vec3::new(f32::NAN, 0.0, 0.0);
+    assert!(w.begin_path_toward(from, nowhere).is_err());
+}
+
+/// Preferred triangles (the roads) are taken over a shorter way off them,
+/// but not over one much shorter.
+#[test]
+fn a_walk_keeps_to_the_preferred_triangles() {
+    // Two rows apart by a row with its two end cells open: the near one
+    // straight, the far one a road.
+    let blocked: Vec<(u32, u32)> = (1..9).map(|x| (x, 1)).collect();
+    let mut mesh = grid(1, Vec3::ZERO, 10, 3, 100.0, &blocked);
+    let road = |m: &mut NavMeshData| {
+        for t in &mut m.triangles {
+            let [a, b, c] = t.vertices.map(|v| m.vertices[v as usize]);
+            let centre = (a + b + c) / 3.0;
+            if centre.y > 100.0 {
+                t.flags |= sky_records::navmesh::TRI_PREFERRED;
+            }
+        }
+    };
+    let (from, to) = (Vec3::new(50.0, 50.0, 0.0), Vec3::new(950.0, 50.0, 0.0));
+    let highest = |mesh: &NavMeshData| {
+        let w = world(vec![mesh.clone()]);
+        let path = w.find_path(from, to, PathLimits::default()).expect("a way");
+        path.points.iter().map(|p| p.y).fold(0.0, f32::max)
+    };
+    assert!(highest(&mesh) < 100.0);
+    road(&mut mesh);
+    assert!(highest(&mesh) >= 200.0, "{}", highest(&mesh));
+}
+
+/// With the info map, a walk toward a goal beyond the loaded mesh takes
+/// the arm that leads there, not the one that ends nearest it.
+#[test]
+fn a_far_walk_follows_the_info_map() {
+    // Two arms from the start: east, toward the goal but a dead end, and
+    // north, from which the info map knows the way goes on.
+    let meshes = || {
+        vec![
+            grid(1, Vec3::ZERO, 2, 2, 100.0, &[]),
+            grid(2, Vec3::new(200.0, 0.0, 0.0), 8, 2, 100.0, &[]),
+            grid(3, Vec3::new(0.0, 200.0, 0.0), 2, 8, 100.0, &[]),
+        ]
+    };
+    let mut ms = meshes();
+    let link = |mesh: u32, triangle| Edge::Link {
+        mesh: gid(mesh),
+        triangle,
+    };
+    for i in 0..2u32 {
+        // East edge of the start's east cells, and the arm's west edge.
+        ms[0].triangles[(i as usize * 2 + 1) * 2].edges[1] = link(2, i * 16 + 1);
+        ms[1].triangles[i as usize * 16 + 1].edges[2] = link(1, (i * 2 + 1) * 2);
+        // North edge of its north cells, and the other arm's south edge.
+        ms[0].triangles[(2 + i as usize) * 2 + 1].edges[1] = link(3, i * 2);
+        ms[2].triangles[i as usize * 2].edges[0] = link(1, (2 + i) * 2 + 1);
+    }
+    let mut w = world(ms);
+    let from = Vec3::new(50.0, 50.0, 0.0);
+    let goal = Vec3::new(9000.0, 1000.0, 0.0);
+    let end = |w: &NavWorld| {
+        let mut s = w.begin_path_toward(from, goal).expect("on the mesh");
+        let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+        *r.expect("ended")
+            .expect("a way")
+            .points
+            .last()
+            .expect("end")
+    };
+    assert!(end(&w).x > 900.0);
+    let mut info = InfoMap::default();
+    let here = gid(1000);
+    for (id, at, links) in [
+        (1, [100.0, 100.0], vec![2, 3]),
+        (2, [600.0, 100.0], vec![1]),
+        (3, [100.0, 600.0], vec![1, 4]),
+        (4, [8000.0, 1000.0], vec![3]),
+    ] {
+        let links = links.into_iter().map(|l| (gid(l), false)).collect();
+        info.insert(gid(id), here, Vec3::new(at[0], at[1], 0.0), links);
+    }
+    let cell = Arc::new(std::sync::OnceLock::new());
+    cell.set(info).expect("empty");
+    w.set_info(cell);
+    let north = end(&w);
+    assert!(north.y > 900.0 && north.x < 300.0, "{north}");
+    // At the end of what is loaded there is no walking back and forth.
+    let mut s = w.begin_path_toward(north, goal).expect("on the mesh");
+    let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+    if let Some(Ok(on)) = r {
+        let further = *on.points.last().expect("end");
+        assert!(further.y > 900.0, "back to {further}");
+    }
+}
+
+/// A search toward a far goal begins again when a mesh comes in, and an
+/// info map that says anything at all ends it.
+#[test]
+fn a_far_search_outlives_a_load_and_a_hostile_info_map() {
+    let mut w = world(vec![grid(1, Vec3::ZERO, 10, 2, 100.0, &[])]);
+    let from = Vec3::new(50.0, 100.0, 0.0);
+    let mut info = InfoMap::default();
+    let here = gid(1000);
+    // Itself, one that is not there, one at no place.
+    let links = [1, 7, 2].map(|l| (gid(l), true)).to_vec();
+    info.insert(gid(1), here, Vec3::ZERO, links);
+    info.insert(gid(2), here, Vec3::splat(f32::NAN), vec![(gid(1), false)]);
+    for goal in [Vec3::splat(1e30), Vec3::splat(f32::INFINITY), Vec3::ZERO] {
+        let way = info.route(gid(1), goal);
+        assert!(way.is_none_or(|w| w.len() == 1), "{goal}");
+    }
+    let cell = Arc::new(std::sync::OnceLock::new());
+    cell.set(info).expect("empty");
+    w.set_info(cell);
+    let far = Vec3::new(9000.0, 100.0, 0.0);
+    let mut s = w.begin_path_toward(from, far).expect("on the mesh");
+    assert!(w.continue_path(&mut s, PathLimits::default(), 2).is_none());
+    w.add(Arc::new(grid(
+        3,
+        Vec3::new(0.0, 500.0, 0.0),
+        1,
+        1,
+        100.0,
+        &[],
+    )));
+    let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+    let path = r.expect("ended").expect("a way");
+    assert!(path.short && path.points.last().expect("end").x > 900.0);
+}
+
+/// The way ends at the navmesh nearest the goal among those the start's
+/// group leads to, not at a nearer one nothing leads to.
+#[test]
+fn an_info_map_way_ends_within_the_starts_own_group() {
+    let mut info = InfoMap::default();
+    let here = gid(1000);
+    for (id, x, links) in [
+        (1, 0.0, vec![2]),
+        (2, 1000.0, vec![1, 3]),
+        (3, 2000.0, vec![2]),
+        // Nearest the goal, on its own.
+        (4, 9000.0, vec![]),
+    ] {
+        let links = links.into_iter().map(|l| (gid(l), false)).collect();
+        info.insert(gid(id), here, Vec3::new(x, 0.0, 0.0), links);
+    }
+    let goal = Vec3::new(9000.0, 0.0, 0.0);
+    let way = info.route(gid(1), goal).expect("a way in its group");
+    assert_eq!(way.len(), 3, "{way:?}");
+    assert_eq!(way[&gid(3)], (2, goal));
 }

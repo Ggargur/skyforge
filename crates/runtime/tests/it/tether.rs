@@ -141,6 +141,11 @@ fn tether_to_horse_and_set_motion_type_tie_hold_and_are_saved() {
 
     call(&mut rt, "SetMotionType", vec![Value::Int(1)]);
     assert_eq!(tied(&rt), Some((cart, horse, false)));
+    // A disabled cart is not moved, so its horse does not wait for the ground.
+    assert!(rt.draws_cart(horse));
+    rt.set_disabled(cart, true);
+    assert!(!rt.draws_cart(horse));
+    rt.set_disabled(cart, false);
     // Two carts cannot pull each other round.
     let guard = ObjRef::new(form_handle(horse), "ObjectReference");
     let door = Value::Object(ObjRef::new(form_handle(cart), "ObjectReference"));

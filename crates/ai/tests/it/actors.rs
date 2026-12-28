@@ -3556,3 +3556,96 @@ fn restrained_on_the_way(
     }
     ai
 }
+
+/// A host that has `target` in another space, or not (`apart`).
+struct ApartHost {
+    inner: Host,
+    apart: bool,
+}
+
+impl AiHost for ApartHost {
+    fn conditions_pass(&mut self, a: GlobalFormId, p: &Package) -> bool {
+        self.inner.conditions_pass(a, p)
+    }
+    fn position_of(&mut self, r: GlobalFormId) -> Option<Vec3> {
+        self.inner.position_of(r)
+    }
+    fn linked_reference(
+        &mut self,
+        a: GlobalFormId,
+        k: Option<GlobalFormId>,
+    ) -> Option<GlobalFormId> {
+        self.inner.linked_reference(a, k)
+    }
+    fn shares_space(&mut self, _: GlobalFormId, r: GlobalFormId) -> bool {
+        !(self.apart && r == gid(BAR))
+    }
+}
+
+/// An actor with a package of `procedure` at and about a reference far off
+/// the loaded floor, run for `seconds`: how far it walked, and the
+/// triangles its searches expanded.
+fn toward_far(procedure: ProcedureKind, apart: bool, seconds: u32) -> (f32, usize) {
+    let nav = floor_nav();
+    let start = Vec3::new(1500.0, 1500.0, 0.0);
+    let follows = procedure == ProcedureKind::Follow;
+    let mut package = innkeeper().remove(1);
+    package.procedure = procedure;
+    package.target = follows.then_some(Target::Reference(gid(BAR)));
+    if follows {
+        package.location = None;
+    }
+    let mut s = spec(start);
+    s.packages = vec![package];
+    let mut ai = Ai::new(AiConfig::default());
+    ai.add(s);
+    let mut host = ApartHost {
+        inner: Host {
+            refs: HashMap::from([(gid(BAR), Vec3::new(20_000.0, 1500.0, 400.0))]),
+        },
+        apart,
+    };
+    let mut nodes = 0;
+    for _ in 0..60 * seconds {
+        let frame = Frame {
+            dt: 1.0 / 60.0,
+            time: GameTime::from_days_since_start(0.5),
+            nav: &nav,
+            collision: None,
+            player: start,
+            ground_ready: &|_| true,
+        };
+        nodes += ai.tick(frame, &mut host).1.path_nodes;
+    }
+    (ai.actors()[0].feet().distance(start), nodes)
+}
+
+/// A target or a place in another space has coordinates that say nothing
+/// here: nobody walks off toward them.
+#[test]
+fn nobody_walks_toward_the_coordinates_of_another_space() {
+    for procedure in [
+        ProcedureKind::Follow,
+        ProcedureKind::Travel,
+        ProcedureKind::Patrol,
+    ] {
+        let (walked, _) = toward_far(procedure.clone(), false, 5);
+        assert!(walked > 200.0, "{procedure:?} here: {walked}");
+        let (walked, _) = toward_far(procedure.clone(), true, 5);
+        assert!(walked < 1.0, "{procedure:?} elsewhere: {walked}");
+    }
+}
+
+/// At the end of the mesh, what stays off it is not searched for every
+/// frame.
+#[test]
+fn a_follower_at_the_end_of_the_mesh_rests_between_searches() {
+    let (_, long) = toward_far(ProcedureKind::Follow, false, 60);
+    let (_, short) = toward_far(ProcedureKind::Follow, false, 30);
+    // At most the whole floor twice a second.
+    let (more, floor) = (long - short, 2 * 30 * 30);
+    assert!(
+        more <= 30 * 2 * floor,
+        "{more} nodes in 30 s, floor {floor}"
+    );
+}

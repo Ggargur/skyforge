@@ -103,7 +103,12 @@ fn warns_then_attacks(reference: u32, far: f32, warn: Option<f32>, threat: f32) 
         let yaw = f.driver.ai.actor(id).expect("actor").yaw();
         let off = (to.y.atan2(to.x) - yaw).sin().abs();
         assert!(off < 0.2, "faces the one it warns: {off}");
-        let after = stand(&mut f, id, far, 8.0, never);
+        // The player is put `far` from it again each second: its own walk
+        // home, out of the cell loaded here, takes it about meanwhile.
+        let mut after = Vec::new();
+        for _ in 0..8 {
+            after = stand(&mut f, id, far, 1.0, never);
+        }
         assert_eq!(minding(&f, id), Minding::Nothing, "left alone again");
         let now = f.driver.animator(id).expect("graph").states();
         assert!(

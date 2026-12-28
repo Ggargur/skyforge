@@ -26,6 +26,13 @@ All 15 966 `NAVM`s of the masters (2.7 M vertices, 3.3 M triangles) and every
 **Paths** are A* over triangles, bounded to 30 000 expansions, then
 string-pulled through the crossed edges. Turning points are kept 24 units off
 the corners they wrap.
+A step onto a preferred triangle (the roads) costs half its length, so a walk
+keeps to the road where that is at most about twice as long (Creation Kit wiki
+"Category:Navmesh", "Preferred Pathing": lower cost; the half is
+TODO(unverified)). Without it Hadvar left the road to Riverwood for the
+shortest way and stopped under a stump's root that the navmesh passes beneath.
+Where no loaded mesh has a preferred triangle (most interiors: 52 of the
+masters' 1895 interior navmeshes have one) the search is unchanged.
 
 ## Packages
 
@@ -732,6 +739,21 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
   actor stands until the stuck rule gives up; it used to step over the
   point and back, walking on the spot (issue #346). A path that ends within
   the goal's tolerance is walked on until the actor arrives.
+- A goal off the loaded navmesh (512 units or more away, in a cell not
+  read) is walked toward. The navmesh info map (`NAVI`) says which navmesh
+  leads to which over the whole world, with a preferred merge counted at half
+  its length: the way over it to the navmesh nearest the goal, among those
+  the walker's leads to, is found, the whole loaded mesh is searched, and the walk goes to the reached point
+  furthest along that way. At its end a new way is asked for, and these ends
+  count as no failure. Hadvar so takes the road past the Guardian Stones to
+  Riverwood, where the point nearest the goal would have led him east.
+  Without an info map (or a way in it) the walk goes to where the loaded mesh
+  comes nearest the goal. After a search that found no way, the actor waits
+  a second before its next (a follower at the end of the mesh would search it
+  every frame). Only a goal in the actor's own space is walked toward this
+  way, judged by where the reference is now: an interior's coordinates are no
+  place in the worldspace, and one who follows somebody gone indoors stays
+  where he is. TODO(unverified): that the original plans long walks this way.
 - A walker that stalls twice on one walk asks for a path through the middle
   of each navmesh edge instead of the one pulled tight round the corners:
   what stands at a corner can reach into the navmesh (the pillar of the
@@ -930,6 +952,9 @@ Of several doors to the same space it takes the nearest, but for the last
 one it adds the walk from where the door lets out to the goal (straight
 lines, TODO(unverified)): Helgen's keep has a front door for each side, into
 two halves of one cell. An actor on screen picks its door by the same rule.
+Two linked doors are one way: an actor comes through to where the far door's
+partner lets out, however far that is from the door itself (an automatic door,
+such as Helgen's cave mouth, lets out some 700 units in).
 
 | Situation | What the actor does |
 |---|---|

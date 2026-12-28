@@ -258,12 +258,17 @@ impl Runtime {
         st.tethers.iter().map(|(c, t)| (*c, *t)).collect()
     }
 
-    /// Whether `horse` has a cart tied to it that may move.
+    /// Whether `horse` has a cart tied to it that may move: not held, and
+    /// not disabled (the host leaves such a cart alone).
     pub fn draws_cart(&self, horse: GlobalFormId) -> bool {
-        lock(&self.shared)
+        let mut st = lock(&self.shared);
+        let carts: Vec<GlobalFormId> = st
             .tethers
-            .values()
-            .any(|t| t.horse == horse && !t.held)
+            .iter()
+            .filter(|(_, t)| t.horse == horse && !t.held)
+            .map(|(cart, _)| *cart)
+            .collect();
+        carts.into_iter().any(|cart| !st.is_disabled(cart))
     }
 
     /// Where the host's cart `cart` has got to. A trail no save could hold

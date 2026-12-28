@@ -118,6 +118,7 @@ mod object_sounds_real;
 mod oil_real;
 mod opening_keep_real;
 mod opening_real;
+mod opening_road_real;
 mod opening_unbroken_real;
 mod outfits_real;
 mod ownership;

@@ -3,7 +3,7 @@
 //! first fight of each side, then down through the store room to the torture
 //! room and, after Hadvar, over the bridge and through the cave with the
 //! spiders and the bear to the way out, where `MQ102` starts, with no stage
-//! set. The tests here
+//! set, and on to Riverwood (`opening_road_real.rs`). The tests here
 //! play each side with the menus from a save made at the choice, and load
 //! at the stages on the way; the walk from a new game goes on into the keep
 //! in `opening_unbroken_real.rs`.
@@ -20,6 +20,7 @@ use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 use crate::common::real::{self, Place};
+use crate::opening_road_real;
 use crate::opening_unbroken_real::{
     Follower, alias, done, new_game, position, save_as, step, to_the_choice,
 };
@@ -595,8 +596,8 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     ] {
         assert!(done(&r.session, stage), "{side:?}: no {stage}");
     }
-    // Not asked of the guide from here on: he was once found back inside
-    // (#288).
+    // Not asked of the guide from here on: he is still found back inside
+    // now and then (#288).
     let out = |r: &Headless| {
         let at = position(r, player(r));
         assert!(!in_keep(r, player(r)), "the player in the keep at {at}");
@@ -681,6 +682,10 @@ fn from_the_choice_out(side: Side) {
         }
     };
     way_out(&mut r, side, follower);
+    // And on down the road with Hadvar.
+    if side == Side::Hadvar {
+        opening_road_real::to_riverwood(&mut r);
+    }
 }
 
 #[test]

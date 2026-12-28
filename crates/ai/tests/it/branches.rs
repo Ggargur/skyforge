@@ -24,9 +24,15 @@ const ACTOR: u32 = 0x50;
 struct Host {
     refs: HashMap<GlobalFormId, Vec3>,
     near: bool,
+    /// The player is in another space.
+    apart: bool,
 }
 
 impl AiHost for Host {
+    fn shares_space(&mut self, _: GlobalFormId, r: GlobalFormId) -> bool {
+        !(self.apart && r == gid(PLAYER))
+    }
+
     fn conditions_pass(&mut self, _: GlobalFormId, _: &Package) -> bool {
         true
     }
@@ -130,6 +136,7 @@ impl Sim {
                 (gid(PLAYER), Vec3::new(2900.0, 100.0, 0.0)),
             ]),
             near: false,
+            apart: false,
         };
         Sim {
             ai,
@@ -214,6 +221,24 @@ fn an_escort_waits_at_its_package_s_distance() {
     s.run(1.0);
     let held = s.x();
     s.run(2.0);
+    assert!((s.x() - held).abs() < 1.0, "waits: {held} -> {}", s.x());
+}
+
+/// Escorted one gone to another space: its coordinates there are far, and
+/// the escort waits.
+#[test]
+fn an_escort_still_waits_for_one_in_another_space() {
+    let mut s = Sim::new();
+    s.host.near = true;
+    s.behind(200.0);
+    s.run(3.0);
+    s.host.apart = true;
+    s.host
+        .refs
+        .insert(gid(PLAYER), Vec3::new(-30_000.0, 0.0, 0.0));
+    s.run(1.0);
+    let held = s.x();
+    s.run(3.0);
     assert!((s.x() - held).abs() < 1.0, "waits: {held} -> {}", s.x());
 }
 
@@ -443,7 +468,8 @@ fn still() -> Package {
 }
 
 /// A way that is not there yet (the navmesh of a far cell is not loaded)
-/// is asked for again. Until it is found the actor is still on its way:
+/// is walked as far as the floor leads and asked for again there. Until it
+/// is found the actor is still on its way:
 /// no end is told, and a scene that waits for the package goes on
 /// waiting.
 #[test]
@@ -463,7 +489,7 @@ fn a_travel_whose_way_is_not_loaded_asks_again() {
             assert_ne!(doing, Some(Activity::Standing), "near {near}");
             assert_ne!(doing, Some(Activity::Idling), "near {near}");
         }
-        assert!(s.x() < 600.0, "no way yet: {}", s.x());
+        assert!(s.x() > 1000.0 && s.x() <= 3000.0, "no way yet: {}", s.x());
         assert_eq!(s.ends(), 0, "{:?}", s.events);
         // The cells beyond load.
         let mut nav = NavWorld::new();
@@ -621,7 +647,8 @@ fn a_travel_saved_while_it_waits_goes_on_after_the_load() {
     s.host
         .refs
         .insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
-    s.run(1.0);
+    // Walked to where the floor ends, it waits.
+    s.run(60.0);
     let memory = s.ai.memories().remove(0);
     assert!(
         matches!(memory.procedure.phase, Phase::Idle { .. }),

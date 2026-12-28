@@ -175,6 +175,14 @@ pub trait AiHost {
     fn cell_here(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> bool {
         self.way_into(actor, cell).is_none()
     }
+    /// Whether `reference` is now in `actor`'s space, so that its
+    /// position is a place `actor` can walk toward: a walk beyond the
+    /// loaded navmesh is made to no other (an interior's coordinates are
+    /// not the worldspace's). By default it is.
+    fn shares_space(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> bool {
+        let _ = (actor, reference);
+        true
+    }
     /// Whether `actor` may take the furniture `reference`
     /// ([`crate::procedure::Links::may_use`]). By default it may.
     fn may_use(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> bool {
@@ -231,10 +239,11 @@ impl Links for HostLinks<'_> {
     }
 }
 
-/// Whether the way to `reference` is the reference itself.
+/// Whether the way to `reference` is the reference itself, in the actor's
+/// space.
 fn is_here(host: &mut dyn AiHost, actor: GlobalFormId, reference: GlobalFormId) -> bool {
     let at = host.position_of(reference);
-    at.is_some() && host.way_to(actor, reference) == at
+    at.is_some() && host.way_to(actor, reference) == at && host.shares_space(actor, reference)
 }
 
 /// A package change, or what a package has its actor do.
@@ -421,6 +430,9 @@ pub struct AiActor {
     search: Option<PathSearch>,
     status: MoveStatus,
     centre: Option<Vec3>,
+    /// Seconds left of the rest after a search beyond the loaded mesh
+    /// found no way ([`FAR_REST`]).
+    far_rest: f32,
     /// The centre is the package's own place, not the way out toward it
     /// nor what stands in for a place not found.
     at_place: bool,
@@ -940,6 +952,7 @@ impl Ai {
             status: MoveStatus::Idle,
             centre: None,
             at_place: false,
+            far_rest: 0.0,
             target: None,
             body: Body::Kinematic(spec.feet),
             yaw: spec.yaw,
@@ -1921,6 +1934,14 @@ struct PathBudget {
     nodes: usize,
 }
 
+/// A goal off the navmesh nearer than this is walked to straight.
+const STRAIGHT_REACH: f32 = 512.0;
+
+/// Seconds after a search beyond the loaded mesh that found no way before
+/// the actor's next: each goes over the whole mesh it reaches, and one that
+/// follows asks again at once. TODO(unverified): the port's own.
+const FAR_REST: f32 = 1.0;
+
 /// Runs the actor's path search to `goal` for what is left of the
 /// frame's budget, beginning one when none is under way: `None` while it
 /// needs more frames (or no budget is left).
@@ -1928,6 +1949,9 @@ fn run_search(
     search: &mut Option<PathSearch>,
     nav: &NavWorld,
     (feet, goal, stuck): (Vec3, Vec3, bool),
+    // Whether a goal off the loaded mesh may be walked toward, and the
+    // rest set when such a search finds no way.
+    (elsewhere, rest): (bool, &mut f32),
     cfg: &AiConfig,
     budget: &mut PathBudget,
     stats: &mut TickStats,
@@ -1940,7 +1964,18 @@ fn run_search(
             return None;
         }
         budget.searches -= 1;
-        match nav.begin_path(feet, goal) {
+        let begun = match nav.begin_path(feet, goal) {
+            // Far off what is loaded: as far toward it as the mesh leads.
+            Err(PathError::NoGoal)
+                if !elsewhere
+                    && *rest <= 0.0
+                    && feet.truncate().distance(goal.truncate()) >= STRAIGHT_REACH =>
+            {
+                nav.begin_path_toward(feet, goal)
+            }
+            other => other,
+        };
+        match begun {
             Ok(mut s) => {
                 if stuck {
                     s.keep_to_the_middle();
@@ -1957,6 +1992,9 @@ fn run_search(
     budget.nodes = budget.nodes.saturating_sub(spent.max(1));
     stats.path_nodes += spent;
     if r.is_some() {
+        if matches!(r, Some(Err(_))) && s.is_toward() {
+            *rest = FAR_REST;
+        }
         *search = None;
     }
     r
@@ -2318,6 +2356,9 @@ struct How {
     radius: f32,
     gait: sky_physics::Gait,
     allow: Allow,
+    /// The goal ordered is made of the coordinates of another space
+    /// ([`goes_elsewhere`]).
+    elsewhere: bool,
 }
 
 /// One actor's turn of a tick.
@@ -2396,7 +2437,7 @@ fn tick_actor(a: &mut AiActor, t: &mut Tick<'_, '_>) {
         }
     }
     let listed = a.package().is_some_and(|p| p.default_list);
-    walk(a, order, how.allow, listed, t);
+    walk(a, order, how, listed, t);
 
     // 4. A walk of the procedure's that ended (the body got there, or
     // there is no way) is taken now, not at the next tick: the steer of
@@ -2437,7 +2478,7 @@ fn tick_mounted(rider: &mut AiActor, horse: &mut AiActor, t: &mut Tick<'_, '_>) 
         // A detour is the rider's, walked and ended by the horse.
         let own = std::mem::replace(&mut horse.detour, rider.detour);
         let listed = rider.package().is_some_and(|p| p.default_list);
-        walk(horse, order, how.allow, listed, t);
+        walk(horse, order, how, listed, t);
         rider.detour = std::mem::replace(&mut horse.detour, own);
         if rider.detour.is_none() && matches!(order, Order::Go { .. }) {
             arrive(horse);
@@ -2527,14 +2568,47 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
         },
         (None, None) => order,
     };
+    let elsewhere = match order {
+        // Asked only for a goal far enough to be searched for that way.
+        Order::Go { goal, .. } if at.truncate().distance(goal.truncate()) >= STRAIGHT_REACH => {
+            goes_elsewhere(a, goal, target, t.host)
+        }
+        _ => false,
+    };
     (
         order,
         How {
             radius,
             gait,
             allow,
+            elsewhere,
         },
     )
+}
+
+/// Whether `goal` is the position of the target or of the place of `a` when
+/// that is in another space: there it means nothing here. A load door
+/// toward such a space is no such position.
+fn goes_elsewhere(a: &AiActor, goal: Vec3, target: Option<Target>, host: &mut dyn AiHost) -> bool {
+    let actor = a.reference;
+    if a.target == Some(goal) {
+        let named = match target {
+            Some(Target::Reference(r)) => Some(r),
+            Some(Target::LinkedReference(kw)) => host.linked_reference(actor, kw),
+            _ => None,
+        };
+        if named.is_some_and(|r| !host.shares_space(actor, r)) {
+            return true;
+        }
+    }
+    if a.centre != Some(goal) {
+        return false;
+    }
+    match a.place_ref {
+        Some(r) if host.position_of(r) == Some(goal) => !host.shares_space(actor, r),
+        // The editor location standing in, with no door toward it.
+        _ => goal == a.editor_feet && a.editor_cell.is_some_and(|c| !host.cell_here(actor, c)),
+    }
 }
 
 /// The character controller of the actor `reference`. Standing still it
@@ -2546,13 +2620,14 @@ fn capsule_body(capsule: PlayerConfig, feet: Vec3, reference: GlobalFormId) -> P
 }
 
 /// Moves the body of `a` as `order` says.
-fn walk(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<'_, '_>) {
+fn walk(a: &mut AiActor, order: Order, how: How, listed: bool, t: &mut Tick<'_, '_>) {
     let start = Instant::now();
-    walk_body(a, order, allow, listed, t);
+    walk_body(a, order, how, listed, t);
     t.stats.walking += start.elapsed();
 }
 
-fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut Tick<'_, '_>) {
+fn walk_body(a: &mut AiActor, order: Order, how: How, listed: bool, t: &mut Tick<'_, '_>) {
+    let allow = how.allow;
     let Tick {
         f,
         dt,
@@ -2567,6 +2642,7 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
     } = t;
     let (dt, near) = (*dt, *near);
     let feet = a.feet();
+    a.far_rest = (a.far_rest - dt).max(0.0);
     // Without collision under it a shut cage or gate would not hold it: a
     // walk only a default list asks for (`listed`: the list of the package
     // walked for, a rider's for its horse) waits until there is.
@@ -2636,7 +2712,8 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
                 if steer == Steer::Repath {
                     let t = Instant::now();
                     let ends = (feet, m.goal, m.stuck_twice());
-                    let r = run_search(&mut a.search, f.nav, ends, cfg, budget, stats);
+                    let far = (how.elsewhere, &mut a.far_rest);
+                    let r = run_search(&mut a.search, f.nav, ends, far, cfg, budget, stats);
                     stats.path_time += t.elapsed();
                     if let Some(r) = r {
                         stats.paths += 1;
@@ -2648,13 +2725,15 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
                                 a.stats.path_failures += 1;
                                 // Off the navmesh but close: head straight
                                 // for it (collision still applies).
-                                let close = feet.truncate().distance(m.goal.truncate()) < 512.0;
+                                let close =
+                                    feet.truncate().distance(m.goal.truncate()) < STRAIGHT_REACH;
                                 if matches!(e, PathError::NoStart | PathError::NoGoal) && close {
                                     m.set_path(crate::navmesh::Path {
                                         points: vec![m.goal],
                                         triangles: 0,
                                         expanded: 0,
                                         landings: Vec::new(),
+                                        short: false,
                                     });
                                 } else {
                                     // The navmesh does not change in the
@@ -2944,6 +3023,7 @@ fn walk_ended(
         radius,
         gait,
         allow,
+        ..
     } = how;
     a.procedure.as_mut()?.end_walk(&mut ProcInput {
         actor: a.reference,
