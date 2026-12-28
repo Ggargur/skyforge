@@ -1,11 +1,11 @@
 //! The game audio over a synthetic plugin and a recording output.
 
-use crate::ai::AnimSound;
 use super::bank::{Answer, Ask};
 use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, VOICE_CATEGORY, sound_path};
 use super::fake::FakeAudio;
 use super::read::{GAIT_RUN, Volume, read_cell_sounds, read_foot_sounds, reading};
 use super::*;
+use crate::ai::AnimSound;
 use sky_audio::Attenuation;
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_records::sound::{LOOP, MUST_PALETTE, MUST_SILENT, MUST_SINGLE, SOPM_ATTENUATES};
@@ -1862,7 +1862,13 @@ fn animations_name_their_sounds_in_the_event() {
     assert_eq!(sound_cue("weaponSwing").map(|c| c.0), Some(swing(false)));
     assert_eq!(sound_cue("weaponLeftSwing").map(|c| c.0), Some(swing(true)));
     // Not of the one whose graph it is, or no name.
-    for other in ["SoundPlay", "SoundPlay.", "2_SoundPlay.X", "NPCSoundPlay.X", "FootLeft"] {
+    for other in [
+        "SoundPlay",
+        "SoundPlay.",
+        "2_SoundPlay.X",
+        "NPCSoundPlay.X",
+        "FootLeft",
+    ] {
         assert_eq!(sound_cue(other), None, "{other}");
     }
 }
@@ -1894,7 +1900,11 @@ fn an_animations_sound_plays_once_where_its_actor_is_if_it_can_be_heard() {
     use cues::CueKind::Play;
     let mut a = audio();
     let at = Vec3::new(10.0, 20.0, 0.0);
-    cued(&mut a, vec![cue(0xB00, Play, "STEP"), cue(0xB00, Play, "NoSuch")], Some(at));
+    cued(
+        &mut a,
+        vec![cue(0xB00, Play, "STEP"), cue(0xB00, Play, "NoSuch")],
+        Some(at),
+    );
     assert_eq!((a.stats.cues_raised, a.stats.cues_heard), (2, 1));
     let (id, path) = a.out.played[0].clone();
     assert_eq!(path, "sound/fx/step.wav");

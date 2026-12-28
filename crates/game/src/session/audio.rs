@@ -168,7 +168,11 @@ impl<A: AudioOut> Session<A> {
             let rt = rt?;
             let who = if who == me { rt.player() } else { who };
             let hands = rt.hands_of(who);
-            let held = if left { hands[0] } else { hands[1].or(hands[0]) };
+            let held = if left {
+                hands[0]
+            } else {
+                hands[1].or(hands[0])
+            };
             held.map(|h| rt.base_item(h))
         };
         let cues = cues.unwrap_or_default();

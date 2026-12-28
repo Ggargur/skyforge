@@ -49,7 +49,10 @@ pub enum CueKind {
     Stop,
     Release,
     /// The weapon in a hand (the left one, or the right) does `act`.
-    Weapon { act: Act, left: bool },
+    Weapon {
+        act: Act,
+        left: bool,
+    },
 }
 
 /// What an animation event asks to be heard, if anything, and by what
@@ -161,7 +164,9 @@ impl<O: AudioOut> GameAudio<O> {
             }
             match cue.kind {
                 CueKind::Weapon { act, left } => {
-                    if let (Some(at), Some(held)) = (place(cue.actor, false), weapon(cue.actor, left)) {
+                    if let (Some(at), Some(held)) =
+                        (place(cue.actor, false), weapon(cue.actor, left))
+                    {
                         self.play_object(held, act, at);
                     }
                 }
@@ -180,7 +185,9 @@ impl<O: AudioOut> GameAudio<O> {
         let same = |actor, name: &str| actor == cue.actor && name.eq_ignore_ascii_case(&cue.name);
         self.cues.waiting.retain(|(c, _)| !same(c.actor, &c.name));
         // Played again after it, it is heard again.
-        self.cues.lately.retain(|(c, _)| c.kind != CueKind::Play || !same(c.actor, &c.name));
+        self.cues
+            .lately
+            .retain(|(c, _)| c.kind != CueKind::Play || !same(c.actor, &c.name));
         let out = &mut self.out;
         self.cues.voices.retain(|v| {
             let stop = same(v.actor, &v.name) && (cue.kind == CueKind::Stop || v.looping);
@@ -217,10 +224,7 @@ impl<O: AudioOut> GameAudio<O> {
         let again = def.looping
             && (self.cues.voices.iter())
                 .any(|v| v.actor == cue.actor && v.name.eq_ignore_ascii_case(&cue.name));
-        let far = !def.looping
-            && def
-                .attenuation
-                .is_some_and(|a| at.distance(ear) > a.max);
+        let far = !def.looping && def.attenuation.is_some_and(|a| at.distance(ear) > a.max);
         if again || far || (def.looping && place(cue.actor, true).is_none()) {
             return true;
         }
