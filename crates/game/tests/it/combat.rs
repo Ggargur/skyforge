@@ -10,6 +10,7 @@ use sky_ai::{ActorSpec, AiConfig, Edge, GameTime, NavMeshData, NavTri};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
+use sky_game::combat::console_strike::StrikeWith;
 use sky_game::combat::{Blow, BlowKind, Difficulty, Gear, NoShot, Phase, SWING_MAX, Tactics};
 use sky_game::inventory::{EquipError, equip, unequip};
 use sky_game::player_graph::PlayerAct;
@@ -781,6 +782,11 @@ fn a_bash_costs_stamina_staggers_and_hurts_a_little() {
     close(a.av(player, "Stamina"), 0.0);
     // With none, nothing happens.
     assert!(a.swing(false).is_none());
+    // In god mode it needs none, and takes none.
+    a.rt.set_god(true);
+    assert!(a.swing(false).is_some());
+    close(a.av(player, "Stamina"), 0.0);
+    a.rt.set_god(false);
     // Out of reach it still costs.
     a.rt.restore_actor_value(player, "Stamina", 1000.0);
     a.player = Vec3::new(-400.0, 0.0, 0.0);
@@ -2501,6 +2507,58 @@ fn line_of_sight_is_answered_by_the_actors_and_the_camera() {
     // Nothing is said of one that is not loaded.
     a.driver.remove_actor(npc);
     assert_eq!(looked(&mut a, player, npc), None);
+}
+
+/// God mode: an arrow loosed stays in the quiver, and no load is too heavy.
+#[test]
+fn god_mode_keeps_the_arrows_and_the_load_is_light() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let me = a.rt.player();
+    a.give(BOW, 1);
+    a.equip(BOW).expect("carried");
+    a.give(ARROW, 2);
+    a.equip(ARROW).expect("carried");
+    a.rt.set_actor_value(me, "carryweight", 0.01);
+    assert!(a.rt.is_over_encumbered(me));
+    a.rt.set_god(true);
+    assert!(!a.rt.is_over_encumbered(me));
+    a.tick();
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    let eye = Vec3::Z * 96.0;
+    assert!(
+        a.driver
+            .combat
+            .player_loose(&mut a.rt, eye, Vec3::X)
+            .is_ok()
+    );
+    assert_eq!(a.rt.item_count(me, gear_id(ARROW)), 2);
+}
+
+/// The console's `strike` gives back only the health its brink took: a
+/// wounded ghost stays wounded.
+#[test]
+fn a_strike_on_a_wounded_ghost_heals_nothing() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let (npc, me) = (a.npc, a.rt.player());
+    a.rt.damage_actor_value(npc, "Health", 5.0);
+    a.rt.set_ghost(npc, true);
+    let left = a.av(npc, "Health");
+    let sword = gear_id(SWORD);
+    let Some(Form::Weapon(info)) = sky_world::actors::ActorRecords::form(&*a.world, sword) else {
+        panic!("no sword");
+    };
+    let at = Vec3::new(100.0, 0.0, 60.0);
+    let came = a.driver.combat.console_strike(
+        &a.driver.ai,
+        &mut a.rt,
+        (me, a.player),
+        (me, a.player),
+        (npc, at),
+        StrikeWith::Weapon(sword, info),
+    );
+    assert_eq!(came, Ok(HitOutcome::Damaged(left)));
+    assert_eq!(a.av(npc, "Health"), left);
 }
 
 /// A spike wall's hit (`staggerAmount` 0.7) on the arena NPC.

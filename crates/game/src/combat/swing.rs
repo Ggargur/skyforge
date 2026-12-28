@@ -231,10 +231,11 @@ impl Combat {
         graph: Option<&crate::animation::Animator>,
     ) -> Press {
         let player = rt.player();
-        let stamina = rt.actor_value(player, "stamina").unwrap_or(0.0);
-        let power = power && !bash && stamina >= 1.0;
+        // In god mode nothing is spent, so nothing is needed.
+        let able = rt.god() || rt.actor_value(player, "stamina").unwrap_or(0.0) >= 1.0;
+        let power = power && !bash && able;
         let full = if bash {
-            if stamina < 1.0 {
+            if !able {
                 return Press::Ignored;
             }
             self.config.bash.stamina

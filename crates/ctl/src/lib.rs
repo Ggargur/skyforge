@@ -83,10 +83,12 @@ enum Command {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         line: Vec<String>,
     },
-    /// Holds keys for a number of frames (60 are about a second).
+    /// Holds keys and mouse buttons for a number of frames (60 are about a
+    /// second).
     ///
     /// Keys: letters, digits, space, tab, esc, enter, shift, ctrl, alt, up,
-    /// down, left, right, f1, f5, f9. Example: skyforge-ctl keys 60 w shift
+    /// down, left, right, f1, f5, f9; lmb and rmb are the left and right
+    /// mouse buttons. Example: skyforge-ctl keys 60 w shift
     Keys {
         frames: u32,
         #[arg(required = true)]

@@ -5,6 +5,7 @@ use crate::common;
 
 use common::real::{self, Place};
 use common::{Headless, boot};
+use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
 use sky_world::testutil as fx;
 use winit::keyboard::KeyCode;
@@ -31,7 +32,7 @@ fn has(r: &mut Headless, line: &str, part: &str) {
 fn a_line_is_answered_and_nothing_typed_panics() {
     let mut r = ready();
     has(&mut r, "help", "getstage <quest>");
-    has(&mut r, "TGM", "tgm: not done yet");
+    has(&mut r, "TIM", "tim: not done yet");
     has(&mut r, "xyzzy 1", "unknown command: xyzzy");
     assert_eq!(r.session.console("   "), "");
     has(&mut r, &"a".repeat(10_000), "too long");
@@ -74,6 +75,124 @@ fn the_readers_say_where_things_stand() {
     let x = r.session.console("getpos x");
     assert_eq!(x, "GetPos >> 0.00");
     has(&mut r, "getav health", "not an actor");
+}
+
+/// `near` lists what is round the player, nearest first, and `frames` the
+/// frames the viewer counted (here the test counts them).
+#[test]
+fn near_and_frames_read_what_is_round_and_what_a_frame_costs() {
+    let mut r = ready();
+    let chest = format!("{:08X}", fx::INN_CHEST);
+    let all = r.console("near 1e30");
+    assert!(all.contains(&chest), "{all}");
+    let distances: Vec<f32> = (all.lines().skip(1))
+        .map(|l| {
+            l.rsplit(", ")
+                .nth(2)
+                .expect("distance")
+                .parse()
+                .expect("number")
+        })
+        .collect();
+    assert!(distances.is_sorted() && distances.len() > 1, "{all}");
+    let chests = r.console("near 1e30 cont");
+    let line = chests.lines().nth(1).expect("the chest");
+    assert!(
+        line.starts_with(&chest) && line.contains("CONT, "),
+        "{chests}"
+    );
+    assert_eq!(r.console("near 1e30 CONT"), chests);
+    assert_eq!(r.console("near 0"), "0 within 0 units");
+    assert!(r.console("near 1e30 nosuch").starts_with("0 within"));
+    for bad in [
+        "near -1",
+        "near NaN",
+        "near inf",
+        "near 1 cont 2",
+        "frames 0",
+        "frames -1",
+        "frames x",
+    ] {
+        assert!(r.session.console_checked(bad).is_err(), "{bad}");
+    }
+    assert!(r.session.console_checked("frames").is_err(), "none yet");
+    sky_game::frame_parts::end_frame(std::time::Duration::from_millis(20));
+    has(&mut r, "frames 5", "last 1 frames: 50.0 frames a second");
+    assert_eq!(r.console("slowdisk 2.5"), "cells load up to 2.5 s late");
+    for bad in ["slowdisk", "slowdisk -1", "slowdisk 61", "slowdisk NaN"] {
+        assert!(r.session.console_checked(bad).is_err(), "{bad}");
+    }
+}
+
+/// `tgm`: nothing harms the player and nothing is spent. `tcl`: no fall, and
+/// the movement keys take him along the look. A load ends both.
+#[test]
+fn god_mode_and_no_collision_are_the_players_and_a_load_ends_them() {
+    let mut r = ready();
+    r.let_the_player_go();
+    r.quicksave();
+    let me = r.session.runtime().expect("runtime").player();
+    let av = |r: &Headless, name| r.session.runtime().expect("runtime").actor_value(me, name);
+    let costs = |r: &mut Headless| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_voice_recovery(me, 30.0);
+        rt.damage_health(me, None, 5.0);
+        rt.spend_magicka(me, 5.0);
+        rt.spend_stamina(me, 5.0);
+        rt.voice_recovery(me)
+    };
+    assert_eq!(r.console("tgm"), "god mode on");
+    let before = ["health", "magicka", "stamina"].map(|n| av(&r, n));
+    assert_eq!(costs(&mut r), 0.0);
+    assert_eq!(["health", "magicka", "stamina"].map(|n| av(&r, n)), before);
+    // A script's damage is not kept off.
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.damage_actor_value(me, "health", 5.0);
+    assert_eq!(av(&r, "health"), before[0].map(|h| h - 5.0));
+
+    assert_eq!(r.console("tcl"), "collision off");
+    r.wait(1);
+    let from = r.feet();
+    r.wait(20);
+    assert!(
+        r.feet().distance(from) < 1.0,
+        "no gravity: {:?}",
+        r.feet() - from
+    );
+    r.console("player.setangle x -60");
+    r.hold(KeyCode::KeyW, 40);
+    let up = r.feet() - from;
+    assert!(up.z > 30.0 && up.z > up.truncate().length(), "{up}");
+    r.hold(KeyCode::KeyS, 10);
+    assert!(r.feet().z - from.z < up.z, "back is down the look");
+    // With no stamina left he sprints on (left Alt).
+    let went = |r: &mut Headless| {
+        let from = r.feet();
+        r.hold(KeyCode::KeyW, 20);
+        r.feet().distance(from)
+    };
+    let run = went(&mut r);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.damage_actor_value(me, "stamina", 1e6);
+    assert_eq!(rt.spend_stamina(me, 5.0), 0.0, "nothing to give back");
+    r.step(&Input::press(KeyCode::AltLeft));
+    let sprint = went(&mut r);
+    r.step(&Input::release(KeyCode::AltLeft));
+    assert!(sprint > run * 1.1, "{sprint} {run}");
+
+    let chest = format!("{:X}", fx::INN_CHEST);
+    has(&mut r, &format!("{chest}.tcl"), "only the player's");
+    has(&mut r, &format!("{chest}.tgm"), "only the player's");
+
+    // The save was made with neither on.
+    r.tap(KeyCode::F9);
+    r.until("the load", 120, |s, _| !s.changing_place());
+    r.wait(2);
+    let god = r.session.runtime().expect("runtime").god();
+    assert!(!god, "a load ends god mode");
+    assert!(costs(&mut r) > 0.0);
+    assert_eq!(r.console("tcl"), "collision off");
+    assert_eq!(r.console("tcl"), "collision on");
 }
 
 /// The commands that change the game, on what the synthetic cell has.
@@ -265,7 +384,7 @@ fn the_readers_answer_over_the_games_data() {
 #[test]
 #[should_panic(expected = "not done yet")]
 fn a_test_s_console_line_that_is_refused_fails_the_test() {
-    ready().console("tgm");
+    ready().console("tim");
 }
 
 #[test]

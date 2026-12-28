@@ -150,10 +150,11 @@ Pull requests that could change frame cost report these numbers.
 
 ## Console
 
-`Session::console(line)` runs one line of the console and returns its answer:
-there is no menu yet (#607), and a program reaches it by the socket below.
+`Session::console(line)` runs one line of the console and returns its answer.
+The game's console window gives it what a player types; a program reaches it
+by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state`, `lookat`, `ai`, `cam` and `strike` are ours. Forms are hex ids through the load order (leading zeros
+`state`, `near`, `frames`, `slowdisk`, `lookat`, `ai`, `cam` and `strike` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
@@ -161,6 +162,11 @@ the commands.
 | Command | Does |
 |---|---|
 | `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, and the free camera while it is out |
+| `near [radius] [kind]` | ours: the references of the loaded cells within `radius` (1000) of the player's feet, nearest first: id, editor id (else the base's), the base's record type (`npc`, `cont`, `door`, ... is the `kind` asked for), distance, on or off (disabled, or gone by its critical stage), 3D loaded or not. 20 lines and how many more (the game's window shows 8 at a time: PageUp) |
+| `frames [n]` | ours: the frame rate over the last `n` frames (at most 300, the default) and the median and worst milliseconds of each part (docs/getting-started.md, "Where a frame goes"), in any build. Frames drawn under the console, where the world stands still, are not counted. Seven lines, which fit the console's window |
+| `tgm` | the original's god mode (UESP "Skyrim:Console"), the player's: blows, falls, drowning and harmful effects take no health, magicka or stamina from him, casting and stamina acts cost nothing and need nothing left, he is never over-encumbered, arrows are not used up and the voice needs no recovery. A script's `DamageActorValue` on health and `kill` still work; an enchantment's charge is still spent and a lasting drain (a disease's, a vampire's in the sun) still lowers its value while it is on him. Again to end it; a load ends it |
+| `tcl` | the original's (UESP "Skyrim:Console"; CK wiki "ToggleCollision"), the player's only: through walls and floors, no gravity, the movement keys going where he looks, at the speeds he walks and runs. He stays in the world: seen, and in triggers. Again to end it: he stands and falls from where he is (inside a wall or under the ground he may stick or fall for good: `tcl` again). Not saved; a load ends it |
+| `slowdisk <seconds>` | ours: each load of an exterior cell from now on waits a random time up to that (to 60; 0 ends it) on its loader thread, as on a slow disk. Kept over loads; interiors are not held back. A worldspace left behind waits for its loads under way, so the game may halt that long then |
 | `prid <ref>` | picks the reference |
 | `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
@@ -172,13 +178,13 @@ the commands.
 | `cam [<x> <y> <z> <yaw> <pitch>]`, `cam <ref> face` | ours: the free camera to a place (angles as `player.setangle`'s), or level before an actor's face at its standing eye height (a seated or lying one's is lower; the dead are refused). Answers where it is and whether the scene's models are in (`not drawn yet` until a frame), as `state` does: wait for `models in`, then `look` |
 | `fw <weather> [1]` | as `ForceActive`; `1` keeps the place from replacing it |
 | `ai <ref>` | ours: of an actor, one thing a line: alive, dead or off and where; package, procedure and activity; the move, its goal and path; furniture held and in use; combat target and order; scene and phase; hands; the graph's states and clips with weights; what an idle has it hold. One the AI does not run (its cell is not loaded) says so; the player is `state`'s |
-| `strike <ref> <weapon or spell>`, `<attacker>.strike ...` | ours: a killing blow from the player or the attacker. The target is brought to the brink of death, then the weapon's blow (its damage by the attacker's skill, perks, armour and difficulty; a bow or crossbow throws as a shot) or the hostile spell lands through the fight's code, so crime, events, the push and the ragdoll are the fight's. Reach, aim, block and stamina are passed over; the weapon's enchantment is what the weapon carries. An essential one goes down; one that lives through it has its health back |
+| `strike <ref> <weapon or spell>`, `<attacker>.strike ...` | ours: a killing blow from the player or the attacker. The target is brought to the brink of death, then the weapon's blow (its damage by the attacker's skill, perks, armour and difficulty; a bow or crossbow throws as a shot) or the hostile spell (of a concentration spell, one second of it) lands through the fight's code, so crime, events, the push and the ragdoll are the fight's. Reach, aim, block and stamina are passed over; the weapon's enchantment is what the weapon carries. An essential one goes down; one that lives through it has its health back |
 | `set <global> to <value>` | `gamehour`, `timescale` (0 freezes the hour) and `gamedayspassed` set the clock; a load goes back to the launch's `timescale`. Days set forward move the game-time clock too (cell resets, vendors, update registrations; no actor is moved to where its day would have it); days set back, and `gamehour`, move the date and hour only. Any other global is kept in the save |
 | `player.setangle <x\|z> <degrees>` | `z` the compass heading, `x` the pitch, below zero up; answers the angle he has after the limit |
 | `lookat <ref>` | ours: the player turns so the crosshair's line passes through the middle of the reference's bounds, as far as the pitch allows; refused where it is not. What stands in between stays: `state`'s `crosshair` line says what is met, a frame later |
 | `<ref>.activate [activator]` | the player, if no activator: from the next frame as the activate key (a door's trip, picking up, a chair, a lock), reach aside, dropped if he dies, a menu (the console aside) stops the world or a trip begins before it. The original's second argument (RunOnActivateBlock) is refused: `OnActivate` always runs. Another actor: the default processing and `OnActivate`; nobody moves and nothing is taken |
 
-A known command not done (`tgm`, `tcl`, ...) answers "not done yet".
+A known command not done (`tim`, `tai`, ...) answers "not done yet".
 A test runs a line with `Headless::console`, which fails on a refused or
 unknown one; `Session::console` alone would change nothing in silence.
 The replies' wording is ours (TODO(unverified): the original's).
@@ -207,7 +213,7 @@ console's words.
 |---|---|
 | `ready` | `ok` while the player stands, with no load or trip under way: wait for it after a start, a quickload or `coc` |
 | `console <line>` | the console line, between two frames |
-| `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`. Answers once they are up |
+| `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`, and the mouse buttons `lmb` and `rmb`. Answers once they are up |
 | `wait <frames>` | answers after that many frames of the game (1 to 3600), with no key held |
 | `turn <dx> <dy>` | a mouse motion, in counts: how far it turns the eye is the player's sensitivity |
 | `look <path>` | the next presented frame, as a PNG at a full path where no file is. A hidden window presents none, and the request gives up |
@@ -241,8 +247,9 @@ needs no game and exits 0 whether or not the pictures differ.
 The keys named are physical ones, pressed as the player's are: what they do
 follows the bindings, and they reach whatever has the input, a menu too
 (`tilde` opens the console, where letters, digits and `space` type as on a US
-layout). The
-mouse buttons are not there yet. A hold counts on under a loading screen,
+layout). `lmb` and `rmb`
+go the window's own way, so in a menu they click where its cursor is, which no
+request moves yet. A hold counts on under a loading screen,
 while the game has let its keys go: after a door, wait for `ready` and hold
 again. A request is at most 4160 bytes. A game
 killed by a signal leaves the socket's file, and the next run replaces it.

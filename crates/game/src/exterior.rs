@@ -9,9 +9,12 @@
 //! [`ExteriorStream::attach`] hands every loaded cell over in one call;
 //! [`ExteriorStream::detach`] takes them all back out.
 
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
@@ -390,6 +393,19 @@ fn static_models(c: &LoadedCell) -> Vec<String> {
     models
 }
 
+/// The console's `slowdisk` (ours): the most milliseconds a load of an
+/// exterior cell is held back, shared by a game's streams; 0 for none.
+pub type SlowDisk = Arc<AtomicU32>;
+
+/// Sleeps a random part of `slow`'s time, on a loader thread.
+fn hold_back(slow: &AtomicU32, cell: Grid) {
+    let most = u64::from(slow.load(Ordering::Relaxed));
+    if most > 0 {
+        let random = RandomState::new().hash_one(cell);
+        std::thread::sleep(Duration::from_millis(random % (most + 1)));
+    }
+}
+
 /// Streams exterior cells into a scene around the camera.
 pub struct ExteriorStream {
     worldspace: GlobalFormId,
@@ -429,7 +445,20 @@ impl ExteriorStream {
         threads: usize,
         scripted: bool,
     ) -> ExteriorStream {
+        ExteriorStream::with_slow_disk(world, ws, cfg, threads, scripted, SlowDisk::default())
+    }
+
+    /// [`with_refs`](Self::with_refs), its loads held back as `slow` says.
+    pub fn with_slow_disk(
+        world: Arc<World<'static>>,
+        ws: GlobalFormId,
+        cfg: StreamConfig,
+        threads: usize,
+        scripted: bool,
+        slow: SlowDisk,
+    ) -> ExteriorStream {
         let streamer = CellStreamer::new(cfg, threads, move |x, y| {
+            hold_back(&slow, (x, y));
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 load_cell_full(&world, ws, x, y, scripted, cfg.grass.as_ref())
                     .map_err(|e| format!("{e:#}"))
@@ -458,9 +487,13 @@ impl ExteriorStream {
         threads: usize,
         scripted: bool,
     ) -> ExteriorStream {
-        let mut s = ExteriorStream::with_refs(world, ws, cfg, threads, scripted);
-        s.attached = false;
-        s
+        ExteriorStream::with_refs(world, ws, cfg, threads, scripted).unattached()
+    }
+
+    /// The stream detached from the start ([`detached`](Self::detached)).
+    pub fn unattached(mut self) -> ExteriorStream {
+        self.attached = false;
+        self
     }
 
     pub fn worldspace(&self) -> GlobalFormId {

@@ -100,6 +100,9 @@ pub(super) struct GameInPlay {
     /// What the console's `activate` did for the player, until the next
     /// frame carries it on.
     pub(super) console_activation: Option<(crate::scripts::Activation, Instant)>,
+    /// The console's `tgm` and `tcl`: off again after a load.
+    pub(super) god: bool,
+    pub(super) noclip: bool,
     /// The console's free camera, while it is out (`console_camera`).
     pub(super) free_camera: Option<super::console_camera::FreeCamera>,
 }

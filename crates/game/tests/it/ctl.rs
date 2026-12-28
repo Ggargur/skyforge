@@ -68,8 +68,8 @@ fn each_command_reaches_the_game() {
     // The line of the console needs no quoting.
     let answer = ctl(r, socket, &path, &["console", "player.getpos", "z"]);
     assert!(answer.expect("getpos").starts_with("GetPos >> "));
-    let refused = ctl(r, socket, &path, &["console", "tgm"]);
-    assert_eq!(refused, Err("tgm: not done yet".into()));
+    let refused = ctl(r, socket, &path, &["console", "tim"]);
+    assert_eq!(refused, Err("tim: not done yet".into()));
     let (before, frames) = (r.feet(), r.session.frame());
     assert_eq!(
         ctl(r, socket, &path, &["keys", "30", "w"]),
@@ -101,13 +101,13 @@ fn each_command_reaches_the_game() {
     let script = dir.path().join("bug.txt");
     let b = dir.path().join("b.png");
     let text = format!(
-        "# a bug's steps\n\nwait 2\nconsole tgm\nlook {}\n",
+        "# a bug's steps\n\nwait 2\nconsole tim\nlook {}\n",
         b.display()
     );
     std::fs::write(&script, text).expect("write");
     let file = script.to_str().expect("path");
     let why = ctl(r, socket, &path, &["run", file]).expect_err("run");
-    assert_eq!(why, "line 4: console tgm: tgm: not done yet");
+    assert_eq!(why, "line 4: console tim: tim: not done yet");
     assert!(!b.exists(), "nothing after it is run");
     std::fs::write(&script, "ready 5\n").expect("write");
     let why = ctl(r, socket, &path, &["run", file]).expect_err("run");
