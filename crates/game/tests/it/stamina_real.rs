@@ -6,6 +6,7 @@ use sky_game::session::Input;
 
 use crate::common::real::{Place, start};
 use crate::common::{DT, Headless};
+use sky_loadorder::GlobalFormId;
 
 fn stamina(r: &Headless) -> f32 {
     let rt = r.session.runtime().expect("runtime");
@@ -90,4 +91,88 @@ fn a_sprint_lasts_as_the_armor_lets_it() {
         "{} {saved}",
         stamina(&r)
     );
+}
+
+/// Over a second, after half a second to get going: how far the player
+/// went and what stamina it took.
+fn pace(r: &mut Headless) -> (f32, f32) {
+    r.wait(30);
+    let (from, full) = (r.feet(), stamina(r));
+    r.wait(60);
+    let way = (r.feet() - from).truncate().length();
+    (way / (60.0 * DT), full - stamina(r))
+}
+
+/// A raised guard slows the run (UESP "Skyrim:Block") and lets no sprint
+/// start or go on, in either view. With a shield and the perk Shield
+/// Charge one sprints behind it (the perk's description).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_raised_guard_stops_the_sprint() {
+    let Some(mut r) = start(Place::Grid("Tamriel", (4, -3)), |_| {}) else {
+        return;
+    };
+    for item in ["IronSword", "ArmorIronShield"] {
+        say(&mut r, &format!("player.additem {item} 1"));
+        say(&mut r, &format!("player.equipitem {item}"));
+    }
+    r.step(&Input::act(Act::Ready));
+    r.wait(120);
+    say(&mut r, "player.setangle z 180");
+    r.wait(30);
+    r.quicksave();
+    let step = |r: &mut Headless, act| {
+        r.step(&Input::act(act));
+    };
+    // Each run from the same spot, open ground ahead of it.
+    let again = |r: &mut Headless| {
+        step(r, Act::Unblock);
+        step(r, Act::Stop);
+        r.quickload();
+        r.wait(60);
+    };
+    for first in [false, true] {
+        again(&mut r);
+        if first {
+            step(&mut r, Act::View);
+            r.wait(60);
+        }
+        step(&mut r, Act::Forward);
+        let (run, _) = pace(&mut r);
+        step(&mut r, Act::Sprint);
+        let (sprint, paid) = pace(&mut r);
+        assert!(run > 300.0 && sprint > run + 50.0 && paid > 5.0, "{run} {sprint}");
+        // Raised in the sprint: the guard's pace, nothing paid.
+        step(&mut r, Act::Block);
+        let (under, paid) = pace(&mut r);
+        eprintln!("first {first}: run {run} sprint {sprint} guard {under} paid {paid}");
+        assert!(under < run / 2.0 && paid <= 0.0, "{under} {paid}");
+        // Held before the sprint key: none starts.
+        again(&mut r);
+        step(&mut r, Act::Block);
+        step(&mut r, Act::Sprint);
+        let (held, paid) = pace(&mut r);
+        assert!(held < run / 2.0 && paid <= 0.0, "{held} {paid}");
+        // Lowered with the key still held, it starts.
+        step(&mut r, Act::Unblock);
+        let (after, paid) = pace(&mut r);
+        assert!(after > run + 50.0 && paid > 5.0, "{after} {paid}");
+    }
+    again(&mut r);
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.add_perk(rt.player(), GlobalFormId::new(0, 0x0005_8F6A)));
+    step(&mut r, Act::Block);
+    step(&mut r, Act::Sprint);
+    let (charge, paid) = pace(&mut r);
+    eprintln!("Shield Charge: {charge} paid {paid}");
+    assert!(paid > 5.0, "{charge} {paid}");
+    // With no shield up the perk changes nothing.
+    again(&mut r);
+    say(&mut r, "player.additem IronGreatsword 1");
+    say(&mut r, "player.equipitem IronGreatsword");
+    r.wait(120);
+    step(&mut r, Act::Block);
+    step(&mut r, Act::Sprint);
+    let (two_handed, paid) = pace(&mut r);
+    assert!(two_handed < 200.0 && paid <= 0.0, "{two_handed} {paid}");
 }

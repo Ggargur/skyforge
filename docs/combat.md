@@ -215,6 +215,17 @@ from its effect's perk, which is not given (#516). Once out of stamina the
 sprint ends and the key is pressed anew (TODO(unverified)). Nobody else
 sprints here, and the player rides no horse of its own.
 
+A raised guard slows the run (UESP "Skyrim:Block") to the graph's blocking
+movement (`NPC_Blocking_MT`, 81 units a second) and lets no sprint start; one
+raised in a sprint ends it. With the key still held, the sprint starts when
+the guard comes down. The perk Shield Charge is about sprinting with a shield
+raised (its description; UESP "Skyrim:Block"), so with it and a shield up the
+player sprints. TODO(unverified): the rule without the perk and what a guard
+does to a sprint under way. No source settles either: on "Skyrim talk:Block"
+(Archive 1) a player with the perk found that a two-handed weapon's guard lets
+no sprint start, and that a guard can be raised in one. The perk Block Runner,
+and Shield Charge's knocking down of what is run into, are not looked at here.
+
 With the game's records 100 stamina lasts 14.3 s in the starting clothes,
 7.5 s in iron (weight 46) and 5.5 s in daedric (81).
 

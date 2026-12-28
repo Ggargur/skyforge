@@ -4556,6 +4556,21 @@ impl Combat {
         self.player.blocking
     }
 
+    /// Whether the player's raised guard lets it not sprint. With the
+    /// perk Shield Charge and a shield up it does: the perk is about
+    /// sprinting with a shield raised (UESP "Skyrim:Block").
+    /// TODO(unverified): the rule without the perk, and that a guard
+    /// raised in a sprint ends it (only a player's report on the talk
+    /// page: a weapon's guard lets no sprint start).
+    pub fn guard_bars_sprint(&self, rt: &Runtime) -> bool {
+        // The perk `ShieldCharge`.
+        let shield_charge = GlobalFormId::new(0, 0x0005_8F6A);
+        let me = rt.player();
+        let gear = self.gear.get(&me);
+        let shield = gear.is_some_and(|g| g.raised_shield(false).is_some());
+        self.player.blocking && !(shield && rt.has_perk(me, shield_charge))
+    }
+
     /// The player can act no more (paralysed, dead): its block and its
     /// draw end, with no arrow loosed. Returns whether it was blocking
     /// and whether it was drawing.

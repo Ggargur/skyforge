@@ -673,7 +673,8 @@ impl<A: AudioOut> Session<A> {
         let left = |rt: &sky_runtime::Runtime| rt.actor_value(me, "stamina").unwrap_or(0.0);
         // It goes on to the last drop; a start takes a whole point.
         let stamina = left(rt);
-        if can && (stamina >= 1.0 || was && stamina > 0.0) {
+        let guard = (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.guard_bars_sprint(rt));
+        if can && !guard && (stamina >= 1.0 || was && stamina > 0.0) {
             let weight = self
                 .ai
                 .as_ref()
