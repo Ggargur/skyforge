@@ -776,6 +776,16 @@ out before the draws are sorted, uploaded and recorded.
   own volume, not by the view.
 - Interiors: the cells' room markers and portals are not used (#602).
 
+What the scene's assets use is marked for the GPU budget, and what they
+lack is asked for, in one look over every instance, actor, effect and
+prefetched model and the textures of the landscape, water and distant
+land (`Scene::residency_due_now`). It hashes and copies each name, so a
+scene at rest does it only every 32 frames. It is done every frame while
+anything loads and while over the budget, and in the next frame after
+something that can leave a drawn thing unasked for (instances added, an
+eviction, a new prefetch set). The grass's few textures are marked every
+frame.
+
 ## Materials
 
 Lit shapes (`BSLightingShaderProperty`) are drawn by one shader; the
