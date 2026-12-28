@@ -87,3 +87,24 @@ fn a_riders_cart_idle_is_saved_and_told_again_once() {
     set(&mut rt, rider, None);
     assert!(rt.snapshot().cart_idles.is_empty());
 }
+
+#[test]
+fn a_reset_parts_a_rider_from_its_cart_idle_too() {
+    let (mut rt, _log) = common::social::runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let (rider, cart) = (common::social::GUARD, common::social::PLAIN_DOOR);
+    let who = || ObjRef::new(form_handle(gid(rider)), "Actor");
+    set(&mut rt, rider, Some(cart));
+    let args = vec![Value::Object(who()), "IdleCartDriverIdle".into()];
+    rt.vm_mut()
+        .call_static("Debug", "SendAnimationEvent", args)
+        .expect("called");
+    rt.run_ops(10_000);
+    assert_eq!(rt.snapshot().cart_idles.len(), 1);
+
+    rt.vm_mut().call_method(who(), "Reset", vec![Value::None]);
+    rt.run_ops(10_000);
+    let snap = rt.snapshot();
+    assert_eq!((snap.riders, snap.cart_idles), (vec![], vec![]));
+}
