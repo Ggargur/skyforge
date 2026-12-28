@@ -925,6 +925,11 @@ impl PlayerGraph {
         self.animator.stop_lunge();
     }
 
+    /// [`Animator::free_arms`].
+    pub fn free_arms(&mut self) {
+        self.animator.free_arms();
+    }
+
     /// [`Animator::stop_pair`].
     pub fn stop_pair(&mut self) {
         self.animator.stop_pair();

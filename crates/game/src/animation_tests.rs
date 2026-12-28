@@ -302,18 +302,24 @@ fn project_with_root_motion() -> Arc<Project> {
 fn project_with_a_cart() -> Arc<Project> {
     project_built(true, 1.0, |g, c| {
         let first = g.events.len() as i32;
-        let events = ["OffsetBoundStandingStart", "EnterCart", "CartExit"];
+        let events = [
+            "OffsetBoundStandingStart",
+            "EnterCart",
+            "CartExit",
+            "OffsetStop",
+        ];
         g.events.extend(events.map(String::from));
-        let [bound, enter, leave] = [first, first + 1, first + 2];
+        let [bound, enter, leave, stop] = [0, 1, 2, 3].map(|n| first + n);
         let to = |event, to_state| Transition {
             event,
             ..on("moveStart", to_state)
         };
         let [arms, bound_clip, exit] = [0, 1, 2].map(|n| g.nodes.len() as u32 + n);
         let free = state(0, 1, vec![]);
-        let tied = state(1, bound_clip, vec![]);
-        g.nodes
-            .push(machine("Arms", vec![free, tied], vec![to(bound, 1)]));
+        let mut tied = state(1, bound_clip, vec![]);
+        tied.name = "LeftOffsetBoundStanding".into();
+        let arms_of = vec![to(bound, 1), to(stop, 0)];
+        g.nodes.push(machine("Arms", vec![free, tied], arms_of));
         g.nodes.push(looping("Animations\\male\\Bound.hkx"));
         g.nodes.push(clip(
             "Animations\\male\\CartExit.hkx",
@@ -360,15 +366,26 @@ fn the_bound_arms_a_cart_exit_asks_for_are_taken_after_the_cart() {
     run(&mut a, 3);
     assert!(tied(&a), "{:?}", a.states());
 
-    // A load leaves what was asked behind.
-    let mut a = Animator::new(a.project().clone(), 0.0);
+    // A load lets go of them.
+    a.free_arms();
     run(&mut a, 2);
+    assert!(!tied(&a), "{:?}", a.states());
+    // And leaves behind what was asked, or is about to be.
+    for before in [15, 2] {
+        a.send_event("EnterCart");
+        run(&mut a, before);
+        a.free_arms();
+        run(&mut a, 15 - before);
+        a.send_event("CartExit");
+        run(&mut a, 3);
+        assert!(!tied(&a), "{before}: {:?}", a.states());
+    }
+    // A cart of the game loaded binds them again.
     a.send_event("EnterCart");
     run(&mut a, 15);
-    a.stop_lunge();
     a.send_event("CartExit");
     run(&mut a, 3);
-    assert!(!tied(&a), "{:?}", a.states());
+    assert!(tied(&a), "{:?}", a.states());
 }
 
 fn top(a: &Animator) -> u32 {
