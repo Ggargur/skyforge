@@ -27,12 +27,26 @@ fn talking(c: &mut SessionConfig<FakeAudio>) {
     c.audio = Some(Box::new(FakeAudio::timed));
 }
 
+/// Until the player is at rest. Where Dragonsreach puts him he slides
+/// down a step for some 700 frames.
+fn at_rest(r: &mut Headless) {
+    for _ in 0..100 {
+        let was = r.feet();
+        r.wait(30);
+        if r.feet().distance(was) < 0.05 {
+            return;
+        }
+    }
+    panic!("still sliding at {}", r.feet());
+}
+
 /// Wanted in Dragonsreach, until a guard comes and its menu is up. The
 /// guard is Caius, put some 400 units behind the player: his own way there
 /// from the guard house is some 30 000 frames.
 fn arrested(bounty: i32) -> Option<(Headless, GlobalFormId, GlobalFormId)> {
     let cell = Place::Cell("WhiterunDragonsreach");
     let mut r = start(cell, talking)?;
+    at_rest(&mut r);
     let rt = r.session.runtime_mut().expect("runtime");
     let object = |id| ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
     let at = Value::Object(object(rt.player()));
