@@ -39,6 +39,7 @@ use sky_world::{ActorInstance, CellSpace, Transform, World};
 use crate::adapt::{actor_key, actor_recipe, is_visible, model_matrix};
 use crate::anim_objects;
 use crate::animation::Animator;
+use crate::audio::cues::{CueKind, sound_cue};
 use crate::combat::RELEASE_EVENT;
 use crate::combat::killmove;
 use crate::combat::{PLAYER_HEIGHT, SIGHT_ASKS};
@@ -785,8 +786,37 @@ const FAR_ANIMATE_EVERY: u64 = 4;
 pub const FOOTSTEP_DISTANCE: f32 = 2048.0;
 /// Footsteps kept at most between [`AiDriver::take_footsteps`] calls.
 const MAX_FOOTSTEPS: usize = 256;
+/// Animation sounds kept at most between [`AiDriver::take_sounds`] calls.
+const MAX_SOUNDS: usize = 256;
 /// Animation events kept at most for the scripts between ticks.
 const MAX_ANIMATION_EVENTS: usize = 1024;
+
+/// A sound an actor's graph asked for ([`sound_cue`]), for whoever plays
+/// it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnimSound {
+    pub actor: GlobalFormId,
+    pub kind: CueKind,
+    /// The sound's editor id as the event has it, or the weapon's event.
+    pub name: String,
+}
+
+/// Queues what `event` of `actor` asks to be heard, once per update
+/// (`from`: where this update's sounds start). The swimmer's strokes go
+/// the footsteps' way ([`swim_sound`]).
+fn queue_sound(queue: &mut Vec<AnimSound>, from: usize, actor: GlobalFormId, event: &str) {
+    let Some((kind, name)) = sound_cue(event) else {
+        return;
+    };
+    let again = (queue[from..].iter()).any(|c| c.kind == kind && c.name == name);
+    if !again && swim_sound(event).is_none() && queue.len() < MAX_SOUNDS {
+        queue.push(AnimSound {
+            actor,
+            kind,
+            name: name.to_owned(),
+        });
+    }
+}
 
 /// A foot event (`FootLeft`, `FootSprintRight`...) an actor's graph raised.
 #[derive(Debug, Clone, PartialEq)]
@@ -1737,6 +1767,8 @@ pub struct AiDriver {
     departed: Vec<GlobalFormId>,
     /// Foot events of the actors near the player, until taken.
     footsteps: Vec<Footstep>,
+    /// The sounds the graphs asked for and nobody took yet.
+    sounds: Vec<AnimSound>,
     /// The fights ([`crate::combat`]); they run when a runtime is given.
     pub combat: crate::combat::Combat,
     /// For tests: when some, what graphs are told (the player's acts and
@@ -1847,6 +1879,7 @@ impl AiDriver {
             animate_frame: 0,
             departed: Vec::new(),
             footsteps: Vec::new(),
+            sounds: Vec::new(),
             combat: crate::combat::Combat::default(),
             idles: None,
             door_use: DoorUse::default(),
@@ -2217,8 +2250,10 @@ impl AiDriver {
         self.combat.player_power_heard(g);
         let first = self.footsteps.len();
         let told = self.anim_events.len();
+        let heard = self.sounds.len();
         for e in g.raised_events() {
             queue_event(&mut self.anim_events, told, None, e);
+            queue_sound(&mut self.sounds, heard, me, e);
             let e = heard_as(e, frame.swimming);
             // The swimmer's strokes go the same way ([`swim_sound`]).
             if !is_foot_event(e) && swim_sound(e).is_none() {
@@ -2465,6 +2500,7 @@ impl AiDriver {
         self.departed.clear();
         self.unasked.clear();
         self.footsteps.clear();
+        self.sounds.clear();
         self.sleepers.clear();
         self.seats_told.loaded(&memories);
         self.flights.clear(&mut self.ai);
@@ -3229,6 +3265,13 @@ impl AiDriver {
                     queue_event(&mut self.anim_events, told, Some(a.reference), e);
                 }
             }
+            // What an updated graph raised is new, near or far.
+            if due {
+                let heard = self.sounds.len();
+                for e in anim.raised_events() {
+                    queue_sound(&mut self.sounds, heard, a.reference, e);
+                }
+            }
             // Near actors update every frame, so what they raised is new.
             if near && a.feet().distance(player) <= FOOTSTEP_DISTANCE {
                 let first = self.footsteps.len();
@@ -3296,6 +3339,19 @@ impl AiDriver {
     /// The foot events raised near the player since the last call.
     pub fn take_footsteps(&mut self) -> Vec<Footstep> {
         std::mem::take(&mut self.footsteps)
+    }
+
+    /// The sounds the actors' graphs (the player's too) asked for since
+    /// the last call.
+    pub fn take_sounds(&mut self) -> Vec<AnimSound> {
+        std::mem::take(&mut self.sounds)
+    }
+
+    /// Where the running actor `reference` stands.
+    pub fn actor_feet(&self, reference: GlobalFormId) -> Option<Vec3> {
+        let mut actors = self.ai.actors().iter();
+        let a = actors.find(|a| a.reference == reference)?;
+        self.animators.contains_key(&reference).then(|| a.feet())
     }
 
     /// The graph of a running actor.
@@ -3723,6 +3779,23 @@ mod tests {
         assert_eq!(stance_for(Stance::Sneaking, false), Stance::Standing);
         assert_eq!(stance_for(Stance::Swimming, false), Stance::Swimming);
         assert_eq!(stance_for(Stance::Swimming, true), Stance::Swimming);
+    }
+
+    #[test]
+    fn an_update_asks_for_each_sound_once_and_not_for_the_swimmers() {
+        let mut queue = Vec::new();
+        let who = GlobalFormId(1);
+        for e in [
+            "SoundPlay.WPNBowFire",
+            "SoundPlay.WPNBowFire",
+            "SoundPlay.FSTSwimSwim",
+            "FootLeft",
+            "SoundStop.WPNBowFire",
+        ] {
+            queue_sound(&mut queue, 0, who, e);
+        }
+        let kinds: Vec<_> = queue.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [CueKind::Play, CueKind::Stop]);
     }
 
     #[test]

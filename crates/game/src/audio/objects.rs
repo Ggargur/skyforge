@@ -32,6 +32,9 @@ const MOST_NAMED: usize = 4;
 pub struct BaseSounds {
     pub open: Vec<GlobalFormId>,
     pub close: Vec<GlobalFormId>,
+    pub draw: Vec<GlobalFormId>,
+    pub sheathe: Vec<GlobalFormId>,
+    pub swing: Vec<GlobalFormId>,
 }
 
 /// The `SOUN`s and `SNDR`s by lowercase editor id, built at the first
@@ -51,7 +54,8 @@ fn text(data: &[u8]) -> String {
     String::from_utf8_lossy(&data[..end]).into_owned()
 }
 
-/// The sounds of the `DOOR` or `CONT` record `base`; none for another.
+/// The sounds of the `DOOR`, `CONT` or `WEAP` record `base`; none for
+/// another.
 pub fn read_base_sounds(
     world: &World<'_>,
     vfs: Option<&Vfs>,
@@ -72,12 +76,24 @@ pub fn read_base_sounds(
                 let also = flags.unwrap_or(0) & ALLOW_WHEN_ANIMATED != 0;
                 (form(b"SNAM"), form(b"QNAM"), also)
             }
+            // A weapon's: equip, unequip and attack fail.
+            b"WEAP" => return Some(Err([form(b"NAM9"), form(b"NAM8"), form(b"TNAM")])),
             _ => return None,
         };
-        Some((open, close, also, field(body, b"MODL").map(text)))
+        Some(Ok((open, close, also, field(body, b"MODL").map(text))))
     });
-    let Some((open, close, also, model)) = read.and_then(Result::ok).flatten() else {
-        return BaseSounds::default();
+    let (open, close, also, model) = match read.and_then(Result::ok).flatten() {
+        Some(Ok(sounds)) => sounds,
+        Some(Err(weapon)) => {
+            let [draw, sheathe, swing] = weapon.map(|s| s.into_iter().collect());
+            return BaseSounds {
+                draw,
+                sheathe,
+                swing,
+                ..BaseSounds::default()
+            };
+        }
+        None => return BaseSounds::default(),
     };
     let keys = vfs
         .zip(model)
@@ -96,6 +112,7 @@ pub fn read_base_sounds(
     BaseSounds {
         open: both("Open", open),
         close: both("Close", close),
+        ..BaseSounds::default()
     }
 }
 
@@ -134,17 +151,20 @@ fn sound_key(line: &str) -> Option<String> {
 /// The sound with the editor id `name`: the models name `SNDR`s and, as
 /// often as not, the `SOUN` that stands for one.
 fn sound_named(world: &World<'_>, names: &mut Names, name: &str) -> Option<GlobalFormId> {
-    let all = names.get_or_insert_with(|| {
-        // An `SNDR` wins over a `SOUN` of the same name.
-        let ids = world.ids_with_signature(*b"SOUN").into_iter();
-        let ids = ids.chain(world.ids_with_signature(*b"SNDR"));
-        ids.filter_map(|id| {
-            let name = world.with_record(id, |_, body| field(body.data(), b"EDID").map(text));
-            Some((name?.ok()??.to_ascii_lowercase(), id))
-        })
-        .collect()
-    });
+    let all = names.get_or_insert_with(|| all_named(world));
     all.get(&name.to_ascii_lowercase()).copied()
+}
+
+/// Every `SOUN` and `SNDR` by its editor id in lower case.
+pub fn all_named(world: &World<'_>) -> HashMap<String, GlobalFormId> {
+    // An `SNDR` wins over a `SOUN` of the same name.
+    let ids = world.ids_with_signature(*b"SOUN").into_iter();
+    let ids = ids.chain(world.ids_with_signature(*b"SNDR"));
+    ids.filter_map(|id| {
+        let name = world.with_record(id, |_, body| field(body.data(), b"EDID").map(text));
+        Some((name?.ok()??.to_ascii_lowercase(), id))
+    })
+    .collect()
 }
 
 /// What is asked of a base's sounds.
@@ -152,12 +172,18 @@ fn sound_named(world: &World<'_>, names: &mut Names, name: &str) -> Option<Globa
 pub enum Act {
     Open,
     Close,
+    Draw,
+    Sheathe,
+    Swing,
 }
 
 impl BaseSounds {
     pub fn of(&self, act: Act) -> &[GlobalFormId] {
         match act {
             Act::Open => &self.open,
+            Act::Draw => &self.draw,
+            Act::Sheathe => &self.sheathe,
+            Act::Swing => &self.swing,
             Act::Close => &self.close,
         }
     }
