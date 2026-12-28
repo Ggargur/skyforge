@@ -565,6 +565,24 @@ fn the_player_charges_a_firebolt_and_it_flies_to_its_target() {
     assert!(a.driver.combat.arrows().is_empty());
 }
 
+/// God mode: a cast that costs nothing needs no magicka either.
+#[test]
+fn god_mode_casts_with_no_magicka_left() {
+    let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.spell(HAND_RIGHT, mx::FIREBOLT);
+    a.have(player, "Magicka", 0.0);
+    let cast = |a: &mut Arena| a.driver.combat.player_cast(&a.rt, HAND_RIGHT);
+    assert_eq!(cast(&mut a), Err(NoCast::NoMagicka));
+    a.rt.set_god(true);
+    assert!(cast(&mut a).is_ok());
+    a.run(0.55, |_, _| false);
+    a.have(player, "Magicka", 0.0);
+    assert!(a.release(HAND_RIGHT).is_ok());
+    assert_eq!(a.av(player, "Magicka"), 0.0);
+}
+
 #[test]
 fn a_bolt_that_misses_flies_on_and_is_gone() {
     let mut a = arena(bare, Vec3::new(0.0, 1200.0, 0.0));

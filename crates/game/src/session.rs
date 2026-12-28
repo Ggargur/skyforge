@@ -38,6 +38,7 @@ mod console_acts;
 mod console_ai;
 mod console_camera;
 mod console_player;
+mod console_report;
 pub(crate) mod console_screen;
 mod controls;
 mod crafting;
@@ -775,16 +776,19 @@ impl<A: AudioOut> Session<A> {
         let nif_water = config.nif_water;
         let (threads, stream_config) = (config.threads, config.stream);
         let weather = config.weather.start.clone();
+        let travel_config = travel_config(&config);
+        let slow_disk = Arc::clone(&travel_config.slow_disk);
         let travel = Travel::in_exterior(
             Arc::clone(&setup.world),
-            travel_config(&config),
+            travel_config,
             setup.worldspace,
-            ExteriorStream::with_refs(
+            ExteriorStream::with_slow_disk(
                 Arc::clone(&setup.world),
                 setup.worldspace,
                 stream_config,
                 threads,
                 scripted,
+                slow_disk,
             ),
             setup.spawn.position,
         );

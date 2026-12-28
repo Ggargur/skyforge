@@ -772,6 +772,8 @@ pub struct Rig {
     player: Player,
     clock: FixedStep,
     mode: Mode,
+    /// Walks through everything ([`Rig::set_noclip`]).
+    noclip: bool,
     /// Since when the player waits for collision (spawn, teleport).
     held_since: Option<Instant>,
     /// Waits that ended: how long from the spawn or teleport until the
@@ -807,6 +809,7 @@ impl Rig {
             player,
             clock: FixedStep::default(),
             mode: Mode::Walk,
+            noclip: false,
             held_since: Some(Instant::now()),
             waits: Vec::new(),
             stalls: 0,
@@ -928,6 +931,19 @@ impl Rig {
         }
     }
 
+    /// The console's `tcl`: the walking player goes where the movement
+    /// keys and the look take him, without collision or gravity, and stays
+    /// in the world (seen, and in the triggers). Off again, he stands and
+    /// falls from where he is, once the collision there is resident.
+    ///
+    /// TODO(unverified): what the original does switched off inside a wall
+    /// or under the ground; here the character controller is left to it.
+    pub fn set_noclip(&mut self, on: bool) {
+        if std::mem::replace(&mut self.noclip, on) && !on && self.mode == Mode::Walk {
+            self.teleport(self.player.feet());
+        }
+    }
+
     /// Switches between walking and flying; walking starts at `feet`.
     pub fn set_mode(&mut self, mode: Mode, feet: Vec3) {
         let was = self.mode;
@@ -972,6 +988,13 @@ impl Rig {
     }
 
     fn walk_step(&mut self, input: &MoveInput, space_ready: bool) {
+        if self.noclip {
+            (self.held_since, self.stalled_since) = (None, None);
+            self.player.noclip_step(input, STEP);
+            self.player.sense(&mut self.world);
+            self.follow_player(self.player.feet());
+            return;
+        }
         let feet = self.player.feet();
         if let Some(since) = self.held_since {
             let resident = space_ready && self.world.resident_around(feet, RESIDENT_RADIUS);

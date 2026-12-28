@@ -10,7 +10,7 @@
 //! |---|---|
 //! | `ready` | `ok` while the player stands, with no load or trip under way |
 //! | `console LINE` | runs the line ([`Session::console`](crate::session::Session::console)); `err` if refused |
-//! | `keys FRAMES KEY...` | holds the keys, answers once they are up |
+//! | `keys FRAMES KEY...` | holds the keys (`lmb`, `rmb`: mouse buttons), answers once they are up |
 //! | `wait FRAMES` | answers after that many frames of the game |
 //! | `turn DX DY` | moves the mouse by so many counts |
 //! | `look PATH` | writes the next presented frame as a PNG to PATH |
@@ -42,7 +42,7 @@ mod unix {
     use winit::keyboard::KeyCode;
 
     use crate::audio::AudioOut;
-    use crate::session::{Input, Key, Pointer, Session};
+    use crate::session::{Input, Pointer, PointerButton, Session};
 
     /// Bytes of a request: the longest is `look` and a path as long as
     /// Linux takes (`PATH_MAX`, 4096).
@@ -79,14 +79,41 @@ mod unix {
     }
 
     #[derive(Debug)]
-    /// Keys being held for a client; none of them for `wait`.
+    /// What is being held for a client; nothing for `wait`.
     struct Hold {
-        keys: Vec<KeyCode>,
+        keys: Vec<Held>,
         /// Frames still to go once the keys are down.
         left: u32,
         frames: u32,
         down: bool,
         reply: Reply,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Held {
+        Key(KeyCode),
+        /// A mouse button, on the window's own path ([`Pointer::Button`]).
+        Button(PointerButton),
+    }
+
+    impl Held {
+        /// Puts its press, or its release, in the frame's input.
+        fn put(self, pressed: bool, input: &mut Input) {
+            match self {
+                Held::Button(button) => {
+                    input.pointer.push(Pointer::Button { button, pressed });
+                }
+                Held::Key(key) if pressed => {
+                    let mut press = Input::press(key);
+                    // What the key types on a US layout.
+                    for k in &mut press.keys {
+                        k.text = key_text(key);
+                    }
+                    input.merge(press);
+                }
+                Held::Key(key) => input.merge(Input::release(key)),
+            }
+        }
     }
 
     #[derive(Debug)]
@@ -308,12 +335,7 @@ mod unix {
                     if !loading || self.holds[i].keys.is_empty() {
                         for &key in &self.holds[i].keys {
                             if !held(&self.holds, key) {
-                                let mut press = Input::press(key);
-                                // What the key types on a US layout.
-                                for k in &mut press.keys {
-                                    k.text = key_text(key);
-                                }
-                                input.merge(press);
+                                key.put(true, input);
                             }
                         }
                         self.holds[i].down = true;
@@ -330,12 +352,7 @@ mod unix {
                 let waited = done.keys.is_empty();
                 for key in done.keys {
                     if !held(&self.holds, key) {
-                        input.keys.push(Key {
-                            code: key,
-                            pressed: false,
-                            repeat: false,
-                            text: None,
-                        });
+                        key.put(false, input);
                     }
                 }
                 let how = if waited { "waited" } else { "held" };
@@ -369,7 +386,7 @@ mod unix {
     }
 
     /// The frames and keys of `keys`, or the frames of `wait`.
-    fn parse_hold(verb: &str, words: &[&str]) -> Result<(u32, Vec<KeyCode>), String> {
+    fn parse_hold(verb: &str, words: &[&str]) -> Result<(u32, Vec<Held>), String> {
         let (frames, names) = words
             .split_first()
             .ok_or("keys FRAMES KEY... or wait FRAMES")?;
@@ -389,7 +406,11 @@ mod unix {
         }
         let mut keys = Vec::new();
         for name in names {
-            let key = key_code(name).ok_or_else(|| format!("no key {name}"))?;
+            let key = match name.to_ascii_lowercase().as_str() {
+                "lmb" => Held::Button(PointerButton::Left),
+                "rmb" => Held::Button(PointerButton::Right),
+                _ => Held::Key(key_code(name).ok_or_else(|| format!("no key {name}"))?),
+            };
             // Named twice, it is still one key.
             if !keys.contains(&key) {
                 keys.push(key);

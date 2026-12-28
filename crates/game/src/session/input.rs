@@ -154,6 +154,11 @@ impl<A: AudioOut> Session<A> {
     /// Takes the frame's input: what the keys, the mouse and the acts ask
     /// of the systems below, which run later in the frame.
     pub(super) fn apply_input(&mut self, input: &Input) {
+        // The runtime may be another since `tgm` (a load).
+        let god = self.play.god;
+        if let Some(rt) = self.runtime_mut() {
+            rt.set_god(god);
+        }
         // Under the loading screen nothing is done; what is let go is.
         if self.loading.up {
             // The console opens over the loading screen too.
@@ -604,6 +609,7 @@ impl<A: AudioOut> Session<A> {
         jump &= !self.rig.swimming() && !self.rig.player().dashing();
         // On furniture the jump key only gets up.
         if jump
+            && !self.play.noclip
             && self.rig.player().grounded()
             && !self.furniture.busy()
             && let Some(ai) = self.ai.as_mut()
@@ -620,7 +626,7 @@ impl<A: AudioOut> Session<A> {
         if self.sneaking && speeds.is_none() {
             input.gait = sky_physics::Gait::Walk;
         }
-        if self.items.over_encumbered() {
+        if self.over_encumbered() {
             // Carrying too much: no running (UESP "Skyrim:Carry Weight").
             input.gait = sky_physics::Gait::Walk;
         }
@@ -639,6 +645,9 @@ impl<A: AudioOut> Session<A> {
             }
             self.camera.yaw = yaw;
         }
+        // Through the walls: no jump to make.
+        self.rig.set_noclip(self.play.noclip);
+        input.jump &= !self.play.noclip;
         self.rig
             .set_can_swim(!self.turn.is_dead() && !self.furniture.busy());
         let at = self.rig.frame(&input, dt, ready);
@@ -663,7 +672,7 @@ impl<A: AudioOut> Session<A> {
             && !self.rig.swimming()
             && !self.rig.player().dashing()
             && !self.furniture.busy()
-            && !self.items.over_encumbered()
+            && !self.over_encumbered()
             && !self.turn.is_dead()
             && !self.play.winded;
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
@@ -674,14 +683,16 @@ impl<A: AudioOut> Session<A> {
         // It goes on to the last drop; a start takes a whole point.
         let stamina = left(rt);
         let guard = (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.guard_bars_sprint(rt));
-        if can && !guard && (stamina >= 1.0 || was && stamina > 0.0) {
+        // In god mode nothing is spent, so nothing is needed.
+        let god = rt.god();
+        if can && !guard && (god || stamina >= 1.0 || was && stamina > 0.0) {
             let weight = self
                 .ai
                 .as_ref()
                 .map_or(0.0, |ai| ai.driver.combat.worn_weight(rt, me));
             rt.sprint(me, weight, dt);
             self.play.sprinting = true;
-            self.play.winded = left(rt) <= 0.0;
+            self.play.winded = !god && left(rt) <= 0.0;
         } else {
             held.fast = false;
         }
@@ -722,6 +733,12 @@ impl<A: AudioOut> Session<A> {
                 ai.driver.combat.player.sneaking = false;
             }
         }
+    }
+
+    /// Whether the player carries too much to run or travel (not in god
+    /// mode).
+    pub(super) fn over_encumbered(&self) -> bool {
+        self.items.over_encumbered() && !self.play.god
     }
 
     /// Switches between walking and flying.

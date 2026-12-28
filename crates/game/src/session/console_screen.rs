@@ -92,7 +92,7 @@ impl<A: AudioOut> Session<A> {
             .is_some_and(|ui| console_key(ui, self.binds.map(), &mut self.keys, k))
     }
 
-    pub(crate) fn console_is_open(&self) -> bool {
+    pub fn console_is_open(&self) -> bool {
         self.ui.as_ref().is_some_and(UiLayer::console_open)
     }
 

@@ -291,6 +291,9 @@ pub(crate) enum Command {
 }
 
 pub(crate) struct State {
+    /// The console's god mode, the player's ([`State::is_god`]); the host
+    /// says it each frame, and no save holds it.
+    pub(crate) god: bool,
     /// Ranks, trades and dressing ([`crate::followers`]).
     pub(crate) followers: crate::followers::FollowersData,
     /// What scripts did to bodies and the camera shake under way
@@ -578,6 +581,7 @@ impl State {
             timers: Vec::new(),
             game_updates_held: false,
             player_cell: None,
+            god: false,
             player_unplaced: false,
             in_flight: Default::default(),
             clock_real: 0.0,
@@ -1167,6 +1171,13 @@ impl State {
         let was = self.ref_baseline.get(&id)?.position;
         (persistent && sky_world::grid_of(at[0], at[1]) != sky_world::grid_of(was[0], was[1]))
             .then_some(base)
+    }
+
+    /// Whether `actor` is the player in god mode (UESP "Skyrim:Console",
+    /// `tgm`): no damage, no magicka or stamina spent, no encumbrance, no
+    /// shout cooldown, arrows that do not run out.
+    pub(crate) fn is_god(&self, actor: GlobalFormId) -> bool {
+        self.god && actor == self.player
     }
 
     /// Whether the reference has its 3D: the player, or an enabled

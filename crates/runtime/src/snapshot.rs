@@ -501,6 +501,8 @@ impl Runtime {
         let delayed_activations = guard.delayed_snapshot();
         let State {
             actors,
+            // The console's, not saved: a load ends it.
+            god: _,
             // Temporary references: not saved.
             blasts: _,
             // The game says it every frame.

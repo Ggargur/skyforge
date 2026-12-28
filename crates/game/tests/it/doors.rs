@@ -15,7 +15,7 @@ use sky_game::boot::GameLog;
 use sky_game::doors::{
     self, Destination, FADE, Fade, PREFETCH_AIM_REACH, PREFETCH_RADIUS, prefetch_choice,
 };
-use sky_game::exterior::ExteriorStream;
+use sky_game::exterior::{ExteriorStream, SlowDisk};
 use sky_game::scripts::{CellKey, CrosshairPrompt, FrameInput, HostConfig, ScriptHost};
 use sky_game::setup::{InteriorData, assemble_interior};
 use sky_game::sink::RecordingScene;
@@ -813,6 +813,33 @@ fn a_cell_that_fails_to_load_counts_as_settled() {
     }
     assert_eq!(stream.failed_grids().collect::<Vec<_>>(), [fx::BROKEN_GRID]);
     assert!(stream.failures().iter().any(|f| f.0 == fx::BROKEN_GRID));
+}
+
+/// `slowdisk`: a held back load is not in at once, and is in without it.
+#[test]
+fn a_slow_disk_holds_the_cells_back() {
+    let at = Vec3::from(fx::TOWN_ARRIVAL.0);
+    let radius = StreamConfig::default().radius;
+    let settled = |millis: u32, within: Duration| {
+        let slow = SlowDisk::new(millis.into());
+        let mut stream = ExteriorStream::with_slow_disk(
+            world(),
+            gid(fx::TOWN),
+            StreamConfig::default(),
+            1,
+            false,
+            slow,
+        );
+        let deadline = Instant::now() + within;
+        while !stream.ready_around(at, radius) && Instant::now() < deadline {
+            stream.prefetch(at, 0.016);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stream.ready_around(at, radius)
+    };
+    assert!(settled(0, Duration::from_secs(10)));
+    // 25 cells, one at a time, up to 400 ms each.
+    assert!(!settled(400, Duration::from_millis(500)));
 }
 
 #[test]
