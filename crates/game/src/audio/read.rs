@@ -19,7 +19,7 @@ use sky_vfs::Vfs;
 use sky_world::{PartKind, World};
 
 use super::bank::{Answer, Ask, answer};
-use super::objects::{BaseSounds, Names, read_base_sounds};
+use super::objects::{BaseSounds, Names, all_named, read_base_sounds};
 
 /// Record header flags of references that are not there.
 const DELETED: u32 = 0x20;
@@ -603,6 +603,8 @@ pub enum Job {
     Land(GlobalFormId, i32, i32),
     /// The sounds of a base object.
     Base(GlobalFormId),
+    /// The sounds by editor id, for what animations name.
+    Names,
 }
 
 /// An exterior cell: worldspace, grid.
@@ -615,6 +617,7 @@ pub enum Done {
     Record(Answer),
     Land(LandKey, Arc<LandMaterials>),
     Base(GlobalFormId, Arc<BaseSounds>),
+    Names(Arc<HashMap<String, GlobalFormId>>),
 }
 
 /// Reads cells and actors on a worker thread.
@@ -636,6 +639,7 @@ pub fn reading_with(
     let mut names = Names::default();
     let mut sets: HashMap<(GlobalFormId, bool), Arc<FootSounds>> = HashMap::new();
     move |job| match job {
+        Job::Names => Done::Names(Arc::new(all_named(&world))),
         Job::Base(b) => {
             let sounds = read_base_sounds(&world, vfs.as_deref(), &mut names, b);
             Done::Base(b, Arc::new(sounds))
@@ -674,6 +678,7 @@ pub fn missing(job: Job) -> Done {
         Job::Record(ask) => Done::Record(Answer::missing(ask)),
         Job::Land(ws, x, y) => Done::Land((ws, x, y), Arc::new(LandMaterials::default())),
         Job::Base(b) => Done::Base(b, Arc::new(BaseSounds::default())),
+        Job::Names => Done::Names(Arc::default()),
     }
 }
 
