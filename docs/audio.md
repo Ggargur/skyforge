@@ -126,6 +126,25 @@ the material, a ray is cast down into the collision under the foot:
 A material with no entry in the set uses its parent's (`MATT` `PNAM`). An
 unknown ground uses stone or wood indoors and dirt or grass outdoors.
 
+**Animations.** An actor's behavior graph names its sounds in events:
+`SoundPlay.<editor id>` plays that `SNDR` or `SOUN` once per event at the
+actor's head height (the player's at the player, from its third-person
+graph, which runs in first person too), `SoundStop.` cuts it and
+`SoundRelease.` ends its loop (voices, taunts, shields, bows, work at
+benches, wing beats). A looping sound plays once per actor, follows it and
+goes with it. A one-shot that starts out of earshot is not started, and one
+whose record is not read within half a second is dropped.
+
+A weapon's draw, sheathe and swing are its record's (`WEAP` `NAM9`, `NAM8`,
+`TNAM`: xEdit's "Equip Sound", "Unequip Sound" and "Attack Fail Sound"),
+on the graph's `weaponDraw`, `weaponSheathe`, `weaponSwing` and
+`weaponLeftSwing`. The same event again within 0.1 s is one.
+
+How often: in 30 s at a spot in Whiterun the graphs asked for 18 sounds, 3
+of them in earshot (wood chopping), and in the Bannered Mare for none;
+beside a bandit in Embershard Mine for 47, 17 of them heard (swings, a draw
+and others' pickaxes). The mixer has no limit on voices.
+
 **Scripts.** `Sound.Play`, `PlayAndWait`, `StopInstance`, `SetInstanceVolume`,
 `MusicType.Add` and `Remove`, and the `SoundCategory` functions are bound.
 
@@ -142,6 +161,9 @@ main thread spends about 0.01 ms a frame on audio.
   both, and when in the swing.
 - Whether a placed light plays its `SNAM` (UESP: "Holding Sound") or only
   a torch held in the hand does.
+- Where on an actor its sounds come from (head height is used), whether
+  the swing's sound plays when the blow lands, and how `SoundRelease` ends
+  a loop (it is cut).
 - Where in a music track the playing position is: counted from the
   frames it is heard, not read back from the mixer.
 - The fade of a track cut at a cue point.
@@ -157,4 +179,5 @@ alternates, one-shots on sound markers, the boss music type
 ```sh
 cargo test -p sky-audio --test it real_data:: -- --ignored --nocapture
 cargo test -p sky-game --test it audio_real:: -- --ignored --nocapture
+cargo test -p sky-game --test it action_sounds_real:: -- --ignored --nocapture
 ```

@@ -1,5 +1,6 @@
 //! The game audio over a synthetic plugin and a recording output.
 
+use crate::ai::AnimSound;
 use super::bank::{Answer, Ask};
 use super::bank::{MUSIC_CATEGORY, SingleTrack, TrackKind, VOICE_CATEGORY, sound_path};
 use super::fake::FakeAudio;
@@ -1843,4 +1844,103 @@ fn top_layer_is_linear_in_the_layer_count() {
         std::hint::black_box(super::read::top_layer(o.iter().copied()));
     }
     assert!(t.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn animations_name_their_sounds_in_the_event() {
+    use cues::{CueKind, sound_cue};
+    assert_eq!(
+        sound_cue("SoundPlay.WPNBowFire"),
+        Some((CueKind::Play, "WPNBowFire"))
+    );
+    assert_eq!(sound_cue("soundStop.X"), Some((CueKind::Stop, "X")));
+    assert_eq!(sound_cue("SoundRelease.X"), Some((CueKind::Release, "X")));
+    let swing = |left| CueKind::Weapon {
+        act: Act::Swing,
+        left,
+    };
+    assert_eq!(sound_cue("weaponSwing").map(|c| c.0), Some(swing(false)));
+    assert_eq!(sound_cue("weaponLeftSwing").map(|c| c.0), Some(swing(true)));
+    // Not of the one whose graph it is, or no name.
+    for other in ["SoundPlay", "SoundPlay.", "2_SoundPlay.X", "NPCSoundPlay.X", "FootLeft"] {
+        assert_eq!(sound_cue(other), None, "{other}");
+    }
+}
+
+fn cue(actor: u32, kind: cues::CueKind, name: &str) -> AnimSound {
+    AnimSound {
+        actor: gid(actor),
+        kind,
+        name: name.to_owned(),
+    }
+}
+
+/// Asks, reads what is asked, and gives the frame that follows.
+fn cued(a: &mut GameAudio<Fake>, new: Vec<AnimSound>, at: Option<Vec3>) {
+    a.play_cues(new, &|_| at, &|_, _| None, Vec3::ZERO, 0.0);
+    for _ in 0..3 {
+        a.settle(Duration::from_secs(5));
+        let mut f = frame(Vec3::ZERO, &[], None);
+        f.dt = 0.0;
+        a.update(f);
+        a.play_cues(Vec::new(), &|_| at, &|_, _| None, Vec3::ZERO, 0.0);
+    }
+    // Long enough for the same event to count again.
+    a.play_cues(Vec::new(), &|_| at, &|_, _| None, Vec3::ZERO, 1.0);
+}
+
+#[test]
+fn an_animations_sound_plays_once_where_its_actor_is_if_it_can_be_heard() {
+    use cues::CueKind::Play;
+    let mut a = audio();
+    let at = Vec3::new(10.0, 20.0, 0.0);
+    cued(&mut a, vec![cue(0xB00, Play, "STEP"), cue(0xB00, Play, "NoSuch")], Some(at));
+    assert_eq!((a.stats.cues_raised, a.stats.cues_heard), (2, 1));
+    let (id, path) = a.out.played[0].clone();
+    assert_eq!(path, "sound/fx/step.wav");
+    assert_eq!(a.out.playing[&id].1.position, Some(at.to_array()));
+    // Out of earshot, and of an actor that is gone: nothing.
+    cued(&mut a, vec![cue(0xB00, Play, "Step")], Some(Vec3::X * 1e6));
+    cued(&mut a, vec![cue(0xB00, Play, "Step")], None);
+    assert_eq!(a.out.played.len(), 1);
+}
+
+#[test]
+fn an_animations_loop_plays_once_until_stopped_released_or_its_actor_goes() {
+    use cues::CueKind::{Play, Release, Stop};
+    let at = Some(Vec3::X);
+    let loop_of = |a: &GameAudio<Fake>| a.out.playing.len();
+    let mut a = audio();
+    for ends in [Stop, Release] {
+        cued(&mut a, vec![cue(0xB00, Play, "Fire")], at);
+        cued(&mut a, vec![cue(0xB00, Play, "fire")], at);
+        assert_eq!(loop_of(&a), 1, "once per actor");
+        // Another's stop is not this one's.
+        cued(&mut a, vec![cue(0xB01, ends, "Fire")], at);
+        assert_eq!(loop_of(&a), 1);
+        cued(&mut a, vec![cue(0xB00, ends, "Fire")], at);
+        assert_eq!(loop_of(&a), 0, "{ends:?}");
+    }
+    // A release lets a one-shot run out; a stop cuts it.
+    cued(&mut a, vec![cue(0xB00, Play, "Step")], at);
+    cued(&mut a, vec![cue(0xB00, Release, "Step")], at);
+    assert_eq!(loop_of(&a), 1);
+    cued(&mut a, vec![cue(0xB00, Stop, "Step")], at);
+    assert_eq!(loop_of(&a), 0);
+    // Gone, loaded over, or left behind.
+    cued(&mut a, vec![cue(0xB00, Play, "Fire")], at);
+    cued(&mut a, Vec::new(), None);
+    assert_eq!(loop_of(&a), 0, "gone");
+    cued(&mut a, vec![cue(0xB00, Play, "Fire")], at);
+    a.forget_game();
+    assert_eq!(loop_of(&a), 0, "loaded");
+    cued(&mut a, vec![cue(0xB00, Play, "Fire")], at);
+    a.leave();
+    assert_eq!(loop_of(&a), 0, "left");
+    // Stopped before it was read: it never starts.
+    let mut b = audio();
+    let now = vec![cue(0xB00, Play, "Fire")];
+    b.play_cues(now, &|_| at, &|_, _| None, Vec3::ZERO, 0.0);
+    cued(&mut b, vec![cue(0xB00, Stop, "Fire")], at);
+    assert!(b.out.played.is_empty());
 }

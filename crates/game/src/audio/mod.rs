@@ -9,6 +9,7 @@
 
 pub mod ambience;
 pub mod bank;
+pub mod cues;
 pub mod fake;
 pub mod music;
 pub mod objects;
@@ -218,6 +219,9 @@ pub struct AudioStats {
     pub footsteps_silent: u64,
     /// Footsteps whose ground material was known.
     pub footsteps_on_material: u64,
+    /// Sounds the animations asked for, and those that played.
+    pub cues_raised: u64,
+    pub cues_heard: u64,
     pub script_plays: u64,
     pub script_unresolved: u64,
     pub cells_read: u64,
@@ -272,6 +276,8 @@ pub struct GameAudio<O: AudioOut> {
     queued: Vec<(GlobalFormId, Option<Vec3>, f32)>,
     /// Doors' and containers' sounds.
     objects: Objects,
+    /// What the actors' animations ask to be heard.
+    cues: cues::Cues,
     pub stats: AudioStats,
 }
 
@@ -323,6 +329,7 @@ impl<O: AudioOut> GameAudio<O> {
             reverb: None,
             queued: Vec::new(),
             objects: Objects::default(),
+            cues: cues::Cues::default(),
             stats: AudioStats::default(),
         }
     }
@@ -347,6 +354,7 @@ impl<O: AudioOut> GameAudio<O> {
             + self.feet.values().filter(|f| f.is_none()).count()
             + self.land.values().filter(|l| l.is_none()).count()
             + self.objects.known.values().filter(|o| o.is_none()).count()
+            + usize::from(self.cues.reading_names())
             + self.bank.pending()
     }
 
@@ -365,6 +373,7 @@ impl<O: AudioOut> GameAudio<O> {
             Done::Base(b, s) => {
                 self.objects.known.insert(b, Some(s));
             }
+            Done::Names(n) => self.cues.named(n),
             Done::Land(k, l) => {
                 if let Some(e) = self.land.get_mut(&k) {
                     *e = Some(l);
@@ -971,6 +980,7 @@ impl<O: AudioOut> GameAudio<O> {
             deferred_volume,
             queued,
             objects,
+            cues,
             // Of the place, the actors and the load order, not of the game.
             ambience: _,
             weather: _,
@@ -1003,12 +1013,14 @@ impl<O: AudioOut> GameAudio<O> {
         // A container up in the old game closes without a sound.
         objects.waiting.clear();
         objects.container = None;
+        cues.stop_all(out);
         music.forget_game(out);
         bank.forget_category_changes();
     }
 
     /// Stops the ambience (the player left the space).
     pub fn leave(&mut self) {
+        self.cues.stop_all(&mut self.out);
         self.ambience.stop_all(&mut self.out);
         self.weather.stop_all(&mut self.out);
     }

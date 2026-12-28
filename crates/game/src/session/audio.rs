@@ -10,6 +10,7 @@ use sky_ui::ItemMenuKind;
 
 use super::Session;
 use super::ai::PLAYER_BASE;
+use crate::adapt::EYE_HEIGHT;
 use crate::audio::objects::Act;
 use crate::audio::{AudioFrame, AudioOut, GameAudio};
 use crate::physics::Mode;
@@ -45,6 +46,18 @@ fn ground_under(
 }
 
 impl<A: AudioOut> Session<A> {
+    /// What would be heard under a loading screen is not, nor kept for
+    /// after it.
+    pub(super) fn drop_world_sounds(&mut self) {
+        if let Some(sc) = self.scripts.as_mut() {
+            sc.host.take_door_swings();
+        }
+        if let Some(a) = self.ai.as_mut() {
+            a.driver.take_footsteps();
+            a.driver.take_sounds();
+        }
+    }
+
     /// Opens the sound output once, if the session was given one.
     pub(super) fn start_audio(&mut self) {
         if self.audio.is_some() {
@@ -84,6 +97,7 @@ impl<A: AudioOut> Session<A> {
         let swings = self.scripts.as_mut().map(|s| s.host.take_door_swings());
         let swings = swings.unwrap_or_default();
         let container = self.open_container_place();
+        let cues = self.ai.as_mut().map(|a| a.driver.take_sounds());
         let Some(audio) = self.audio.as_mut() else {
             return;
         };
@@ -132,6 +146,33 @@ impl<A: AudioOut> Session<A> {
             audio.play_object(base, act, at);
         }
         audio.show_container(container);
+        // Where each sounds from, at head height: the player's graph's at
+        // the player. None for the dead and the gone.
+        // TODO(unverified): no public source says from which point of an
+        // actor its sounds come.
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        let player = rig.player().feet() + Vec3::Z * EYE_HEIGHT;
+        let driver = self.ai.as_ref().map(|a| &a.driver);
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let place = |who| {
+            if who == me {
+                return Some(player);
+            }
+            let feet = driver?.actor_feet(who)?;
+            let dead = rt.is_some_and(|rt| rt.is_dead(who));
+            (!dead).then(|| feet + Vec3::Z * EYE_HEIGHT)
+        };
+        // The weapon in the hand asked about; a draw or a sheathing with
+        // none there is the other hand's.
+        let weapon = |who: GlobalFormId, left: bool| {
+            let rt = rt?;
+            let who = if who == me { rt.player() } else { who };
+            let hands = rt.hands_of(who);
+            let held = if left { hands[0] } else { hands[1].or(hands[0]) };
+            held.map(|h| rt.base_item(h))
+        };
+        let cues = cues.unwrap_or_default();
+        audio.play_cues(cues, &place, &weapon, self.camera.position, world_dt);
         let runtime = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
         // The weather is heard outdoors only.
         let weather = self
