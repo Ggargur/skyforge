@@ -57,12 +57,18 @@ fn move_to(r: &mut Headless, who: GlobalFormId, marker: GlobalFormId) {
     rt.run_ops(1_000_000);
 }
 
+/// Lines that last as long as their files: the trial's scene waits for
+/// them, and an untimed one ends only at the 60 s give-up.
+fn lines_timed(c: &mut SessionConfig<FakeAudio>) {
+    c.audio = Some(Box::new(FakeAudio::timed));
+}
+
 /// `MQ105`'s trial of Unrelenting Force: at stage 80 its scene has Einarth,
 /// Borri and Wulfgar each shout a phantom up for the player to push.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_greybeards_shout_their_phantoms_up() {
-    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), lines_timed) else {
         return;
     };
     let rt = r.session.runtime_mut().expect("runtime");
@@ -102,7 +108,7 @@ fn the_greybeards_shout_their_phantoms_up() {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_load_while_a_greybeard_draws_breath_has_him_shout_again() {
-    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), lines_timed) else {
         return;
     };
     let rt = r.session.runtime_mut().expect("runtime");
@@ -272,7 +278,7 @@ fn push(r: &mut Headless, hits: f32) {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_missed_phantom_comes_back() {
-    let Some(mut r) = start(Place::Cell("HighHrothgar"), |_| {}) else {
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), lines_timed) else {
         return;
     };
     let rt = r.session.runtime_mut().expect("runtime");
