@@ -29,6 +29,11 @@ pub struct FramePace {
 }
 
 impl FramePace {
+    /// What [`FramePace::worked`] last said.
+    pub fn ahead(&self) -> bool {
+        self.ahead
+    }
+
     /// A frame's work took `work`, on a screen that refreshes every
     /// `refresh` (`None` where the screen or its rate is not known): is the
     /// next one drawn ahead?
