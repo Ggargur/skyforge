@@ -41,7 +41,7 @@ Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
-- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes; under vsync on Wayland a frame just over a refresh costs two (#602)
+- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes and a scene at rest is looked over for its assets only in turns, so recording the passes is the largest part of the renderer's left; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
 
 ### Sky, weather and water
 
@@ -147,13 +147,13 @@ Done:
 - Sprinting and blocking cost stamina, with a pause when it runs short
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
-- The camera paths film the player's melee killmoves
+- The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
 
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
 - Worn weight does not slow anybody, and the player is never staggered (#516)
-- Camera paths for ranged and magic kills, dragons and creatures, and the player as victim (#642)
+- Ranged, magic, dragon and creature killing blows are not filmed, and the dead player has no fall (#642)
 
 ### Items
 

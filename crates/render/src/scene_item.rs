@@ -61,6 +61,7 @@ impl Scene {
         if same {
             return;
         }
+        self.residency_due = true;
         self.item = item.map(|(model, alternate)| {
             let key = normalize_path(model);
             self.models.request(&key);

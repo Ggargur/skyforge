@@ -1276,13 +1276,8 @@ impl<A: AudioOut> Session<A> {
         self.update_help(world_dt);
         self.update_player_controls(world_dt);
         frame_parts::time(Part::Animation, || {
-            self.update_player_body(dt, paused, scene)
+            self.update_player_body((dt, real), paused, scene)
         });
-        // After the player's graphs have taken the pair: they say which
-        // moves only a camera from outside can film.
-        if !paused {
-            self.update_killcam(real);
-        }
         self.draw_splash(world_dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for

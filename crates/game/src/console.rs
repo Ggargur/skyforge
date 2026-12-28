@@ -107,6 +107,11 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         "what somebody is doing: package, way, scene, clips",
     ),
     (
+        &["killmove"],
+        "<victim> [pa_event] [path]",
+        "player.killmove, or <attacker>.killmove: starts one",
+    ),
+    (
         &["strike"],
         "<ref> <weapon or spell>",
         "a killing blow, from the player or <attacker>.strike",

@@ -42,6 +42,7 @@ fn shot(name: &str, action: u32, flags: u32, min: f32, max: f32) -> Arc<Shot> {
 
 fn node(n: u32, conditions: Vec<Cond>, shots: &[&Arc<Shot>]) -> Node {
     Node {
+        edid: String::new(),
         id: id(n),
         conditions,
         shots: shots.iter().map(|&s| Arc::clone(s)).collect(),
@@ -173,9 +174,23 @@ fn the_camera_stands_in_the_killers_frame_and_stops_at_walls() {
     );
     assert!(look.distance(victim.0 + up) < 0.01, "{look}");
     let (near, _) = p
-        .view(attacker, victim, &|_, _, _| Some(60.0))
+        .view(attacker, victim, &|_, _, _| Some(80.0))
         .expect("a view");
-    assert!((near.distance(look) - (60.0 - WALL_GAP)).abs() < 0.01);
+    assert!((near.distance(look) - (80.0 - WALL_GAP)).abs() < 0.01);
+    // A wall on the camera's side, nearer than a body: it goes up and
+    // over rather than into the one it looks at.
+    let side = (at - look).normalize();
+    let walled = |_: Vec3, dir: Vec3, _: f32| (dir.dot(side) > 0.99).then_some(12.0);
+    let (over, _) = p.view(attacker, victim, &walled).expect("a view");
+    assert!(over.distance(look) >= MIN_DISTANCE, "{over}");
+    assert!(over.z > look.z + 20.0, "{over}");
+    // Shut in all round, it takes the most room there is.
+    let shut = |_: Vec3, dir: Vec3, _: f32| Some(if dir.z > 0.9 { 30.0 } else { 12.0 });
+    let (most, _) = p.view(attacker, victim, &shut).expect("a view");
+    assert!(
+        (most.distance(look) - (30.0 - WALL_GAP)).abs() < 0.01,
+        "{most}"
+    );
     let fp = Playback::new(&[shot("1st", 0, FIRST_PERSON, 0.0, 1.0)]).expect("shot");
     assert!(!fp.takes_view());
 }
@@ -221,4 +236,27 @@ fn the_free_area_is_that_of_the_actor_asked_about() {
     assert_eq!(q.vats_area_free(id(2), Side::Right), Some(40.0));
     assert_eq!(q.vats_area_free(id(2), Side::Left), Some(AREA_REACH));
     assert_eq!(q.vats_area_free(id(3), Side::Left), None);
+}
+
+/// A mod's model may put the camera on, or next to, what it looks at:
+/// no panic, walled or not.
+#[test]
+fn a_camera_at_what_it_looks_at_does_not_panic() {
+    for off in [0.0, 1e-6, 0.5, 1e30, f32::NAN] {
+        let mut s = (*shot("s", 0, 0, 0.0, 1.0)).clone();
+        s.location = 2;
+        s.path = Some(Arc::new(CamPath {
+            rest: Vec3::new(0.0, off, 0.0),
+            ..CamPath::default()
+        }));
+        let p = Playback::new(&[Arc::new(s)]).expect("shot");
+        let at = |ray: &dyn Fn(Vec3, Vec3, f32) -> Option<f32>| {
+            p.view((Vec3::ZERO, 0.0), (Vec3::X * 80.0, 0.0), ray)
+        };
+        for hit in [None, Some(0.0), Some(f32::NAN)] {
+            if let Some((eye, _)) = at(&|_, _, _| hit) {
+                assert!(eye.is_finite(), "{off}");
+            }
+        }
+    }
 }

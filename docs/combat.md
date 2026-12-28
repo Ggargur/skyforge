@@ -666,15 +666,18 @@ checked: partitions on its biped slots (30 to 43) stay with the body (#190).
 
 ### The camera of killing blows
 
-The player's melee killmoves are filmed as the camera paths say (`CPTH`,
-`CAMS`; `crates/game/src/killcam.rs`). The paths are a tree with conditions,
+The melee killmoves the player does, and those done on it, are filmed as
+the camera paths say (`CPTH`, `CAMS`; `crates/game/src/killcam.rs`). The paths are a tree with conditions,
 walked as the idle tree is; the first node with shots wins. A path's shots
 play in turn: the camera stands where the shot's model (`Cameras\*.nif`)
 moves it, in the frame of the actor the shot names, looks at its target, is
-stopped by what stands still, and the game runs at the shot's global time
-multiplier. The player's body is drawn whatever the view, and the view is
-given back after the last shot, or once the pair is over and the shot has had
-its shortest time.
+stopped by what stands still (where that would bring it within 60 units of
+what it looks at, it looks from higher instead), and the game runs at the
+shot's global time multiplier. The player's body is drawn in every filmed
+frame (the camera waits for its models in first person) and there is no
+crosshair or prompt; the view is given back after the last shot, or once the
+pair is over and the shot has had its shortest time. When the player is the
+victim, the shots' attacker is the killer, and they go on past the death.
 
 The conditions answered: `GetPairedAnimation`, `IsPC1stPerson`,
 `GetRandomPercent`, `GetIsRace`, `HasKeyword`, `GetGraphVariableInt`,
@@ -692,20 +695,29 @@ picked after the graph has taken the pair. `1stPCam` leaves the view as it
 is. A third of first-person blows take it at once; the rest go on to the
 outside paths, and `1stPFailsafeCam` catches those none of them films.
 
-A menu, the console and a save give the view back and the pair plays on; a
-load, a loading screen, another space, the player's death, a broken pair and
-a player moved by something else end it. While its killmove runs the player stands where it began, turned as
-it was. None of it is saved.
+A menu, the console and a save give the view back and the pair plays on (a
+refused save does not); a load, a loading screen, another space, the death of
+the player by anything but the pair filmed, a broken pair and a player moved
+by something else (a script's `MoveTo`, however short) end it. While its own
+killmove runs the player stands where it began, turned as it was. None of it
+is saved. The console's `killmove` ([testing](testing.md#console)) starts one
+and can name the path.
+
+TODO(unverified): that the original shows no crosshair then (`hudmenu.swf`
+has no HUD mode for a killmove, so compass, meters and messages stay).
+
+The dead player has no fall or ragdoll of its own: after a killmove on it, it
+stands until the load (#642).
 
 TODO(unverified), since no public source describes the playback: the walk of
 the tree; the frame a shot's model moves in (x right, y ahead, the origin
 68.9 units over the feet) and the rotation its keys also hold, left out; a
 hit shot starting as the blow lands; times in real seconds; the player's and
 target's time multipliers (1 in every melee shot), left out; that the player
-is held; whose side the area conditions look from (the CK wiki says the
+is held; the 60 units and the higher look by a wall; whose side the area conditions look from (the CK wiki says the
 target's, but the paths ask for the side of the actor they run on where the
 camera is to stand). Not done: the shots' image space modifiers, the camera's own field
-of view, ranged and magic kills, and the player as victim (#642).
+of view, and ranged and magic kills (#642).
 
 ## Ghosts and the invulnerable
 

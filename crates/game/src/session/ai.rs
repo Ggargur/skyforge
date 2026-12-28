@@ -276,7 +276,12 @@ impl<A: AudioOut> Session<A> {
 
     /// The player's body and view model. While `paused` nothing is
     /// animated (the pose stays), but what a menu equips shows.
-    pub(super) fn update_player_body(&mut self, dt: f32, paused: bool, scene: &mut dyn SceneSink) {
+    pub(super) fn update_player_body(
+        &mut self,
+        (dt, real): (f32, f32),
+        paused: bool,
+        scene: &mut dyn SceneSink,
+    ) {
         use crate::player_body::{
             PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY, first_person_appearance, player_appearance,
         };
@@ -437,10 +442,36 @@ impl<A: AudioOut> Session<A> {
             .map_or((feet, yaw), |(at, yaw)| (at, yaw + self.race_menu_turn()));
         let (feet, yaw) = self.rise().unwrap_or((feet, yaw));
         self.aim_bone_view(feet, yaw);
+        // Here, with the body drawn below of the same frame: after the
+        // player's graphs have taken the pair (they say which moves only a
+        // camera from outside can film).
+        if !paused {
+            self.update_killcam(real);
+        }
+        let world = &self.world;
+        // A first person player's body may still have its models to load:
+        // the killmove's camera waits for them.
+        let body_in = !self.killcam.wants_view() || scene.has_actor(PLAYER_KEY) || {
+            let made = (self.player_body.waiting.take())
+                .filter(|w| w.0 == gear)
+                .map_or_else(
+                    || {
+                        let a = player_appearance(world, gear.as_ref(), chosen, &features);
+                        a.map(|a| {
+                            let r = crate::player_body::player_recipe(&a, gear.as_ref());
+                            (a.height, Arc::new(r))
+                        })
+                    },
+                    |w| w.1,
+                );
+            let ready = made.as_ref().is_none_or(|m| scene.actor_ready(&m.1));
+            self.player_body.waiting = Some((gear.clone(), made));
+            ready
+        };
+        self.killcam.body_in(body_in);
         let Some(ai) = self.ai.as_mut() else {
             return;
         };
-        let world = &self.world;
         let ranged = gear.as_ref().is_some_and(|g| g.ranged.is_some());
         let drawn_hand = self.turn.drawn().then_some(u8::from(ranged));
         // Third person: the body where the player stands. On furniture

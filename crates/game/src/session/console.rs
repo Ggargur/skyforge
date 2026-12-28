@@ -80,6 +80,12 @@ impl<A: AudioOut> Session<A> {
                 let by = line.target.as_deref().unwrap_or("player");
                 self.console_strike(by, arg(0)?, arg(1)?)
             }
+            // As `strike`, the line's own reference is who kills.
+            "killmove" => {
+                let by = line.target.as_deref().unwrap_or("player");
+                let words = line.args.get(1..).unwrap_or_default();
+                self.console_killmove(by, arg(0)?, words)
+            }
             "ai" => self.console_ai(arg(0)?),
             "fw" => self.console_weather(arg(0)?, line.args.get(1).map(String::as_str)),
             "prid" => {

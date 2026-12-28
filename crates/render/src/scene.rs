@@ -294,6 +294,9 @@ pub struct StreamStats {
     /// (sampling, node transforms, palette upload), in microseconds.
     pub actors_posed: usize,
     pub pose_us: u64,
+    /// Frames the scene's assets were looked over, what they use marked
+    /// and what they lack asked for ([`Scene::update`]).
+    pub residency_passes: u64,
 }
 
 /// The palette of one drawn actor: its skeleton, its rig when animated,
@@ -695,6 +698,10 @@ struct Placed {
     playing: Option<(Arc<Playing>, f64)>,
 }
 
+/// Frames between two looks over what the scene's assets use and lack while
+/// nothing says one is due ([`Scene::residency_due_now`]).
+const RESIDENCY_TURN: u64 = 32;
+
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
     models: AssetCache<LoadedModel>,
@@ -738,6 +745,9 @@ pub struct Scene {
     ready_textures: VecDeque<String>,
     lru: Lru<Res>,
     budget: u64,
+    /// Something changed since the assets were last looked over that may
+    /// leave one drawn and not asked for.
+    residency_due: bool,
     frame: u64,
     stats: StreamStats,
     failures: Vec<(String, String)>,
@@ -921,6 +931,7 @@ impl Scene {
             lru: Lru::default(),
             budget: DEFAULT_GPU_BUDGET,
             frame: 0,
+            residency_due: true,
             stats: StreamStats::default(),
             failures: Vec::new(),
             terrain: terrain::TerrainState::default(),
@@ -991,6 +1002,7 @@ impl Scene {
     ) {
         self.prefetch_models = models.into_iter().map(|m| normalize_path(&m)).collect();
         self.prefetch_textures = textures.into_iter().map(|t| normalize_path(&t)).collect();
+        self.residency_due = true;
         // Loads are queued by `update` once the drawn set is resident.
         // Until it recounts, assume every texture and every model not
         // resident is still coming: a stale 0 would let a swap draw an
@@ -1089,6 +1101,7 @@ impl Scene {
 
     /// Places instances and queues their models.
     pub fn add_instances(&mut self, instances: impl IntoIterator<Item = Instance>) {
+        self.residency_due = true;
         for inst in instances {
             let key = normalize_path(&inst.model);
             if let Some(recipe) = inst.actor {
@@ -1183,6 +1196,7 @@ impl Scene {
             self.models.request(&p.model);
         }
         actor.2 = recipe;
+        self.residency_due = true;
         // Its face is forked again from the new parts.
         if let Some(face) = self.faces.get_mut(&key) {
             self.dead_forks.extend(face.forget_forks());
@@ -1377,6 +1391,7 @@ impl Scene {
         for model in self.held.values().flatten() {
             self.models.request(model);
         }
+        self.residency_due = true;
         self.actors_dirty = true;
         self.fx.placed.actors_dirty = true;
     }
@@ -2159,6 +2174,7 @@ impl Scene {
             _ => {
                 self.models.request(&key);
                 self.moving.insert(id, (key, transform));
+                self.residency_due = true;
             }
         }
     }
@@ -2199,6 +2215,10 @@ impl Scene {
         }
         let arrived = self.hkx.poll();
         self.hkx_arrived(&arrived);
+        let loading = !self.ready_models.is_empty()
+            || !self.ready_textures.is_empty()
+            || self.models.pending() + self.textures.pending() > 0
+            || self.stats.drawn_pending + self.stats.prefetch_pending > 0;
         let mut uploaded = 0;
         // Meshes are small: upload all that are ready.
         while let Some(key) = self.ready_models.pop_front() {
@@ -2244,11 +2264,15 @@ impl Scene {
             touched.extend(self.users.get(&key).into_iter().flatten().copied());
         }
         r.refresh_materials(touched);
-        self.update_terrain(r);
-        self.update_water(r);
-        self.update_lod(r);
+        let look = self.residency_due_now(loading);
+        self.update_terrain(r, look);
+        self.update_water(r, look);
+        self.update_lod(r, look);
         self.update_grass(r);
-        self.touch_and_restream(r);
+        if look {
+            self.stats.residency_passes += 1;
+            self.touch_and_restream(r);
+        }
         self.evict(r);
         if self.actors_dirty || self.variants_dirty {
             self.sync_variants(r);
@@ -2276,6 +2300,19 @@ impl Scene {
         self.stats.gpu_bytes = self.lru.total();
         self.stats.prefetch_pending = self.prefetch_pending(r);
         uploaded
+    }
+
+    /// Whether this update looks over what the scene's assets use and
+    /// lack: marks what is drawn as used and asks for what is missing.
+    /// The walk hashes and copies the key of every instance's model and
+    /// textures, so a scene at rest does it in turns. It is done each
+    /// frame while anything loads and while over the budget, when what was
+    /// not marked this frame may be evicted.
+    fn residency_due_now(&mut self, loading: bool) -> bool {
+        let due = std::mem::take(&mut self.residency_due);
+        due || loading
+            || self.lru.total() > self.budget
+            || self.frame.is_multiple_of(RESIDENCY_TURN)
     }
 
     fn prefetch_pending(&self, r: &Renderer) -> usize {
@@ -2477,6 +2514,8 @@ impl Scene {
 
     fn evict(&mut self, r: &mut Renderer) {
         for res in self.lru.evict(self.budget, self.frame) {
+            // What it leaves incomplete or prefetched is seen next frame.
+            self.residency_due = true;
             match res {
                 Res::Model(key) => {
                     for s in self.resident.remove(&key).unwrap_or_default() {

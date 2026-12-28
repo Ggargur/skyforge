@@ -234,3 +234,30 @@ fn sneaking_puts_the_eye_in_the_crosshair_s_place() {
     step(&mut ui, &sneak(0.0, false, None), 6);
     assert_eq!(eye(&mut ui).2, 45.0, "no flash");
 }
+
+/// A killmove's camera has no crosshair and names nothing by it; both
+/// come back with the eye's view.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_filmed_view_has_no_crosshair() {
+    let mut ui = layer();
+    let state = |filmed| HudState {
+        crosshair: Some(sky_ui::CrosshairTarget {
+            text: "Talk Gerda".into(),
+        }),
+        filmed,
+        ..HudState::default()
+    };
+    let mut show = |filmed| {
+        for _ in 0..30 {
+            ui.update(Duration::from_millis(16), &state(filmed));
+        }
+        let m = ui.hud().expect("hud").menu_mut();
+        let text = m.get("_root.HUDMovieBaseInstance.RolloverNameInstance.text");
+        let named = matches!(&text, Value::String(t) if t.contains("Talk Gerda"));
+        (visible(&mut ui, "Crosshair"), named)
+    };
+    assert_eq!(show(false), (true, true));
+    assert_eq!(show(true), (false, false));
+    assert_eq!(show(false), (true, true));
+}
