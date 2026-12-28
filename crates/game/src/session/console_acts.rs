@@ -237,13 +237,14 @@ impl<A: AudioOut> Session<A> {
         let Some(rt) = sc.host.runtime_mut() else {
             return Err("the scripts are not running yet".into());
         };
-        if by == me {
-            self.camera.yaw = yaw;
-        }
         let event = ai
             .driver
             .console_killmove(rt, (by, from, yaw), target, event)
             .map_err(str::to_owned)?;
+        // Only now: a refused line changes nothing.
+        if by == me {
+            self.camera.yaw = yaw;
+        }
         if by == me || target == me {
             self.killcam.force(path);
         }

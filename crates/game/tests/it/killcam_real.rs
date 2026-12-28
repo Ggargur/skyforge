@@ -169,6 +169,11 @@ fn the_console_starts_a_killmove_and_names_its_path() {
     ] {
         ask(&mut r, &refused).expect_err(&refused);
     }
+    // Nor does it turn the player, who looks elsewhere.
+    r.console("player.setangle z 123");
+    let yaw = r.session.camera().yaw;
+    ask(&mut r, &format!("killmove {BANDIT} pa_NoSuchKillMove")).expect_err("no clip");
+    assert_eq!(r.session.camera().yaw, yaw);
     r.wait(10);
     assert_eq!(r.session.killcam_shot(), None);
     let said = r.console(&format!(

@@ -187,12 +187,6 @@ impl Combat {
             }
         };
         let found = found.ok_or("the idle tree picks no killmove for these two")?;
-        // What holds an NPC to its pair ([`Combat::advance_killmoves`]).
-        if attacker != player {
-            self.fighters
-                .entry(attacker)
-                .or_insert_with(|| Fighter::new(0.0));
-        }
         if target != player && ai.actor(target).is_none() {
             return Err("the AI does not run the target here");
         }
@@ -206,8 +200,12 @@ impl Combat {
                 graph,
             )
             .ok_or("the killer's graph does not play it")?;
-        if let Some(f) = self.fighters.get_mut(&attacker) {
-            f.enter(Phase::Paired);
+        // What holds an NPC to its pair ([`Combat::advance_killmoves`]).
+        if attacker != player {
+            self.fighters
+                .entry(attacker)
+                .or_insert_with(|| Fighter::new(0.0))
+                .enter(Phase::Paired);
         }
         Ok(event)
     }
