@@ -239,10 +239,11 @@ impl Links for HostLinks<'_> {
     }
 }
 
-/// Whether the way to `reference` is the reference itself.
+/// Whether the way to `reference` is the reference itself, in the actor's
+/// space.
 fn is_here(host: &mut dyn AiHost, actor: GlobalFormId, reference: GlobalFormId) -> bool {
     let at = host.position_of(reference);
-    at.is_some() && host.way_to(actor, reference) == at
+    at.is_some() && host.way_to(actor, reference) == at && host.shares_space(actor, reference)
 }
 
 /// A package change, or what a package has its actor do.

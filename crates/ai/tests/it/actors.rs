@@ -3601,7 +3601,7 @@ fn toward_far(procedure: ProcedureKind, apart: bool, seconds: u32) -> (f32, usiz
     ai.add(s);
     let mut host = ApartHost {
         inner: Host {
-            refs: HashMap::from([(gid(BAR), Vec3::new(20_000.0, 1500.0, 0.0))]),
+            refs: HashMap::from([(gid(BAR), Vec3::new(20_000.0, 1500.0, 400.0))]),
         },
         apart,
     };
@@ -3624,7 +3624,11 @@ fn toward_far(procedure: ProcedureKind, apart: bool, seconds: u32) -> (f32, usiz
 /// here: nobody walks off toward them.
 #[test]
 fn nobody_walks_toward_the_coordinates_of_another_space() {
-    for procedure in [ProcedureKind::Follow, ProcedureKind::Travel] {
+    for procedure in [
+        ProcedureKind::Follow,
+        ProcedureKind::Travel,
+        ProcedureKind::Patrol,
+    ] {
         let (walked, _) = toward_far(procedure.clone(), false, 5);
         assert!(walked > 200.0, "{procedure:?} here: {walked}");
         let (walked, _) = toward_far(procedure.clone(), true, 5);
