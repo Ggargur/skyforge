@@ -150,8 +150,7 @@ Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
 - Worn weight does not slow anybody, and the player is never staggered (#516)
-- Camera paths for ranged and magic kills, dragons and creatures, and the player as victim (#642)
-- Ranged, magic and creature killing blows are not filmed, and the dead player has no fall (#642)
+- Ranged, magic, dragon and creature killing blows are not filmed, and the dead player has no fall (#642)
 
 ### Items
 
