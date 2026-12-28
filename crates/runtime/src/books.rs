@@ -13,8 +13,10 @@
 //! - **Spell tomes** (flag 0x04, the spell): read from the inventory, a
 //!   tome the reader does not know teaches its spell and is used up (one
 //!   is taken from the reader); one it knows stays, and
-//!   [`BookRead::already_known`] says so. Read where it lies, or in a
-//!   container, a tome only shows its text.
+//!   [`BookRead::already_known`] says so. A tome cannot be read (CK wiki
+//!   "Book"): activating one picks it up, and the game takes one from a
+//!   container rather than read it there. A read told of one elsewhere
+//!   teaches nothing.
 //! - **Notes** and other books only show their text.
 //!
 //! Every read marks the book read ([`crate::Runtime::is_book_read`]; a
@@ -32,8 +34,7 @@
 //!
 //! - The skill-up keeps the experience the skill had towards its next
 //!   level (the original adds a level's worth of experience).
-//! - A tome read in the world or in a container teaches nothing until it
-//!   is read from the inventory.
+//! - That the container menu takes a tome where it would read a book.
 //! - The equip events for a book read from the inventory, and no
 //!   `OnUnequipped` after.
 

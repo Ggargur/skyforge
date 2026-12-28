@@ -1113,6 +1113,11 @@ impl ItemsView {
                     // Nothing is read or used from a person's pockets (in
                     // vanilla the pickpocket menu reads no books either).
                     _ if in_container && self.pocket.is_some() => {}
+                    // A spell tome cannot be read (CK wiki "Book"): it
+                    // is taken. TODO(unverified): what the original does.
+                    Some(c) if in_container && cx.world.is_spell_tome(form) => {
+                        self.take(cx, c, form, 1);
+                    }
                     // A book in the container is read there.
                     Some(c)
                         if in_container
@@ -1887,6 +1892,12 @@ mod tests {
         assert!(cx.rt.is_book_read(iid(SKILL_BOOK)));
         assert_eq!(cx.rt.actor_value(me, "Destruction"), Some(21.0));
         assert!(!view.take_book(&mut cx, None, there));
+        // A spell tome in the chest is not read there: it is taken.
+        cx.rt.add_item(chest, iid(TOME), 1);
+        view.menu_event(&mut cx, None, kind, use_theirs(TOME), &mut step);
+        assert_eq!(view.take_book_requests(), []);
+        assert_eq!(cx.rt.item_count(me, iid(TOME)), 1);
+        assert_eq!(cx.rt.item_count(chest, iid(TOME)), 0);
         // Activating a book where it lies asks for it read there.
         assert_eq!(
             view.activate(&mut cx, None, iid(ROOM_POTION), &DefaultAction::Read),

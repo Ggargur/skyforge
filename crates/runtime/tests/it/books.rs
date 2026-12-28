@@ -9,7 +9,7 @@ use sky_esp::testutil::sub;
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource};
 use sky_runtime::books::{BookRead, ReadFrom};
-use sky_runtime::{Message, Runtime};
+use sky_runtime::{DefaultAction, Message, Runtime};
 use sky_world::World;
 use sky_world::item_fixture::*;
 
@@ -124,6 +124,22 @@ fn a_spell_tome_teaches_its_spell_from_the_inventory_and_is_used_up() {
     assert_eq!(rt.query_stat("Spells Learned"), 1);
     assert_eq!(rt.query_stat("Books Read"), 1);
     assert_eq!(rt.item_count(player, iid(TOME)), 1);
+}
+
+/// A tome cannot be read (CK wiki "Book"): activating one lying about
+/// picks it up, and a book is read where it lies.
+#[test]
+fn activating_a_spell_tome_picks_it_up() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    for (book, action) in [
+        (TOME, DefaultAction::PickUp),
+        (SKILL_BOOK, DefaultAction::Read),
+    ] {
+        rt.add_item(player, iid(book), 1);
+        let dropped = rt.drop_item(player, iid(book), 1).expect("dropped");
+        assert_eq!(rt.activate(dropped, Some(player)).action, action);
+    }
 }
 
 #[test]

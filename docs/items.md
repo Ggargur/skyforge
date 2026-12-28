@@ -630,6 +630,10 @@ Reading a book:
 - **Using one in the inventory** opens it there.
 - **Using one of a container's** in the container menu opens it there.
   TODO(unverified): which key the vanilla container menu reads with.
+- **A spell tome** cannot be read (CK wiki "Book"): activating one in the
+  world picks it up (the prompt says Take, or Steal), and where the menu
+  would read a container's, it is taken (TODO(unverified): that too). The
+  menu's E takes it as any item.
 - **In combat** the player cannot read: `sCanNotReadBook`.
 
 What a read does (UESP "Skyrim:Books", "Skill Books", "Spell Tomes"):
@@ -641,8 +645,7 @@ What a read does (UESP "Skyrim:Books", "Skill Books", "Spell Tomes"):
 - A **spell tome** (flag 0x04) read from the inventory teaches its spell and
   is used up: `sSpellAdded` ("New Spell Learned: Frostbite"), and no book
   menu opens. If the player already knows the spell, the tome stays and the
-  HUD says `sAlreadyKnown`. Read where it lies or in a container, a tome
-  only shows its text.
+  HUD says `sAlreadyKnown`.
 - **Notes and other books** only show their text.
 
 The book's and the note's animations and paper are read on a thread started
@@ -737,8 +740,8 @@ skipped).
 - The left hand's `GetEquippedWeapon` is always None.
 - The container menu's categories: the container's side as one category
   named after it.
-- Books: a note is told by its model; a tome read where it lies or in a
-  container teaches nothing; the equip events of a book read from the
+- Books: a note is told by its model; a container's tome is taken where a
+  book would be read; the equip events of a book read from the
   inventory; the reading light; a skill-up keeps the experience the skill
   had towards its next level; a CR LF in a book's text is one line break;
   which page shape shows which page.

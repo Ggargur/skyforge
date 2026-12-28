@@ -642,6 +642,10 @@ impl Runtime {
             _ => base.map_or("Form", |b| st.form_type(b)),
         };
         let (mut action, open) = activation::decide(target, &facts, ignore_block);
+        // A tome is not read where it lies: it is picked up.
+        if action == DefaultAction::Read && base.is_some_and(|b| st.world.is_spell_tome(b)) {
+            action = DefaultAction::PickUp;
+        }
         // Nothing is left to harvest.
         if action == DefaultAction::Harvest && st.harvested.contains(&target) {
             action = DefaultAction::None;
