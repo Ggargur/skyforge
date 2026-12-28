@@ -775,7 +775,12 @@ impl Animator {
         if asked.is_none() && self.cart_offset.is_none() {
             return;
         }
-        if self.instance.active_states(p).iter().any(|s| s == CART_STATE) {
+        if self
+            .instance
+            .active_states(p)
+            .iter()
+            .any(|s| s == CART_STATE)
+        {
             self.cart_offset = asked.or(self.cart_offset);
         } else if let Some(e) = self.cart_offset.take() {
             self.instance.send(e);
