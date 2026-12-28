@@ -132,6 +132,7 @@ impl<A: AudioOut> Session<A> {
             let ahead = pose.transform_vector3(Vec3::Y);
             let yaw = ahead.y.atan2(ahead.x);
             if rider == me {
+                let has_graph = ai.driver.player_graph().is_some();
                 let bone = |name| {
                     let (project, animation, time) = playing.as_ref()?;
                     ai.driver.bone(project, *animation, *time, name)
@@ -141,6 +142,10 @@ impl<A: AudioOut> Session<A> {
                     let way = pose.transform_vector3(body.transform_vector3(Vec3::Y));
                     way.y.atan2(way.x)
                 });
+                // Before its cart idle plays (a load on the way), where
+                // the rider faces is not known: the view waits, rather
+                // than turn to the cart's own heading and back.
+                let waits = face.is_none() && has_graph && rt.seat_heading().is_some();
                 // The player stands (for the scripts, the streaming and
                 // the saves) at the root; only the view is from the seat.
                 if self.rig.mode() == crate::physics::Mode::Walk {
@@ -148,11 +153,16 @@ impl<A: AudioOut> Session<A> {
                     self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
                     self.ride_eye = eye;
                 }
-                self.ride_heading = Some(face.unwrap_or(yaw));
-                // The view turns with the seat.
-                match turned_to {
-                    Some(last) => self.camera.yaw += self.ride_heading.unwrap_or(last) - last,
-                    None => self.camera.yaw = self.ride_heading.unwrap_or(yaw),
+                if !waits {
+                    let now = face.unwrap_or(yaw);
+                    self.ride_heading = Some(now);
+                    // The view turns with the seat. On a ride that begins,
+                    // or is taken up by a load, it keeps its turn against
+                    // the seat where there was one.
+                    match turned_to.or_else(|| rt.seat_heading()) {
+                        Some(last) => self.camera.yaw += now - last,
+                        None => self.camera.yaw = now,
+                    }
                 }
             }
             riding.push(Ride {

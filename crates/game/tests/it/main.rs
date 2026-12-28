@@ -181,6 +181,7 @@ mod use_events_real;
 mod viewer_saves_real;
 mod voices_near_real;
 mod walk_away_real;
+mod view_real;
 mod water;
 mod water_real;
 mod whirlwind_real;

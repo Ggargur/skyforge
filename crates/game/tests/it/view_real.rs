@@ -1,0 +1,109 @@
+//! The view from the opening's cart on the real data: the seat turns with
+//! the cart, so `SetSittingRotation`'s degrees and `SittingAngleLimit` are
+//! about the way the seated player faces now, through the road's bends and
+//! a save and load on the way.
+
+use sky_game::session::{Input, Pointer};
+use winit::keyboard::KeyCode;
+
+use crate::common::Headless;
+use crate::opening_unbroken_real::{done, new_game, run_to, save_as, step};
+
+/// Degrees from `b` to `a`, the short way.
+fn apart(a: f32, b: f32) -> f32 {
+    let d = (a - b).to_radians();
+    d.sin().atan2(d.cos()).to_degrees()
+}
+
+/// The cart's heading, the seat's and the view's, in degrees.
+fn headings(r: &Headless) -> (f32, f32, f32) {
+    let rt = r.session.runtime().expect("scripts");
+    let pose = r.session.ride_pose(rt.player()).expect("riding");
+    let ahead = pose.transform_vector3(glam::Vec3::Y);
+    (
+        ahead.y.atan2(ahead.x).to_degrees(),
+        rt.seat_heading().expect("a seat").to_degrees(),
+        r.session.camera().yaw.to_degrees(),
+    )
+}
+
+/// The seat stays where it is on the cart, and the view where
+/// `SetSittingRotation(-55)` put it: 55 degrees to the left of the face.
+fn holds(r: &Headless, on_cart: f32) {
+    let (cart, seat, view) = headings(r);
+    let off = apart(seat, cart);
+    // The face sways a few degrees with the cart idle.
+    assert!(apart(off, on_cart).abs() < 8.0, "seat {off} from the cart");
+    let turned = apart(view, seat);
+    assert!((turned - 55.0).abs() < 1.0, "view {turned} from the seat");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_seat_turns_with_the_cart_and_the_view_keeps_its_turn() {
+    let Some(mut r) = new_game() else {
+        return;
+    };
+    run_to(&mut r, 15);
+    for _ in 0..30 {
+        step(&mut r, &Input::default());
+    }
+    let (cart, seat, _) = headings(&r);
+    // The passenger sits facing across the cart.
+    let on_cart = apart(seat, cart);
+    assert!((on_cart + 95.0).abs() < 10.0, "{on_cart}");
+    holds(&r, on_cart);
+    let (mut frames, mut least, mut most) = (0, cart, cart);
+    while !done(&r.session, 20) {
+        assert!(frames < 6000, "no stage 20");
+        step(&mut r, &Input::default());
+        holds(&r, on_cart);
+        frames += 1;
+    }
+    save_as(&mut r, "cart");
+    let saved = headings(&r);
+    // Through the bends: the road turns the cart more than the 150 degrees
+    // the look is held to.
+    while !done(&r.session, 35) {
+        assert!(frames < 12_000, "no stage 35");
+        step(&mut r, &Input::default());
+        holds(&r, on_cart);
+        let turn = apart(headings(&r).0, cart);
+        (least, most) = (least.min(cart + turn), most.max(cart + turn));
+        frames += 1;
+    }
+    assert!(most - least > 90.0, "the road did not bend: {least} {most}");
+
+    std::fs::copy(r.dir.path().join("cart"), r.save_path()).expect("copied");
+    step(&mut r, &Input::press(KeyCode::F9));
+    let mut frames = 0;
+    while done(&r.session, 35) || r.session.world_paused() {
+        assert!(frames < 6000, "the save did not load");
+        step(&mut r, &Input::default());
+        frames += 1;
+    }
+    // While the cart idle comes back the view may wait, but it must end
+    // where it was on the cart.
+    for _ in 0..150 {
+        step(&mut r, &Input::default());
+    }
+    holds(&r, on_cart);
+    let (cart, _, view) = headings(&r);
+    let kept = apart(view - cart, saved.2 - saved.0);
+    assert!(kept.abs() < 8.0, "the load turned the view {kept}");
+
+    // The look is held 150 degrees about the face.
+    // To the right, 220 degrees from 55 left: 15 past the limit.
+    let rate = r.session.controls().turn(1.0, 1.0).2;
+    let drag = Input {
+        pointer: vec![Pointer::Motion {
+            dx: 220f32.to_radians() / rate,
+            dy: 0.0,
+        }],
+        ..Input::default()
+    };
+    step(&mut r, &drag);
+    let (_, seat, view) = headings(&r);
+    let off = apart(view, seat).abs();
+    assert!((off - 150.0).abs() < 1.0, "{off}");
+}
