@@ -732,6 +732,15 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
   actor stands until the stuck rule gives up; it used to step over the
   point and back, walking on the spot (issue #346). A path that ends within
   the goal's tolerance is walked on until the actor arrives.
+- A goal off the loaded navmesh (512 units or more away, in a cell not
+  read) is walked toward: the whole mesh reached is searched, and the way
+  goes to where it comes nearest the goal, at least 64 units nearer than the
+  start. At its end a new way is asked for, and these ends count as no
+  failure. So Hadvar walks the road to Riverwood with the player
+  behind him, the goal many cells off. TODO(unverified): the original plans
+  such a walk over its navmesh info map (`NAVI`); this one knows nothing of
+  what lies beyond the cells read, and may walk into a dead end there and
+  wait.
 - A walker that stalls twice on one walk asks for a path through the middle
   of each navmesh edge instead of the one pulled tight round the corners:
   what stands at a corner can reach into the navmesh (the pillar of the

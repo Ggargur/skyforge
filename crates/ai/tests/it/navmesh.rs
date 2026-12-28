@@ -611,3 +611,35 @@ fn a_ledge_is_jumped_down_and_not_climbed() {
         Err(PathError::Unreachable { .. })
     ));
 }
+
+/// A goal in a cell not loaded: the way goes as far toward it as the loaded
+/// navmesh leads, and is marked short of it.
+#[test]
+fn a_far_goal_off_the_loaded_mesh_is_walked_toward() {
+    let w = world(vec![grid(1, Vec3::ZERO, 10, 2, 100.0, &[])]);
+    let from = Vec3::new(50.0, 100.0, 0.0);
+    let far = Vec3::new(9000.0, 100.0, 0.0);
+    assert!(matches!(w.begin_path(from, far), Err(PathError::NoGoal)));
+    let mut s = w.begin_path_toward(from, far).expect("on the mesh");
+    let path = loop {
+        if let Some(r) = w.continue_path(&mut s, PathLimits::default(), 3) {
+            break r.expect("a way toward it");
+        }
+    };
+    let end = *path.points.last().expect("points");
+    assert!(path.short, "{path:?}");
+    assert!(end.x > 900.0 && end.x <= 1000.0, "{end}");
+    // Already there: nothing is nearer, so there is no way.
+    let mut s = w.begin_path_toward(end, far).expect("on the mesh");
+    let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+    assert!(matches!(r, Some(Err(PathError::NoGoal))), "{r:?}");
+    // A limit ends the search with the best found so far.
+    let mut s = w.begin_path_toward(from, far).expect("on the mesh");
+    let limits = PathLimits { max_nodes: 12 };
+    let path = w.continue_path(&mut s, limits, usize::MAX);
+    let path = path.expect("ended").expect("a part of the way");
+    assert!(path.short && path.points.last().expect("points").x > from.x + 64.0);
+    // A goal nowhere at all is still refused.
+    let nowhere = Vec3::new(f32::NAN, 0.0, 0.0);
+    assert!(w.begin_path_toward(from, nowhere).is_err());
+}

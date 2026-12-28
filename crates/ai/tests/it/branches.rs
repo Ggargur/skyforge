@@ -443,7 +443,8 @@ fn still() -> Package {
 }
 
 /// A way that is not there yet (the navmesh of a far cell is not loaded)
-/// is asked for again. Until it is found the actor is still on its way:
+/// is walked as far as the floor leads and asked for again there. Until it
+/// is found the actor is still on its way:
 /// no end is told, and a scene that waits for the package goes on
 /// waiting.
 #[test]
@@ -463,7 +464,7 @@ fn a_travel_whose_way_is_not_loaded_asks_again() {
             assert_ne!(doing, Some(Activity::Standing), "near {near}");
             assert_ne!(doing, Some(Activity::Idling), "near {near}");
         }
-        assert!(s.x() < 600.0, "no way yet: {}", s.x());
+        assert!(s.x() > 1000.0 && s.x() <= 3000.0, "no way yet: {}", s.x());
         assert_eq!(s.ends(), 0, "{:?}", s.events);
         // The cells beyond load.
         let mut nav = NavWorld::new();
@@ -621,7 +622,8 @@ fn a_travel_saved_while_it_waits_goes_on_after_the_load() {
     s.host
         .refs
         .insert(gid(GOAL), Vec3::new(5000.0, 1500.0, 0.0));
-    s.run(1.0);
+    // Walked to where the floor ends, it waits.
+    s.run(60.0);
     let memory = s.ai.memories().remove(0);
     assert!(
         matches!(memory.procedure.phase, Phase::Idle { .. }),

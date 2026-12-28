@@ -1921,6 +1921,9 @@ struct PathBudget {
     nodes: usize,
 }
 
+/// A goal off the navmesh nearer than this is walked to straight.
+const STRAIGHT_REACH: f32 = 512.0;
+
 /// Runs the actor's path search to `goal` for what is left of the
 /// frame's budget, beginning one when none is under way: `None` while it
 /// needs more frames (or no budget is left).
@@ -1940,7 +1943,16 @@ fn run_search(
             return None;
         }
         budget.searches -= 1;
-        match nav.begin_path(feet, goal) {
+        let begun = match nav.begin_path(feet, goal) {
+            // Far off what is loaded: as far toward it as the mesh leads.
+            Err(PathError::NoGoal)
+                if feet.truncate().distance(goal.truncate()) >= STRAIGHT_REACH =>
+            {
+                nav.begin_path_toward(feet, goal)
+            }
+            other => other,
+        };
+        match begun {
             Ok(mut s) => {
                 if stuck {
                     s.keep_to_the_middle();
@@ -2648,13 +2660,15 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
                                 a.stats.path_failures += 1;
                                 // Off the navmesh but close: head straight
                                 // for it (collision still applies).
-                                let close = feet.truncate().distance(m.goal.truncate()) < 512.0;
+                                let close =
+                                    feet.truncate().distance(m.goal.truncate()) < STRAIGHT_REACH;
                                 if matches!(e, PathError::NoStart | PathError::NoGoal) && close {
                                     m.set_path(crate::navmesh::Path {
                                         points: vec![m.goal],
                                         triangles: 0,
                                         expanded: 0,
                                         landings: Vec::new(),
+                                        short: false,
                                     });
                                 } else {
                                     // The navmesh does not change in the

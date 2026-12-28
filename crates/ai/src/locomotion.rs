@@ -174,6 +174,7 @@ impl Mover {
             triangles: 0,
             expanded: 0,
             landings: Vec::new(),
+            short: false,
         });
     }
 
@@ -282,9 +283,12 @@ impl Mover {
             }
         }
         let Some(&corner) = path.points.get(self.next) else {
-            // Path used up without arriving: ask again.
+            // Path used up without arriving: ask again. One that was short
+            // of the goal did all it could.
+            if !path.short {
+                self.repaths += 1;
+            }
             self.path = None;
-            self.repaths += 1;
             return Steer::Repath;
         };
         let to = flat(corner - at);
@@ -297,6 +301,11 @@ impl Mover {
             && d <= CORNER_RADIUS.min(self.tolerance)
             && (corner.z - at.z).abs() < CORNER_HEIGHT
             && !self.reached(flat(corner).extend(at.z));
+        if ended && path.short {
+            self.path = None;
+            self.window_start = f32::MAX;
+            return Steer::Repath;
+        }
         // Stuck rule.
         self.window += dt;
         if self.window_start == f32::MAX {
@@ -472,6 +481,26 @@ mod tests {
             points: points.iter().map(|&p| Vec3::from(p)).collect(),
             triangles: 1,
             expanded: 1,
+            short: false,
+        }
+    }
+
+    /// Ways that stop short of a far goal, one after another, are one walk:
+    /// their ends are no failures, however many there are.
+    #[test]
+    fn the_end_of_a_way_short_of_the_goal_asks_for_the_next_one() {
+        let mut m = Mover::new(Vec3::new(5000.0, 0.0, 0.0), Gait::Walk, 10.0);
+        let mut at = Vec3::ZERO;
+        for leg in 1..=2 * MAX_REPATHS {
+            let end = leg as f32 * 100.0;
+            m.set_path(Path {
+                short: true,
+                ..path(&[[end, 0.0, 0.0]])
+            });
+            let (to, steer) = walk(&mut m, at, 100.0, 120);
+            assert_eq!(steer, Steer::Repath, "leg {leg}: {to}");
+            assert!((to.x - end).abs() < 30.0, "leg {leg}: {to}");
+            at = to;
         }
     }
 
