@@ -13,7 +13,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 /// Frames the report is made of, the last ones.
-const KEPT: usize = 300;
+pub const KEPT: usize = 300;
 
 /// A part of a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +98,32 @@ impl FrameParts {
         }
         out
     }
+
+    /// The console's `frames` (ours): the frame rate over the last `n`
+    /// frames and each part's median and worst; `None` without a frame.
+    pub fn last(&self, n: usize) -> Option<String> {
+        let rows = self.kept.iter().rev().take(n);
+        let count = rows.len();
+        let whole: f32 = rows.clone().map(|row| row[PARTS.len() + 1]).sum();
+        if count == 0 || whole <= 0.0 {
+            return None;
+        }
+        let rate = count as f32 * 1000.0 / whole;
+        let mut out =
+            format!("last {count} frames: {rate:.1} frames a second\nms: median, worst");
+        let names = PARTS.iter().map(|p| p.1).chain(["other", "frame"]);
+        for (i, name) in names.enumerate() {
+            let mut t: Vec<f32> = rows.clone().map(|row| row[i]).collect();
+            t.sort_by(f32::total_cmp);
+            let _ = write!(out, "\n{name}: {:.2}, {:.2}", t[count / 2], t[count - 1]);
+        }
+        Some(out)
+    }
+
+    /// Forgets the frame under way: it is not one of the game's.
+    pub fn drop_frame(&mut self) {
+        self.now = Default::default();
+    }
 }
 
 thread_local! {
@@ -120,6 +146,16 @@ pub fn time<T>(part: Part, work: impl FnOnce() -> T) -> T {
 /// This thread's frame took `whole`.
 pub fn end_frame(whole: Duration) {
     FRAME.with_borrow_mut(|f| f.end_frame(whole));
+}
+
+/// [`FrameParts::drop_frame`] of this thread.
+pub fn drop_frame() {
+    FRAME.with_borrow_mut(FrameParts::drop_frame);
+}
+
+/// This thread's last `n` frames ([`FrameParts::last`]).
+pub fn last(n: usize) -> Option<String> {
+    FRAME.with_borrow(|f| f.last(n))
 }
 
 /// This thread's report ([`FrameParts::report`]).
@@ -148,6 +184,26 @@ mod tests {
         assert!(r.contains("other: 3.00 / 3.00 / 3.00"), "{r}");
         assert!(r.contains("frame: 8.00 / 6.00 / 13.00"), "{r}");
         assert!(r.contains("HUD: 0.00"), "{r}");
+    }
+
+    #[test]
+    fn the_last_frames_give_a_rate_and_a_median_and_worst_of_each_part() {
+        let ms = Duration::from_millis;
+        let mut f = FrameParts::default();
+        assert_eq!(f.last(10), None);
+        for walk in [50, 1, 2, 9] {
+            f.add(Part::Walking, ms(walk));
+            f.end_frame(ms(walk + 16));
+        }
+        // A frame dropped leaves nothing behind for the next.
+        f.add(Part::Walking, ms(500));
+        f.drop_frame();
+        let r = f.last(3).expect("frames");
+        // 60 ms of 3 frames.
+        assert!(r.starts_with("last 3 frames: 50.0 frames a second"), "{r}");
+        assert!(r.contains("AI walking: 2.00, 9.00"), "{r}");
+        assert!(r.contains("frame: 18.00, 25.00"), "{r}");
+        assert!(f.last(1000).expect("frames").starts_with("last 4 frames"));
     }
 
     #[test]

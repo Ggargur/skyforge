@@ -3,7 +3,8 @@
 //! whoever shows one calls [`Session::console`](crate::session::Session::console).
 //!
 //! Names and arguments are the original console's (UESP "Skyrim:Console";
-//! CK wiki "Category:Console Commands"); `state`, `ai`, `lookat`, `cam` and `strike` are ours. This module reads
+//! CK wiki "Category:Console Commands"); `state`, `near`, `frames`, `ai`,
+//! `lookat`, `cam` and `strike` are ours. This module reads
 //! the line, `session/console.rs` carries it out.
 
 /// Longest line taken.
@@ -17,6 +18,16 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         &["state"],
         "",
         "frame, place, player, menu, weather and time",
+    ),
+    (
+        &["near"],
+        "[radius] [kind]",
+        "references round the player, nearest first",
+    ),
+    (
+        &["frames"],
+        "[n]",
+        "what the last frames cost, by part, and the frame rate",
     ),
     (
         &["prid", "pickrefbyid"],

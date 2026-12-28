@@ -38,6 +38,7 @@ mod console_acts;
 mod console_ai;
 mod console_camera;
 mod console_player;
+mod console_report;
 pub(crate) mod console_screen;
 mod controls;
 mod crafting;

@@ -154,7 +154,7 @@ Pull requests that could change frame cost report these numbers.
 The game's console window gives it what a player types; a program reaches it
 by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state`, `lookat`, `ai`, `cam` and `strike` are ours. Forms are hex ids through the load order (leading zeros
+`state`, `near`, `frames`, `lookat`, `ai`, `cam` and `strike` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
@@ -162,6 +162,8 @@ the commands.
 | Command | Does |
 |---|---|
 | `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, and the free camera while it is out |
+| `near [radius] [kind]` | ours: the references of the loaded cells within `radius` (1000) of the player's feet, nearest first: id, editor id (else the base's), the base's record type (`npc`, `cont`, `door`, ... is the `kind` asked for), distance, on or off (disabled, or gone by its critical stage), 3D loaded or not. 20 lines and how many more |
+| `frames [n]` | ours: the frame rate over the last `n` frames (at most 300, the default) and the median and worst milliseconds of each part (docs/getting-started.md, "Where a frame goes"), in any build. Frames drawn under the console, where the world stands still, are not counted |
 | `prid <ref>` | picks the reference |
 | `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |

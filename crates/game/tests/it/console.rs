@@ -76,6 +76,32 @@ fn the_readers_say_where_things_stand() {
     has(&mut r, "getav health", "not an actor");
 }
 
+/// `near` lists what is round the player, nearest first, and `frames` the
+/// frames the viewer counted (here the test counts them).
+#[test]
+fn near_and_frames_read_what_is_round_and_what_a_frame_costs() {
+    let mut r = ready();
+    let chest = format!("{:08X}", fx::INN_CHEST);
+    let all = r.console("near 1e30");
+    assert!(all.contains(&chest), "{all}");
+    let distances: Vec<f32> = (all.lines().skip(1))
+        .map(|l| l.rsplit(", ").nth(2).expect("distance").parse().expect("number"))
+        .collect();
+    assert!(distances.is_sorted() && distances.len() > 1, "{all}");
+    let chests = r.console("near 1e30 cont");
+    let line = chests.lines().nth(1).expect("the chest");
+    assert!(line.starts_with(&chest) && line.contains("CONT, "), "{chests}");
+    assert_eq!(r.console("near 1e30 CONT"), chests);
+    assert_eq!(r.console("near 0"), "0 within 0 units");
+    assert!(r.console("near 1e30 nosuch").starts_with("0 within"));
+    for bad in ["near -1", "near NaN", "near inf", "near 1 cont 2", "frames 0", "frames -1", "frames x"] {
+        assert!(r.session.console_checked(bad).is_err(), "{bad}");
+    }
+    assert!(r.session.console_checked("frames").is_err(), "none yet");
+    sky_game::frame_parts::end_frame(std::time::Duration::from_millis(20));
+    has(&mut r, "frames 5", "last 1 frames: 50.0 frames a second");
+}
+
 /// The commands that change the game, on what the synthetic cell has.
 #[test]
 fn the_commands_change_the_game_and_refuse_the_rest() {

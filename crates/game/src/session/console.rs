@@ -60,6 +60,8 @@ impl<A: AudioOut> Session<A> {
         };
         match name {
             "state" => Ok(self.console_state()),
+            "near" => self.console_near(&line.args),
+            "frames" => self.console_frames(line.args.first().map(String::as_str)),
             "setstage" => self.console_set_stage(arg(0)?, arg(1)?),
             "coc" => self.console_coc(arg(0)?),
             "set" => {
