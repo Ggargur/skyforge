@@ -3324,7 +3324,10 @@ mod tests {
         // West of the mesh: the walk there gains nothing, and rests.
         let west = Vec3::new(-9000.0, 100.0, 0.0);
         assert!(run(west).0.is_err());
-        assert!(run(west + Vec3::Y * 100.0).0.is_err(), "the same walk rests");
+        assert!(
+            run(west + Vec3::Y * 100.0).0.is_err(),
+            "the same walk rests"
+        );
         // East of it the mesh leads some of the way.
         let east = Vec3::new(9000.0, 100.0, 0.0);
         assert!(run(east).0.is_ok(), "another walk is searched");
