@@ -1318,6 +1318,12 @@ mod tests {
             Vec3::new(0.0, 50.0, 0.0),
         );
         assert_eq!(n, 3);
+        // It stops an arrow, but no camera: a killing blow's stands close.
+        steps(&mut w, 1);
+        let above = Vec3::new(0.0, 0.0, 600.0);
+        assert!(w.world_ray(above, -Vec3::Z, 1000.0).expect("the head") < 500.0);
+        let cam = w.camera_ray(above, -Vec3::Z, 1000.0).expect("the floor");
+        assert!((cam - 600.0).abs() < 1.0, "{cam}");
         let head = |w: &CollisionWorld| {
             let bones = w.ragdoll(7).expect("ragdoll");
             let b = bones.iter().find(|b| b.node == 12).expect("head");

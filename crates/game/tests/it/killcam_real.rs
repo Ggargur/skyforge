@@ -37,6 +37,11 @@ fn armed(third_person: bool) -> Option<Headless> {
 /// killmove the camera films.
 fn killmove(third_person: bool) -> Option<Headless> {
     let mut r = armed(third_person)?;
+    strike_down(&mut r);
+    Some(r)
+}
+
+fn strike_down(r: &mut Headless) {
     r.console(&format!("prid {BANDIT}"));
     r.console("setav health 1");
     for _ in 0..40 {
@@ -45,7 +50,7 @@ fn killmove(third_person: bool) -> Option<Headless> {
         for _ in 0..90 {
             r.step(&Input::default());
             if r.session.killcam_shot().is_some() {
-                return Some(r);
+                return;
             }
         }
         eprintln!("{}", r.console(&format!("ai {BANDIT}")));
@@ -335,4 +340,45 @@ fn a_named_path_is_for_the_players_pair_alone() {
     r.wait(1);
     let shot = r.session.killcam_shot();
     assert_eq!(shot, Some("KillCam_FrontSideFarA"));
+}
+
+/// The victim's own falling body does not stop the camera, which would
+/// jump into it, or over it, as the blow lands.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_camera_does_not_jump_as_the_victim_falls() {
+    let Some(mut r) = armed(true) else { return };
+    r.console(&format!(
+        "killmove {BANDIT} pa_KillMove1HMDecap KillCamSlowFrontSideFarA"
+    ));
+    let (mut last, mut fallen) = (None::<(String, Vec3)>, 0);
+    for frame in 0..200 {
+        let at = r.step(&Input::default()).camera.position;
+        let Some(shot) = r.session.killcam_shot().map(str::to_owned) else {
+            break;
+        };
+        if let Some((_, was)) = last.filter(|(s, _)| *s == shot) {
+            assert!(at.distance(was) < 10.0, "{shot} {frame}: {was} to {at}");
+        }
+        let id = GlobalFormId::new(0, u32::from_str_radix(BANDIT, 16).expect("hex"));
+        fallen += usize::from(r.session.runtime().is_some_and(|rt| rt.is_dead(id)));
+        last = Some((shot, at));
+    }
+    assert!(fallen > 30, "filmed {fallen} frames past the blow");
+}
+
+/// A path named for a pair that breaks at once films no later one.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_named_path_goes_with_a_pair_broken_at_once() {
+    let Some(mut r) = armed(true) else { return };
+    // One the tree never picks for a sword.
+    r.console(&format!("killmove {BANDIT} pa_KillMove1HMDecap T1"));
+    r.console(&format!("{BANDIT}.kill"));
+    r.wait(5);
+    assert_eq!(r.session.killcam_shot(), None);
+    r.console(&format!("{BANDIT}.resurrect"));
+    r.wait(60);
+    strike_down(&mut r);
+    assert_ne!(r.session.killcam_shot(), Some("F10aHeadOnCamR01"));
 }

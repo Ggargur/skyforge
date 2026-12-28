@@ -242,6 +242,9 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         let Some(pair) = self.killcam.pair.as_mut() else {
+            // The console's pair broke before it was seen: the path named
+            // for it films no later one.
+            self.killcam.forced = None;
             return;
         };
         match running {

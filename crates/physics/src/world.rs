@@ -3332,8 +3332,8 @@ impl CollisionWorld {
     }
 
     /// [`CollisionWorld::world_ray`] for a camera: the simulated bodies
-    /// (clutter: a bowl, a broom, a chair that can be pushed) do not stop
-    /// it, only what never moves (the landscape, walls, fixed props).
+    /// (clutter: a bowl, a broom, a chair that can be pushed; a corpse) do
+    /// not stop it, only what never moves (the landscape, walls, fixed props).
     pub fn camera_ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
         Some(to_game(self.cast_fixed(origin, dir, max)?.1.time_of_impact))
     }
@@ -3375,8 +3375,9 @@ impl CollisionWorld {
                     .and_then(|(h, b)| Some((h, u64::try_from(b.user_data).ok()?)))
                     .is_some_and(|(h, id)| self.bodies.get(&id).is_some_and(|d| d.handle == h))
         };
+        // The dynamic ones left are ragdolls: a corpse stops no camera.
         let queries = self.physics.query_pipeline_with_filter(
-            QueryFilter::default()
+            QueryFilter::exclude_dynamic()
                 .exclude_sensors()
                 .predicate(&is_fixed),
         );
