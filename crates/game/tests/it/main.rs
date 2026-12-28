@@ -87,6 +87,7 @@ mod jail;
 mod jail_real;
 mod journal;
 mod journal_real;
+mod keep_collapse_real;
 mod killmove_real;
 mod launcher_real;
 mod lever_no_anim_real;

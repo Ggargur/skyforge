@@ -586,8 +586,8 @@ pub struct CellRef {
     pub teleport: Option<DoorLink>,
     /// The base object is a door: its collision follows its open state.
     pub door: bool,
-    /// The base object is an activator, a dragon perch or a bench: its
-    /// model may have a graph.
+    /// The base object is an activator, a movable static, a dragon perch or
+    /// a bench: its model may have a graph.
     pub activator: bool,
     /// The base object is a bench (`crate::objects::mark_furniture`).
     pub bench: bool,
@@ -672,7 +672,7 @@ pub fn cell_refs_with(
         r.base = Some(i.base);
         r.teleport = i.teleport;
         r.door = &i.base_type.0 == b"DOOR";
-        r.activator = &i.base_type.0 == b"ACTI";
+        r.activator = matches!(&i.base_type.0, b"ACTI" | b"MSTT");
     }
     for a in &scene.actors {
         let r = entry(a.reference, &mut out);

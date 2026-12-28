@@ -259,9 +259,10 @@ quest still hears the dragon's landing after a load.
 
 ### Objects that move
 
-A loaded `ACTI` whose model names a behavior project
+A loaded `ACTI` or `MSTT` whose model names a behavior project
 (`BSBehaviorGraphExtraData`: levers, pull chains, portcullises, puzzle
-pillars) has a graph too, run by the same code as the actors'
+pillars; of the movable statics the hall that falls in on Helgen's keep,
+barriers and fire pillars) has a graph too, run by the same code as the actors'
 (`sky_game::objects`). Its events reach scripts, the nodes its animations
 move are drawn moved, and their collision goes with them. Only a graph on
 its way somewhere is stepped, so one standing still costs nothing per frame;
