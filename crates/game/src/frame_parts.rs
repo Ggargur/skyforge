@@ -109,13 +109,22 @@ impl FrameParts {
             return None;
         }
         let rate = count as f32 * 1000.0 / whole;
-        let mut out =
-            format!("last {count} frames: {rate:.1} frames a second\nms: median, worst");
         let names = PARTS.iter().map(|p| p.1).chain(["other", "frame"]);
-        for (i, name) in names.enumerate() {
-            let mut t: Vec<f32> = rows.clone().map(|row| row[i]).collect();
-            t.sort_by(f32::total_cmp);
-            let _ = write!(out, "\n{name}: {:.2}, {:.2}", t[count / 2], t[count - 1]);
+        let mut parts: Vec<String> = names
+            .enumerate()
+            .map(|(i, name)| {
+                let mut t: Vec<f32> = rows.clone().map(|row| row[i]).collect();
+                t.sort_by(f32::total_cmp);
+                format!("{name} {:.1}/{:.1}", t[count / 2], t[count - 1])
+            })
+            .collect();
+        // The whole first, then two parts a line: the console's window
+        // shows eight lines.
+        let mut out = format!("last {count} frames: {rate:.1} frames a second");
+        let frame = parts.pop().unwrap_or_default();
+        let _ = write!(out, "\nms, median/worst: {frame}");
+        for two in parts.chunks(2) {
+            let _ = write!(out, "\n{}", two.join(", "));
         }
         Some(out)
     }
@@ -201,8 +210,9 @@ mod tests {
         let r = f.last(3).expect("frames");
         // 60 ms of 3 frames.
         assert!(r.starts_with("last 3 frames: 50.0 frames a second"), "{r}");
-        assert!(r.contains("AI walking: 2.00, 9.00"), "{r}");
-        assert!(r.contains("frame: 18.00, 25.00"), "{r}");
+        assert!(r.contains("AI walking 2.0/9.0, AI rest 0.0/0.0"), "{r}");
+        assert!(r.contains("median/worst: frame 18.0/25.0"), "{r}");
+        assert!(r.lines().count() <= 8, "{r}");
         assert!(f.last(1000).expect("frames").starts_with("last 4 frames"));
     }
 
