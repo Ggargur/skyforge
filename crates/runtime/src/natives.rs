@@ -440,7 +440,14 @@ fn is_objective_failed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, Stri
 
 fn is_running(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_quest(st, c)?;
-    Ok(Value::Bool(st.quest_state(id).running))
+    Ok(Value::Bool(
+        st.quest_state(id).running && !st.stopping.contains(&id),
+    ))
+}
+
+fn is_stopping(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
+    let id = this_quest(st, c)?;
+    Ok(Value::Bool(st.stopping.contains(&id)))
 }
 
 fn is_completed(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -1134,7 +1141,8 @@ fn function(class: &str, name: &str) -> Option<Native> {
         ("Quest", "CompleteQuest") => complete_quest,
         ("Quest", "Start") => start,
         ("Quest", "Stop") => stop,
-        ("Quest", "IsStarting" | "IsStopping") => not_in_transition,
+        ("Quest", "IsStarting") => not_in_transition,
+        ("Quest", "IsStopping") => is_stopping,
         ("Quest", "GetAlias") => get_alias,
         ("Alias", "GetOwningQuest") => get_owning_quest,
         ("Alias", "GetName") => alias_name,

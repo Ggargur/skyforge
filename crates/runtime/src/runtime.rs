@@ -10,7 +10,7 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::{
     Handle, NativeCall, ObjRef, ScriptSource, StackId, StackStatus, UpdateStats, Value, Vm, VmLog,
 };
-use sky_records::quest::{AliasKind, STAGE_SHUT_DOWN};
+use sky_records::quest::AliasKind;
 use sky_world::World;
 
 use crate::SLICE_OPS;
@@ -932,7 +932,7 @@ impl Runtime {
             let Some(sd) = def.stage(stage) else {
                 return;
             };
-            let stop = sd.flags & STAGE_SHUT_DOWN != 0;
+            let stop = crate::quest::is_shut_down(sd);
             // Set in a run that was reset before the stage's work came up:
             // the fragments run, the new run takes no flags or log.
             let current = st.quest_state(quest).stages_done.contains(&stage);
@@ -986,7 +986,7 @@ impl Runtime {
             (fragments, stop)
         };
         if fragments.is_empty() && stop {
-            lock(&self.shared).stop_quest(quest);
+            lock(&self.shared).finish_stop(quest);
         }
         for (script, f) in fragments {
             self.run_fragment(quest, &script, &f, stop);
@@ -1064,7 +1064,7 @@ impl Runtime {
             if let Some(q) = stop
                 && !self.fragments.iter().any(|&(_, s)| s == Some(q))
             {
-                lock(&self.shared).stop_quest(q);
+                lock(&self.shared).stop_after_fragment(q);
             }
         }
         lock(&self.shared).dialogue.fragment_targets.retain(|f| {

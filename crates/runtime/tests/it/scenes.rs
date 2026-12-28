@@ -146,9 +146,10 @@ fn quest(id: u32, edid: &str, aliases: &[Vec<u8>]) -> Vec<u8> {
     for a in aliases {
         b.extend(a.clone());
     }
-    for stage in [10u16, 20] {
+    // Stage 30 of the scenes' quest is its shut-down stage.
+    for stage in [10u16, 20, 30] {
         let mut i = stage.to_le_bytes().to_vec();
-        i.extend([0, 0]);
+        i.extend([if stage == 30 && id == Q_SCENES { 4 } else { 0 }, 0]);
         b.extend(sub(b"INDX", &i));
     }
     record(b"QUST", 0, id, &b)
@@ -985,6 +986,7 @@ fn a_scene_stops_its_quest_after_its_end_fragment() {
     secs(&mut rt, 0.1);
     assert!(traces(&mut rt).contains(&"scene end".to_owned()));
     assert!(!running(&rt));
+    assert_eq!(rt.quest(own(Q_SCENES)).expect("q").stages_done, [30]);
 }
 
 #[test]
