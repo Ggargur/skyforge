@@ -381,6 +381,7 @@ fn what_scripts_play_is_drawn_on_actors_and_things_and_stops() {
         emittance: None,
         alternate: None,
         water: None,
+        still: false,
     });
     let mut fx = SpellFx::default();
     let draw = |rt: &Runtime,

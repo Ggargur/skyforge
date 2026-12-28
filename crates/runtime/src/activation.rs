@@ -118,6 +118,8 @@ pub(crate) fn decide(
         "Actor" | "TalkingActivator" => (DefaultAction::Talk, None),
         "Weapon" | "Armor" | "Ammo" | "MiscObject" | "Key" | "Potion" | "Ingredient"
         | "SoulGem" | "Scroll" => (DefaultAction::PickUp, None),
+        // A spell tome is picked up instead
+        // (`Runtime::default_processing`).
         "Book" => (DefaultAction::Read, None),
         "Furniture" => (DefaultAction::UseFurniture, None),
         "Flora" | "TreeObject" => (DefaultAction::Harvest, None),

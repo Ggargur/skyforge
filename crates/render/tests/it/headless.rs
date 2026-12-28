@@ -59,6 +59,7 @@ fn barrel_at(x: f32) -> Instance {
         model: "Meshes\\Clutter\\Barrel01.nif".into(),
         transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
         emittance: None,
+        still: false,
     }
 }
 
@@ -161,6 +162,7 @@ fn renders_vanilla_barrel() {
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
             emittance: None,
+            still: false,
         }],
         512,
         "barrel01",
@@ -186,6 +188,7 @@ fn gamma_is_default_and_linear_is_opt_in() {
             model: "meshes/clutter/barrel01.nif".into(),
             transform: Mat4::IDENTITY,
             emittance: None,
+            still: false,
         }]
     };
     let (g, gc) = render(&gpu, barrel(), 256, "barrel01-gamma", ShadingSpace::Gamma);
@@ -210,6 +213,7 @@ fn own_emit_without_a_glow_map_keeps_the_texture() {
             model: "meshes/plants/nirnroot01.nif".into(),
             transform: Mat4::IDENTITY,
             emittance: None,
+            still: false,
         }],
         256,
         "nirnroot01",
@@ -257,6 +261,7 @@ fn external_emittance_colours_the_glow_of_whiterun_windows() {
         model: "meshes/architecture/whiterun/wrbuildings/wrhouseblacksmith01.nif".into(),
         transform: Mat4::IDENTITY,
         emittance,
+        still: false,
     };
     let shot = |emittance: Option<u64>, color: Option<[f32; 3]>, name: &str| {
         let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
@@ -314,6 +319,7 @@ fn renders_instanced_and_alpha_tested_meshes() {
         model: pine_path(),
         transform: Mat4::from_translation(Vec3::new(0.0, 120.0, 0.0)),
         emittance: None,
+        still: false,
     });
     let (_, coverage) = render(
         &gpu,
@@ -341,6 +347,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
             model: pine.clone(),
             transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
             emittance: None,
+            still: false,
         },
     ]);
     stream(&mut scene, &mut renderer, "evict-before");
@@ -370,6 +377,7 @@ fn unused_assets_are_evicted_over_budget_and_stream_back() {
         model: pine,
         transform: Mat4::from_translation(Vec3::new(0.0, 300.0, 0.0)),
         emittance: None,
+        still: false,
     }]);
     stream(&mut scene, &mut renderer, "evict-reload");
     let back = scene.stats();
@@ -478,6 +486,7 @@ fn steel_weapons_reflect_their_cube_map() {
         model: "meshes/weapons/steel/steelgreatsword.nif".into(),
         transform: Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2),
         emittance: None,
+        still: false,
     }]);
     stream(&mut scene, &mut renderer, "steelgreatsword");
     let (shiny, _) = draw(&gpu, &mut renderer, &scene, 256, "steelgreatsword_env");

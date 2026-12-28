@@ -369,6 +369,7 @@ fn renders_facegen_and_built_heads_side_by_side() {
                 emittance: None,
                 alternate: None,
                 water: None,
+                still: false,
             }
         };
         let mut scene = Scene::new(Arc::clone(&vfs), 4);

@@ -487,3 +487,18 @@ fn a_corpses_prompt_is_ssearch_and_its_name_or_its_templates() {
         Some("Pickpocket Bandit")
     );
 }
+
+#[test]
+fn a_spell_tome_is_taken_and_a_book_is_read() {
+    use sky_world::item_fixture::{SKILL_BOOK, TOME, iid, items_world};
+    let w = items_world().expect("world");
+    let n = Names::default();
+    let prompt = |book, owned| n.activate_text_for(&w, iid(book), None, false, None, owned);
+    let first = |text: Option<String>| {
+        let text = text.expect("a prompt");
+        text.split(' ').next().unwrap_or_default().to_owned()
+    };
+    assert_eq!(first(prompt(TOME, false)), "Take");
+    assert_eq!(first(prompt(TOME, true)), "Steal");
+    assert_eq!(first(prompt(SKILL_BOOK, false)), "Read");
+}

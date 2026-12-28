@@ -155,6 +155,7 @@ fn the_quiver_is_on_the_back_and_the_arrow_in_the_hand_only_nocked() {
             view_model,
             ..ActorRecipe::default()
         })),
+        still: false,
     };
     // Bolts: the quiver alone, nothing on the crossbow.
     let mut bolts = actor("actors/b", "character/character assets", false);

@@ -3157,6 +3157,7 @@ mod tests {
                 skeleton: "meshes/s.nif".into(),
                 ..Default::default()
             })),
+            still: false,
         };
         scene.add_instances([actor("a")]);
         scene.skeletons.wait_idle(T);

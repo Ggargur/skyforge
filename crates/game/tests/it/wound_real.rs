@@ -52,6 +52,7 @@ fn a_blow_lands_on_the_body_as_it_is_posed() {
                 alternate: None,
                 water: None,
                 emittance: None,
+                still: false,
             }]);
             assert!(scene.wait_idle(&mut renderer, Duration::from_secs(120)));
             let from = Vec3::new(1000.0, 300.0, 0.0);

@@ -489,6 +489,7 @@ impl<A: AudioOut> Session<A> {
             // Nothing brings the summons back: their references go.
             saves::drop_summons_without_ai(&l.world, &mut l.runtime);
         }
+        saves::put_back_statics(&l.world, &mut l.runtime);
         saves::apply_world(
             std::mem::take(&mut l.world),
             self.ai.as_mut(),

@@ -642,6 +642,10 @@ impl Runtime {
             _ => base.map_or("Form", |b| st.form_type(b)),
         };
         let (mut action, open) = activation::decide(target, &facts, ignore_block);
+        // A tome is not read where it lies: it is picked up.
+        if action == DefaultAction::Read && base.is_some_and(|b| st.world.is_spell_tome(b)) {
+            action = DefaultAction::PickUp;
+        }
         // Nothing is left to harvest.
         if action == DefaultAction::Harvest && st.harvested.contains(&target) {
             action = DefaultAction::None;
@@ -1439,6 +1443,22 @@ impl Runtime {
         angle: [f32; 3],
     ) -> bool {
         lock(&self.shared).report_place(id, position, angle, None, true)
+    }
+
+    /// Puts the reference of a `STAT` back where its record places it,
+    /// silently. A save made while physics could push a static holds the
+    /// place it was pushed to. False when `id` is no `STAT`'s reference.
+    pub fn put_back_static(&mut self, id: GlobalFormId) -> bool {
+        let mut st = lock(&self.shared);
+        let is_static = st
+            .reference(id)
+            .and_then(|r| r.base)
+            .and_then(|b| st.world.with_record(b, |info, _| info.signature.0))
+            .is_some_and(|s| s.is_ok_and(|s| &s == b"STAT"));
+        let Some(home) = st.load_ref(id).filter(|_| is_static) else {
+            return false;
+        };
+        st.report_place(id, home.position, home.angle, None, false)
     }
 
     /// [`Runtime::set_reference_placement`] into `cell` (an interior, or a

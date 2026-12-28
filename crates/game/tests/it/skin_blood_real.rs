@@ -108,6 +108,7 @@ fn show(renderer: &mut Renderer, scene: &mut Scene, recipe: &ActorRecipe) {
         alternate: None,
         water: None,
         emittance: None,
+        still: false,
     }]);
     assert!(scene.wait_idle(renderer, Duration::from_secs(120)));
 }

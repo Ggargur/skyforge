@@ -36,6 +36,9 @@ pub struct Instance {
     /// the model's `BSWaterShaderProperty` shapes are drawn with. `None`
     /// (or an id with no style): the scene's mesh water style.
     pub water: Option<u64>,
+    /// The reference of a `STAT`: nothing of it moves, whatever bodies
+    /// its model has. The renderer does not read it.
+    pub still: bool,
 }
 
 impl Instance {
@@ -48,6 +51,7 @@ impl Instance {
             emittance: None,
             alternate: None,
             water: None,
+            still: false,
         }
     }
 }
