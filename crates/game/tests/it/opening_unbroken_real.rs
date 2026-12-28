@@ -26,6 +26,7 @@ const UPSTAIRS: glam::Vec3 = glam::Vec3::new(17250.0, -84050.0, 8850.0);
 const ALDUIN: u32 = 30;
 const HEADSMAN: u32 = 47;
 const RALOF: u32 = 12;
+const ULFRIC: u32 = 13;
 const HADVAR: u32 = 1;
 /// `MQ101DragonAttack`.
 const ATTACK: GlobalFormId = GlobalFormId(0x000D_0593);
@@ -226,6 +227,13 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
     assert!((7.0..7.5).contains(&hour), "{hour}");
 
     run_to(&mut r, 95);
+    // Off the carts the prisoners' hands stay bound: the offset their exit
+    // clips ask for while still in the cart state.
+    for prisoner in [RALOF, ULFRIC] {
+        let id = alias(&r, prisoner);
+        let ai = r.console(&format!("ai {:08x}", id.0));
+        assert!(ai.contains("offsetboundstanding.hkx"), "{ai}");
+    }
     save_as(&mut r, "walking");
     // The one the player is under no truce with must not turn on it.
     let ralof = alias(&r, RALOF);
@@ -250,6 +258,13 @@ fn a_new_game_reaches_stage_160_with_no_load_and_from_saves_on_the_way() {
         assert_ne!(rt.combat_target(ralof), Some(me), "Ralof turned");
     };
     up(&mut r);
+    // And stage 100 lets Ralof and Ulfric loose (`OffsetStop`).
+    for prisoner in [RALOF, ULFRIC] {
+        let id = alias(&r, prisoner);
+        let ai = r.console(&format!("ai {:08x}", id.0));
+        assert!(!ai.contains("offsetboundstanding.hkx"), "{ai}");
+        assert!(!ai.contains("AnimObjectCuff"), "{ai}");
+    }
 
     load(&mut r, "flying", 120);
     // The save keeps the quest's registration for the landing. The clip is

@@ -941,6 +941,42 @@ fn a_load_takes_the_block_down_in_both_views() {
     }
 }
 
+/// Another game loaded while the hands are bound off the cart, or in the
+/// frame that binds them: the player of that game has them free.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_lets_go_of_bound_hands() {
+    let Some((third, _)) = male() else { return };
+    let mut driver = AiDriver::new(AiConfig::default());
+    driver.set_player_graph(Some(PlayerGraph::new(third)));
+    let f = PlayerFrame {
+        grounded: true,
+        ..PlayerFrame::default()
+    };
+    let me = GlobalFormId::new(0, 0x14);
+    let stand = |d: &mut AiDriver, seconds: f32| {
+        for _ in 0..(seconds / DT) as usize {
+            d.animate_player(&f, DT, GlobalFormId::new(0, 7));
+        }
+        playing(d.player_graph().expect("a graph"))
+    };
+    let bound = "offsetboundstanding.hkx";
+    for event in ["OffsetBoundStandingStart", "OffsetBoundStandingCartStart"] {
+        stand(&mut driver, 1.0);
+        driver.send_to_graph(me, me, event);
+        let clips = stand(&mut driver, 1.0);
+        assert!(any(&clips, bound), "{event}: {clips:?}");
+        driver.forget_fights();
+        let clips = stand(&mut driver, 1.0);
+        assert!(!any(&clips, bound), "{event}: {clips:?}");
+
+        driver.send_to_graph(me, me, event);
+        driver.forget_fights();
+        let clips = stand(&mut driver, 1.0);
+        assert!(!any(&clips, bound), "{event}, not taken yet: {clips:?}");
+    }
+}
+
 /// The graph of an NPC that sneaks plays the sneaking clips, standing and
 /// walking.
 #[test]

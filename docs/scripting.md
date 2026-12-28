@@ -259,9 +259,10 @@ quest still hears the dragon's landing after a load.
 
 ### Objects that move
 
-A loaded `ACTI` whose model names a behavior project
+A loaded `ACTI` or `MSTT` whose model names a behavior project
 (`BSBehaviorGraphExtraData`: levers, pull chains, portcullises, puzzle
-pillars) has a graph too, run by the same code as the actors'
+pillars; of the movable statics the hall that falls in on Helgen's keep,
+barriers and fire pillars) has a graph too, run by the same code as the actors'
 (`sky_game::objects`). Its events reach scripts, the nodes its animations
 move are drawn moved, and their collision goes with them. Only a graph on
 its way somewhere is stepped, so one standing still costs nothing per frame;
@@ -465,13 +466,20 @@ idles hold the body at its seat from there. It neither walks nor falls.
 global wildcards of the behavior graph's cart machine. An exit idle walks
 the root out by the clip's root motion; when the clip is over the ride ends
 on the ground, the scripts get `ExitCartEnd` and the packages go on. The
-player's view is from the head of the idle, turns with the cart, and the
-body is not drawn from there in first person. The way the seated player
-faces is the body's (`NPC COM`) in the idle; with no cart idle playing (not
-yet, or after a load of a save that keeps none) it stays as it was against
-the cart. Graphs are not saved, so the `IdleCart...` event each rider was
-last told (`PlayIdle`, `SendAnimationEvent`) is, and a load tells it to the
-rider's graph again.
+prisoners' exit clips also raise `OffsetBoundStandingStart` or
+`...CartStart` before their end, while the graph is still in its cart state
+where no arm machine runs: the event is sent again once the graph has left
+it, so they stand and walk with their hands bound (TODO(unverified): how the
+original carries it over). Stage 100's `OffsetStop` lets Ralof and Ulfric
+loose. Graph states are not saved, so after a load their hands hang free;
+the player's graph outlives the load and is made to let go. The player's
+view is from the head of the idle, turns with the cart, and the body is not
+drawn from there in first person. The way the seated player faces is the
+body's (`NPC COM`) in the idle; with no cart idle playing (not yet, or after
+a load of a save that keeps none) it stays as it was against the cart.
+Graphs are not saved, so the `IdleCart...` event each rider was last told
+(`PlayIdle`, `SendAnimationEvent`) is, and a load tells it to the rider's
+graph again.
 
 ## The player's controls
 

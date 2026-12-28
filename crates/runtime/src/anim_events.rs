@@ -47,8 +47,8 @@
 //!   the graph does: the graphs start over, so the awaited event may never
 //!   come (the save lists the waiting stacks; one from a save made before
 //!   they were listed stays suspended).
-//! * A loaded `ACTI` whose model names a behavior project has a graph too
-//!   (levers, gates, pillars: the host's `objects` module). It starts in
+//! * A loaded `ACTI` or `MSTT` whose model names a behavior project has a graph too
+//!   (levers, gates, pillars, falling rocks: the host's `objects` module). It starts in
 //!   the project's start state, or in the state it was left in
 //!   ([`crate::object_state`]). A `PlayAnimationAndWait` on one at rest
 //!   whose state ignores the event returns false at once
@@ -60,9 +60,10 @@
 //!
 //! Unverified: `PlayIdle` does not check the idle's conditions;
 //! `PlayAnimation` and `SendAnimationEvent` report success when the graph
-//! knows the event, not when a state takes it; only actors, the player
-//! and activators get a graph, so `PlayAnimation` on a door or a trap
-//! whose base is not an `ACTI` returns false at once.
+//! knows the event, not when a state takes it; only actors, the player,
+//! activators and movable statics get a graph, so `PlayAnimation` on a door
+//! or a trap whose base is neither an `ACTI` nor an `MSTT` returns false at
+//! once.
 //!
 //! [`Runtime::set_animation_graph`]: crate::Runtime::set_animation_graph
 //! [`Runtime::animation_events`]: crate::Runtime::animation_events
