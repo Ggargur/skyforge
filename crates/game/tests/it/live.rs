@@ -654,7 +654,13 @@ fn in_the_morning_she_walks_back_through_the_door_near_the_player() {
 /// #288): she goes on from where her way brought her, not moved there.
 #[test]
 fn one_on_its_way_is_not_moved_when_its_cell_loads() {
-    let mut g = Game::new(5.9);
+    // A read that is never in by the frame that asks for it.
+    let read = records();
+    let slow: CellReader = Arc::new(move |cell| {
+        std::thread::sleep(Duration::from_millis(50));
+        read(cell)
+    });
+    let mut g = Game::with(5.9, slow);
     g.until(|g| g.ai.away(gid(ACTOR)).is_some());
     g.go_to_town();
     g.until(|g| g.running());
@@ -667,7 +673,7 @@ fn one_on_its_way_is_not_moved_when_its_cell_loads() {
     g.go_to_inn();
     g.frame();
     assert!(!g.running());
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(500));
     g.hour = 5.9;
     g.frame();
     // She goes on through the door she is at, and walks from there.
