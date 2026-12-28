@@ -172,6 +172,7 @@ the commands.
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
 | `additem <item> <count>`, `equipitem <item>`, `addspell <spell>` | as a script's `AddItem`; as `--equip` (an NPC's drawn look does not follow, as with a script's `EquipItem`); as `AddSpell` |
 | `setstage <quest> <stage>` | as `SetStage` |
+| `stagger` (ours) | the actor reels, as from a power attack; `player.stagger` too |
 | `setav <name> <value>`, `kill`, `resurrect`, `unlock` | the actor value's base; as `Kill` with no killer; as `Resurrect` (refused once the player's death is under way); unlocks |
 | `coc <cell>`, `player.moveto <ref> [x y z]` | one trip, as a load door's; refused while fast travel could not start. `coc` arrives at the `COCMarkerHeading`, else the newest `XMarkerHeading` or `XMarker` (CK wiki "CenterOnCell") |
 | `tfc [1]` | the original's free camera (UESP "Skyrim:Console"), and back: the movement keys and the mouse fly it (no menu up), the player stands, and his other keys still act; `1` also stops the world. Only the picture moves: aim, ears, scripts' sight and the loaded cells stay the player's, whose body is drawn. A load or going to another space puts it back |

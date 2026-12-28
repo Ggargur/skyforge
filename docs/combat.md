@@ -331,6 +331,24 @@ otherwise slide round the foe and leave the attacker behind it (a giant's
 power attack moves 327 units). TODO(unverified): what stops a lunge in the
 original.
 
+#### The player staggered
+
+A power attack, a bash, a stagger effect or `KnockAreaEffect`, a shout's push,
+a trap that staggers and an explosion that knocks down stagger the player too
+(`sky_game::combat::stagger`): its own graphs, in first person and third, get
+`staggerStart` (with `staggerMagnitude` when an effect says how strong) and end
+it on `staggerStop`, about 1.25 s later with the vanilla graph. The equip
+cleared `bAttached` and `currentDefaultState`, so both are told again with the
+stagger: without them the graph takes no attack afterwards. Meanwhile its
+swing, draw, block, casts and shout end, and it can neither fight, sprint nor
+jump; it still walks (UESP "Skyrim:Combat", "Staggering", which wants that
+verified). A load ends a stagger: it is not saved. The console's `stagger`
+does it by hand.
+
+TODO(unverified): the player follows the others' rule, so a power attack
+staggers through a block, and armor's weight counts for nothing. UESP
+"Skyrim:Block" says blocking reduces staggering, with no rule given.
+
 #### After a stagger
 
 The human graphs go back to the readied weapon by themselves. The draugr,

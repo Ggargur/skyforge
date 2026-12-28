@@ -359,6 +359,19 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     }
     let mut eye = f.eye;
     let can_act = !out.paralyzed && !f.turn.is_dead();
+    if can_act {
+        f.driver.combat.advance_player_stagger(f.dt);
+        for told in f.driver.combat.take_player_stagger() {
+            f.driver.player_act(told);
+        }
+    } else {
+        f.driver.combat.drop_player_stagger();
+    }
+    if f.driver.combat.player_staggered() {
+        // No release will end what a button held up.
+        f.turn.buttons.clear();
+        acts.retain(|&a| hands_free(a));
+    }
     if !can_act {
         // No release will end what a button held up.
         f.turn.buttons.clear();
@@ -857,7 +870,7 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
 /// What a swimmer cannot do: fight, cast, shout or sneak, and what it
 /// held up ends.
 fn swim_hands(f: &mut CombatFrame<'_, '_>, acts: &mut Vec<Act>) {
-    acts.retain(|&a| allowed_swimming(a));
+    acts.retain(|&a| hands_free(a));
     f.turn.buttons.clear();
     let (blocking, drawing) = f.driver.combat.player_drop();
     if blocking {
@@ -874,7 +887,9 @@ fn swim_hands(f: &mut CombatFrame<'_, '_>, acts: &mut Vec<Act>) {
     f.driver.combat.drop_player_casts();
 }
 
-fn allowed_swimming(act: Act) -> bool {
+/// Whether `act` needs neither hands nor voice: a swimmer and a staggered
+/// player can do it.
+fn hands_free(act: Act) -> bool {
     !matches!(
         act,
         Act::Attack

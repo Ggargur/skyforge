@@ -407,6 +407,36 @@ fn worn_weight_and_speed_mult_slow_the_chase() {
     assert!((half / free - 0.5).abs() < 0.02, "{half} {free}");
 }
 
+/// A power attack staggers the player, a normal one does not.
+#[test]
+fn a_power_attack_staggers_the_player() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut a = arena(gear, Vec3::new(80.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 100_000.0);
+    a.driver.combat.start(a.npc, player);
+    let (mut power, mut normal) = (false, false);
+    for _ in 0..40 {
+        let blows = a.run(30.0, |_, blows| !blows.is_empty());
+        let hit = blows.first().expect("a blow");
+        assert_eq!(a.driver.combat.player_staggered(), hit.power, "{hit:?}");
+        power |= hit.power;
+        normal |= !hit.power;
+        if power && normal {
+            break;
+        }
+        // A load ends it; the fight starts over.
+        a.driver.combat.loaded();
+        assert!(!a.driver.combat.player_staggered());
+        a.driver.combat.start(a.npc, player);
+    }
+    assert!(power && normal, "{power} {normal}");
+}
+
 const CUIRASS_WORN: WornArmor = WornArmor {
     rating: 2500,
     armor_type: 1,

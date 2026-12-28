@@ -610,7 +610,7 @@ impl<A: AudioOut> Session<A> {
         input.pitch = self.camera.pitch;
         // A swimmer does not jump, nor does one the shout carries: its
         // clip would be cut.
-        jump &= !self.rig.swimming() && !self.rig.player().dashing();
+        jump &= !self.rig.swimming() && !self.rig.player().dashing() && !self.player_staggered();
         // On furniture the jump key only gets up.
         if jump
             && !self.play.noclip
@@ -690,6 +690,7 @@ impl<A: AudioOut> Session<A> {
             && !self.furniture.busy()
             && !self.over_encumbered()
             && !self.turn.is_dead()
+            && !self.player_staggered()
             && !self.play.winded;
         let rt = (self.scripts.as_mut()).and_then(|s| s.host.runtime_mut())?;
         let me = rt.player();

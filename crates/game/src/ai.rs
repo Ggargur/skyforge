@@ -2250,6 +2250,7 @@ impl AiDriver {
         };
         g.update(frame, dt);
         self.combat.player_power_heard(g);
+        self.combat.player_stagger_heard(g);
         let first = self.footsteps.len();
         let told = self.anim_events.len();
         let heard = self.sounds.len();

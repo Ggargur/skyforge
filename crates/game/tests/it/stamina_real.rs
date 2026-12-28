@@ -147,6 +147,70 @@ fn armor_slows_a_run() {
     assert!((half - runs[2] / 2.0).abs() < 2.0, "{half} {runs:?}");
 }
 
+/// Whether the player reels.
+fn reels(r: &Headless) -> bool {
+    r.session.player_staggered()
+}
+
+/// The player's own graph plays a stagger and ends it, in both views; it
+/// swings, blocks, sprints and jumps to no effect meanwhile, and a load
+/// ends one.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_player_staggers_in_both_views() {
+    let Some(mut r) = start(Place::Grid("Tamriel", (4, -3)), |_| {}) else {
+        return;
+    };
+    say(&mut r, "player.additem IronSword 1");
+    say(&mut r, "player.equipitem IronSword");
+    r.step(&Input::act(Act::Ready));
+    r.wait(120);
+    r.quicksave();
+    for third in [false, true] {
+        if third {
+            r.step(&Input::act(Act::View));
+            r.wait(60);
+        }
+        say(&mut r, "player.stagger");
+        r.wait(2);
+        assert!(reels(&r), "third {third}");
+        let full = stamina(&r);
+        r.step(&Input::act(Act::Power));
+        r.step(&Input::act(Act::Block));
+        r.wait(2);
+        assert_eq!(stamina(&r), full, "no power attack");
+        assert!(!r.session.player_blocks(), "no block");
+        let mut frames = 4;
+        while reels(&r) && frames < 600 {
+            r.wait(1);
+            frames += 1;
+        }
+        eprintln!("third {third}: {:.2} s", frames as f32 * DT);
+        assert!((0.3..3.5).contains(&(frames as f32 * DT)), "{frames}");
+        // And it fights again.
+        r.wait(60);
+        r.step(&Input::act(Act::Power));
+        r.wait(2);
+        assert!(stamina(&r) < full - 30.0, "{} {full}", stamina(&r));
+        r.wait(1500);
+    }
+    // Raised block, staggered: it comes down, and a load ends the reel.
+    r.step(&Input::act(Act::Block));
+    r.wait(30);
+    say(&mut r, "player.stagger");
+    r.wait(2);
+    assert!(reels(&r) && !r.session.player_blocks());
+    r.quicksave();
+    r.wait(2);
+    r.quickload();
+    r.wait(2);
+    assert!(!reels(&r), "a load ends it");
+    r.wait(120);
+    r.step(&Input::act(Act::Power));
+    r.wait(2);
+    assert!(stamina(&r) < 70.0, "it fights after the load: {}", stamina(&r));
+}
+
 /// Over a second, after half a second to get going: how far the player
 /// went and what stamina it took.
 fn pace(r: &mut Headless) -> (f32, f32) {

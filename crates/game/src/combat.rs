@@ -178,6 +178,7 @@ mod package_act;
 mod package_weapon;
 pub mod player_turn;
 pub mod shout;
+mod stagger;
 pub mod style;
 pub mod summon;
 pub mod swing;
@@ -1239,6 +1240,15 @@ impl Fighter {
     }
 }
 
+/// Whether a blow of `kind` staggers: a power attack or a bash.
+fn staggers(kind: BlowKind, power: bool) -> bool {
+    match kind {
+        BlowKind::Melee => power,
+        BlowKind::Bash => true,
+        BlowKind::Shot | BlowKind::Spell => false,
+    }
+}
+
 /// How a hit was dealt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlowKind {
@@ -1600,6 +1610,8 @@ pub struct PlayerFight {
     swing: Option<swing::PlayerSwing>,
     /// The next swing of a combo started.
     chained: bool,
+    /// Its stagger under way ([`stagger`]).
+    stagger: Option<stagger::Stagger>,
 }
 
 /// The player as the others sense it, and what they make of it.
@@ -2178,7 +2190,9 @@ impl Combat {
 
     /// Staggers a running actor, as a blow does.
     pub fn stagger_actor(&mut self, actor: GlobalFormId) {
-        if let Some(f) = self.fighters.get_mut(&actor) {
+        if actor == GlobalFormId::new(0, crate::player_body::PLAYER_REF) {
+            self.stagger_player(actor, None);
+        } else if let Some(f) = self.fighters.get_mut(&actor) {
             f.stagger();
         }
     }
@@ -2264,6 +2278,7 @@ impl Combat {
         self.player.revision = None;
         self.player.ammo = None;
         self.player.sneaking = false;
+        self.drop_player_stagger();
         self.stealth = Stealth::default();
         self.arrests.clear();
         self.unreported.clear();
@@ -2450,6 +2465,7 @@ impl Combat {
             .iter()
             .filter(|(_, f)| f.phase == Phase::Staggered)
             .map(|(&id, _)| id)
+            .chain(self.player_staggered().then(|| rt.player()))
             .collect();
         let mut guarding: std::collections::HashSet<GlobalFormId> = self
             .fighters
@@ -4830,6 +4846,7 @@ impl Combat {
     /// its graph is to be told of it (a killmove's pair takes the graph
     /// over, and tells it nothing).
     pub fn release_player(&mut self) -> Vec<PlayerAct> {
+        self.drop_player_stagger();
         self.player_end_swing();
         let mut told = Vec::new();
         if self.player.draw.take().is_some() {
@@ -5298,6 +5315,8 @@ impl Combat {
             if !matches!(outcome, HitOutcome::Damaged(_)) {
                 self.player.blocking = false;
                 self.player.draw = None;
+            } else if !s.quiet && staggers(s.kind, s.power) {
+                self.stagger_player(player, None);
             }
         } else if matches!(outcome, HitOutcome::Damaged(_)) && !s.quiet {
             // An arrow meant for someone else that hits a friend or an
@@ -5314,11 +5333,7 @@ impl Combat {
                 );
             // The target fights back; a power attack or a bash staggers it.
             let f = self.answer(rt, s.attacker, s.target, stray);
-            let staggers = match s.kind {
-                BlowKind::Melee => s.power,
-                BlowKind::Bash => true,
-                BlowKind::Shot | BlowKind::Spell => false,
-            };
+            let staggers = staggers(s.kind, s.power);
             // Nothing staggers one held by a killmove or paralysis, or
             // down. TODO(unverified): the original's rule; its graphs
             // play no stagger from those states.
