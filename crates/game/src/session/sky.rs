@@ -365,7 +365,7 @@ impl<A: AudioOut> Session<A> {
         self.bone_view().is_some() || self.head_camera().is_some()
     }
 
-    /// The view from the posed head, while the player is on furniture
+    /// The first person view from the pose, while the player is on furniture
     /// that keeps it in first person.
     fn head_camera(&self) -> Option<FlyCamera> {
         let (position, ahead, up, _) = self.furniture.head_view?;

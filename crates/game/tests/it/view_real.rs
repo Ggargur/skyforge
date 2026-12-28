@@ -153,8 +153,8 @@ fn the_seat_turns_with_the_cart_and_the_view_keeps_its_turn() {
     assert!((off - 150.0).abs() < 1.0, "{off}");
 }
 
-/// The opening's block, by itself: taken in third person, seen from its own
-/// head whatever the view key asks, and third person again once up.
+/// The opening's block, by itself: taken in third person, seen from the first
+/// person camera whatever the view key asks, and third person again once up.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn the_block_is_first_person_and_gives_the_view_back() {
@@ -178,8 +178,10 @@ fn the_block_is_first_person_and_gives_the_view_back() {
         s.player_on_furniture().is_some() && s.camera().position.z > 0.0
     });
     r.wait(240);
-    let (_, roll) = seen(&mut r);
-    assert!(roll != 0.0, "not from the head: {roll}");
+    // Sat down by itself, with no headsman to push it: the first person
+    // camera has not moved from the eye.
+    let (far, _) = seen(&mut r);
+    assert!(far < 40.0, "not from the first person camera: {far}");
     // The view key and the wheel do nothing under it.
     r.tap(KeyCode::KeyF);
     r.step(&Input {
@@ -187,6 +189,7 @@ fn the_block_is_first_person_and_gives_the_view_back() {
         ..Input::default()
     });
     r.wait(2);
+    assert!(seen(&mut r).0 < 40.0, "the view key took it");
     r.hold(KeyCode::KeyW, 30);
     r.until("the player up", 60, |s, _| {
         s.player_on_furniture().is_none()

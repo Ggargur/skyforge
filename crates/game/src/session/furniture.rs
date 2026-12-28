@@ -24,6 +24,8 @@ pub(super) const SIT_WAIT: u32 = 30;
 /// (no parent: it is in the space of the actor's root).
 const CAMERA_BONE: &str = "camera3rd [cam3]";
 const HEAD_BONE: &str = "NPC Head [Head]";
+/// The camera of the first person skeleton.
+const FIRST_CAMERA_BONE: &str = "Camera1st [Cam1]";
 
 /// Frames a scripted run's [`Session::sit`] waits for its marker.
 const SIT_WAIT_SCRIPTED: u32 = 3000;
@@ -284,7 +286,7 @@ impl<A: AudioOut> Session<A> {
                 Some((at, yaw))
             }
             Rise::Up { clip_end, marker } => {
-                // Seen from the head until now: the view ends the way the
+                // Seen from the pose until now: the view ends the way the
                 // body faces, with what the mouse had turned it by.
                 if let Some(head) = self.furniture.head_view {
                     let free = (self.camera.yaw - marker.yaw + PI).rem_euclid(TAU) - PI;
@@ -329,8 +331,26 @@ impl<A: AudioOut> Session<A> {
             .marker()
             .filter(|_| self.furniture.first_person);
         if let Some(marker) = on {
-            let posed = driver.camera_bone(graph.project(), graph.clips(), HEAD_BONE);
-            let rest = driver.bone_rest(graph.project(), HEAD_BONE);
+            // The first person's camera over the same clips, else the head.
+            let first = driver.view_graph().and_then(|view| {
+                let (third, first) = (graph.project(), view.project());
+                let clips = crate::player_furniture::first_person_clips(
+                    graph.clips(),
+                    &third.character.animations,
+                    &first.character.animations,
+                )?;
+                Some((
+                    driver.camera_bone(first, &clips, FIRST_CAMERA_BONE)?,
+                    driver.bone_rest(first, FIRST_CAMERA_BONE)?,
+                ))
+            });
+            let (posed, rest) = match first {
+                Some((posed, rest)) => (Some(posed), Some(rest)),
+                None => (
+                    driver.camera_bone(graph.project(), graph.clips(), HEAD_BONE),
+                    driver.bone_rest(graph.project(), HEAD_BONE),
+                ),
+            };
             // A frame with no clip to pose it keeps the last.
             if let (Some((at, turn)), Some(rest)) = (posed, rest) {
                 let (ahead, up) = crate::player_furniture::head_view(turn, rest);

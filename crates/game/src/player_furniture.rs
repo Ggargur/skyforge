@@ -35,10 +35,14 @@
 //! actor's camera bone until the player or its graph is up
 //! ([`PlayerFurniture::hear`]).
 //! On furniture with [`FORCE_FIRST_PERSON`] (the executioner's blocks are
-//! the only two) the view is from the posed head, its roll too
-//! ([`head_view`]), and the body is not drawn. TODO(unverified): that the
-//! original sees from the head, hides the whole body and lets the mouse
-//! turn the view from there; no public source says.
+//! the only two) the view is from the first person skeleton's camera bone,
+//! its roll too ([`head_view`]), posed by the first person clips of the
+//! files the graph plays ([`first_person_clips`]; `_1stperson` has all five
+//! `AOExecutionee` clips), else from the posed head; the body is not drawn.
+//! That camera looks up and rolled as UESP's picture of the block does
+//! (`File:SR-quest-Unbound 12.jpg`, by eye). TODO(unverified): that the
+//! original hides the whole body and lets the mouse turn the view from
+//! there.
 //!
 //! Other furniture that raises nothing keeps the third-person view, which
 //! is also what `FurnitureForce3rdPerson` asks, so that keyword is not
@@ -49,6 +53,7 @@ use std::f32::consts::{PI, TAU};
 
 use glam::{Quat, Vec3};
 use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat, Side};
+use sky_hkx::graph::ClipSample;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 
@@ -70,7 +75,7 @@ pub struct PlayerSeat {
 
 /// `FurnitureForce1stPerson` in `Skyrim.esm` (the default object `FFFP`,
 /// UESP "Skyrim Mod:Mod File Format/DOBJ"): on such furniture the view is
-/// the player's own head's.
+/// the player's own, in first person.
 pub const FORCE_FIRST_PERSON: GlobalFormId = GlobalFormId(0x000A_56D7);
 
 impl PlayerSeat {
@@ -94,6 +99,37 @@ impl PlayerSeat {
 pub fn head_view(turn: Quat, rest: Quat) -> (Vec3, Vec3) {
     let from_rest = turn * rest.inverse();
     (from_rest * Vec3::Y, from_rest * Vec3::Z)
+}
+
+/// The samples of `clips`, a third person graph's whose animations are
+/// `third`, as the first person project's clips of the same file names
+/// among `first`. A blend of part of the body is left out: its bone weights
+/// are the other skeleton's. `None` when the first person has no clip for
+/// the greater part of the pose.
+pub fn first_person_clips(
+    clips: &[ClipSample],
+    third: &[String],
+    first: &[String],
+) -> Option<Vec<ClipSample>> {
+    fn file(path: &str) -> &str {
+        path.rsplit(['\\', '/']).next().unwrap_or(path)
+    }
+    let (mut all, mut had) = (0.0, 0.0);
+    let mut out = Vec::new();
+    for clip in clips.iter().filter(|c| c.mask.is_none() && c.weight > 0.0) {
+        all += clip.weight;
+        let Some(name) = third.get(clip.animation as usize).map(|p| file(p)) else {
+            continue;
+        };
+        let found = first
+            .iter()
+            .position(|p| file(p).eq_ignore_ascii_case(name));
+        if let Some(animation) = found.and_then(|i| u32::try_from(i).ok()) {
+            had += clip.weight;
+            out.push(ClipSample { animation, ..*clip });
+        }
+    }
+    (had > all * 0.5).then_some(out)
 }
 
 /// `(ahead, up)` turned by the mouse: `yaw` radians to the left and
@@ -230,7 +266,7 @@ pub struct PlayerFurniture {
     /// The furniture taken keeps the view in first person, until the
     /// player is up.
     pub first_person: bool,
-    /// The posed head there this frame: its place, the way it looks, its
+    /// The first person view there this frame: its place, the way it looks, its
     /// up and the body's yaw.
     pub head_view: Option<(Vec3, Vec3, Vec3, f32)>,
     /// The camera's yaw and pitch before the seat was taken, for a player
@@ -668,6 +704,38 @@ mod tests {
             state.stand_up(never_on);
             assert_eq!(state.looked, never_on.then_some((1.0, -0.5)));
         }
+    }
+
+    #[test]
+    fn the_first_person_plays_the_files_of_the_same_name() {
+        let third = ["A\\Block.hkx", "A\\male\\Idle.HKX", "A\\Only.hkx"].map(String::from);
+        let first = ["B\\idle.hkx", "B\\block.HKX"].map(String::from);
+        let clip = |animation, weight, mask| ClipSample {
+            animation,
+            time: 0.5,
+            weight,
+            raw_weight: weight,
+            mask,
+            paced: false,
+            mirrored: false,
+        };
+        let mapped = |clips: &[ClipSample]| {
+            let found = first_person_clips(clips, &third, &first)?;
+            Some(found.iter().map(|c| c.animation).collect::<Vec<_>>())
+        };
+        // A part of the body's blend is left out.
+        let most = [
+            clip(0, 0.7, None),
+            clip(2, 0.3, None),
+            clip(1, 1.0, Some(0)),
+        ];
+        assert_eq!(mapped(&most), Some(vec![1]));
+        assert_eq!(mapped(&[clip(1, 1.0, None)]), Some(vec![0]));
+        // The greater part has no first person clip, or nothing plays.
+        assert_eq!(mapped(&[clip(0, 0.3, None), clip(2, 0.7, None)]), None);
+        assert_eq!(mapped(&[clip(9, 1.0, None)]), None);
+        assert_eq!(mapped(&[clip(0, f32::NAN, None)]), None);
+        assert_eq!(mapped(&[]), None);
     }
 
     #[test]
