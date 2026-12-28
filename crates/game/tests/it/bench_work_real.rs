@@ -302,6 +302,13 @@ fn a_script_s_activate_puts_a_person_on_the_forge() {
     assert!(alvor_is_on(&r, FORGE));
     r.quicksave();
     r.quickload();
+    // For its first frames the scene still plays the old bellows and
+    // Alvor is not run yet (the AI's reads take what the machine gives
+    // them): his seat is what says the load has him back.
+    r.until("Alvor back on the forge", 600, |s, _| {
+        let ai = s.ai().map(|ai| &ai.driver.ai.furniture);
+        ai.and_then(|f| f.seat_of(ALVOR)).map(|s| s.furniture) == Some(FORGE)
+    });
     until_playing(&mut r, FORGE_MODEL, "Bellows", 1200);
     assert!(alvor_is_on(&r, FORGE));
 }
