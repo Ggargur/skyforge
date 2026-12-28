@@ -1,7 +1,8 @@
 //! Water inside a [`Scene`]: planes are queued by the caller, uploaded in
 //! [`Scene::update`], and the noise textures of their styles stream through
-//! the scene's texture cache (touched every frame, so never evicted while a
-//! plane, the mesh style or a placed instance's water type uses them).
+//! the scene's texture cache (touched in every frame that may evict,
+//! `Scene::residency_due_now`, so never evicted while a plane, the mesh
+//! style or a placed instance's water type uses them).
 //! Water meshes are drawn with their instance's water type
 //! ([`crate::Instance::water`], styles from [`Scene::set_water_type`]),
 //! else with the mesh style.

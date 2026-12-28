@@ -1,10 +1,11 @@
 //! Least-recently-used accounting of GPU-resident resources under a byte
 //! budget.
 //!
-//! Every frame the scene [`touch`](Lru::touch)es what it draws; then
-//! [`evict`](Lru::evict) names the least recently used resources to free
-//! until the total fits the budget. Anything touched in the current frame
-//! is never evicted, so the budget can be exceeded by a frame's working set.
+//! In turns, and in every frame over the budget, the scene
+//! [`touch`](Lru::touch)es what it draws; then [`evict`](Lru::evict) names
+//! the least recently used resources to free until the total fits the
+//! budget. Anything touched in the current frame is never evicted, so the
+//! budget can be exceeded by a frame's working set.
 
 use std::collections::HashMap;
 use std::hash::Hash;

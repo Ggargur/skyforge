@@ -2,7 +2,8 @@
 //! caller (on worker threads), queued here and uploaded in
 //! [`Scene::update`]; their textures stream through the scene's texture
 //! cache, and quadrants are rebound as textures arrive. Textures a live
-//! landscape binds are touched every frame, so they are never evicted.
+//! landscape binds are touched in every frame that may evict
+//! (`Scene::residency_due_now`), so they are never evicted.
 
 use std::collections::{HashMap, VecDeque};
 

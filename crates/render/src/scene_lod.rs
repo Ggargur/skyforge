@@ -4,8 +4,9 @@
 //! cache. A block is drawn only once shown ([`Scene::show_lod`]), and
 //! [`Scene::lod_ready`] says when showing it would draw it with every
 //! texture, so the caller can swap LOD levels without flashing
-//! placeholder colours. Textures a resident LOD binds are touched every
-//! frame, so they are never evicted.
+//! placeholder colours. Textures a resident LOD binds are touched in every
+//! frame that may evict (`Scene::residency_due_now`), so they are never
+//! evicted.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
