@@ -728,10 +728,21 @@ player off the lever), and from it on the ordinary view is back, as the
 bone of a standing body is behind its head. TODO(unverified): that the original takes no view key or
 wheel under the bench's camera; ours takes neither.
 
-Furniture whose state raises no such event (chairs, beds, the armor
-workbench) keeps the third-person view. TODO(unverified): no public source
-says what the original shows there, and the keyword
-`FurnitureForce3rdPerson` is not read.
+Furniture with the keyword `FurnitureForce1stPerson` (`000A56D7`, the
+default object `FFFP`: the two executioner's blocks) keeps the player in
+first person while on it, and the view from before is back once up. It is
+from the head bone as the graph's clips pose it, turned from its rest pose,
+so a head laid on the block sees the headsman on its side. The body and the
+first person arms are not drawn. The mouse turns the view about the
+picture's own axes, where the scripts leave looking. Up again, the view is
+level and faces as the body does. TODO(unverified): that the original sees
+from that bone and no eye offset from it, hides the whole body and lets the
+mouse turn the view so.
+
+Other furniture whose state raises no camera event (chairs, beds, the armor
+workbench) keeps the third-person view, which is also all that
+`FurnitureForce3rdPerson` (120 `FURN` records) asks. TODO(unverified): what
+the original shows on furniture with neither keyword.
 
 Closing a crafting station's menu gets the player up (the exit plays).
 Loading a save, going through a door, a scripted move and dying all

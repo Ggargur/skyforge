@@ -29,8 +29,7 @@
 //! or tweens the player to the start of the enter clip, how it picks a
 //! side, or whether moving breaks the clip off. Ours: a short slide
 //! ([`SLIDE_TIME`]), the nearest allowed side, and no getting up until the
-//! enter is over. The game also turns to third person on some furniture
-//! only; here the body is shown on all of it.
+//! enter is over.
 //!
 //! The benches' states raise `StartAnimatedCamera`: the view is then the
 //! actor's camera bone until the player or its graph is up
