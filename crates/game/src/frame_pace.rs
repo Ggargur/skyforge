@@ -15,8 +15,9 @@
 use std::time::Duration;
 
 /// A frame whose work takes this much of a refresh or more is heavy: the
-/// compositor needs the rest of the refresh to put the picture up (ours,
-/// measured on KWin: 15 ms of a 16.7 ms refresh cost two).
+/// compositor needs the rest of the refresh to put the picture up (ours:
+/// on KWin, 15 ms of sleep added to a cell's frame cost two refreshes of
+/// 16.7 ms).
 const HEAVY: f64 = 0.8;
 /// A heavy frame's successors count as heavy down to this, so that work
 /// about the limit does not change between the two ways each frame.

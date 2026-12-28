@@ -501,6 +501,7 @@ struct Args {
     #[arg(long)]
     console_socket: Option<Option<PathBuf>>,
 }
+
 /// The frame to be drawn ahead of the compositor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ahead {
