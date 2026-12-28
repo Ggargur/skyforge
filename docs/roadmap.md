@@ -79,10 +79,10 @@ Done:
 - The story manager's change of location, sent for the player (#514)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
-- Hadvar's side plays from the keep to Riverwood and into Alvor's house; Ralof's to the torture room
+- Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to the torture room
 
 Open:
-- The talk in Alvor's house and on; Ralof's side past the torture room and to Riverwood (#288)
+- On from Alvor's errand to Whiterun; Ralof's side past the torture room and to Riverwood (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules, story manager events, alias filling (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
