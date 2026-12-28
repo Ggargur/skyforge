@@ -93,6 +93,7 @@ mod tests {
                 Vec3::new(1.0, 2.0, 3.0),
             ),
             emittance: None,
+            still: false,
         };
         let back = parse_instances(&format_instance(&inst)).unwrap();
         assert_eq!(back, vec![inst]);

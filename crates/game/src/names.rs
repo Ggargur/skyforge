@@ -434,7 +434,7 @@ impl Names {
             b"TACT" => self
                 .text(world, base, *b"RNAM")
                 .unwrap_or_else(|| "Talk".to_owned()),
-            b"BOOK" => "Read".to_owned(),
+            b"BOOK" if !world.is_spell_tome(base) => "Read".to_owned(),
             b"ACTI" | b"FLOR" | b"TREE" => self.text(world, base, *b"RNAM").unwrap_or_else(|| {
                 if &sig != b"ACTI" {
                     "Harvest"
@@ -445,7 +445,7 @@ impl Names {
             }),
             b"FURN" => "Activate".to_owned(),
             b"MISC" | b"WEAP" | b"ARMO" | b"AMMO" | b"ALCH" | b"INGR" | b"KEYM" | b"SLGM"
-            | b"SCRL" => take(self),
+            | b"SCRL" | b"BOOK" => take(self),
             _ => return None,
         };
         // A base without a name is not for the player (module docs); an

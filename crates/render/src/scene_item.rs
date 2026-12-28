@@ -24,12 +24,22 @@ pub(super) struct ItemShown {
 /// and its marker.
 pub(super) type ItemPose = (Aabb, Option<InvMarker>);
 
+/// Which of a model's shapes the item view shows, from each one's
+/// [`crate::model::ModelShape::scabbard`]: a weapon without its scabbard.
+/// A model that is nothing else is shown whole.
+fn shown(scabbard: impl Iterator<Item = bool> + Clone) -> impl Fn(bool) -> bool {
+    let all = scabbard.clone().all(|s| s);
+    move |s| all || !s
+}
+
 /// The pose of `model`; None when it draws nothing. The box leaves out the
-/// shapes nothing draws (collision, markers).
+/// shapes the view does not draw (collision, markers, the scabbard).
 pub(super) fn pose_of(model: &Model) -> Option<ItemPose> {
+    let shows = shown(model.shapes.iter().map(|s| s.scabbard));
     let bounds = model
         .shapes
         .iter()
+        .filter(|s| shows(s.scabbard))
         .filter_map(|s| Some(s.mesh.bounds?.transformed(&s.mesh.transform)))
         .reduce(|a, b| a.union(&b))?;
     Some((bounds, model.inv_marker))
@@ -94,8 +104,10 @@ impl Scene {
         let (Some(shapes), Some(place)) = (shapes, place) else {
             return Vec::new();
         };
+        let shows = shown(shapes.iter().map(|s| s.scabbard));
         shapes
             .iter()
+            .filter(|s| shows(s.scabbard))
             .map(|shape| DrawItem {
                 mesh: shape.mesh,
                 material: shape.material,
@@ -114,5 +126,34 @@ impl Scene {
         if self.item.is_some() {
             plan.add_item(&self.item_draws());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::material::Material;
+
+    fn quad(at: f32) -> (sky_nif::Mesh, Material) {
+        let mesh = sky_nif::Mesh {
+            positions: vec![[at, 0.0, 0.0], [at + 1.0, 0.0, 0.0], [at, 0.0, 1.0]],
+            indices: vec![0, 1, 2],
+            ..sky_nif::Mesh::default()
+        };
+        (mesh, Material::default())
+    }
+
+    #[test]
+    fn a_weapon_is_posed_without_its_scabbard() {
+        let mut model = Model::from_meshes([quad(0.0), quad(50.0)]).expect("model");
+        model.shapes[1].scabbard = true;
+        let (bounds, _) = pose_of(&model).expect("a pose");
+        assert!(bounds.max.x <= 1.0, "{}", bounds.max);
+        let shows = shown([false, true].into_iter());
+        assert!(shows(false) && !shows(true));
+        // Nothing but a scabbard: that is what there is to see.
+        model.shapes[0].scabbard = true;
+        let (bounds, _) = pose_of(&model).expect("a pose");
+        assert!(bounds.max.x > 50.0, "{}", bounds.max);
     }
 }

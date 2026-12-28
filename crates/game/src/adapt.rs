@@ -98,6 +98,7 @@ pub fn instances_with(
             emittance: i.emittance.map(|e| e.0),
             alternate: alternate_with(i.alternate.as_deref(), attach(i)),
             water: i.water_type.map(|w| w.0),
+            still: is_static(i),
         })
         .chain(
             scene
@@ -107,6 +108,11 @@ pub fn instances_with(
                 .map(actor_instance),
         )
         .collect()
+}
+
+/// Whether an instance is a `STAT`'s, which physics does not move.
+fn is_static(i: &sky_world::Instance) -> bool {
+    &i.base_type.0 == b"STAT"
 }
 
 /// The alternate textures of an instance: those of its base (if any)
@@ -376,6 +382,7 @@ pub fn actor_instance(a: &ActorInstance) -> Instance {
             ..actor_recipe(&a.appearance)
         })),
         emittance: None,
+        still: false,
     }
 }
 
@@ -549,6 +556,8 @@ pub struct Draw {
     /// A water activator's water type (`ACTI` `WNAM`, see
     /// [`sky_render::Instance::water`]).
     pub water: Option<GlobalFormId>,
+    /// A `STAT`'s reference ([`sky_render::Instance::still`]).
+    pub still: bool,
 }
 
 /// A placed reference of a loaded cell, with what the script host needs to
@@ -649,6 +658,7 @@ pub fn cell_refs_with(
             emittance: i.emittance,
             alternate: alternate_with(i.alternate.as_deref(), attach(i)),
             water: i.water_type,
+            still: is_static(i),
         });
         r.enable_parent = i.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = i.flags.initially_disabled;
@@ -678,6 +688,7 @@ pub fn cell_refs_with(
                 ..actor_recipe(&a.appearance)
             })),
             emittance: None,
+            still: false,
         });
         r.enable_parent = a.flags.enable_parent.map(|p| p.parent);
         r.initially_disabled = a.flags.initially_disabled;

@@ -211,6 +211,7 @@ impl<A: AudioOut> Session<A> {
             emittance: None,
             alternate: None,
             water: None,
+            still: false,
         }]);
         self.reading = Some(reading);
     }
