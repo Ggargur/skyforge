@@ -702,3 +702,49 @@ fn an_instance_added_to_an_idle_scene_asks_for_its_textures_at_once() {
         "not asked for: {s:?}"
     );
 }
+
+/// What is handed to a scene that stood idle streams in as before: a
+/// prefetch set and a block of distant land.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_prefetch_and_distant_land_stream_into_an_idle_scene() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let vfs = vanilla_vfs();
+    let arches = mesh_path(&vfs, "nordwelling03extpylons01.nif");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(Arc::clone(&vfs), 4);
+    scene.add_instances([barrel_at(0.0)]);
+    stream(&mut scene, &mut renderer, "handed-before");
+    let idle = |scene: &mut Scene, renderer: &mut Renderer| {
+        for _ in 0..40 {
+            scene.update(renderer, usize::MAX);
+        }
+    };
+    // Frames till `done`, well within one of the game's waits.
+    let until = |scene: &mut Scene, r: &mut Renderer, done: &dyn Fn(&Scene, &Renderer) -> bool| {
+        for _ in 0..2000 {
+            scene.update(r, usize::MAX);
+            if done(scene, r) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("never came: {:?}", scene.stats());
+    };
+    idle(&mut scene, &mut renderer);
+    scene.set_prefetch([arches.clone()], []);
+    until(&mut scene, &mut renderer, &|s, _| {
+        s.stats().prefetch_pending == 0
+    });
+    assert_eq!(scene.stats().models_resident, 2);
+    assert!(renderer.has_texture(STONE), "the prefetched textures");
+
+    scene.set_prefetch([], []);
+    scene.set_gpu_budget(1);
+    scene.update(&mut renderer, usize::MAX);
+    scene.set_gpu_budget(sky_render::scene::DEFAULT_GPU_BUDGET);
+    idle(&mut scene, &mut renderer);
+    assert!(!renderer.has_texture(STONE));
+    scene.add_lod(1, lod_wearing(&vfs, &arches));
+    until(&mut scene, &mut renderer, &|_, r| r.has_texture(STONE));
+}
