@@ -355,7 +355,9 @@ impl Follower {
     }
 
     fn leader(&self, r: &Headless) -> glam::Vec3 {
-        let guide = self.guide.unwrap_or_else(|| alias(r, self.other.unwrap_or(RALOF)));
+        let guide = self
+            .guide
+            .unwrap_or_else(|| alias(r, self.other.unwrap_or(RALOF)));
         position(r, guide)
     }
 

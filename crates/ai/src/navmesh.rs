@@ -752,11 +752,7 @@ impl NavWorld {
         let mut best = HashMap::new();
         best.insert(start, (0.0, from, None));
         let mut open = BinaryHeap::new();
-        let per_unit = if self.roads > 0 {
-            PREFERRED_COST
-        } else {
-            1.0
-        };
+        let per_unit = if self.roads > 0 { PREFERRED_COST } else { 1.0 };
         open.push(Reverse(((from.distance(to) * per_unit).to_bits(), start)));
         PathSearch {
             from,
@@ -988,8 +984,7 @@ impl NavWorld {
                 };
                 if let Some((rank, next)) = step {
                     let off = at.truncate().distance(next.truncate());
-                    let better =
-                        |(r, o, _): (u32, f32, TriRef)| (rank, -off) > (r, -o);
+                    let better = |(r, o, _): (u32, f32, TriRef)| (rank, -off) > (r, -o);
                     if s.furthest.is_none_or(better) {
                         s.furthest = Some((rank, off, t));
                     }

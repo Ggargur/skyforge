@@ -705,7 +705,11 @@ fn a_far_walk_follows_the_info_map() {
     let end = |w: &NavWorld| {
         let mut s = w.begin_path_toward(from, goal).expect("on the mesh");
         let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
-        *r.expect("ended").expect("a way").points.last().expect("end")
+        *r.expect("ended")
+            .expect("a way")
+            .points
+            .last()
+            .expect("end")
     };
     assert!(end(&w).x > 900.0);
     let mut info = InfoMap::default();

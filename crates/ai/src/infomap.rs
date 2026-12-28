@@ -105,7 +105,10 @@ impl InfoMap {
             chain.push(prev);
         }
         chain.reverse();
-        let ahead = chain.iter().skip(1).map(|id| self.nodes.get(id).map(|n| n.at));
+        let ahead = chain
+            .iter()
+            .skip(1)
+            .map(|id| self.nodes.get(id).map(|n| n.at));
         let ahead = ahead.chain(std::iter::once(Some(goal)));
         chain
             .iter()
