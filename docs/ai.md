@@ -31,7 +31,8 @@ keeps to the road where that is at most about twice as long (Creation Kit wiki
 "Category:Navmesh", "Preferred Pathing": lower cost; the half is
 TODO(unverified)). Without it Hadvar left the road to Riverwood for the
 shortest way and stopped under a stump's root that the navmesh passes beneath.
-Where no loaded mesh has a preferred triangle the search is unchanged.
+Where no loaded mesh has a preferred triangle (most interiors: 52 of the
+masters' 1895 interior navmeshes have one) the search is unchanged.
 
 ## Packages
 

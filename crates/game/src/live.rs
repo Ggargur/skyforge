@@ -1010,8 +1010,8 @@ impl LiveAi {
         std::thread::Builder::new()
             .name("ai-census".to_owned())
             .spawn(move || {
-                beside_info.get_or_init(|| info_map::read(&beside_world));
                 beside.get_or_init(|| Census::read(&beside_world));
+                beside_info.get_or_init(|| info_map::read(&beside_world));
             })?;
         let graph = Arc::new(std::sync::Mutex::new(SpaceGraph::new()));
         let explore_doors = move |world: &World<'_>, c: &mut CellAi, more: &[SpaceKey]| {

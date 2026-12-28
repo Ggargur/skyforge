@@ -35,7 +35,7 @@
 //! is not much longer (CK wiki "Category:Navmesh", Preferred Pathing: such
 //! triangles have a lower cost). With such a mesh loaded the distance left
 //! is estimated at that cost too, so the search finds the road; with none
-//! (interiors) it is as it would be without the rule.
+//! (most interiors) it is as it would be without the rule.
 //!
 //! Unverified (no public source describes the original's search): the
 //! midpoint metric, how much less a preferred triangle costs, no extra
