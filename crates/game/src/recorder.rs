@@ -154,8 +154,11 @@ impl Recorder {
     }
 
     pub fn push(&mut self, mut frame: Frame) {
-        // The times in a report are sums of these (`max` drops a NaN).
-        frame.dt = frame.dt.max(0.0).min(1.0);
+        // The times in a report are sums of these; NaN is not finite.
+        frame.dt = match frame.dt.is_finite() {
+            true => frame.dt.clamp(0.0, 1.0),
+            false => 0.0,
+        };
         for p in &frame.input.pointer {
             match p {
                 Pointer::Button { button, pressed } => {
