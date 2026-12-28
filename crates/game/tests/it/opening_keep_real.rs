@@ -12,8 +12,8 @@ use std::sync::OnceLock;
 
 use glam::Vec3;
 use sky_game::audio::fake::FakeAudio;
-use sky_game::session::{Input, SessionConfig};
 use sky_game::session::new_game::OPENING_QUEST;
+use sky_game::session::{Input, SessionConfig};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::player_controls::PlayerControls;
 use winit::keyboard::KeyCode;
