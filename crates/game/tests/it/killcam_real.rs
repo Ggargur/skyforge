@@ -7,6 +7,7 @@ use sky_game::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use sky_game::session::Input;
 use sky_game::sink::SceneSink;
 use sky_loadorder::GlobalFormId;
+use sky_runtime::player_controls::NO_SAVING;
 
 use crate::common::Headless;
 use crate::common::real::{Place, start};
@@ -224,4 +225,38 @@ fn the_first_and_last_filmed_frames_show_the_body() {
         }
     }
     panic!("filmed {filmed} frames, never given back");
+}
+
+/// A save that is refused keeps the view; a script's short move of the
+/// player, inside what its own walking is held against, lets it go all
+/// the same.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_refused_save_keeps_the_view_and_a_short_move_is_not_undone() {
+    let Some(mut r) = armed(true) else { return };
+    let line = format!("killmove {BANDIT} pa_KillMove1HMDecap KillCamSlowFrontSideFarA");
+    r.console(&line);
+    r.wait(5);
+    let shot = r.session.killcam_shot().map(str::to_owned);
+    assert!(shot.is_some());
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.edit_controls(|c| c.chargen = NO_SAVING);
+    r.tap(winit::keyboard::KeyCode::F5);
+    r.wait(2);
+    assert_eq!(r.session.killcam_shot().map(str::to_owned), shot);
+    let from = r.feet();
+    let mut to = [0.0f32; 3];
+    for (axis, at) in ["x", "y", "z"].into_iter().zip(&mut to) {
+        let said = r.console(&format!("{BANDIT}.getpos {axis}"));
+        *at = said.rsplit(' ').next().and_then(|w| w.parse().ok()).expect("number");
+    }
+    let off = from + Vec3::X * 30.0 - Vec3::from(to);
+    r.console(&format!(
+        "player.moveto {BANDIT} {} {} {}",
+        off.x, off.y, off.z
+    ));
+    r.wait(30);
+    assert_eq!(r.session.killcam_shot(), None);
+    let gone = r.feet().distance(from);
+    assert!((15.0..64.0).contains(&gone), "moved {gone}");
 }

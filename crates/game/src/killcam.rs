@@ -9,7 +9,10 @@
 //!
 //! A shot's model (`meshes/cameras/*.nif`) moves a node; its translation
 //! is where the camera stands in the frame of the actor the shot names as
-//! its location: x to its right, y ahead. It looks at its target.
+//! its location: x to its right, y ahead. It looks at its target: the
+//! flag for that ([`sky_records::camera::FOLLOWS_TARGET`]) is set in every
+//! `CAMS` of the masters but `1stPCam`, so it is not asked (a mod's shot
+//! without it would turn as its model's rotation keys say).
 //!
 //! TODO(unverified), none said by a public source (the CK wiki has no page
 //! on the camera paths' playback): the walk; the frame's origin, taken as

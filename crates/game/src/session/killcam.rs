@@ -73,6 +73,14 @@ impl KillCamera {
         camera.map_or(1.0, Playback::rate)
     }
 
+    /// A trip moved the player (a script's `MoveTo`, however short): it
+    /// is let go.
+    pub(super) fn let_go(&mut self) {
+        if let Some(p) = &mut self.pair {
+            (p.moved, p.camera) = (true, None);
+        }
+    }
+
     /// Gives the view back; the pair goes on.
     pub(super) fn drop_view(&mut self) {
         if let Some(p) = &mut self.pair {
@@ -255,9 +263,7 @@ impl<A: AudioOut> Session<A> {
         };
         let gone = self.rig.player().feet().distance(feet);
         if gone > MOVED {
-            if let Some(p) = &mut self.killcam.pair {
-                (p.moved, p.camera) = (true, None);
-            }
+            self.killcam.let_go();
             return;
         }
         *input = sky_physics::MoveInput::default();
