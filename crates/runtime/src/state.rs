@@ -290,6 +290,9 @@ pub(crate) enum Command {
     RaceSwitched { actor: GlobalFormId },
 }
 
+/// The most stages kept for a host that does not ask.
+const MAX_STAGES_NOTED: usize = 64;
+
 pub(crate) struct State {
     /// The console's god mode, the player's ([`State::is_god`]); the host
     /// says it each frame, and no save holds it.
@@ -346,6 +349,9 @@ pub(crate) struct State {
     /// [`MAX_USER_LOGS`].
     pub user_logs: std::collections::HashSet<String>,
     pub commands: VecDeque<Command>,
+    /// Stages set since the host last asked
+    /// ([`crate::runtime::Runtime::take_stages_set`]); not saved.
+    pub(crate) stages_set: Vec<(GlobalFormId, u16)>,
     /// Stacks suspended in a call that started a quest, with the call's
     /// result: resumed once `commands` has run.
     pub start_waiting: Vec<(StackId, Value)>,
@@ -557,6 +563,7 @@ impl State {
             messages_dropped: 0,
             user_logs: Default::default(),
             commands: VecDeque::new(),
+            stages_set: Vec::new(),
             start_waiting: Vec::new(),
             data_errors: Vec::new(),
             unfilled_aliases: 0,
@@ -1021,6 +1028,9 @@ impl State {
         // runs without moving the quest back.
         st.stages_done.insert(index);
         st.stage = st.stage.max(stage);
+        if self.stages_set.len() < MAX_STAGES_NOTED {
+            self.stages_set.push((id, index));
+        }
         if def.stage(index).is_some_and(crate::quest::is_shut_down) {
             self.stopping.insert(id);
         }

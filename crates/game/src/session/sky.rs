@@ -351,6 +351,7 @@ impl<A: AudioOut> Session<A> {
             view_model_fov: crate::view::vertical_fov(self.camera_settings.view_model_fov),
             constellation: self.sky_menu.clone(),
             shutters: Vec::new(),
+            report_picture: None,
         }
     }
 

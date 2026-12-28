@@ -59,6 +59,7 @@ mod markers;
 pub mod new_game;
 mod questions;
 mod race_menu;
+mod recording;
 mod rides;
 mod saving;
 mod scene_host;
@@ -254,6 +255,9 @@ pub struct SessionConfig<A: AudioOut> {
     /// frame numbers, `--screenshot-at` and `--max-frames` all read this
     /// one clock ([`Session::frame`]).
     pub start_frame: u64,
+    /// Keep the last minutes of play for a report ([`crate::recorder`]),
+    /// with the viewer's flags to write in it; `None` records nothing.
+    pub record: Option<String>,
 }
 
 impl<A: AudioOut> Default for SessionConfig<A> {
@@ -287,6 +291,7 @@ impl<A: AudioOut> Default for SessionConfig<A> {
             cell: false,
             act_target: ActTarget::default(),
             start_frame: 0,
+            record: None,
         }
     }
 }
@@ -367,6 +372,9 @@ pub struct FrameView {
     /// Saves waiting for their picture: take it from this frame, under the
     /// interface. Dropped, they are written without one.
     pub shutters: Vec<Shutter>,
+    /// A report waiting for its picture: take it from this frame, with the
+    /// interface over it.
+    pub report_picture: Option<Shutter>,
 }
 
 impl FrameView {
@@ -389,6 +397,7 @@ impl FrameView {
             constellation: None,
             map_view: false,
             shutters: Vec::new(),
+            report_picture: None,
             main_menu: false,
         }
     }
@@ -448,6 +457,8 @@ struct Saves {
 
 /// The running game (see the module docs).
 pub struct Session<A: AudioOut> {
+    /// The last minutes of play, for a report.
+    recording: Option<Box<recording::Recording>>,
     /// The traps touching someone.
     trap_contacts: crate::traps::TrapContacts,
     /// The load doors the player walks through.
@@ -1035,6 +1046,9 @@ impl<A: AudioOut> Session<A> {
             book_texts: None,
             act_target: config.act_target,
             play: Default::default(),
+            recording: config
+                .record
+                .map(|args| Box::new(recording::Recording::new(args))),
         }
     }
 }
@@ -1064,6 +1078,7 @@ impl<A: AudioOut> Session<A> {
     ) -> FrameView {
         self.saves.hidden = 0.0;
         let (fade, world_dt) = self.tick(dt, input, scene, render);
+        self.record(dt, input, false);
         frame_parts::time(Part::Hud, || self.update_ui(dt));
         self.update_sky(world_dt, fade, render);
         self.update_screen_blood(world_dt, render);
@@ -1071,6 +1086,7 @@ impl<A: AudioOut> Session<A> {
         self.update_emittance(scene);
         let mut view = self.frame_view(world_dt, fade);
         view.shutters = self.take_shutters(&view);
+        view.report_picture = self.take_report_picture();
         view
     }
 
@@ -1108,6 +1124,9 @@ impl<A: AudioOut> Session<A> {
         render: &mut dyn RenderSink,
     ) -> FrameView {
         let (fade, world_dt) = self.tick(dt, input, scene, render);
+        self.record(dt, input, true);
+        // No picture will be drawn: the report is written without one.
+        drop(self.take_report_picture());
         if let Some(sky) = self.sky.as_mut() {
             sky.clock.advance(world_dt);
             self.clock = sky.clock;
