@@ -166,7 +166,9 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
     wait(r, "stage 100", |r| done(&r.session, 100));
     assert!(plays(r, me, "executioneechop"));
-    wait(r, "the head on its side", |r| plays(r, me, "idleonblockplayer"));
+    wait(r, "the head on its side", |r| {
+        plays(r, me, "idleonblockplayer")
+    });
     for _ in 0..15 {
         step(r);
     }

@@ -300,7 +300,10 @@ impl<A: AudioOut> Session<A> {
         // Its height, once known.
         let scale = Some(self.player_body.scale).filter(|s| *s > 0.0);
         let body = crate::ai::actor_matrix(feet, yaw, scale.unwrap_or(1.0));
-        let on = self.furniture.marker().filter(|_| self.furniture.first_person);
+        let on = self
+            .furniture
+            .marker()
+            .filter(|_| self.furniture.first_person);
         if let Some(marker) = on {
             let posed = driver.camera_bone(graph.project(), graph.clips(), HEAD_BONE);
             let rest = driver.bone_rest(graph.project(), HEAD_BONE);

@@ -101,11 +101,7 @@ impl FlyCamera {
     }
 
     pub fn view(&self) -> Mat4 {
-        let up = if self.roll == 0.0 {
-            Vec3::Z
-        } else {
-            self.up()
-        };
+        let up = if self.roll == 0.0 { Vec3::Z } else { self.up() };
         glam::camera::rh::view::look_to_mat4(self.position, self.forward(), up)
     }
 
@@ -193,7 +189,11 @@ mod tests {
         let mut c = FlyCamera::default();
         // Along +X with the head's up to the right (-Y).
         c.aim(Vec3::X, Vec3::NEG_Y);
-        assert!((c.roll - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "{}", c.roll);
+        assert!(
+            (c.roll - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
+            "{}",
+            c.roll
+        );
         assert!((c.up() - Vec3::NEG_Y).length() < 1e-5);
         // What is over the camera in the world is then left of the picture.
         let above = c.view().transform_point3(Vec3::new(10.0, 0.0, 1.0));

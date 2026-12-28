@@ -263,7 +263,7 @@ impl Constellation {
             yaw: self.yaw,
             pitch: self.pitch,
             roll: 0.0,
-speed: 0.0,
+            speed: 0.0,
             fov_y: FOV_DEGREES.to_radians(),
             near: 1.0,
         }
