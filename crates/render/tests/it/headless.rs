@@ -693,7 +693,11 @@ fn an_instance_added_to_an_idle_scene_asks_for_its_textures_at_once() {
             break;
         }
     }
-    assert_ne!(scene.stats().residency_passes, passes, "no turn in 100 frames");
+    assert_ne!(
+        scene.stats().residency_passes,
+        passes,
+        "no turn in 100 frames"
+    );
     scene.add_instances([Instance::new(&arches, Mat4::IDENTITY)]);
     scene.update(&mut renderer, usize::MAX);
     let s = scene.stats();
