@@ -12,10 +12,10 @@ use std::time::Duration;
 use glam::Vec3;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri};
 use sky_ai::package::Target;
-use sky_ai::{ActorSpec, AiConfig, GameTime, Location, Package, PackageLocation, ProcedureKind};
+use sky_ai::{ActorSpec, AiConfig, AiHost, GameTime, Location, Package, PackageLocation, ProcedureKind};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::adapt::{CellRef, Draw, actor_key};
-use sky_game::ai::{CellActor, CellAi, Place, Places};
+use sky_game::ai::{CellActor, CellAi, GameHost, Place, Places, RefCache, Ways};
 use sky_game::boot::GameLog;
 use sky_game::exterior::load_cell_with_refs;
 use sky_game::live::{
@@ -3433,4 +3433,35 @@ fn offstage_a_scene_package_keeps_the_answer_of_its_start() {
         assert!(!rt.scene_playing(id(HER_SCENE)), "the arrival, told");
         assert_eq!(rt.scene_packages(), []);
     }
+}
+
+/// The way to a reference, and whether it is in the walker's space, are by
+/// where it is now, not by where its record has it.
+#[test]
+fn the_way_to_one_moved_to_another_space_is_by_where_it_is_now() {
+    let world = doors_world().expect("door fixture");
+    let mut h = host(&world);
+    let (actor, door) = (gid(ACTOR), gid(fx::INN_FRONT_DOOR));
+    let ways = Ways {
+        here: Some(SpaceKey::Interior(gid(fx::INN))),
+        doors: Vec::new(),
+        toward: Default::default(),
+    };
+    let ask = |h: &ScriptHost| {
+        let mut refs = RefCache::default();
+        let mut host = GameHost {
+            world: &world,
+            runtime: h.runtime(),
+            refs: &mut refs,
+            ways: Some(&ways),
+            nav: None,
+            owners: None,
+        };
+        (host.way_to(actor, door), host.shares_space(actor, door))
+    };
+    let (way, here) = ask(&h);
+    assert!(way.is_some() && here, "in the inn: {way:?} {here}");
+    let rt = h.runtime_mut().expect("runtime");
+    assert!(rt.set_reference_location(door, [0.0; 3], [0.0; 3], gid(fx::CELLAR)));
+    assert_eq!(ask(&h), (None, false));
 }
