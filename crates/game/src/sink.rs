@@ -879,6 +879,8 @@ pub struct RecordingScene {
     /// Prefetched models not resident yet: the prefetched models not in
     /// this set count as pending.
     pub resident: HashSet<String>,
+    /// [`SceneSink::actor_ready`] answers no while set.
+    pub actors_loading: bool,
     /// Instances added and removed over the run.
     pub added: usize,
     pub removed: usize,
@@ -1258,6 +1260,10 @@ impl SceneSink for RecordingScene {
 
     fn set_actor_motion(&mut self, key: &str, transform: Mat4, pose: Option<ClipMix>) {
         self.motions.insert(key.to_owned(), (transform, pose));
+    }
+
+    fn actor_ready(&mut self, _recipe: &sky_render::ActorRecipe) -> bool {
+        !self.actors_loading
     }
 
     fn has_actor(&self, key: &str) -> bool {

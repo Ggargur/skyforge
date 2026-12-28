@@ -3,7 +3,9 @@
 use glam::Vec3;
 use sky_game::killcam::CamPath;
 use sky_game::player::Act;
+use sky_game::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use sky_game::session::Input;
+use sky_game::sink::SceneSink;
 use sky_loadorder::GlobalFormId;
 
 use crate::common::Headless;
@@ -191,4 +193,35 @@ fn the_consoles_killmove_is_picked_by_the_idle_tree() {
     assert!(said.starts_with("killmove pa_"), "{said}");
     r.step(&Input::default());
     assert!(r.session.killcam_shot().is_some());
+}
+
+/// In first person, as a player plays: every frame filmed from outside
+/// shows his body and no arms, every other the arms and no body. While the
+/// body's models are still coming the view stays at his eye.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_first_and_last_filmed_frames_show_the_body() {
+    let Some(mut r) = armed(false) else { return };
+    r.console(&format!(
+        "killmove {BANDIT} pa_KillMove1HMDecap KillCamSlowFrontSideFarA"
+    ));
+    r.scene.actors_loading = true;
+    let (mut filmed, mut after) = (0, 0);
+    for frame in 0..900 {
+        r.scene.actors_loading = frame < 5;
+        let view = r.step(&Input::default());
+        let eye = r.session.camera().position;
+        let outside = view.camera.position.distance(eye) > 20.0;
+        let body = r.scene.has_actor(PLAYER_KEY);
+        let arms = r.scene.has_actor(VIEW_MODEL_KEY);
+        assert_eq!(body, outside, "frame {frame}");
+        assert_eq!(arms, !outside, "frame {frame}");
+        assert_eq!(outside, frame >= 5 && r.session.killcam_shot().is_some(), "{frame}");
+        filmed += usize::from(outside);
+        after += usize::from(filmed > 0 && !outside);
+        if after > 5 {
+            return;
+        }
+    }
+    panic!("filmed {filmed} frames, never given back");
 }

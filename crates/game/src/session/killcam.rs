@@ -30,6 +30,8 @@ pub(super) struct KillCamera {
     pair: Option<Pair>,
     /// The path the console asked for, for the next pair alone.
     forced: Option<String>,
+    /// The player's body is still loading: the view waits for it.
+    bodiless: bool,
 }
 
 struct Pair {
@@ -61,6 +63,7 @@ impl KillCamera {
             rng: Rng::new(0x6361_6D73),
             pair: None,
             forced: None,
+            bodiless: false,
         }
     }
 
@@ -100,10 +103,25 @@ impl KillCamera {
         pair.map(|p| p.killer_at)
     }
 
-    /// Whether the camera stands somewhere of its own.
-    pub(super) fn takes_view(&self) -> bool {
+    /// The camera that stands somewhere of its own, if a shot has one.
+    fn filming(&self) -> Option<&Playback> {
         let camera = self.pair.as_ref().and_then(|p| p.camera.as_ref());
-        camera.is_some_and(Playback::takes_view)
+        camera.filter(|c| c.takes_view())
+    }
+
+    /// Whether the shot puts the camera outside, body or not.
+    pub(super) fn wants_view(&self) -> bool {
+        self.filming().is_some()
+    }
+
+    /// Whether the player's body can be drawn this frame.
+    pub(super) fn body_in(&mut self, ready: bool) {
+        self.bodiless = !ready;
+    }
+
+    /// Whether the camera stands somewhere of its own this frame.
+    pub(super) fn takes_view(&self) -> bool {
+        !self.bodiless && self.wants_view()
     }
 }
 
@@ -117,7 +135,7 @@ impl<A: AudioOut> Session<A> {
     /// Where the camera of the killmove stands, if it has the view.
     pub(super) fn killcam_view(&self) -> Option<FlyCamera> {
         let pair = self.killcam.pair.as_ref()?;
-        let camera = pair.camera.as_ref().filter(|c| c.takes_view())?;
+        let camera = self.killcam.filming().filter(|_| !self.killcam.bodiless)?;
         let ray = |from, dir, max| self.rig.world.camera_ray(from, dir, max);
         let (position, look) = camera.view(pair.killer_at, pair.victim_at, &ray)?;
         let mut view = FlyCamera {
