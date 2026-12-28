@@ -44,7 +44,13 @@ struct Pair {
     /// Seconds since the blow landed.
     since: Option<f32>,
     camera: Option<Playback>,
+    /// Something else moved the player: it is let go.
+    moved: bool,
 }
+
+/// Further than this from where its killmove began, the player was moved
+/// by something else (a script's `MoveTo`), not by its own walking.
+const MOVED: f32 = 64.0;
 
 impl KillCamera {
     pub(super) fn read(world: &World<'_>, vfs: &Vfs) -> KillCamera {
@@ -74,7 +80,8 @@ impl KillCamera {
 
     /// Feet and yaw the player is held at while it kills.
     pub(super) fn held(&self) -> Option<(Vec3, f32)> {
-        self.pair.as_ref().map(|p| p.killer_at)
+        let pair = self.pair.as_ref().filter(|p| !p.moved);
+        pair.map(|p| p.killer_at)
     }
 
     /// Whether the camera stands somewhere of its own.
@@ -162,6 +169,7 @@ impl<A: AudioOut> Session<A> {
                 timer: k.timer,
                 since: None,
                 camera,
+                moved: false,
             });
             return;
         }
@@ -203,8 +211,15 @@ impl<A: AudioOut> Session<A> {
         let Some((feet, yaw)) = self.killcam.held() else {
             return;
         };
+        let gone = self.rig.player().feet().distance(feet);
+        if gone > MOVED {
+            if let Some(p) = &mut self.killcam.pair {
+                (p.moved, p.camera) = (true, None);
+            }
+            return;
+        }
         *input = sky_physics::MoveInput::default();
-        if self.rig.player().feet().distance(feet) > 1.0 {
+        if gone > 1.0 {
             self.rig.hold_at(feet);
         }
         self.camera.yaw = yaw;

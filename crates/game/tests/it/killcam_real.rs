@@ -63,6 +63,10 @@ fn a_killmove_is_filmed_and_the_view_given_back() {
                 eprintln!("shots {shots:?}, given back after {frame}");
                 let eye: Vec3 = r.session.camera().position;
                 assert!(view.camera.position.distance(eye) < 400.0);
+                // And the player walks again, soon.
+                r.hold(winit::keyboard::KeyCode::KeyW, 240);
+                let gone = r.feet().distance(began);
+                assert!(gone > 50.0, "walked {gone}");
                 return;
             }
         }
@@ -84,15 +88,19 @@ fn in_first_person_the_tree_takes_a_first_person_shot_or_films_it() {
 }
 
 /// A save and a menu give the view back with the pair still playing; a
-/// load, the player's death and the victim leaving end it.
+/// load, the player's death, the victim leaving and a trip end it.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_save_a_load_and_the_console_end_the_filming() {
-    for how in ["menu", "save", "load", "death", "gone"] {
+    for how in ["menu", "save", "load", "death", "gone", "moved"] {
         let Some(mut r) = killmove(true) else { return };
         match how {
             "menu" => r.session.pause_world(true),
             "save" => r.quicksave(),
+            "moved" => {
+                r.console(&format!("player.moveto {BANDIT} 200 0 20"));
+                r.wait(10);
+            }
             "death" => {
                 r.console("player.kill");
             }
