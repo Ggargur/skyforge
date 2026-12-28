@@ -101,7 +101,6 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as Logical, KeyCode, PhysicalKey};
-use winit::monitor::MonitorHandle;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
@@ -1650,8 +1649,7 @@ impl App {
         // The wait for the swap chain's picture is no work of the frame's.
         let work = started.elapsed().saturating_sub(waited);
         let paced = self.wayland && self.vsync;
-        let monitor = paced.then(|| monitor_of(&gfx.window)).flatten();
-        let refresh = refresh_time(monitor.and_then(|m| m.refresh_rate_millihertz()));
+        let refresh = paced.then(|| refresh_of(&gfx.window)).flatten();
         let ahead = self.pace.worked(work, refresh);
         if keep {
             gfx.held = Some(frame);
@@ -2306,13 +2304,16 @@ fn present(gfx: &Gfx, frame: wgpu::SurfaceTexture) {
     gfx.gpu.queue.present(frame);
 }
 
-/// The screen `window` is on; where the compositor has not said, the
-/// only screen there is.
-fn monitor_of(window: &Window) -> Option<MonitorHandle> {
-    window.current_monitor().or_else(|| {
-        let mut all = window.available_monitors();
-        all.next().filter(|_| all.next().is_none())
-    })
+/// The time between two refreshes of the screen `window` is on.
+fn refresh_of(window: &Window) -> Option<Duration> {
+    refresh_time(
+        window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz()),
+        window
+            .available_monitors()
+            .map(|m| m.refresh_rate_millihertz()),
+    )
 }
 
 #[cfg(target_os = "linux")]
