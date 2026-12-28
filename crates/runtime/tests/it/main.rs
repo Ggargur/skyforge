@@ -93,6 +93,7 @@ mod snapshot_checks;
 mod sound;
 mod stage_items;
 mod stage_items_real;
+mod stamina;
 mod stats;
 mod story;
 mod taken_gear;

@@ -42,7 +42,9 @@ under 1e-9 relative error on the sampled files.
 
 **Ambience**
 
-- Looping sound markers play near the listener, with hysteresis. Outdoors
+- Looping sound markers, and the loops of movable statics, activators and
+  lights (`MSTT`, `ACTI`, `LIGH` `SNAM`: fires, torches, waterfalls), play
+  near the listener, with hysteresis. The mixer has no limit on voices. Outdoors
   the worldspace's persistent cell's markers count too. A marker that is
   disabled (by its record, a script or its enable parent) is silent, and
   plays once enabled: a word wall ends its chant this way.
@@ -52,6 +54,17 @@ under 1e-9 relative error on the sampled files.
 - Exterior region sounds: loops play; one-shots roll their chance. Each
   sound plays only in the weather classes its flags name (pleasant,
   cloudy, rainy, snow); a sound without a class plays in any weather.
+
+**Doors and containers.** A door of a shown cell that swings (the
+activate key, a person, `SetOpen`, its closing behind whoever opened it)
+is heard at its place; so is a load door the player activates or walks into,
+placeless.
+A container is heard as its menu comes up and as it goes. The record's
+sounds are `DOOR` `SNAM`/`ANAM` and `CONT` `SNAM`/`QNAM`; a model whose
+`Open` and `Close` sequences name a sound (`Sound: DRScBarrelOpen` in a
+text key, a `SOUN` or `SNDR`) has that played instead, and both for a
+container flagged "Allow Sounds When Animation". Nothing sounds for a cell
+or a save that loads with a door open.
 
 **Weather.** Outdoors, the weathers shown play their `SNAM` loops: default,
 precipitation and wind. Through a transition the old weather's loops fade
@@ -125,6 +138,10 @@ main thread spends about 0.01 ms a frame on audio.
 
 - The thunder frequency is read as tenths of a second between strikes.
 - The flash brightness, the thunder delay and the player's cadence.
+- Whether a door or container plays its model's sound, its record's or
+  both, and when in the swing.
+- Whether a placed light plays its `SNAM` (UESP: "Holding Sound") or only
+  a torch held in the hand does.
 - Where in a music track the playing position is: counted from the
   frames it is heard, not read back from the mixer.
 - The fade of a track cut at a cue point.

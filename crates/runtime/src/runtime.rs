@@ -1710,6 +1710,24 @@ impl Runtime {
         lock(&self.shared).av_damage(id, name, amount)
     }
 
+    /// Stamina paid for an action ([`crate::actor_values`]); returns what
+    /// there was of `cost`.
+    pub fn spend_stamina(&mut self, id: GlobalFormId, cost: f32) -> f32 {
+        lock(&self.shared).spend_stamina(id, cost)
+    }
+
+    /// `id` blocked a blow of `damage`, before armor and block.
+    pub fn block_stamina(&mut self, id: GlobalFormId, damage: f32) {
+        let mut st = lock(&self.shared);
+        let cost = st.av_settings().block_cost(damage);
+        st.spend_stamina(id, cost);
+    }
+
+    /// `dt` seconds of `id` sprinting with `weight` worn.
+    pub fn sprint(&mut self, id: GlobalFormId, weight: f32, dt: f32) {
+        lock(&self.shared).sprint(id, weight, dt)
+    }
+
     /// `SetActorValue`: the base of an actor value.
     pub fn set_actor_value(&mut self, id: GlobalFormId, name: &str, value: f32) {
         lock(&self.shared).av_set_base(id, name, value)

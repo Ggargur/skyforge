@@ -674,6 +674,7 @@ impl State {
         self.set_dead(id, false);
         if let Some(v) = self.actor_values(id) {
             v.bleeding_out = false;
+            v.stamina_wait = 0.0;
             if let Some(s) = v.entry(crate::actor_values::HEALTH) {
                 s.damage = 0.0;
             }

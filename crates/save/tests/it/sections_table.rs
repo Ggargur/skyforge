@@ -181,6 +181,7 @@ fn full_save() -> SaveGame {
         bleeding_out: true,
         bleedout_default: 0.25,
         no_bleedout_recovery: true,
+        stamina_wait: 2.5,
     }];
     rt.combat_targets = vec![(f(1), f(2))];
     rt.protected = vec![(f(3), true)];
@@ -675,7 +676,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"ALGV", 1, 11, 0xfb45186a3ed2f6e2),
     (*b"ANRG", 1, 11, 0xe96e9daa4bdd1dd8),
     (*b"ASKS", 1, 43, 0xd1495ec51d50ca26),
-    (*b"AVAL", 2, 44, 0x764c80677b3063da),
+    (*b"AVAL", 2, 52, 0xa03e8df00c3e8538),
     (*b"BODY", 1, 18, 0x89e3d92cfc06cb8f),
     (*b"BOOK", 1, 9, 0x2042d2b38acca176),
     (*b"BRTH", 1, 4, 0x4b496d7f9c396b16),

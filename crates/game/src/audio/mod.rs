@@ -11,6 +11,7 @@ pub mod ambience;
 pub mod bank;
 pub mod fake;
 pub mod music;
+pub mod objects;
 pub mod read;
 pub mod strides;
 pub mod weather;
@@ -31,6 +32,7 @@ use crate::ai::Footstep;
 use ambience::Ambience;
 use bank::{Lookup, SoundBank, SoundDef};
 use music::{Music, MusicInput};
+use objects::{Act, Objects};
 use read::{Done, FootSounds, GAIT_RUN, GAIT_WALK, Job, LandKey, LandMaterials, Reader};
 use weather::WeatherAudio;
 
@@ -268,6 +270,8 @@ pub struct GameAudio<O: AudioOut> {
     /// One-shot sounds asked by the game (a blow's impact) whose
     /// descriptor is being read, with the seconds they have waited.
     queued: Vec<(GlobalFormId, Option<Vec3>, f32)>,
+    /// Doors' and containers' sounds.
+    objects: Objects,
     pub stats: AudioStats,
 }
 
@@ -282,6 +286,12 @@ impl<O: AudioOut> GameAudio<O> {
     pub fn new(out: O, world: Arc<World<'static>>) -> GameAudio<O> {
         let reader = Reader::spawn(Arc::clone(&world));
         GameAudio::with_reader(out, world, reader)
+    }
+
+    /// [`GameAudio::new`] that reads the models' sound names from `vfs`.
+    pub fn with_files(out: O, world: Arc<World<'static>>, vfs: Arc<Vfs>) -> GameAudio<O> {
+        let read = read::reading_with(Arc::clone(&world), Some(vfs));
+        GameAudio::with_reader(out, world, Reader::spawn_with(read))
     }
 
     /// With the given reader (tests hold one back).
@@ -312,6 +322,7 @@ impl<O: AudioOut> GameAudio<O> {
             interior: false,
             reverb: None,
             queued: Vec::new(),
+            objects: Objects::default(),
             stats: AudioStats::default(),
         }
     }
@@ -335,6 +346,7 @@ impl<O: AudioOut> GameAudio<O> {
             .count()
             + self.feet.values().filter(|f| f.is_none()).count()
             + self.land.values().filter(|l| l.is_none()).count()
+            + self.objects.known.values().filter(|o| o.is_none()).count()
             + self.bank.pending()
     }
 
@@ -350,6 +362,9 @@ impl<O: AudioOut> GameAudio<O> {
                 self.feet.insert(a, Some(s));
             }
             Done::Record(a) => self.bank.apply(a),
+            Done::Base(b, s) => {
+                self.objects.known.insert(b, Some(s));
+            }
             Done::Land(k, l) => {
                 if let Some(e) = self.land.get_mut(&k) {
                     *e = Some(l);
@@ -376,6 +391,44 @@ impl<O: AudioOut> GameAudio<O> {
         }
     }
 
+    /// Plays what the base object `base` sounds like when it does `act`,
+    /// at `position`; asked before its record is read, once it is.
+    pub fn play_object(&mut self, base: GlobalFormId, act: Act, position: Vec3) {
+        match self.objects.known.get(&base) {
+            Some(Some(sounds)) => {
+                for id in Arc::clone(sounds).of(act) {
+                    self.play_at(*id, position);
+                }
+                return;
+            }
+            Some(None) => {}
+            None => {
+                self.objects.known.insert(base, None);
+                self.reader.ask(Job::Base(base));
+            }
+        }
+        if self.objects.waiting.len() < MAX_QUEUED {
+            self.objects.waiting.push((base, act, position, 0.0));
+        }
+    }
+
+    /// The container whose menu is up (reference, base, place), each
+    /// frame: it sounds as it opens and, once another or none is up, as it
+    /// closes.
+    pub fn show_container(&mut self, now: Option<(GlobalFormId, GlobalFormId, Vec3)>) {
+        let was = self.objects.container;
+        if was.map(|c| c.0) == now.map(|c| c.0) {
+            return;
+        }
+        self.objects.container = now;
+        if let Some((_, base, at)) = was {
+            self.play_object(base, Act::Close, at);
+        }
+        if let Some((_, base, at)) = now {
+            self.play_object(base, Act::Open, at);
+        }
+    }
+
     /// [`play_at`](Self::play_at) for a sound with no place: a menu's.
     pub fn play_ui(&mut self, id: GlobalFormId) {
         if self.start_ui(id).is_none() && self.queued.len() < MAX_QUEUED {
@@ -395,6 +448,17 @@ impl<O: AudioOut> GameAudio<O> {
             None,
             0.0,
         )
+    }
+
+    /// The objects' sounds whose base was read since they were asked.
+    fn play_waiting(&mut self, dt: f32) {
+        for (base, act, at, waited) in std::mem::take(&mut self.objects.waiting) {
+            if matches!(self.objects.known.get(&base), Some(Some(_))) {
+                self.play_object(base, act, at);
+            } else if waited + dt < ONE_SHOT_WAIT {
+                self.objects.waiting.push((base, act, at, waited + dt));
+            }
+        }
     }
 
     /// The queued one-shots whose descriptor came.
@@ -419,6 +483,7 @@ impl<O: AudioOut> GameAudio<O> {
         while let Some(d) = self.reader.try_take() {
             self.take_read(d);
         }
+        self.play_waiting(f.world_dt);
         self.play_queued(f.world_dt);
         // Cells: read the new ones, forget the gone.
         let interior = f.worldspace.is_none();
@@ -905,6 +970,7 @@ impl<O: AudioOut> GameAudio<O> {
             deferred_at,
             deferred_volume,
             queued,
+            objects,
             // Of the place, the actors and the load order, not of the game.
             ambience: _,
             weather: _,
@@ -934,6 +1000,9 @@ impl<O: AudioOut> GameAudio<O> {
         deferred_at.clear();
         deferred_volume.clear();
         queued.clear();
+        // A container up in the old game closes without a sound.
+        objects.waiting.clear();
+        objects.container = None;
         music.forget_game(out);
         bank.forget_category_changes();
     }

@@ -63,6 +63,11 @@ pub(super) struct GameInPlay {
     pub(super) pause_asked: Option<f64>,
     /// Walking on without the key (Auto-Move).
     pub(super) auto_move: bool,
+    /// The player sprints this frame.
+    pub(super) sprinting: bool,
+    /// Its stamina ran out sprinting: the key is let go before it sprints
+    /// again.
+    pub(super) winded: bool,
     /// The hours of the fast travel under way.
     pub(super) journey: Option<f64>,
     /// Message box answers the menus have not seen yet (the progression
