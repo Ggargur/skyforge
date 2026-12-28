@@ -71,6 +71,7 @@ use sky_game::combat::Difficulty;
 use sky_game::console_socket::{ConsoleSocket, write_png};
 use sky_game::controls::{ControlSettings, PointerGrab, typed_char, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
+use sky_game::frame_pace::{FramePace, refresh_time};
 use sky_game::frame_parts::{self, Part};
 use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::load;
@@ -500,6 +501,16 @@ struct Args {
     #[arg(long)]
     console_socket: Option<Option<PathBuf>>,
 }
+
+/// The frame to be drawn ahead of the compositor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ahead {
+    No,
+    /// After the events that came while the last one was drawn are read.
+    Next,
+    Now,
+}
+
 /// Frames whose times `--max-frames` runs report.
 const FRAME_TIMES: usize = 300;
 
@@ -577,6 +588,10 @@ fn form_id(id: u32) -> GlobalFormId {
 
 struct Gfx {
     window: Arc<Window>,
+    /// A frame drawn ahead of the compositor, to be presented at the next
+    /// redraw ([`sky_game::frame_pace`]); declared before the surface it
+    /// is of, to be dropped first.
+    held: Option<wgpu::SurfaceTexture>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     view_format: wgpu::TextureFormat,
@@ -897,6 +912,14 @@ struct App {
     last: Instant,
     /// When the window last got a `RedrawRequested`.
     last_redraw: Instant,
+    /// When the last frame drawn began.
+    last_frame: Instant,
+    /// Whether frames are drawn ahead of the compositor, and the one
+    /// that is to be.
+    pace: FramePace,
+    ahead: Ahead,
+    /// On Wayland, where a redraw waits for the compositor.
+    wayland: bool,
     title_at: Instant,
     frames: u32,
     failures_logged: usize,
@@ -967,6 +990,7 @@ impl App {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         surface.configure(&gpu.device, &config);
+        self.wayland = on_wayland(el);
         let mut renderer = Renderer::new(&gpu, view_format, self.space);
         renderer.set_place_grade_off(self.no_image_space);
         if !renderer.bc_supported {
@@ -975,6 +999,7 @@ impl App {
         self.gfx = Some(Gfx {
             copier: sky_render::FrameCopier::new(&gpu.device),
             window,
+            held: None,
             surface,
             config,
             view_format,
@@ -1044,29 +1069,48 @@ impl App {
         }
     }
 
+    /// The compositor asks for a picture: the one drawn ahead of it, or
+    /// else a frame now. True to quit.
     fn redraw(&mut self) -> bool {
+        self.last_redraw = Instant::now();
+        self.ahead = Ahead::No;
+        if let Some(gfx) = self.gfx.as_mut()
+            && let Some(frame) = gfx.held.take()
+        {
+            frame_parts::time(Part::Display, || present(gfx, frame));
+            if self.pace.ahead() {
+                self.ahead = Ahead::Next;
+            }
+            return false;
+        }
+        self.frame_step(false)
+    }
+
+    /// A frame: the game steps and is drawn; `keep` leaves the picture for
+    /// the next redraw to present. True to quit.
+    fn frame_step(&mut self, keep: bool) -> bool {
         let now = Instant::now();
         if let Some(done) = self.redrawn.take() {
-            // Between the last redraw and this one the display was waited
+            // Between the last frame and this one the display was waited
             // for.
             frame_parts::add(Part::Display, now - done);
             // Under the console the world stands still: such a frame says
             // nothing of the game's, and `frames` is read there.
             match &self.game {
                 Game::Playing(s) if s.console_is_open() => frame_parts::drop_frame(),
-                _ => frame_parts::end_frame(now - self.last_redraw),
+                _ => frame_parts::end_frame(now - self.last_frame),
             }
         }
         if self.frame_times.len() == FRAME_TIMES {
             self.frame_times.pop_front();
         }
         self.frame_times
-            .push_back((now - self.last_redraw).as_secs_f32() * 1000.0);
-        self.last_redraw = now;
+            .push_back((now - self.last_frame).as_secs_f32() * 1000.0);
+        self.last_frame = now;
         match self.tick() {
             Some(view) => {
                 let quit = view.quit;
-                self.draw(view);
+                self.draw(view, keep, now);
                 self.redrawn = Some(Instant::now());
                 quit
             }
@@ -1295,6 +1339,17 @@ impl App {
         }
     }
 
+    /// Ends the run after a frame if it asked to, or was the last.
+    fn after_frame(&mut self, el: &ActiveEventLoop, quit: bool) {
+        let quit = quit || self.stop_asked();
+        if quit || self.max_frames.is_some_and(|n| self.frame() >= n) {
+            if !quit {
+                self.log_frame_times();
+            }
+            el.exit();
+        }
+    }
+
     /// A socket's client asked the game to end.
     fn stop_asked(&self) -> bool {
         self.socket.as_ref().is_some_and(ConsoleSocket::stopping)
@@ -1425,8 +1480,9 @@ impl App {
         quit
     }
 
-    /// Renders and presents the frame `tick` prepared.
-    fn draw(&mut self, mut view: FrameView) {
+    /// Renders the frame `tick` prepared and presents it, or with `keep`
+    /// holds it; `started` is when the frame's work began.
+    fn draw(&mut self, mut view: FrameView, keep: bool, started: Instant) {
         let Some(gfx) = self.gfx.as_mut() else {
             return;
         };
@@ -1492,7 +1548,8 @@ impl App {
 
         let waiting = Instant::now();
         let current = gfx.surface.get_current_texture();
-        frame_parts::add(Part::Display, waiting.elapsed());
+        let waited = waiting.elapsed();
+        frame_parts::add(Part::Display, waited);
         let frame = match current {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -1590,10 +1647,19 @@ impl App {
                 Err(e) => look.fail(format!("{e:#}")),
             }
         }
-        frame_parts::time(Part::Display, || {
-            gfx.window.pre_present_notify();
-            gfx.gpu.queue.present(frame);
-        });
+        // The wait for the swap chain's picture is no work of the frame's.
+        let work = started.elapsed().saturating_sub(waited);
+        let paced = self.wayland && self.vsync;
+        let refresh = paced.then(|| refresh_of(&gfx.window)).flatten();
+        let ahead = self.pace.worked(work, refresh);
+        if keep {
+            gfx.held = Some(frame);
+        } else {
+            frame_parts::time(Part::Display, || present(gfx, frame));
+            if ahead {
+                self.ahead = Ahead::Next;
+            }
+        }
         if !self.first_frame {
             self.first_frame = true;
             eprintln!("time to first frame: {:.2?}", self.started.elapsed());
@@ -1659,6 +1725,8 @@ impl ApplicationHandler for App {
                     && size.width > 0
                     && size.height > 0
                 {
+                    // A picture of the old size is not shown.
+                    g.held = None;
                     g.config.width = size.width;
                     g.config.height = size.height;
                     g.surface.configure(&g.gpu.device, &g.config);
@@ -1758,13 +1826,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let quit = self.redraw();
-                let quit = quit || self.stop_asked();
-                if quit || self.max_frames.is_some_and(|n| self.frame() >= n) {
-                    if !quit {
-                        self.log_frame_times();
-                    }
-                    el.exit();
-                }
+                self.after_frame(el, quit);
             }
             _ => {}
         }
@@ -1799,6 +1861,26 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        match self.ahead {
+            // Once more round the loop first, for the input that came
+            // while the last frame was drawn.
+            Ahead::Next => {
+                self.ahead = Ahead::Now;
+                el.set_control_flow(ControlFlow::Poll);
+                return;
+            }
+            Ahead::Now => {
+                self.ahead = Ahead::No;
+                let quit = self.frame_step(true);
+                self.after_frame(el, quit);
+                if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + HIDDEN_TICK));
+                return;
+            }
+            Ahead::No => {}
+        }
         if let Some(g) = &self.gfx {
             g.window.request_redraw();
         }
@@ -2192,6 +2274,10 @@ fn main() -> Result<()> {
         first_frame: false,
         last: now,
         last_redraw: now,
+        last_frame: now,
+        pace: FramePace::default(),
+        ahead: Ahead::No,
+        wayland: false,
         title_at: now,
         frames: 0,
         failures_logged: 0,
@@ -2210,6 +2296,36 @@ fn main() -> Result<()> {
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Presents `frame`, and asks to be told when the compositor wants the
+/// next one.
+fn present(gfx: &Gfx, frame: wgpu::SurfaceTexture) {
+    gfx.window.pre_present_notify();
+    gfx.gpu.queue.present(frame);
+}
+
+/// The time between two refreshes of the screen `window` is on.
+fn refresh_of(window: &Window) -> Option<Duration> {
+    refresh_time(
+        window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz()),
+        window
+            .available_monitors()
+            .map(|m| m.refresh_rate_millihertz()),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn on_wayland(el: &ActiveEventLoop) -> bool {
+    use winit::platform::wayland::ActiveEventLoopExtWayland;
+    el.is_wayland()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn on_wayland(_: &ActiveEventLoop) -> bool {
+    false
 }
 
 /// Writes the surface `texture` (the frame about to be presented) as a PNG.
