@@ -4477,7 +4477,7 @@ impl Combat {
     /// What `actor` carries on its body and in its hands weighs, after
     /// its perks on each armor piece ("Mod Armor Weight": Conditioning,
     /// Unhindered). The Steed Stone's perk is not given yet (#516).
-    pub fn worn_weight(&self, rt: &mut Runtime, actor: GlobalFormId) -> f32 {
+    pub fn worn_weight(&self, rt: &Runtime, actor: GlobalFormId) -> f32 {
         use sky_records::perk::entry_point::MOD_ARMOR_WEIGHT;
         let Some(gear) = self.gear.get(&actor) else {
             return 0.0;
@@ -4495,6 +4495,14 @@ impl Combat {
             .map(|a| rt.perk_value(actor, MOD_ARMOR_WEIGHT, a.weight, [a.form, None]))
             .sum();
         (held + worn).max(0.0)
+    }
+
+    /// What `actor` walks, runs and sprints at, of its movement type's
+    /// speeds: its `SpeedMult`, less what it wears
+    /// ([`attacks::move_mult`]).
+    pub fn move_mult(&self, rt: &Runtime, actor: GlobalFormId) -> f32 {
+        let speed = rt.actor_value(actor, "speedmult").unwrap_or(100.0);
+        attacks::move_mult(speed, self.worn_weight(rt, actor))
     }
 
     /// The share the target's block takes off the hit `s`: its shield's

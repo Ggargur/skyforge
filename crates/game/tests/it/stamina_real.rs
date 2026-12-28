@@ -113,6 +113,40 @@ fn a_sprint_against_a_wall_costs_nothing() {
     assert!(stamina(&r) >= full, "{} {full}", stamina(&r));
 }
 
+/// Worn weight slows a run: 3/23 % a unit (UESP "Skyrim:Transport"),
+/// the player's and another's alike, and so does `SpeedMult`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn armor_slows_a_run() {
+    let Some(mut r) = start(Place::Grid("Tamriel", (4, -3)), |_| {}) else {
+        return;
+    };
+    // Through trees and rocks, on the flat.
+    say(&mut r, "tcl");
+    r.step(&Input::act(Act::Forward));
+    let mut runs = Vec::new();
+    for set in ["", "Iron", "Daedric"] {
+        if !set.is_empty() {
+            for part in ["Cuirass", "Boots", "Gauntlets", "Helmet"] {
+                let item = format!("Armor{set}{part}");
+                say(&mut r, &format!("player.additem {item} 1"));
+                say(&mut r, &format!("player.equipitem {item}"));
+            }
+        }
+        runs.push(pace(&mut r).0);
+    }
+    eprintln!("runs {runs:?}");
+    // 370 a second, less the armor's 46 and 81 units (and the clothes').
+    let slowed = |weight: f32| 370.0 * (1.0 - weight * 3.0 / 23.0 / 100.0);
+    assert!(runs[0] > slowed(10.0) && runs[0] <= 371.0, "{runs:?}");
+    for (got, weight) in [(runs[1], 46.0), (runs[2], 81.0)] {
+        assert!((got - slowed(weight)).abs() < 2.0, "{runs:?}");
+    }
+    say(&mut r, "player.setav speedmult 50");
+    let (half, _) = pace(&mut r);
+    assert!((half - runs[2] / 2.0).abs() < 2.0, "{half} {runs:?}");
+}
+
 /// Over a second, after half a second to get going: how far the player
 /// went and what stamina it took.
 fn pace(r: &mut Headless) -> (f32, f32) {

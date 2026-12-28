@@ -2099,6 +2099,22 @@ fn an_actor_walks_at_the_pace_its_animation_tells() {
     assert!(nan.is_finite() && nan > 100.0, "NaN means no pace: {nan}");
 }
 
+/// Slowed (`SpeedMult`, worn weight), an actor walks and is animated at
+/// that share of its gait.
+#[test]
+fn a_slowed_actor_walks_and_is_animated_slower() {
+    let r = gid(0x50);
+    let (free, speed, drive) = walk_told(6.0, |_, _| {}, None);
+    let (half, slow, driven) = walk_told(6.0, |ai, _| ai.set_speed_mult(r, 0.5), None);
+    assert!((half / free - 0.5).abs() < 0.05, "{half} {free}");
+    assert!((slow / speed - 0.5).abs() < 0.05, "{slow} {speed}");
+    assert!((driven / drive - 0.5).abs() < 0.05, "{driven} {drive}");
+    let (nan, ..) = walk_told(6.0, |ai, _| ai.set_speed_mult(r, f32::NAN), None);
+    assert!((nan - free).abs() < 1.0, "{nan} {free}");
+    let (still, ..) = walk_told(2.0, |ai, _| ai.set_speed_mult(r, -1.0), None);
+    assert_eq!(still, 0.0);
+}
+
 #[test]
 fn a_pace_lapses_when_nobody_tells_it_again() {
     let r = gid(0x50);

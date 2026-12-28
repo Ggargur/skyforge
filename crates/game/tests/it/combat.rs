@@ -375,6 +375,38 @@ fn world() -> Arc<World<'static>> {
     .expect("world")
 }
 
+/// What the other wears, and its `SpeedMult`, slow its run at its foe.
+#[test]
+fn worn_weight_and_speed_mult_slow_the_chase() {
+    let run = |weight: f32, speed_mult: f32| {
+        let gear = Gear {
+            armor: vec![WornArmor {
+                weight,
+                ..CUIRASS_WORN
+            }],
+            ..Gear::default()
+        };
+        let mut a = arena(gear, Vec3::new(1500.0, 0.0, 0.0));
+        a.driver.nav.add(Arc::new(walled_floor()));
+        // It runs all the way.
+        a.driver.combat.config.slowdown = 0.0;
+        let npc = a.npc;
+        a.rt.set_actor_value(npc, "SpeedMult", speed_mult);
+        let player = a.rt.player();
+        a.driver.combat.start(npc, player);
+        // Past the draw and up to speed.
+        a.run(3.5, |_, _| false);
+        a.driver.ai.actor(npc).expect("npc").drive_speed()
+    };
+    let free = run(0.0, 100.0);
+    assert!((free - 370.0).abs() < 10.0, "{free}");
+    let daedric = run(81.0, 100.0);
+    let share = 1.0 - 81.0 * 3.0 / 2300.0;
+    assert!((daedric / free - share).abs() < 0.02, "{daedric} {free}");
+    let half = run(0.0, 50.0);
+    assert!((half / free - 0.5).abs() < 0.02, "{half} {free}");
+}
+
 const CUIRASS_WORN: WornArmor = WornArmor {
     rating: 2500,
     armor_type: 1,

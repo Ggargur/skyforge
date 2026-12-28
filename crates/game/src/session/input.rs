@@ -626,6 +626,11 @@ impl<A: AudioOut> Session<A> {
             .and_then(|ai| ai.driver.player_graph())
             .and_then(crate::player_graph::PlayerGraph::gait_speeds);
         self.rig.set_gait_speeds(speeds);
+        // What it wears and its `SpeedMult`.
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let mult = (self.ai.as_ref().zip(rt))
+            .map_or(1.0, |(ai, rt)| ai.driver.combat.move_mult(rt, rt.player()));
+        self.rig.set_speed_scale(mult);
         // With no graph to say so, a sneaker only walks.
         if self.sneaking && speeds.is_none() {
             input.gait = sky_physics::Gait::Walk;

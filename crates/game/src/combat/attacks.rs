@@ -246,6 +246,29 @@ impl Cover {
     }
 }
 
+/// The worn weight that slows the most, and by how much of the speed.
+const WEIGHT_MAX: f32 = 115.0;
+const WEIGHT_SLOW: f32 = 0.15;
+
+/// The share of its movement type's speed one moves at with the
+/// `SpeedMult` actor value `speed_mult` (percent) and `weight` of weapons
+/// and gear equipped: 3/23 % slower a unit, 15 % at 115 and above (UESP
+/// "Skyrim:Transport", which speaks of the player). TODO(unverified):
+/// that the two multiply.
+pub fn move_mult(speed_mult: f32, weight: f32) -> f32 {
+    let speed = if speed_mult.is_finite() {
+        (speed_mult / 100.0).max(0.0)
+    } else {
+        1.0
+    };
+    let weight = if weight.is_nan() {
+        0.0
+    } else {
+        weight.clamp(0.0, WEIGHT_MAX)
+    };
+    speed * (1.0 - WEIGHT_SLOW * weight / WEIGHT_MAX)
+}
+
 /// How much of an attack's `push` (the root motion of one update) is
 /// made with the foe `to_foe` away: up to where the two come within
 /// `contact`, and nothing toward a foe already that close. Without this
@@ -464,6 +487,20 @@ mod tests {
         assert!(ahead.starts(true) && !ahead.kind(false));
         let only = Cover::of(&giant[2..], |_| true, 2.0);
         assert_eq!(only.affording(false), only);
+    }
+
+    #[test]
+    fn worn_weight_and_speed_mult_slow() {
+        assert_eq!(move_mult(100.0, 0.0), 1.0);
+        assert!((move_mult(100.0, 46.0) - (1.0 - 46.0 * 3.0 / 23.0 / 100.0)).abs() < 1e-6);
+        assert!((move_mult(100.0, 115.0) - 0.85).abs() < 1e-6);
+        assert_eq!(move_mult(100.0, f32::INFINITY), move_mult(100.0, 115.0));
+        assert!((move_mult(50.0, 115.0) - 0.425).abs() < 1e-6);
+        for odd in [f32::NAN, -10.0] {
+            assert_eq!(move_mult(100.0, odd), 1.0);
+        }
+        assert_eq!(move_mult(f32::NAN, 0.0), 1.0);
+        assert_eq!(move_mult(-50.0, 0.0), 0.0);
     }
 
     #[test]

@@ -235,6 +235,24 @@ and Shield Charge's knocking down of what is run into, are not looked at here.
 With the game's records 100 stamina lasts 14.3 s in the starting clothes,
 7.5 s in iron (weight 46) and 5.5 s in daedric (81).
 
+## Speed: worn weight and `SpeedMult`
+
+Weapons and gear equipped slow a walk, a run and a sprint by 3/23 % a unit
+of weight, 15 % at 115 and above (UESP "Skyrim:Transport"), after the armor
+weight perks. `SpeedMult` scales the same speeds: a percentage, its base the
+`NPC_`'s `ACBS` speed multiplier (xEdit), lowered by the frost and poison
+slows. The two multiply (`sky_game::combat::attacks::move_mult`).
+
+The page speaks of the player: that everybody else is slowed alike is
+TODO(unverified), as are the multiplying and that swimming slows too. Every
+weapon the gear holds counts, a bow an actor carries with its sword drawn too
+(TODO(unverified)). The graph is asked for the slowed speed, so a human's
+walk and run clips follow it. A creature whose clips have their own speed
+keeps the pace within a quarter of the slowed gait, and may slide when slowed
+further (frost). The game changes the player's speed only when its carried
+weight does (CK wiki "Actor Value"); here it changes at once. Flight, fast
+travel's time and the turn rates are not scaled.
+
 ## Swings
 
 A swing lasts as long as its clip does, for the player as for the NPCs. It

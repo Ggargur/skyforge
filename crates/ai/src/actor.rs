@@ -494,6 +494,8 @@ pub struct AiActor {
     /// The speed the animation moves the actor at, and the seconds since
     /// it was told ([`Ai::set_pace`]).
     pace: Option<(f32, f32)>,
+    /// [`Ai::set_speed_mult`].
+    speed_mult: f32,
     pub stats: ActorStats,
 }
 
@@ -981,6 +983,7 @@ impl Ai {
             greeted: false,
             shove: Vec3::ZERO,
             pace: None,
+            speed_mult: 1.0,
             stats: ActorStats::default(),
         });
     }
@@ -1662,6 +1665,20 @@ impl Ai {
             a.pace = pace
                 .filter(|p| p.is_finite())
                 .map(|p| (p.clamp(0.0, MAX_PACE), 0.0));
+        }
+    }
+
+    /// Scales the speed `reference` walks and runs at (its `SpeedMult`
+    /// and what it wears), until told again. Kept within 0 to
+    /// [`sky_physics::player::MAX_SPEED_SCALE`]; not a number counts
+    /// as 1.
+    pub fn set_speed_mult(&mut self, reference: GlobalFormId, mult: f32) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.speed_mult = if mult.is_finite() {
+                mult.clamp(0.0, sky_physics::player::MAX_SPEED_SCALE)
+            } else {
+                1.0
+            };
         }
     }
 
@@ -2857,7 +2874,10 @@ fn walk_body(a: &mut AiActor, order: Order, how: How, listed: bool, t: &mut Tick
     let shove = std::mem::take(&mut a.shove);
     // The gait's speed, or the animation's pace when it moves the actor.
     let gait_of = |m: &Movement| speeds_of(m).forward;
-    let gait_speed = strafe.unwrap_or_else(|| gait_of(&a.movement()).min(bend));
+    let gait_speed = strafe.map_or_else(
+        || (gait_of(&a.movement()) * a.speed_mult).min(bend),
+        |s| s * a.speed_mult,
+    );
     // The capsule's own gait: what its speed scale is relative to.
     let base_speed = gait_of(&a.capsule.movement);
     if let Some((_, age)) = &mut a.pace {
