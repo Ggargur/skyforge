@@ -3,11 +3,13 @@
 use glam::Vec3;
 use sky_game::player::Act;
 use sky_game::session::Input;
+use sky_loadorder::GlobalFormId;
 
 use crate::common::Headless;
 use crate::common::real::{Place, start};
 
-const BANDIT: &str = "000b6fdb";
+/// The bandit nearest the start, whom `meet` picks.
+const BANDIT: &str = "000b6dbb";
 
 /// The player with an iron sword beside a bandit about to fall, who
 /// swings until the blow is a killmove the camera films.
@@ -81,22 +83,30 @@ fn in_first_person_the_tree_takes_a_first_person_shot_or_films_it() {
     assert_eq!(shot == "1stPCam", view.camera.position.distance(eye) < 20.0);
 }
 
-/// A save and a menu give the view back with the pair still playing;
-/// a load ends it.
+/// A save and a menu give the view back with the pair still playing; a
+/// load, the player's death and the victim leaving end it.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_save_a_load_and_the_console_end_the_filming() {
-    for how in ["menu", "save", "load"] {
+    for how in ["menu", "save", "load", "death", "gone"] {
         let Some(mut r) = killmove(true) else { return };
         match how {
             "menu" => r.session.pause_world(true),
             "save" => r.quicksave(),
+            "death" => {
+                r.console("player.kill");
+            }
+            "gone" => {
+                let id = GlobalFormId::new(0, u32::from_str_radix(BANDIT, 16).expect("hex"));
+                let rt = r.session.runtime_mut().expect("runtime");
+                assert!(rt.set_disabled(id, true));
+            }
             _ => {
                 r.quicksave();
                 r.quickload();
             }
         }
-        r.step(&Input::default());
+        r.wait(30);
         assert_eq!(r.session.killcam_shot(), None, "{how}");
     }
 }

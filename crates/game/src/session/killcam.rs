@@ -120,8 +120,13 @@ impl<A: AudioOut> Session<A> {
         let mut running = ai.driver.combat.killmoves().iter();
         let running = running.find(|k| k.attacker == me);
         let graph = ai.driver.player_graph();
+        // One running after the last one's blow is another pair.
         if let Some(k) = running
-            && self.killcam.pair.as_ref().is_none_or(|p| p.victim != k.victim)
+            && self
+                .killcam
+                .pair
+                .as_ref()
+                .is_none_or(|p| p.victim != k.victim || p.since.is_some())
         {
             let feet = self.rig.player().feet();
             let killer_at = (feet, self.camera.yaw);
@@ -193,6 +198,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// Holds the player where its killmove began, so the pair meets.
+    /// TODO(unverified): that the mouse does not turn it either.
     pub(super) fn hold_killer(&mut self, input: &mut sky_physics::MoveInput) {
         let Some((feet, yaw)) = self.killcam.held() else {
             return;

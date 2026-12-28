@@ -45,6 +45,11 @@ pub const WALL_GAP: f32 = 10.0;
 /// most 320.
 const AREA_REACH: f32 = 4096.0;
 const MAX_DEPTH: usize = 64;
+/// No path takes the camera further from its actor.
+const MAX_OFFSET: f32 = 4096.0;
+/// The slowest a shot runs the game: the slowest of the game's (UESP,
+/// "CAMS").
+const MIN_RATE: f32 = 0.025;
 /// No shot lasts longer: the game's longest is 17 (UESP, "CAMS").
 const MAX_SHOT: f32 = 120.0;
 /// `GetVATSValue` kind 6, "Vats Action", and its values the melee blow is
@@ -83,7 +88,12 @@ impl CamPath {
     pub fn at(&self, time: f32) -> Vec3 {
         let keyed = self.keys.evaluate(time);
         let at = keyed.map_or(self.rest, Vec3::from);
-        if at.is_finite() { at } else { Vec3::ZERO }
+        // The game's paths stay within a few hundred units.
+        if at.is_finite() {
+            at.clamp(Vec3::splat(-MAX_OFFSET), Vec3::splat(MAX_OFFSET))
+        } else {
+            Vec3::ZERO
+        }
     }
 
     /// The path of the node `nif` animates.
@@ -187,7 +197,11 @@ impl CameraTree {
                     target: v.target,
                     flags: v.flags,
                     // A world stood still would never end the shot.
-                    rate: if rate > 0.0 { rate.min(1.0) } else { 1.0 },
+                    rate: if rate > 0.0 {
+                        rate.clamp(MIN_RATE, 1.0)
+                    } else {
+                        1.0
+                    },
                     max: finite(v.max_time),
                     min: finite(v.min_time),
                     between: finite(v.percent_between).min(100.0),
