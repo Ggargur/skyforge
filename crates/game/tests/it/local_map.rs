@@ -1,6 +1,8 @@
 //! The local map in a session, on the game's data.
 
 use glam::Vec3;
+use std::time::{Duration, Instant};
+
 use sky_game::audio::fake::FakeAudio;
 use sky_game::keys::KeyAction;
 use sky_game::session::{Input, Pointer, PointerButton, Session};
@@ -36,8 +38,19 @@ fn inside(cell: &str) -> Headless {
     r
 }
 
+/// Until the local map has its picture. Indoors it comes once a thread has
+/// read the cell's north, some frames after the map on a busy machine.
+pub(crate) fn picture_up(r: &mut Headless) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while r.step(&Input::default()).local_map.is_none() {
+        assert!(Instant::now() < end, "no picture of the local map");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn doors(r: &mut Headless) -> Vec<(String, Vec3)> {
     r.until("the local map", 120, |s, _| !s.local_map_doors().is_empty());
+    picture_up(r);
     wait(r, 3);
     r.session.local_map_doors()
 }
@@ -453,7 +466,7 @@ fn another_movie_with_no_way_out_keeps_the_local_map() {
     let ui = r.session.ui_mut().expect("ui");
     ui.map().expect("map").show_local(false);
     wait(&mut r, 3);
-    assert!(r.step(&Input::default()).local_map.is_some());
+    picture_up(&mut r);
 }
 
 /// A click on the player's marker places nothing, one on a marker not

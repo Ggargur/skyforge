@@ -40,8 +40,10 @@ impl Combat {
         with: StrikeWith,
     ) -> Result<HitOutcome, &'static str> {
         let health = rt.actor_value(target, "health").ok_or("not an actor")?;
-        let taken = (health - BRINK).max(0.0);
-        rt.damage_actor_value(target, "health", taken);
+        rt.damage_actor_value(target, "health", (health - BRINK).max(0.0));
+        // A ghost and the invulnerable kept theirs: only what was taken is
+        // given back.
+        let taken = health - rt.actor_value(target, "health").unwrap_or(health);
         match with {
             StrikeWith::Weapon(form, info) => {
                 let skill = NAMES
@@ -76,7 +78,9 @@ impl Combat {
                     from,
                     dir: at - from,
                     aim: Some(target),
-                    seconds: None,
+                    // One second of a concentration spell, whose damage
+                    // that lasts would else come after the answer.
+                    seconds: item.concentration().then_some(1.0),
                 };
                 self.land(ai, rt, player, &d, Some(target), at);
             }

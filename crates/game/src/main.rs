@@ -1050,7 +1050,12 @@ impl App {
             // Between the last redraw and this one the display was waited
             // for.
             frame_parts::add(Part::Display, now - done);
-            frame_parts::end_frame(now - self.last_redraw);
+            // Under the console the world stands still: such a frame says
+            // nothing of the game's, and `frames` is read there.
+            match &self.game {
+                Game::Playing(s) if s.console_is_open() => frame_parts::drop_frame(),
+                _ => frame_parts::end_frame(now - self.last_redraw),
+            }
         }
         if self.frame_times.len() == FRAME_TIMES {
             self.frame_times.pop_front();

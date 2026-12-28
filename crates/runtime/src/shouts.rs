@@ -529,6 +529,9 @@ impl State {
 
     /// `GetVoiceRecoveryTime`: seconds `actor`'s voice still needs.
     pub fn voice_recovery(&self, actor: GlobalFormId) -> f32 {
+        if self.is_god(actor) {
+            return 0.0;
+        }
         self.shouts.recovery.get(&actor).copied().unwrap_or(0.0)
     }
 

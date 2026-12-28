@@ -82,6 +82,9 @@ impl State {
     /// Whether what `actor` carries weighs more than its `CarryWeight`
     /// (UESP "Skyrim:Carry Weight").
     pub(crate) fn is_over_encumbered(&mut self, actor: GlobalFormId) -> bool {
+        if self.is_god(actor) {
+            return false;
+        }
         let inv = self.inventory(actor);
         let weight: f32 = inv
             .items

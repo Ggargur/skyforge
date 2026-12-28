@@ -2125,6 +2125,8 @@ fn cost_of(rt: &Runtime, caster: GlobalFormId, item: &MagicItem, purse: Purse) -
 
 fn can_pay(rt: &Runtime, caster: GlobalFormId, purse: Purse, cost: f32) -> bool {
     match purse {
+        // In god mode nothing is spent, so nothing is needed.
+        Purse::Magicka if rt.god() && caster == rt.player() => true,
         Purse::Magicka => rt.actor_value(caster, "magicka").unwrap_or(0.0) >= cost,
         Purse::Charge(weapon, full) => rt.weapon_charge(caster, weapon, full) >= cost,
         Purse::Free => true,

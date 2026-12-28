@@ -1575,7 +1575,7 @@ impl State {
     /// Takes `amount` magicka from `caster` when it has that much;
     /// magicka then waits `fDamagedMagickaRegenDelay` to come back.
     pub fn spend_magicka(&mut self, caster: GlobalFormId, amount: f32) -> bool {
-        if amount <= 0.0 {
+        if amount <= 0.0 || self.is_god(caster) {
             return true;
         }
         if self.av_get(caster, MAGICKA).is_none_or(|m| m < amount) {
@@ -2585,7 +2585,11 @@ impl State {
             return (0.0, None);
         }
         // What was on it before it could not be harmed takes nothing.
-        if def.detrimental() && caster != Some(target) && self.unharmed(target) {
+        // God mode keeps detrimental effects off the player, his own too
+        // (CK wiki "Magic Effect").
+        if def.detrimental()
+            && (caster != Some(target) && self.unharmed(target) || self.is_god(target))
+        {
             return (0.0, None);
         }
         let mut values = vec![(def.actor_value, 1.0)];

@@ -670,7 +670,13 @@ impl State {
     pub fn av_damage(&mut self, id: GlobalFormId, name: &str, amount: f32) -> HitOutcome {
         let n = canonical(name);
         if n == HEALTH {
-            return self.damage_health(id, None, amount);
+            // God mode does not keep scripted damage off (UESP
+            // "Skyrim:Console": the Soul Cairn's lightning, the harmful
+            // light and darkness).
+            let god = std::mem::take(&mut self.god);
+            let outcome = self.damage_health(id, None, amount);
+            self.god = god;
+            return outcome;
         }
         if let Some(s) = self.actor_values(id).and_then(|v| v.entry(&n)) {
             s.damage -= amount.max(0.0);
@@ -683,6 +689,10 @@ impl State {
     /// of it to give (see the module docs).
     pub fn spend_stamina(&mut self, actor: GlobalFormId, cost: f32) -> f32 {
         if !(cost.is_finite() && cost > 0.0) {
+            return 0.0;
+        }
+        // Nothing taken, nothing to give back.
+        if self.is_god(actor) {
             return 0.0;
         }
         let set = self.av_settings();
@@ -755,8 +765,9 @@ impl State {
         if self.reference(id).is_some_and(|r| r.dead) {
             return HitOutcome::Ignored;
         }
-        // A ghost and the invulnerable keep what they have.
-        if amount > 0.0 && self.unharmed(id) {
+        // A ghost and the invulnerable keep what they have, as the player
+        // does in god mode.
+        if amount > 0.0 && (self.unharmed(id) || self.is_god(id)) {
             let left = self.av_get(id, HEALTH);
             return left.map_or(HitOutcome::Ignored, HitOutcome::Damaged);
         }

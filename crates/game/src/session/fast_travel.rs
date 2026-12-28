@@ -83,7 +83,7 @@ impl<A: AudioOut> Session<A> {
             taking_damage: dangers.taking_damage,
             alarm: dangers.alarm,
             in_air: dangers.in_air,
-            overencumbered: self.items.over_encumbered(),
+            overencumbered: self.over_encumbered(),
             undiscovered: flags & MAP_MARKER_CAN_TRAVEL == 0,
         };
         if let Some(r) = conditions.refusal() {
@@ -133,7 +133,7 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         let started = self.may_start().and_then(|()| {
-            if self.items.over_encumbered() {
+            if self.over_encumbered() {
                 return Err(self.refuse_travel(Refusal::Overencumbered));
             }
             self.set_out(to, scene)
