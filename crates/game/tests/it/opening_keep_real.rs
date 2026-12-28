@@ -8,8 +8,11 @@
 //! at the stages on the way; the walk from a new game goes on into the keep
 //! in `opening_unbroken_real.rs`.
 
+use std::sync::OnceLock;
+
 use glam::Vec3;
-use sky_game::session::Input;
+use sky_game::audio::fake::FakeAudio;
+use sky_game::session::{Input, SessionConfig};
 use sky_game::session::new_game::OPENING_QUEST;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::player_controls::PlayerControls;
@@ -620,20 +623,38 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     out(r);
 }
 
+/// The save at the choice and the turning of the walk that made it: one
+/// walk from a new game serves both sides.
+fn at_the_choice() -> Option<&'static (Vec<u8>, f32)> {
+    static SAVE: OnceLock<Option<(Vec<u8>, f32)>> = OnceLock::new();
+    let walk = || {
+        let mut walk = new_game()?;
+        let turns = to_the_choice(&mut walk);
+        save_as(&mut walk, "choice");
+        let save = std::fs::read(walk.dir.path().join("choice"));
+        Some((save.expect("the save"), turns))
+    };
+    SAVE.get_or_init(walk).as_ref()
+}
+
 /// One side from the choice on, from a save made at the choice.
 /// A test each, so that the two run at the same time.
 fn from_the_choice_out(side: Side) {
-    let Some(mut walk) = new_game() else {
+    let Some((save, turns)) = at_the_choice() else {
         return;
     };
-    let turns = to_the_choice(&mut walk);
-    save_as(&mut walk, "choice");
+    let turns = *turns;
     let grid = Place::Grid("Tamriel", (0, 0));
-    let Some(mut r) = real::start(grid, |c| c.ui.on = true) else {
+    // Lines as long as their files: an untimed one ends only at the 60 s
+    // give-up, and the scenes of the keep wait for theirs.
+    let talking = |c: &mut SessionConfig<FakeAudio>| {
+        c.ui.on = true;
+        c.audio = Some(Box::new(FakeAudio::timed));
+    };
+    let Some(mut r) = real::start(grid, talking) else {
         return;
     };
-    std::fs::copy(walk.dir.path().join("choice"), r.save_path()).expect("copied");
-    drop(walk);
+    std::fs::write(r.save_path(), save).expect("written");
     r.quickload();
     assert!(!done(&r.session, side.stage()), "not at the choice");
     into_the_keep(&mut r, side, turns);
