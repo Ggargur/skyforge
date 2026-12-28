@@ -1,7 +1,8 @@
 //! Water inside a [`Scene`]: planes are queued by the caller, uploaded in
 //! [`Scene::update`], and the noise textures of their styles stream through
-//! the scene's texture cache (touched every frame, so never evicted while a
-//! plane, the mesh style or a placed instance's water type uses them).
+//! the scene's texture cache (touched in every frame that may evict,
+//! `Scene::residency_due_now`, so never evicted while a plane, the mesh
+//! style or a placed instance's water type uses them).
 //! Water meshes are drawn with their instance's water type
 //! ([`crate::Instance::water`], styles from [`Scene::set_water_type`]),
 //! else with the mesh style.
@@ -80,6 +81,7 @@ impl Scene {
         }
         self.water.slots.remove(&id);
         self.water.types.insert(id, style);
+        self.residency_due = true;
     }
 
     /// An instance names water type `id`.
@@ -103,12 +105,15 @@ impl Scene {
         self.water.resident.len()
     }
 
-    pub(super) fn update_water(&mut self, r: &mut Renderer) {
+    /// `look`: the noise textures are marked and asked for, as they are
+    /// whenever a plane or a style came.
+    pub(super) fn update_water(&mut self, r: &mut Renderer, look: bool) {
         for key in std::mem::take(&mut self.water.removed) {
             if let Some((id, _)) = self.water.resident.remove(&key) {
                 r.remove_water_plane(id);
             }
         }
+        let mut came = !self.water.queued.is_empty();
         for (key, plane) in std::mem::take(&mut self.water.queued) {
             let id = r.add_water_plane(&plane);
             self.water.resident.insert(key, (id, plane.style));
@@ -117,6 +122,7 @@ impl Scene {
             && let Some(s) = &self.water.mesh_style
         {
             r.set_mesh_water_style(s);
+            came = true;
             self.water.mesh_style_dirty = false;
         }
         for id in &self.water.used {
@@ -126,7 +132,11 @@ impl Scene {
             if let Some(style) = self.water.types.get(id) {
                 let slot = r.register_water_style(style);
                 self.water.slots.insert(*id, slot);
+                came = true;
             }
+        }
+        if !(look || came) {
+            return;
         }
         let used_types = self
             .water

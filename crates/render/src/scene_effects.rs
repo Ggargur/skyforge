@@ -375,6 +375,7 @@ impl Scene {
         placed: bool,
     ) {
         self.models.request(&key);
+        self.residency_due = true;
         if let Some(old) = self.fx.effects.remove(&id) {
             // Its addon children go with it.
             let children = old.children.clone();
@@ -903,8 +904,10 @@ impl Scene {
             let Some(mut e) = self.fx.effects.remove(&id) else {
                 continue;
             };
-            let resident = self.resident.get(&e.model).cloned();
-            let Some(shapes) = resident else {
+            // Taken out for the step and put back, not copied: a copy of
+            // the shapes each frame for each effect cost the frame.
+            let resident = self.resident.remove_entry(&e.model);
+            let Some((model, shapes)) = resident else {
                 // Not loaded yet, or evicted: rebuild when it is.
                 if e.built {
                     let materials = std::mem::take(&mut e.materials);
@@ -1102,6 +1105,7 @@ impl Scene {
             if e.stopping {
                 stop.extend(e.children.iter().copied());
             }
+            self.resident.insert(model, shapes);
             if done {
                 finished.push(e);
             } else {
