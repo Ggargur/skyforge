@@ -405,10 +405,12 @@ impl<A: AudioOut> Session<A> {
         {
             let rig = &self.rig;
             let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.camera_ray(from, dir, max);
-            // The dead: about the body, where it lies.
+            // The dead: about the body, where it lies, the pivot half the
+            // living one's height over its hips so that it is seen from
+            // above. TODO(unverified): no public source gives the framing.
             let lies = (self.rig.fallen())
                 .and_then(|_| self.rig.corpse_at(GlobalFormId(PLAYER_BODY)))
-                .map(|hips| hips - Vec3::Z * crate::view::PIVOT_HEIGHT);
+                .map(|hips| hips - Vec3::Z * (crate::view::PIVOT_HEIGHT / 2.0));
             crate::view::third_person_camera(
                 &self.camera,
                 lies.unwrap_or(self.camera.position - Vec3::Z * EYE_HEIGHT),

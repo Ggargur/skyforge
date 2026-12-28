@@ -1479,6 +1479,25 @@ mod tests {
         }
     }
 
+    /// A fallen player has no capsule, also once a script moved him; he
+    /// gets one where he is when he stands.
+    #[test]
+    fn a_fallen_player_has_no_capsule_until_he_stands() {
+        let mut rig = clutter_rig();
+        let mut scene = RecordingScene::default();
+        rig.stand(&mut scene);
+        assert!(rig.world.actor_feet(PLAYER).is_some());
+        rig.fall("meshes/none.nif", Mat4::IDENTITY, &|_| None);
+        assert!(rig.fallen().is_some());
+        assert_eq!(rig.world.actor_feet(PLAYER), None);
+        let moved = Vec3::new(400.0, 0.0, 10.0);
+        rig.teleport(moved);
+        assert_eq!(rig.world.actor_feet(PLAYER), None);
+        assert_ne!(rig.fallen(), Some(rig.player().feet()), "seen as moved");
+        rig.stand(&mut scene);
+        assert_eq!((rig.fallen(), rig.world.actor_feet(PLAYER)), (None, Some(moved)));
+    }
+
     /// A save from before a beheading loaded in the same space: the
     /// living actor's severed head (it has a capsule, so it is kept
     /// otherwise) goes and is no longer drawn.
