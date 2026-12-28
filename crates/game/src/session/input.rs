@@ -645,6 +645,7 @@ impl<A: AudioOut> Session<A> {
             }
             self.camera.yaw = yaw;
         }
+        self.hold_killer(&mut input);
         // Through the walls: no jump to make.
         self.rig.set_noclip(self.play.noclip);
         input.jump &= !self.play.noclip;

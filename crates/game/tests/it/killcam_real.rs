@@ -1,0 +1,69 @@
+//! The camera of the player's melee killing blows on the real data.
+
+use glam::Vec3;
+use sky_game::player::Act;
+use sky_game::session::Input;
+
+use crate::common::Headless;
+use crate::common::real::{Place, start};
+
+const BANDIT: &str = "000b6fdb";
+
+/// The player with an iron sword beside a bandit about to fall, who
+/// swings until the blow is a killmove the camera films.
+fn killmove(third_person: bool) -> Option<Headless> {
+    let mut r = start(Place::Cell("EmbershardMine01"), |c| {
+        c.third_person = third_person;
+    })?;
+    for line in ["tgm", "player.additem 00012eb7 1", "player.equipitem 00012eb7"] {
+        r.console(line);
+    }
+    r.wait(30);
+    r.step(&Input::act(Act::Meet));
+    r.wait(60);
+    r.console(&format!("prid {BANDIT}"));
+    r.console("setav health 1");
+    for _ in 0..40 {
+        r.step(&Input::act(Act::Face));
+        r.step(&Input::act(Act::Attack));
+        for _ in 0..90 {
+            r.step(&Input::default());
+            if r.session.killcam_shot().is_some() {
+                return Some(r);
+            }
+        }
+        eprintln!("{}", r.console(&format!("ai {BANDIT}")));
+    }
+    panic!("no killmove");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_killmove_is_filmed_and_the_view_given_back() {
+    let Some(mut r) = killmove(true) else { return };
+    let mut shots = vec![r.session.killcam_shot().expect("a shot").to_owned()];
+    let began = r.feet();
+    for frame in 0..900 {
+        let view = r.step(&Input::default());
+        match r.session.killcam_shot() {
+            Some(s) => {
+                if shots.last().is_none_or(|l| l != s) {
+                    shots.push(s.to_owned());
+                }
+                if frame % 20 == 0 {
+                    let at = view.camera.position;
+                    eprintln!("{s} {frame}: camera {at} from {}", at.distance(began));
+                    assert!(at.distance(r.session.camera().position) > 20.0);
+                }
+                assert!(r.feet().distance(began) < 2.0, "the killer moved");
+            }
+            None => {
+                eprintln!("shots {shots:?}, given back after {frame}");
+                let eye: Vec3 = r.session.camera().position;
+                assert!(view.camera.position.distance(eye) < 400.0);
+                return;
+            }
+        }
+    }
+    panic!("never given back: {shots:?}");
+}

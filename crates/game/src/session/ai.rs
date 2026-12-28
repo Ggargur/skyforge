@@ -447,7 +447,11 @@ impl<A: AudioOut> Session<A> {
         // the body is shown whatever the view.
         // The free camera sees the body too.
         let free = self.play.free_camera.is_some();
-        let third = self.view.third_person || self.furniture.busy() || creating || free;
+        let third = self.view.third_person
+            || self.furniture.busy()
+            || creating
+            || free
+            || self.killcam.takes_view();
         // Seen from its own head, the body would fill the view.
         let inside = self.furniture.busy() && self.furniture.first_person && !free;
         let show = third && !inside && walking && ai.driver.player_graph().is_some();

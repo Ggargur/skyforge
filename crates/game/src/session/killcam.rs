@@ -1,0 +1,207 @@
+//! The player's killmove as the session holds it: the camera of
+//! [`crate::killcam`] filming it, and the player standing where it began.
+//!
+//! None of it is saved: a killmove is not ([`crate::combat::Combat::loaded`]).
+//! It goes with the pair's break, the player's death, a loading screen,
+//! another space and a load; a menu, the console and a save give the view
+//! back and leave the pair playing.
+
+use glam::Vec3;
+use sky_conditions::Subjects;
+use sky_loadorder::GlobalFormId;
+use sky_render::FlyCamera;
+use sky_vfs::Vfs;
+use sky_world::World;
+
+use super::Session;
+use crate::adapt::EYE_HEIGHT;
+use crate::audio::{AudioOut, Rng};
+use crate::combat::killmove::{PAIR_SLACK, align};
+use crate::killcam::{CameraQueries, CameraTree, Playback};
+use crate::travel::SpaceKey;
+
+/// A pair whose clip has not left this long after the blow is over all the
+/// same (the werewolf's and others' states are not left by themselves).
+const LINGER: f32 = 20.0;
+
+pub(super) struct KillCamera {
+    tree: CameraTree,
+    rng: Rng,
+    pair: Option<Pair>,
+}
+
+struct Pair {
+    victim: GlobalFormId,
+    /// Feet and yaw of the two, where the pair began.
+    killer_at: (Vec3, f32),
+    victim_at: (Vec3, f32),
+    /// The paired clip's animation in the player's graph.
+    clip: Option<u32>,
+    space: SpaceKey,
+    /// When the blow lands, and how far the pair has come.
+    kill_at: f32,
+    timer: f32,
+    /// Seconds since the blow landed.
+    since: Option<f32>,
+    camera: Option<Playback>,
+}
+
+impl KillCamera {
+    pub(super) fn read(world: &World<'_>, vfs: &Vfs) -> KillCamera {
+        KillCamera {
+            tree: CameraTree::read(world, vfs),
+            rng: Rng::new(0x6361_6D73),
+            pair: None,
+        }
+    }
+
+    /// The speed the game runs at.
+    pub(super) fn rate(&self) -> f32 {
+        let camera = self.pair.as_ref().and_then(|p| p.camera.as_ref());
+        camera.map_or(1.0, Playback::rate)
+    }
+
+    /// Gives the view back; the pair goes on.
+    pub(super) fn drop_view(&mut self) {
+        if let Some(p) = &mut self.pair {
+            p.camera = None;
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.pair = None;
+    }
+
+    /// Feet and yaw the player is held at while it kills.
+    pub(super) fn held(&self) -> Option<(Vec3, f32)> {
+        self.pair.as_ref().map(|p| p.killer_at)
+    }
+
+    /// Whether the camera stands somewhere of its own.
+    pub(super) fn takes_view(&self) -> bool {
+        let camera = self.pair.as_ref().and_then(|p| p.camera.as_ref());
+        camera.is_some_and(Playback::takes_view)
+    }
+}
+
+impl<A: AudioOut> Session<A> {
+    /// The camera shot filming the player's killmove.
+    pub fn killcam_shot(&self) -> Option<&str> {
+        let camera = self.killcam.pair.as_ref()?.camera.as_ref()?;
+        Some(&camera.shot().name)
+    }
+
+    /// Where the camera of the killmove stands, if it has the view.
+    pub(super) fn killcam_view(&self) -> Option<FlyCamera> {
+        let pair = self.killcam.pair.as_ref()?;
+        let camera = pair.camera.as_ref().filter(|c| c.takes_view())?;
+        let ray = |from, dir, max| self.rig.world.camera_ray(from, dir, max);
+        let (position, look) = camera.view(pair.killer_at, pair.victim_at, &ray)?;
+        let mut view = FlyCamera {
+            position,
+            ..self.camera
+        };
+        view.aim(look - position, Vec3::Z);
+        Some(view)
+    }
+
+    /// Follows the player's killmove, `dt` real seconds on: a new one is
+    /// given its shots.
+    pub(super) fn update_killcam(&mut self, dt: f32) {
+        let here = self.travel.current();
+        let dead = self.turn.is_dead() || self.loading.up;
+        let Some(ai) = self.ai.as_ref().filter(|_| !dead) else {
+            return self.killcam.forget();
+        };
+        let Some(rt) = self.scripts.as_ref().and_then(|s| s.host.runtime()) else {
+            return self.killcam.forget();
+        };
+        let me = rt.player();
+        let mut running = ai.driver.combat.killmoves().iter();
+        let running = running.find(|k| k.attacker == me);
+        let graph = ai.driver.player_graph();
+        if let Some(k) = running
+            && self.killcam.pair.as_ref().is_none_or(|p| p.victim != k.victim)
+        {
+            let feet = self.rig.player().feet();
+            let killer_at = (feet, self.camera.yaw);
+            let victim_at = align(feet, self.camera.yaw, &k.pairing);
+            let first_person = !(self.view.third_person || self.furniture.busy());
+            let variable = |name: &str| graph.and_then(|g| g.animator().variable(name));
+            let ray = |from, dir, max| self.rig.world.camera_ray(from, dir, max);
+            let KillCamera { tree, rng, .. } = &mut self.killcam;
+            let who = Subjects {
+                subject: Some(me),
+                target: Some(k.victim),
+            };
+            let camera = rt.with_queries(|inner| {
+                let mut q = CameraQueries {
+                    inner,
+                    killer: me,
+                    victim: k.victim,
+                    victim_at,
+                    first_person,
+                    graph: &variable,
+                    ray: &ray,
+                    rng,
+                };
+                tree.pick(who, &mut q).and_then(Playback::new)
+            });
+            self.killcam.pair = Some(Pair {
+                victim: k.victim,
+                killer_at,
+                victim_at,
+                clip: k.clip.as_ref().map(|c| c.0),
+                space: here,
+                kill_at: k.pairing.kill_at,
+                timer: k.timer,
+                since: None,
+                camera,
+            });
+            return;
+        }
+        let Some(pair) = self.killcam.pair.as_mut() else {
+            return;
+        };
+        match running {
+            Some(k) => pair.timer = k.timer,
+            // Gone: at the blow if the victim died by it, else broken.
+            None if pair.since.is_none() => {
+                if !rt.is_dead(pair.victim) || pair.timer + PAIR_SLACK < pair.kill_at {
+                    return self.killcam.forget();
+                }
+                pair.since = Some(0.0);
+            }
+            None => {}
+        }
+        if let Some(since) = &mut pair.since {
+            *since += dt;
+        }
+        let playing = pair.clip.is_some_and(|clip| {
+            graph.is_some_and(|g| g.clips().iter().any(|c| c.animation == clip))
+        });
+        let over = pair.since.is_some_and(|s| !playing || s > LINGER);
+        if let Some(camera) = &mut pair.camera {
+            camera.advance(dt, pair.since.is_some());
+            if camera.done(over) {
+                pair.camera = None;
+            }
+        }
+        if pair.space != here || (over && pair.camera.is_none()) {
+            self.killcam.forget();
+        }
+    }
+
+    /// Holds the player where its killmove began, so the pair meets.
+    pub(super) fn hold_killer(&mut self, input: &mut sky_physics::MoveInput) {
+        let Some((feet, yaw)) = self.killcam.held() else {
+            return;
+        };
+        *input = sky_physics::MoveInput::default();
+        if self.rig.player().feet().distance(feet) > 1.0 {
+            self.rig.hold_at(feet);
+        }
+        self.camera.yaw = yaw;
+        self.camera.position = self.rig.player().feet() + Vec3::Z * EYE_HEIGHT;
+    }
+}

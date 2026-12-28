@@ -64,6 +64,7 @@ impl<A: AudioOut> Session<A> {
 
     /// Snapshots the game now and writes it to `path` on a worker.
     pub(super) fn save(&mut self, path: PathBuf, what: &str) {
+        self.killcam.drop_view();
         if self.turn.is_dead() {
             return self.refuse_save(what, "the player is dead");
         }
