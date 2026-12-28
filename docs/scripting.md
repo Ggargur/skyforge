@@ -468,8 +468,10 @@ on the ground, the scripts get `ExitCartEnd` and the packages go on. The
 player's view is from the head of the idle, turns with the cart, and the
 body is not drawn from there in first person. The way the seated player
 faces is the body's (`NPC COM`) in the idle; with no cart idle playing (not
-yet, or after a load into a session that never played it) it stays as it was
-against the cart.
+yet, or after a load of a save that keeps none) it stays as it was against
+the cart. Graphs are not saved, so the `IdleCart...` event each rider was
+last told (`PlayIdle`, `SendAnimationEvent`) is, and a load tells it to the
+rider's graph again.
 
 ## The player's controls
 

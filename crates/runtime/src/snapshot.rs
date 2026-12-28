@@ -287,6 +287,8 @@ pub struct RuntimeSnapshot {
     pub resets: crate::cell_resets::ResetSnapshot,
     /// Actors tied to vehicles ([`crate::vehicle`]).
     pub riders: Vec<(GlobalFormId, GlobalFormId)>,
+    /// The cart idle each rider was last told, by rider.
+    pub cart_idles: Vec<(GlobalFormId, String)>,
     pub rng: u64,
     /// `Say` stacks: a load ends them (the lines were being said).
     pub say_waiting: Vec<u64>,
@@ -605,6 +607,8 @@ impl Runtime {
             refs: _,
             refused_quests,
             riders,
+            cart_idles,
+            cart_replay: _,
             rng,
             save_requests: _,
             scenes,
@@ -679,6 +683,7 @@ impl Runtime {
         let progression = guard_progression;
         let resets = guard_resets;
         let riders = riders.iter().map(|(r, v)| (*r, *v)).collect();
+        let cart_idles = cart_idles.iter().map(|(r, e)| (*r, e.clone())).collect();
         let scenes = scenes.snapshot();
         let powers_used = shouts.powers_used.iter().map(|(&p, &t)| (p, t)).collect();
         let shouts = shouts.snapshot();
@@ -1036,6 +1041,7 @@ impl Runtime {
             registrations,
             resets,
             riders,
+            cart_idles,
             rng: *rng,
             say_waiting,
             scenes,
@@ -1404,6 +1410,9 @@ impl Runtime {
         st.scene_idles = crate::scene_idles::SceneIdles::restore(&snap.held_idles);
         st.tethers = snap.tethers.iter().copied().collect();
         st.riders = snap.riders.iter().copied().collect();
+        let tied = |(r, _): &&(GlobalFormId, String)| st.riders.contains_key(r);
+        st.cart_idles = snap.cart_idles.iter().filter(tied).cloned().collect();
+        st.cart_replay = st.cart_idles.keys().copied().collect();
         st.markers.restore(&snap.markers);
         st.player_marker = snap.player_marker;
         st.followers.restore(&snap.followers);

@@ -24,6 +24,8 @@ pub(super) const SIT_WAIT: u32 = 30;
 /// (no parent: it is in the space of the actor's root).
 const CAMERA_BONE: &str = "camera3rd [cam3]";
 const HEAD_BONE: &str = "NPC Head [Head]";
+/// The camera of the first person skeleton.
+const FIRST_CAMERA_BONE: &str = "Camera1st [Cam1]";
 
 /// Frames a scripted run's [`Session::sit`] waits for its marker.
 const SIT_WAIT_SCRIPTED: u32 = 3000;
@@ -113,16 +115,30 @@ impl<A: AudioOut> Session<A> {
                         );
                         self.furniture.seated = Some(seat);
                         self.furniture.first_person = seat.first_person;
-                        self.furniture.getting_on = Some(GettingOn::new(feet, self.camera.yaw));
-                        // TODO(unverified): the view starts along the
-                        // marker; looking is as the scripts left it.
+                        // A package's walk turns onto the furniture from
+                        // its own heading, the look kept against the body.
+                        let walked = (self.furniture.by_package == Some(target))
+                            .then(|| ai.driver.player_walk_heading())
+                            .flatten();
+                        let body = walked.unwrap_or(self.camera.yaw);
+                        self.furniture.getting_on = Some(GettingOn::new(feet, body));
+                        self.furniture.looked = Some((self.camera.yaw, self.camera.pitch));
+                        // TODO(unverified): from the head, the view starts
+                        // level along the marker but for what a walk's
+                        // player had looked away; looking is as the scripts
+                        // left it.
                         if seat.first_person {
-                            // From the head, level: the mouse turns it
-                            // from there.
-                            (self.camera.yaw, self.camera.pitch) = (seat.marker.yaw, 0.0);
+                            match walked {
+                                Some(walked) => {
+                                    let away = (self.camera.yaw - walked + PI).rem_euclid(TAU) - PI;
+                                    self.camera.yaw = seat.marker.yaw + away;
+                                }
+                                None => {
+                                    (self.camera.yaw, self.camera.pitch) = (seat.marker.yaw, 0.0);
+                                }
+                            }
                         }
                         if self.furniture.by_package == Some(target) {
-                            self.camera.yaw = seat.marker.yaw;
                             // TODO(unverified): the package counts as
                             // ended here, the walk being over (its end
                             // fragment stops the walk's camera and sets
@@ -213,6 +229,7 @@ impl<A: AudioOut> Session<A> {
         let marker = self.furniture.seated?.marker;
         let mut on = self.furniture.getting_on?;
         if animated {
+            let before = on.at.1;
             let graph = self.ai.as_ref().and_then(|a| a.driver.player_graph());
             let target = graph.and_then(|g| g.placement());
             let over = !on.advance(
@@ -222,6 +239,11 @@ impl<A: AudioOut> Session<A> {
                 dt,
             );
             self.furniture.getting_on = (!over).then_some(on);
+            // Seen from behind, a package's walk has the view turn with
+            // the body (from the head, the view follows it by itself).
+            if self.furniture.package_seat().is_some() && !self.furniture.first_person {
+                self.camera.yaw += (on.at.1 - before + PI).rem_euclid(TAU) - PI;
+            }
         }
         self.put_player(on.at.0);
         Some(on.at)
@@ -234,6 +256,10 @@ impl<A: AudioOut> Session<A> {
         let Some(seat) = self.furniture.stand_up(entering) else {
             return;
         };
+        // Never on it: the view goes back from the head's.
+        if let Some((yaw, pitch)) = self.furniture.looked.take() {
+            (self.camera.yaw, self.camera.pitch) = (yaw, pitch);
+        }
         eprintln!(
             "furniture {:08x}: the player gets up",
             seat.seat.furniture.0
@@ -260,7 +286,7 @@ impl<A: AudioOut> Session<A> {
                 Some((at, yaw))
             }
             Rise::Up { clip_end, marker } => {
-                // Seen from the head until now: the view ends the way the
+                // Seen from the pose until now: the view ends the way the
                 // body faces, with what the mouse had turned it by.
                 if let Some(head) = self.furniture.head_view {
                     let free = (self.camera.yaw - marker.yaw + PI).rem_euclid(TAU) - PI;
@@ -305,8 +331,26 @@ impl<A: AudioOut> Session<A> {
             .marker()
             .filter(|_| self.furniture.first_person);
         if let Some(marker) = on {
-            let posed = driver.camera_bone(graph.project(), graph.clips(), HEAD_BONE);
-            let rest = driver.bone_rest(graph.project(), HEAD_BONE);
+            // The first person's camera over the same clips, else the head.
+            let first = driver.view_graph().and_then(|view| {
+                let (third, first) = (graph.project(), view.project());
+                let clips = crate::player_furniture::first_person_clips(
+                    graph.clips(),
+                    &third.character.animations,
+                    &first.character.animations,
+                )?;
+                Some((
+                    driver.camera_bone(first, &clips, FIRST_CAMERA_BONE)?,
+                    driver.bone_rest(first, FIRST_CAMERA_BONE)?,
+                ))
+            });
+            let (posed, rest) = match first {
+                Some((posed, rest)) => (Some(posed), Some(rest)),
+                None => (
+                    driver.camera_bone(graph.project(), graph.clips(), HEAD_BONE),
+                    driver.bone_rest(graph.project(), HEAD_BONE),
+                ),
+            };
             // A frame with no clip to pose it keeps the last.
             if let (Some((at, turn)), Some(rest)) = (posed, rest) {
                 let (ahead, up) = crate::player_furniture::head_view(turn, rest);

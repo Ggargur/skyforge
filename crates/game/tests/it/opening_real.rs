@@ -632,7 +632,20 @@ fn the_player_is_walked_to_the_block() {
     r.step(&Input::press(KeyCode::F9));
     r.until("the save to load", 60, |s, _| !near(s, 200.0));
     assert!(r.session.player_controls().ai_driven);
-    r.until("the walk to be taken up", 100, |s, _| near(s, 130.0));
+    // Onto the block the view goes over frames, as the body turns to the
+    // marker's heading: never in one.
+    let mut last = r.step(&Default::default()).camera.forward();
+    let (mut most, mut on_it) = (0.0_f32, 0);
+    let end = Instant::now() + Duration::from_secs(100);
+    while on_it < 120 {
+        assert!(Instant::now() < end, "the walk was not taken up");
+        let now = r.step(&Default::default()).camera.forward();
+        most = most.max(now.angle_between(last).to_degrees());
+        last = now;
+        on_it += u32::from(near(&r.session, 130.0));
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    assert!(most < 10.0, "the view turned {most} degrees in one frame");
     // Stage 140 gives the player back.
     let rt = r.session.runtime_mut().expect("scripts");
     assert!(rt.set_stage(OPENING_QUEST, 140));

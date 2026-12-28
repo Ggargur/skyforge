@@ -49,6 +49,7 @@ mod bodies;
 mod body_looks;
 mod books;
 mod breath;
+mod cart_idles;
 mod character;
 mod common;
 mod controls;
@@ -144,6 +145,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"CART", 1, tethers),
     // Character creation: race, sex and name.
     section!(b"CHAR", 1, character),
+    // The cart idle each rider plays.
+    section!(b"CIDL", 1, cart_idles),
     section!(b"CRFT", 1, crafting),
     // The days served and the gear of the sentence are appended at the
     // end: a build before them reads what it knew and skips the rest.

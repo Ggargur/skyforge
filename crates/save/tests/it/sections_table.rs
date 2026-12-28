@@ -434,6 +434,8 @@ fn full_save() -> SaveGame {
     };
     // `RIDE`
     rt.riders = vec![(f(45), f(43))];
+    // `CIDL`
+    rt.cart_idles = vec![(f(45), "IdleCartPrisonerCIdle".into())];
     // `RSET`
     rt.resets = sky_runtime::cell_resets::ResetSnapshot {
         left: vec![(f(60), 100.5, true), (f(61), 7.0, false)],
@@ -683,6 +685,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"BRTR", 1, 20, 0x84566352bd906ca5),
     (*b"CART", 1, 46, 0x9c491746214c9cda),
     (*b"CHAR", 1, 32, 0xf9c5930ce15273ad),
+    (*b"CIDL", 1, 6, 0x666e84c9b5f84d94),
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
