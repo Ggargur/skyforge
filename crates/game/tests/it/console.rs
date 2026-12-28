@@ -85,16 +85,33 @@ fn near_and_frames_read_what_is_round_and_what_a_frame_costs() {
     let all = r.console("near 1e30");
     assert!(all.contains(&chest), "{all}");
     let distances: Vec<f32> = (all.lines().skip(1))
-        .map(|l| l.rsplit(", ").nth(2).expect("distance").parse().expect("number"))
+        .map(|l| {
+            l.rsplit(", ")
+                .nth(2)
+                .expect("distance")
+                .parse()
+                .expect("number")
+        })
         .collect();
     assert!(distances.is_sorted() && distances.len() > 1, "{all}");
     let chests = r.console("near 1e30 cont");
     let line = chests.lines().nth(1).expect("the chest");
-    assert!(line.starts_with(&chest) && line.contains("CONT, "), "{chests}");
+    assert!(
+        line.starts_with(&chest) && line.contains("CONT, "),
+        "{chests}"
+    );
     assert_eq!(r.console("near 1e30 CONT"), chests);
     assert_eq!(r.console("near 0"), "0 within 0 units");
     assert!(r.console("near 1e30 nosuch").starts_with("0 within"));
-    for bad in ["near -1", "near NaN", "near inf", "near 1 cont 2", "frames 0", "frames -1", "frames x"] {
+    for bad in [
+        "near -1",
+        "near NaN",
+        "near inf",
+        "near 1 cont 2",
+        "frames 0",
+        "frames -1",
+        "frames x",
+    ] {
         assert!(r.session.console_checked(bad).is_err(), "{bad}");
     }
     assert!(r.session.console_checked("frames").is_err(), "none yet");
@@ -136,7 +153,11 @@ fn god_mode_and_no_collision_are_the_players_and_a_load_ends_them() {
     r.wait(1);
     let from = r.feet();
     r.wait(20);
-    assert!(r.feet().distance(from) < 1.0, "no gravity: {:?}", r.feet() - from);
+    assert!(
+        r.feet().distance(from) < 1.0,
+        "no gravity: {:?}",
+        r.feet() - from
+    );
     r.console("player.setangle x -60");
     r.hold(KeyCode::KeyW, 40);
     let up = r.feet() - from;

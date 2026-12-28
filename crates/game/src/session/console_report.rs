@@ -66,7 +66,11 @@ impl<A: AudioOut> Session<A> {
         for (distance, id, base, is) in found.iter().take(NEAR_LINES) {
             let number = match id.plugin_index() == CREATED_PLUGIN {
                 true => 0xFF00_0000 | id.local_id(),
-                false => self.world.load_order().to_legacy(*id).unwrap_or(id.local_id()),
+                false => self
+                    .world
+                    .load_order()
+                    .to_legacy(*id)
+                    .unwrap_or(id.local_id()),
             };
             let name = self
                 .world

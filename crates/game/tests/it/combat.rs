@@ -2521,7 +2521,12 @@ fn god_mode_keeps_the_arrows_and_the_load_is_light() {
     assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
     a.run(2.2, |_, _| false);
     let eye = Vec3::Z * 96.0;
-    assert!(a.driver.combat.player_loose(&mut a.rt, eye, Vec3::X).is_ok());
+    assert!(
+        a.driver
+            .combat
+            .player_loose(&mut a.rt, eye, Vec3::X)
+            .is_ok()
+    );
     assert_eq!(a.rt.item_count(me, gear_id(ARROW)), 2);
 }
 
