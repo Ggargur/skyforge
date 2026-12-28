@@ -2974,6 +2974,8 @@ mod tests {
             color: Vec3::ONE,
             radius: 300.0,
             falloff: 1.0,
+            flicker: None,
+            emittance: None,
         });
         let mut dark = torch.clone();
         dark.id = id(2);

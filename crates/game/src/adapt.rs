@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 use sky_render::face_tint;
 use sky_render::{
-    ActorAnimation, ActorPart, ActorRecipe, AlternateTextures, Fog, Instance, Lighting, PartMorph,
-    PointLight, ShapeTextureSet,
+    ActorAnimation, ActorPart, ActorRecipe, AlternateTextures, Flicker, Fog, Instance, Lighting,
+    PartMorph, PointLight, ShapeTextureSet,
 };
 use sky_world::actors::TXST_NIF_SLOT;
 use sky_world::alternate::TXST_NO_SPECULAR;
@@ -442,29 +442,56 @@ pub const LIGHT_OFF_BY_DEFAULT: u32 = 0x0020;
 /// LIGH `DATA` flag: a negative light, which removes light.
 pub const LIGHT_NEGATIVE: u32 = 0x0004;
 
-/// The `XRDS` override when it is a positive radius, else the `LIGH` record
-/// radius.
-///
-/// TODO(unverified): vanilla stores negative `XRDS` values on many
-/// references. They cannot be radii, so they are treated as "no override".
-/// What the field really encodes there is unknown.
-pub fn light_radius(l: &LightInstance) -> f32 {
-    match l.radius_override {
-        Some(r) if r > 0.0 => r,
-        _ => l.data.radius as f32,
+/// LIGH `DATA` flags of a light that flickers ("Flicker", "Flicker Slow":
+/// xEdit's definitions; no source says what slows the second).
+const LIGHT_FLICKERS: u32 = 0x0008 | 0x0040;
+/// LIGH `DATA` flags of a light that pulses ("Pulse", "Pulse Slow").
+const LIGHT_PULSES: u32 = 0x0080 | 0x0100;
+
+/// How the light changes over time, `fade` being its full strength. The
+/// period is stored as 1 / seconds (UESP, the LIGH format, "1/Period") and
+/// the intensity amplitude is taken in the fade's units.
+fn flicker(l: &LightInstance, fade: f32) -> Option<Flicker> {
+    if l.data.flags & (LIGHT_FLICKERS | LIGHT_PULSES) == 0 {
+        return None;
     }
+    let period = 1.0 / l.data.flicker_period;
+    let amplitude = l.data.flicker_intensity;
+    let dims = amplitude > 0.0 && period.is_finite() && period > 0.0;
+    dims.then(|| Flicker {
+        period,
+        depth: (amplitude / fade).min(1.0),
+        pulse: l.data.flags & LIGHT_PULSES != 0,
+        seed: l.reference.0,
+    })
+}
+
+/// The source and strength of a light whose reference names one (`XEMI`).
+/// CK wiki "Reference", Emittance: the colour of a region's daylight
+/// changes it, to dim a source or turn it off at times of the day.
+/// TODO(unverified): that the colour takes the place of the light's own
+/// rather than tinting it.
+fn emittance(l: &LightInstance, fade: f32) -> Option<(u64, f32)> {
+    let negative = l.data.flags & LIGHT_NEGATIVE != 0;
+    let strength = if negative { -fade } else { fade };
+    l.emittance.map(|e| (e.0, strength))
 }
 
 /// A point light for one placed `LIGH` reference; `None` when hidden,
 /// off by default, or useless (zero radius or intensity).
 ///
-/// * colour = authored RGB * `fade` (LIGH `FNAM`), negated for negative
+/// * radius and fade are the base's with the reference's offsets
+///   ([`LightInstance::effective_radius`], [`LightInstance::effective_fade`]);
+/// * colour = authored RGB * that fade, negated for negative
 ///   lights (they subtract, the shader clamps the total at zero);
 /// * attenuation is `saturate(1 - d / radius) ^ falloff` with the LIGH
 ///   falloff exponent (1 = linear). This is the best public description
 ///   (Creation Kit wiki) and is not verified against the game;
-/// * spotlights are treated as point lights and flicker/pulse are ignored
-///   (they need time-driven state).
+/// * spotlights are treated as point lights;
+/// * a flickering or pulsing light carries how it dims
+///   ([`PointLight::flicker`]). TODO(unverified): its movement amplitude,
+///   which the game scales by the ini setting `fFlickerMovement` (CK wiki
+///   "Light") of no public value, is not applied.
 pub fn point_light(l: &LightInstance) -> Option<PointLight> {
     if !is_visible(&l.flags) {
         return None;
@@ -475,14 +502,15 @@ pub fn point_light(l: &LightInstance) -> Option<PointLight> {
 /// [`point_light`] without the visibility rule: the light as it shines
 /// whenever its reference is enabled (the script host decides that).
 pub fn point_light_when_enabled(l: &LightInstance) -> Option<PointLight> {
-    let radius = light_radius(l);
-    let intensity = l.fade.max(0.0);
+    let radius = l.effective_radius();
+    let intensity = l.effective_fade();
     let mut color = color(l.data.color) * intensity;
     if l.data.flags & LIGHT_NEGATIVE != 0 {
         color = -color;
     }
     let off = l.data.flags & LIGHT_OFF_BY_DEFAULT != 0;
-    (!off && radius > 0.0 && color != Vec3::ZERO).then(|| PointLight {
+    let lit = color != Vec3::ZERO || (l.emittance.is_some() && intensity > 0.0);
+    (!off && radius > 0.0 && lit).then(|| PointLight {
         position: Vec3::from(l.transform.position),
         color,
         radius,
@@ -491,6 +519,8 @@ pub fn point_light_when_enabled(l: &LightInstance) -> Option<PointLight> {
         } else {
             1.0
         },
+        flicker: flicker(l, intensity),
+        emittance: emittance(l, intensity),
     })
 }
 
@@ -996,7 +1026,9 @@ mod tests {
                 ..Default::default()
             },
             fade: 1.0,
-            radius_override: ovr,
+            radius_offset: ovr,
+            fade_offset: 0.0,
+            emittance: None,
             model: None,
             transform: xf([1.0, 2.0, 3.0], [0.0; 3], 1.0),
             flags: RefFlags {
@@ -1004,6 +1036,44 @@ mod tests {
                 ..RefFlags::default()
             },
         }
+    }
+
+    #[test]
+    fn a_flickering_or_pulsing_light_says_how_it_dims() {
+        let mut l = light(512, None, 0x0000_80FF, false);
+        l.fade = 2.0;
+        l.data.flicker_period = 0.25;
+        l.data.flicker_intensity = 0.5;
+        assert_eq!(point_light(&l).unwrap().flicker, None, "no effect flag");
+        l.data.flags = 0x0008;
+        let f = point_light(&l).unwrap().flicker.unwrap();
+        assert_eq!((f.period, f.depth, f.pulse), (4.0, 0.25, false));
+        l.data.flags = 0x0080;
+        assert!(point_light(&l).unwrap().flicker.unwrap().pulse);
+        l.data.flicker_intensity = 9.0;
+        assert_eq!(point_light(&l).unwrap().flicker.unwrap().depth, 1.0);
+        for bad in [0.0, -0.5, f32::NAN, f32::INFINITY] {
+            l.data.flicker_period = bad;
+            assert_eq!(point_light(&l).unwrap().flicker, None, "period {bad}");
+        }
+        l.data.flicker_period = 1.0;
+        for bad in [0.0, -1.0, f32::NAN] {
+            l.data.flicker_intensity = bad;
+            assert_eq!(point_light(&l).unwrap().flicker, None, "amplitude {bad}");
+        }
+    }
+
+    #[test]
+    fn a_light_with_an_emittance_source_names_it_with_its_strength() {
+        let mut l = light(512, None, 0, false);
+        assert!(point_light(&l).is_none(), "black and no source");
+        l.emittance = Some(GlobalFormId(9));
+        l.fade = 2.0;
+        assert_eq!(point_light(&l).unwrap().emittance, Some((9, 2.0)));
+        l.data.flags = LIGHT_NEGATIVE;
+        assert_eq!(point_light(&l).unwrap().emittance, Some((9, -2.0)));
+        l.fade = 0.0;
+        assert!(point_light(&l).is_none());
     }
 
     #[test]
@@ -1024,16 +1094,34 @@ mod tests {
     }
 
     #[test]
-    fn point_lights_use_positive_override_and_skip_hidden_or_dark() {
+    fn point_lights_add_the_offsets_and_skip_hidden_or_dark() {
         let c = 0x0000_80FF;
         assert_eq!(
             point_light(&light(512, Some(64.0), c, false)).map(|l| l.radius),
-            Some(64.0)
+            Some(576.0)
         );
         assert_eq!(
             point_light(&light(512, Some(-9.0), c, false)).map(|l| l.radius),
-            Some(512.0)
+            Some(503.0)
         );
+        assert_eq!(
+            point_light(&light(512, Some(-1e30), c, false)).map(|l| l.radius),
+            Some(20.0)
+        );
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let l = light(512, Some(bad), c, false);
+            assert_eq!(point_light(&l).map(|l| l.radius), Some(512.0));
+        }
+        let mut l = light(512, None, c, false);
+        let base = point_light(&l).unwrap().color;
+        l.fade_offset = 0.5;
+        assert!(close(point_light(&l).unwrap().color, base * 1.5));
+        l.fade_offset = -3.0;
+        assert!(point_light(&l).is_none(), "faded to nothing");
+        l.fade_offset = f32::NAN;
+        assert_eq!(point_light(&l).unwrap().color, base);
+        l.fade = f32::INFINITY;
+        assert!(point_light(&l).is_none());
         assert_eq!(
             point_light(&light(512, None, c, false)).map(|l| l.position),
             Some(Vec3::new(1.0, 2.0, 3.0))

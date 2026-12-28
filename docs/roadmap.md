@@ -58,11 +58,13 @@ Open:
 Done:
 - Alternate textures, environment maps, parallax, skinned actors, faces and skinned banners
 - Interior lighting templates, directional ambient, image spaces and the screen effects scripts ask for
+- Placed lights with their own radius and fade, flicker and pulse, and emittance colours
 - Effect shaders, particles, hit art, glows of weapons, placed effects resting as their behavior graph starts
 
 Open:
 - Tint layers on built heads (#92); multilayer parallax and eye reflections (#194); refraction (#40)
-- Contrast, HDR, depth of field, exterior cells' image spaces (#421); placed light radius and flicker (#516)
+- Contrast, HDR, depth of field, exterior cells' image spaces (#421)
+- Placed lights' flicker movement, spotlights' field of view (#516)
 - Particle colliders, enchant particles over weapons, other effect leftovers (#208, #251)
 - Skinned placed models that move (#392); some effect shapes with no texture (#461)
 

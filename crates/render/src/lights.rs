@@ -71,6 +71,68 @@ pub struct PointLight {
     pub radius: f32,
     /// Falloff exponent (LIGH `DATA`, 1 = linear).
     pub falloff: f32,
+    /// How its strength changes over time; `color` is at full strength.
+    pub flicker: Option<Flicker>,
+    /// The source whose colour the light takes, and the strength that
+    /// colour is scaled by (negative for a negative light). `color` is
+    /// what the source last gave.
+    pub emittance: Option<(u64, f32)>,
+}
+
+/// Knots of a flicker's noise in one of its cycles.
+const FLICKER_KNOTS: u64 = 8;
+
+/// A light that flickers or pulses (LIGH `DATA`'s effect).
+///
+/// From the Creation Kit wiki "Light": "Period" is the time of a complete
+/// cycle and "Intensity Amplitude" how far the light can dim below its
+/// fade. TODO(unverified): the shape of the dimming is not public. A pulse
+/// is a raised cosine here; a flicker goes smoothly between eight random
+/// depths a cycle, and repeats each cycle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flicker {
+    /// Seconds of one cycle, above 0.
+    pub period: f32,
+    /// The most it dims, as a part of the light's full strength (0..1).
+    pub depth: f32,
+    /// Pulses instead of flickering.
+    pub pulse: bool,
+    /// Which light it is: sets where in its cycle it starts, and a
+    /// flicker's depths, so two lights do not move in step.
+    pub seed: u64,
+}
+
+impl Flicker {
+    /// The part of the full strength the light has `time` seconds in.
+    pub fn factor(&self, time: f64) -> f32 {
+        let start = f64::from(noise(self.seed));
+        let cycle = (time / f64::from(self.period) + start).rem_euclid(1.0) as f32;
+        let wave = if self.pulse {
+            0.5 - 0.5 * (cycle * std::f32::consts::TAU).cos()
+        } else {
+            let at = cycle * FLICKER_KNOTS as f32;
+            let knot = |k: u64| noise(self.seed ^ ((k % FLICKER_KNOTS + 1) << 32));
+            let t = at.fract() * at.fract() * (3.0 - 2.0 * at.fract());
+            let a = knot(at as u64);
+            a + (knot(at as u64 + 1) - a) * t
+        };
+        let dim = self.depth * wave;
+        if dim.is_finite() {
+            1.0 - dim.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+}
+
+/// A number in 0..1 for `n`, unlike that of its neighbours: the finaliser of
+/// SplitMix64. (One multiplication is not enough: a flicker's knots, a fixed
+/// step apart, would alternate between two depths.)
+fn noise(n: u64) -> f32 {
+    let mut z = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1 << 24) as f32
 }
 
 /// Distance fog (cell `XCLL`).
@@ -502,6 +564,8 @@ mod tests {
                 color: Vec3::new(1.0, 0.5, 0.0),
                 radius: 1.0,
                 falloff: 1.0,
+                flicker: None,
+                emittance: None,
             }],
             ..Lighting::default()
         };
@@ -531,6 +595,8 @@ mod tests {
                 color: Vec3::ONE,
                 radius: 10.0,
                 falloff: 1.0,
+                flicker: None,
+                emittance: None,
             })
             .collect();
         let l = Lighting {
@@ -576,8 +642,10 @@ impl LightSelector {
     /// Chooses up to 16 of `all` for a camera at `eye`.
     pub fn select(&mut self, all: &[PointLight], eye: Vec3) -> Vec<PointLight> {
         let score = |i: usize| all[i].position.distance(eye) - all[i].radius;
-        self.selected.retain(|&i| i < all.len());
-        let mut order: Vec<usize> = (0..all.len()).collect();
+        // A light its emittance source has turned off takes no slot.
+        let lit = |i: usize| all[i].color != Vec3::ZERO;
+        self.selected.retain(|&i| i < all.len() && lit(i));
+        let mut order: Vec<usize> = (0..all.len()).filter(|&i| lit(i)).collect();
         order.sort_by(|&a, &b| score(a).total_cmp(&score(b)));
         for i in order {
             if self.selected.contains(&i) {
@@ -608,6 +676,70 @@ impl LightSelector {
 }
 
 #[cfg(test)]
+mod flicker_tests {
+    use super::*;
+
+    #[test]
+    fn a_light_dims_within_its_depth_and_repeats_each_period() {
+        for pulse in [false, true] {
+            let f = Flicker {
+                period: 3.0,
+                depth: 0.4,
+                pulse,
+                seed: 7,
+            };
+            let values: Vec<f32> = (0..300).map(|i| f.factor(f64::from(i) * 0.01)).collect();
+            assert!(values.iter().all(|v| (0.6..=1.0).contains(v)), "{values:?}");
+            let low = values.iter().copied().fold(1.0, f32::min);
+            let high = values.iter().copied().fold(0.0, f32::max);
+            assert!(high - low > 0.1, "pulse {pulse}: {low}..{high}");
+            // No jumps: it moves smoothly from frame to frame.
+            assert!(values.windows(2).all(|w| (w[0] - w[1]).abs() < 0.03));
+            assert!((f.factor(0.7) - f.factor(3.7)).abs() < 1e-4);
+            let other = Flicker { seed: 8, ..f };
+            assert!((f.factor(0.0) - other.factor(0.0)).abs() > 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_flicker_is_no_regular_beat() {
+        // Local ids of the first three plugins, as `GlobalFormId` packs them.
+        for seed in [7, 0x1_A2B3, 0xD_0B1F, 1 << 32 | 0x1234, 2 << 32 | 0x4F00] {
+            let f = Flicker {
+                period: 1.0,
+                depth: 1.0,
+                pulse: false,
+                seed,
+            };
+            // Two knots on, it is somewhere else than where it was.
+            let apart = (0..100)
+                .map(|i| f64::from(i) * 0.01)
+                .map(|t| (f.factor(t) - f.factor(t + 0.25)).abs())
+                .fold(0.0, f32::max);
+            assert!(apart > 0.2, "seed {seed:#x}: {apart}");
+        }
+    }
+
+    #[test]
+    fn hostile_numbers_keep_the_light_between_dark_and_full() {
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e30, f32::MIN_POSITIVE] {
+            for pulse in [false, true] {
+                let f = Flicker {
+                    period: bad,
+                    depth: bad,
+                    pulse,
+                    seed: u64::MAX,
+                };
+                for time in [0.0, 1e12, f64::NAN] {
+                    let v = f.factor(time);
+                    assert!((0.0..=1.0).contains(&v), "{bad} {time}: {v}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod selector_tests {
     use super::*;
 
@@ -618,6 +750,8 @@ mod selector_tests {
                 color: Vec3::ONE,
                 radius: 0.0,
                 falloff: 1.0,
+                flicker: None,
+                emittance: None,
             })
             .collect()
     }
@@ -630,6 +764,15 @@ mod selector_tests {
         let got = s.select(&all, Vec3::ZERO);
         assert_eq!(got.len(), MAX_POINT_LIGHTS);
         assert!(got.iter().all(|l| l.position.x <= 1500.0));
+    }
+
+    #[test]
+    fn a_light_that_is_dark_takes_no_slot() {
+        let mut all = lights(&[0.0, 100.0]);
+        let mut s = LightSelector::new(50.0);
+        assert_eq!(s.select(&all, Vec3::ZERO).len(), 2);
+        all[0].color = Vec3::ZERO;
+        assert_eq!(s.select(&all, Vec3::ZERO), [all[1]]);
     }
 
     #[test]

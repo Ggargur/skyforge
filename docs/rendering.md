@@ -259,6 +259,33 @@ bones), keeps the nodes' transforms for all its shapes, so that its pieces
 stay together; neither is posed vertex by vertex yet, and the banners' own
 `SpecialIdle` sequence is not played on them.
 
+## Placed lights
+
+A cell's `LIGH` references are point lights. The shader takes sixteen: those
+whose sphere is nearest the camera, with hysteresis (`LightSelector`); a
+light that is black takes no place.
+
+- Radius: the `LIGH` radius plus the reference's `XRDS`, at least 20. xEdit
+  shows the field as base plus value (`wbREFRRadiusToStr`). 13,582 placed
+  lights of the five masters have one, 3,295 of them negative.
+- Fade: the `LIGH` `FNAM` plus the fade offset of the reference's `XLIG`
+  (UESP, the REFR format). 12,461 have the field.
+- Flicker and pulse (`LIGH` `DATA` flags): the light dims below its fade by up
+  to the intensity amplitude, over a cycle of 1 / the stored period seconds (CK
+  wiki "Light"; UESP's LIGH format calls the field "1/Period", while xEdit
+  shows it times 0.01, which is not explained). The clock stops while the world
+  is paused. TODO(unverified): the amplitude's unit (read as the fade's) and the
+  waveforms: a raised cosine for a pulse, smooth noise repeating each cycle
+  for a flicker.
+- Emittance (`XEMI`, 1,575 lights, 1,551 of them a region): the light takes
+  the source's colour at the hour, times its fade, as windows do ([Glow and
+  external emittance](#glow-and-external-emittance)). TODO(unverified): that
+  the colour replaces the light's own rather than tinting it.
+
+Not done: the movement amplitude (the CK wiki scales it by the ini setting
+`fFlickerMovement`, whose value no source used here gives), spotlights and their
+field of view (`XLIG`'s offset is not read), shadows.
+
 ## Interior lighting
 
 A cell names a lighting template (`LTMP` → `LGTM`), and the inherit flags of

@@ -316,6 +316,7 @@ impl<A: AudioOut> Session<A> {
             strides: _,
             spell_lights: _,
             selector: _,
+            light_time: _,
             lod: _,
             constellation: _,
             sky_menu: _,
