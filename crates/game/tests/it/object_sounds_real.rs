@@ -1,0 +1,115 @@
+//! Doors and containers heard, over the game's data: what is asked of the
+//! mixer.
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
+//!     --test it object_sounds_real:: -- --ignored --nocapture
+//! ```
+
+use glam::Vec3;
+use winit::keyboard::KeyCode;
+
+use crate::common::Headless;
+use crate::common::real::{Place, start};
+
+/// An upstairs door of the Bannered Mare (`WRDoor02`: no sound of its
+/// record, its model names one).
+const DOOR: &str = "000C8FB9";
+/// A barrel there (`BarrelFood01`: the record's `SNAM` and `QNAM`).
+const BARREL: &str = "00060351";
+/// A small chest there (`PersonalChestSmall`: nothing in its
+/// record, its model names the sounds).
+const CHEST: &str = "000CA028";
+
+/// The files asked of the mixer since `from` that have `part` in their
+/// path, each with its place.
+fn played(r: &Headless, from: usize, part: &str) -> Vec<(String, Option<[f32; 3]>)> {
+    let out = &r.session.audio().expect("audio").out;
+    (out.played.iter().skip(from))
+        .filter(|(_, path)| path.to_ascii_lowercase().contains(part))
+        .map(|(id, path)| {
+            let at = out.playing.get(id).and_then(|p| p.1.position);
+            (path.clone(), at)
+        })
+        .collect()
+}
+
+fn asked(r: &Headless) -> usize {
+    r.session.audio().expect("audio").out.played.len()
+}
+
+/// Waits for one file with `part` in its path, then a while more for a
+/// second that must not come.
+fn once(r: &mut Headless, from: usize, part: &str) -> Option<[f32; 3]> {
+    r.until(part, 60, |s, _| {
+        let out = &s.audio().expect("audio").out;
+        (out.played.iter().skip(from)).any(|p| p.1.to_ascii_lowercase().contains(part))
+    });
+    let first = played(r, from, part);
+    r.wait(60);
+    let all = played(r, from, part);
+    assert_eq!(all.len(), 1, "{part}: {all:?}");
+    first[0].1
+}
+
+fn place(r: &mut Headless, reference: &str) -> Vec3 {
+    let axis = |r: &mut Headless, a: &str| -> f32 {
+        let reply = r.console(&format!("{reference}.getpos {a}"));
+        let last = reply.split_whitespace().last().expect("a number");
+        last.parse().unwrap_or_else(|_| panic!("{reply}"))
+    };
+    Vec3::new(axis(r, "x"), axis(r, "y"), axis(r, "z"))
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_door_is_heard_at_its_place_as_it_opens_and_shuts_and_not_after_a_load() {
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    r.wait(120);
+    let at = place(&mut r, DOOR);
+    let from = asked(&r);
+    r.console(&format!("{DOOR}.activate"));
+    let heard = once(&mut r, from, "fx/drs");
+    let heard = Vec3::from(heard.expect("placed"));
+    assert!(heard.distance(at) < 1.0, "{heard} for {at}");
+    let from = asked(&r);
+    r.console(&format!("{DOOR}.activate"));
+    once(&mut r, from, "fx/drs");
+    // Left open in the save: nothing swings for the load.
+    r.console(&format!("{DOOR}.activate"));
+    r.wait(120);
+    r.quicksave();
+    let from = asked(&r);
+    r.quickload();
+    r.wait(180);
+    let again = played(&r, from, "fx/drs");
+    assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_container_is_heard_as_its_menu_opens_and_closes() {
+    for (cell, chest) in [("WhiterunBanneredMare", BARREL), ("WhiterunBanneredMare", CHEST)] {
+        let Some(mut r) = start(Place::Cell(cell), |c| c.ui.on = true) else {
+            return;
+        };
+        r.wait(120);
+        let from = asked(&r);
+        r.console(&format!("{chest}.activate"));
+        r.until("the menu", 60, |s, _| {
+            s.ui_mut().is_some_and(|u| u.open_item_menu().is_some())
+        });
+        r.wait(60);
+        let open = played(&r, from, "fx/drs");
+        assert_eq!(open.len(), 1, "{chest}: {open:?}");
+        let from = asked(&r);
+        r.tap(KeyCode::Tab);
+        r.wait(120);
+        let close = played(&r, from, "fx/drs");
+        println!("{chest}: {open:?} {close:?}");
+        assert_eq!(close.len(), 1, "{chest}: {close:?}");
+        assert_ne!(open[0].0, close[0].0);
+    }
+}

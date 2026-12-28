@@ -256,7 +256,16 @@ impl<A: AudioOut> Session<A> {
                     }
                 }
                 _ if body => self.play.item_activation = Some((a.target, a.action)),
-                DefaultAction::Teleport(t) => self.play.teleport = Some((t, pressed)),
+                DefaultAction::Teleport(t) => {
+                    // A load door does not swing: its open sound, as for
+                    // one walked into.
+                    let base = sc.host.base_of(a.target);
+                    let sound = base.and_then(|b| door_open_sound(&self.world, b));
+                    if let (Some(audio), Some(sound)) = (self.audio.as_mut(), sound) {
+                        audio.play_ui(sound);
+                    }
+                    self.play.teleport = Some((t, pressed));
+                }
                 DefaultAction::Talk => match approach {
                     Some(Approach::Pickpocket) => {
                         self.play.pickpocket_request = Some(a.target);

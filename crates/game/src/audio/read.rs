@@ -14,9 +14,11 @@ use sky_records::{
     Achr, Arma, Aspc, Cell, FormRef, Fstp, Fsts, Ipct, Ipds, Ltex, RecordBody, RecordView, Refr,
     Regn, Revb,
 };
+use sky_vfs::Vfs;
 use sky_world::{PartKind, World};
 
 use super::bank::{Answer, Ask, answer};
+use super::objects::{BaseSounds, Names, read_base_sounds};
 
 /// Record header flags of references that are not there.
 const DELETED: u32 = 0x20;
@@ -568,6 +570,8 @@ pub enum Job {
     Record(Ask),
     /// The ground materials of an exterior cell: worldspace, grid.
     Land(GlobalFormId, i32, i32),
+    /// The sounds of a base object.
+    Base(GlobalFormId),
 }
 
 /// An exterior cell: worldspace, grid.
@@ -579,6 +583,7 @@ pub enum Done {
     Feet(GlobalFormId, Arc<FootSounds>),
     Record(Answer),
     Land(LandKey, Arc<LandMaterials>),
+    Base(GlobalFormId, Arc<BaseSounds>),
 }
 
 /// Reads cells and actors on a worker thread.
@@ -589,8 +594,21 @@ pub struct Reader {
 
 /// Reads one job against `world` (footstep sets are kept once read).
 pub fn reading(world: Arc<World<'static>>) -> impl FnMut(Job) -> Done + Send + 'static {
+    reading_with(world, None)
+}
+
+/// The same, with the files a base object's model is read from.
+pub fn reading_with(
+    world: Arc<World<'static>>,
+    vfs: Option<Arc<Vfs>>,
+) -> impl FnMut(Job) -> Done + Send + 'static {
+    let mut names = Names::default();
     let mut sets: HashMap<(GlobalFormId, bool), Arc<FootSounds>> = HashMap::new();
     move |job| match job {
+        Job::Base(b) => {
+            let sounds = read_base_sounds(&world, vfs.as_deref(), &mut names, b);
+            Done::Base(b, Arc::new(sounds))
+        }
         Job::Cell(c) => Done::Cell(Arc::new(read_cell_sounds(&world, c))),
         Job::Record(ask) => Done::Record(answer(&world, ask)),
         Job::Land(ws, x, y) => {
@@ -624,6 +642,7 @@ pub fn missing(job: Job) -> Done {
         Job::Feet(a, _) => Done::Feet(a, Arc::new(FootSounds::default())),
         Job::Record(ask) => Done::Record(Answer::missing(ask)),
         Job::Land(ws, x, y) => Done::Land((ws, x, y), Arc::new(LandMaterials::default())),
+        Job::Base(b) => Done::Base(b, Arc::new(BaseSounds::default())),
     }
 }
 

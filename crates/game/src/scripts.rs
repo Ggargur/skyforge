@@ -263,6 +263,9 @@ struct Swing {
     left: f32,
 }
 
+/// Door swings kept for the host at most.
+const MAX_DOOR_SWINGS: usize = 32;
+
 /// A door told it is open or shut.
 struct DoorCall {
     id: GlobalFormId,
@@ -415,6 +418,9 @@ struct Table {
     open_doors: HashSet<GlobalFormId>,
     /// Door states waiting for the scene to have the instance.
     door_calls: Vec<DoorCall>,
+    /// Doors of loaded cells that swung since the host last asked, for
+    /// their sound: not those a cell or a save comes with.
+    door_swings: Vec<(GlobalFormId, bool)>,
     /// Doors swinging shut: seconds until the leaf is back in its frame
     /// and the collision with it.
     swinging: HashMap<GlobalFormId, Swing>,
@@ -1176,6 +1182,7 @@ impl ScriptHost {
             release: _,
             looks: _,
             door_calls: _,
+            door_swings,
             swinging: _,
             doors: _,
             doors_version: _,
@@ -1193,6 +1200,7 @@ impl ScriptHost {
         objects.clear();
         posed.clear();
         gone_objects.clear();
+        door_swings.clear();
         // Who left their cell is the save's to say (the AI marks them as it
         // reads the cells again). Until it has, those who are to be held
         // back are: one away in both games would show at home meanwhile.
@@ -2141,9 +2149,10 @@ impl ScriptHost {
             return;
         };
         for (id, state) in rt.take_open_changes() {
-            if !self.table.entries.get(&id).is_some_and(|e| e.door) {
+            let Some(entry) = self.table.entries.get(&id).filter(|e| e.door) else {
                 continue;
-            }
+            };
+            let seen = entry.processed && entry.shown.is_some();
             let open = matches!(state, 1 | 2);
             if open == self.table.open_doors.contains(&id) {
                 continue;
@@ -2158,6 +2167,9 @@ impl ScriptHost {
                 open,
                 swing: true,
             });
+            if seen && self.table.door_swings.len() < MAX_DOOR_SWINGS {
+                self.table.door_swings.push((id, open));
+            }
         }
         let changed = rt.take_changed_references();
         self.script_changes.clear();
@@ -2200,6 +2212,21 @@ impl ScriptHost {
             self.leave(id);
             self.show_loose(id, false);
         }
+    }
+
+    /// The doors that swung since the last call: base, place and whether
+    /// they opened.
+    pub fn take_door_swings(&mut self) -> Vec<(GlobalFormId, Vec3, bool)> {
+        let swings = std::mem::take(&mut self.table.door_swings);
+        let Some(rt) = self.runtime.as_ref() else {
+            return Vec::new();
+        };
+        (swings.into_iter())
+            .filter_map(|(id, open)| {
+                let base = self.table.entries.get(&id)?.base?;
+                Some((base, Vec3::from(rt.position(id)?), open))
+            })
+            .collect()
     }
 
     /// The explosions scripts placed in loaded cells since the last call
