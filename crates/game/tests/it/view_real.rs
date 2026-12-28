@@ -164,7 +164,9 @@ fn the_block_is_first_person_and_gives_the_view_back() {
     };
     // The frame's camera: how far from the eye, and its roll.
     let seen = |r: &mut Headless| {
-        let shown = r.session.step(0.0, &Default::default(), &mut r.scene, &mut NoRender);
+        let shown = r
+            .session
+            .step(0.0, &Default::default(), &mut r.scene, &mut NoRender);
         let eye = r.session.camera().position;
         (shown.camera.position.distance(eye), shown.camera.roll)
     };
@@ -186,7 +188,9 @@ fn the_block_is_first_person_and_gives_the_view_back() {
     });
     r.wait(2);
     r.hold(KeyCode::KeyW, 30);
-    r.until("the player up", 60, |s, _| s.player_on_furniture().is_none());
+    r.until("the player up", 60, |s, _| {
+        s.player_on_furniture().is_none()
+    });
     r.wait(30);
     let (far, roll) = seen(&mut r);
     assert!(far > 50.0 && roll == 0.0, "third person is not back: {far}");
