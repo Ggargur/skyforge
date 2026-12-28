@@ -227,7 +227,13 @@ names none).
 
 ## Clutter
 
-A `bhkRigidBody` with dynamic motion becomes a simulated body.
+A `bhkRigidBody` with dynamic motion becomes a simulated body, except on a
+`STAT`'s reference, where it is a fixed collision shape that nothing pushes or
+wakes: statics do not move under Havok (CK wiki "Bethesda Tutorial Clutter").
+In the masters' records 291 `STAT` bases, 2101 references, have models with
+moving bodies (the logs of the steps by Embershard Mine, pots, candlesticks,
+lanterns, antlers). A save that saw one pushed puts it back where its record
+places it.
 
 - Mass, friction, restitution, damping and centre of mass come from its
   `cinfo`. Friction and restitution of two surfaces multiply, as in Havok.

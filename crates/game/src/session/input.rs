@@ -284,8 +284,8 @@ impl<A: AudioOut> Session<A> {
                         .map()
                         .event(GAMEPLAY, Device::Mouse, code, &Default::default());
                 if matches!(bound.and_then(Event::named), Some(Event::Zoom { .. })) {
-                    // Nor under the bench's camera (the view key's rule).
-                    if !self.player_controls().cam_switch || self.bone_view().is_some() {
+                    // Nor while furniture has the view (the view key's rule).
+                    if !self.player_controls().cam_switch || self.view_taken() {
                         return;
                     }
                     let was = self.view.third_person;
@@ -682,9 +682,10 @@ impl<A: AudioOut> Session<A> {
         let left = |rt: &sky_runtime::Runtime| rt.actor_value(me, "stamina").unwrap_or(0.0);
         // It goes on to the last drop; a start takes a whole point.
         let stamina = left(rt);
+        let guard = (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.guard_bars_sprint(rt));
         // In god mode nothing is spent, so nothing is needed.
         let god = rt.god();
-        if can && (god || stamina >= 1.0 || was && stamina > 0.0) {
+        if can && !guard && (god || stamina >= 1.0 || was && stamina > 0.0) {
             let weight = self
                 .ai
                 .as_ref()

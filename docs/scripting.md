@@ -466,7 +466,10 @@ global wildcards of the behavior graph's cart machine. An exit idle walks
 the root out by the clip's root motion; when the clip is over the ride ends
 on the ground, the scripts get `ExitCartEnd` and the packages go on. The
 player's view is from the head of the idle, turns with the cart, and the
-body is not drawn from there in first person.
+body is not drawn from there in first person. The way the seated player
+faces is the body's (`NPC COM`) in the idle; with no cart idle playing (not
+yet, or after a load into a session that never played it) it stays as it was
+against the cart.
 
 ## The player's controls
 
@@ -492,7 +495,12 @@ of the `CTRL` section.
 - Character generation refuses saving and waiting, and says
   `sCharGenControlsDisabled` when a taken control is tried.
 - While the `SittingAngleLimit` global is set, the first person view turns
-  only that many radians to each side.
+  only that many radians to each side of the seat's heading.
+- The seat's heading is the way a rider faces now; off a vehicle, the way
+  the view looked when the limit was first seen. `SetSittingRotation`'s
+  degrees are from it, to the right (the CK wiki's example: -90 looks left).
+  The opening's -55 on the cart looks across it at Ralof. A ride that begins
+  keeps the view's turn against the seat, and so does a load.
 
 `SetRestrained` on another actor holds it: it neither walks (nor does the
 horse under it) nor turns, does not fight or act its package, and a flier in

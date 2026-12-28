@@ -117,6 +117,15 @@ impl PelvisHeights {
         self.bone_on(hk, project, animation, time, bone, false)
     }
 
+    /// How the bone `name` is turned in the skeleton's reference pose.
+    pub fn rest(&self, project: &Project, name: &str) -> Option<Quat> {
+        let rig = self.rig(&project.rig_path())?;
+        let hk = rig.skeletons.first()?;
+        let bone = bone_index(hk, name)?;
+        let at = bone_at(&hk.bones, &hk.reference_pose, bone)?;
+        Some(at.to_scale_rotation_translation().1)
+    }
+
     /// Where the camera bone `name` (a bone without a parent) is in the
     /// pose the graph's `clips` blend to, as the renderer blends them:
     /// each clip by its weight and what its bone weights give the bone,

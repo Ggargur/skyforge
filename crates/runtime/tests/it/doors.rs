@@ -803,3 +803,20 @@ fn days_in_jail_are_counted_only_while_in_jail() {
         assert_eq!(rt.days_in_jail(), 0, "escaped: {escape}");
     }
 }
+
+/// A save made while physics could push a static holds where it was
+/// pushed to: it goes back to its record's place. Anything else stays.
+#[test]
+fn a_pushed_static_goes_back_where_its_record_places_it() {
+    let (mut rt, _) = runtime();
+    let (wall, chest) = (d(doors::INN_WALL), d(doors::INN_CHEST));
+    for id in [wall, chest] {
+        let home = rt.placement(id).expect("placed");
+        rt.set_reference_placement(id, [1.0, 2.0, 3.0], [0.5, 0.0, 0.0]);
+        let put = rt.put_back_static(id);
+        assert_eq!(put, id == wall);
+        let now = rt.placement(id).expect("placed");
+        assert_eq!(now.position == home.position, put);
+        assert_eq!(now.angle == home.angle, put);
+    }
+}

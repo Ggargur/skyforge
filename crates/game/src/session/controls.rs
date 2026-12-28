@@ -6,8 +6,10 @@
 //! `SALT`, `Skyrim.esm` `0x07F8F0`, UESP "Skyrim Mod:Mod File
 //! Format/DOBJ"), in radians by the opening's own script ("150 degrees"
 //! beside 2.618); 0 lifts it. TODO(unverified): that it holds whenever the
-//! global is set (the player cannot be tied to a seat yet), that it is to
-//! each side of the heading the player had, and that the pitch is free.
+//! global is set, that it is to each side of the way the seated rider faces
+//! now (on a vehicle) or faced when first seen (elsewhere), that the pitch
+//! is free, and that the view keeps its turn against the seat when a ride
+//! begins.
 
 use sky_render::GradeChange;
 
@@ -111,12 +113,19 @@ impl<A: AudioOut> Session<A> {
         let limit = rt
             .global(SITTING_ANGLE_LIMIT)
             .filter(|l| l.is_finite() && *l > 0.0);
-        if limit.is_none() && !rt.sitting_turn_waits() {
+        let riding = rt.vehicle_of(rt.player()).is_some();
+        if limit.is_none() && !riding && !rt.sitting_turn_waits() {
             rt.set_seat_heading(None);
             return;
         }
-        let seat = rt.seat_heading().unwrap_or(self.camera.yaw);
-        rt.set_seat_heading(limit.map(|_| seat));
+        // A rider's seat turns with its vehicle; elsewhere the seat keeps
+        // the heading it was first seen with.
+        let seat = self
+            .ride_heading
+            .map(|r| r.0)
+            .or_else(|| rt.seat_heading())
+            .unwrap_or(self.camera.yaw);
+        rt.set_seat_heading((limit.is_some() || riding).then_some(seat));
         // In third person the camera does not turn (the wiki). Degrees
         // to the right: -90 looks left (the wiki's example).
         if let Some(degrees) = rt.take_sitting_turn()

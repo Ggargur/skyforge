@@ -448,7 +448,15 @@ impl<A: AudioOut> Session<A> {
         // The free camera sees the body too.
         let free = self.play.free_camera.is_some();
         let third = self.view.third_person || self.furniture.busy() || creating || free;
-        let show = third && walking && ai.driver.player_graph().is_some();
+        // Seen from its own head, the body would fill the view.
+        let inside = self.furniture.busy() && self.furniture.first_person && !free;
+        let show = third && !inside && walking && ai.driver.player_graph().is_some();
+        // Its height still scales the head's place, a load on the block
+        // included.
+        if inside && self.player_body.scale <= 0.0 {
+            let made = player_appearance(world, gear.as_ref(), chosen, &features);
+            self.player_body.scale = made.map_or(0.0, |a| a.height);
+        }
         // TODO(unverified): the original shows the body from a seat in first
         // person too; its head would fill the view here.
         if show {
@@ -491,6 +499,7 @@ impl<A: AudioOut> Session<A> {
                             emittance: None,
                             alternate: None,
                             water: None,
+                            still: false,
                         }]);
                     }
                     self.player_body.shown = Some(gear.clone());
@@ -559,6 +568,7 @@ impl<A: AudioOut> Session<A> {
                         emittance: None,
                         alternate: None,
                         water: None,
+                        still: false,
                     }]);
                 }
                 self.player_body.view_shown = Some(gear.clone());
@@ -952,10 +962,10 @@ impl<A: AudioOut> Session<A> {
                     self.input.fast = false;
                 }
                 Act::Jump => self.play.jump = true,
-                // Not under the bench's camera, so that the view from
+                // Not while furniture has the view, so that the one from
                 // before it is there again. TODO(unverified): that the
                 // original takes no view key or wheel then.
-                Act::View if self.bone_view().is_none() => {
+                Act::View if !self.view_taken() => {
                     self.view.toggle();
                     self.log_view();
                 }

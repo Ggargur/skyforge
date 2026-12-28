@@ -68,6 +68,7 @@ pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
             emittance: None,
             alternate: None,
             water: None,
+            still: false,
         });
         return CellRef {
             draw,
@@ -91,6 +92,7 @@ pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
                 .as_deref()
                 .map(crate::adapt::alternate_textures),
             water: world.water_type_of(record),
+            still: false,
         });
     CellRef { draw, ..bare(item) }
 }

@@ -148,11 +148,20 @@ impl<A: AudioOut> Session<A> {
                     self.camera.position = feet + Vec3::Z * EYE_HEIGHT;
                     self.ride_eye = eye;
                 }
-                self.ride_heading = Some(face.unwrap_or(yaw));
-                // The view turns with the seat.
-                match turned_to {
-                    Some(last) => self.camera.yaw += self.ride_heading.unwrap_or(last) - last,
-                    None => self.camera.yaw = self.ride_heading.unwrap_or(yaw),
+                // With no cart idle to say it (before it plays, or after
+                // a load), the rider faces the way it did against the
+                // vehicle, the saved seat's first of all.
+                let off = face.map(|f| f - yaw);
+                let off = off.or_else(|| turned_to.map(|t| t.1));
+                let off = off.or_else(|| rt.seat_heading().map(|s| s - yaw));
+                let now = yaw + off.unwrap_or(0.0);
+                self.ride_heading = Some((now, now - yaw));
+                // The view turns with the seat. On a ride that begins, or
+                // is taken up by a load, it keeps its turn against the
+                // seat where there was one.
+                match turned_to.map(|t| t.0).or_else(|| rt.seat_heading()) {
+                    Some(last) => self.camera.yaw += now - last,
+                    None => self.camera.yaw = now,
                 }
             }
             riding.push(Ride {

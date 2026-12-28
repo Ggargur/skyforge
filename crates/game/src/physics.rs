@@ -391,7 +391,12 @@ impl SceneSink for PhysicsSink<'_> {
     fn add_instances(&mut self, instances: Vec<Instance>) {
         if let Some(w) = self.world.as_deref_mut() {
             for i in instances.iter().filter(|i| i.actor.is_none()) {
-                w.add_instance(collides_as(&i.model), i.transform);
+                let model = collides_as(&i.model);
+                if i.still {
+                    w.add_static_instance(model, i.transform);
+                } else {
+                    w.add_instance(model, i.transform);
+                }
             }
         }
         self.scene.add_instances(instances);
@@ -487,7 +492,12 @@ impl SceneSink for PhysicsSink<'_> {
                     }
                     None => {
                         let model = collides_as(&i.model);
-                        for id in w.add_reference(*key, model, i.transform) {
+                        let replaced = if i.still {
+                            w.add_static_reference(*key, model, i.transform)
+                        } else {
+                            w.add_reference(*key, model, i.transform)
+                        };
+                        for id in replaced {
                             self.scene.remove_moving(id);
                         }
                     }
@@ -1262,6 +1272,7 @@ mod tests {
             model: "meshes/a.nif".into(),
             transform: xf,
             emittance: None,
+            still: false,
         };
         {
             let mut sink = PhysicsSink {
@@ -1390,6 +1401,7 @@ mod tests {
                 model: "meshes/clutter.nif".into(),
                 transform: Mat4::from_translation(Vec3::new(0.0, 0.0, z)),
                 emittance: None,
+                still: false,
             },
         )
     }
@@ -1409,6 +1421,7 @@ mod tests {
                 ..Default::default()
             })),
             emittance: None,
+            still: false,
         }
     }
 
@@ -1606,6 +1619,7 @@ mod tests {
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
             emittance: None,
+            still: false,
         };
         PhysicsSink {
             scene: &mut scene,
@@ -1644,6 +1658,7 @@ mod tests {
             model: "meshes/box.nif".into(),
             transform: Mat4::from_translation(Vec3::new(900.0, 0.0, 0.0)),
             emittance: None,
+            still: false,
         };
         let mut sink = PhysicsSink {
             scene: &mut scene,

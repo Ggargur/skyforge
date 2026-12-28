@@ -361,6 +361,13 @@ impl World<'_> {
         .filter(|g| *g != GlobalFormId::NULL)
     }
 
+    /// Whether `id` is a spell tome. It cannot be read (CK wiki "Book"),
+    /// so activating one picks it up.
+    pub fn is_spell_tome(&self, id: GlobalFormId) -> bool {
+        let info = self.book_info(id);
+        info.is_some_and(|b| matches!(b.teaches, BookLesson::Spell(_)))
+    }
+
     /// What reading the book `id` does and what it shows; None when it is
     /// no `BOOK`.
     pub fn book_info(&self, id: GlobalFormId) -> Option<BookInfo> {

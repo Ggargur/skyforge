@@ -384,6 +384,9 @@ struct Entry {
     door: Door,
     /// To be let fall once inserted ([`CollisionWorld::release`]).
     release: bool,
+    /// The model's moving bodies stand as fixed shapes
+    /// ([`CollisionWorld::add_static_reference`]).
+    still: bool,
     /// The placed bodies that rested on the instance this one replaced:
     /// they wake once this one is in the world (or turns out to have no
     /// collision), not while it is still loading.
@@ -1074,6 +1077,28 @@ impl CollisionWorld {
         replaced
     }
 
+    /// [`CollisionWorld::add_instance`] of a static (a `STAT` record's
+    /// reference): a body its model would move stands where it is placed.
+    /// Statics do not move under Havok (CK wiki "Bethesda Tutorial
+    /// Clutter").
+    pub fn add_static_instance(&mut self, model: &str, xf: Mat4) {
+        self.add_instance(model, xf);
+        if let Some(e) = self.entries.last_mut() {
+            e.still = true;
+        }
+    }
+
+    /// [`CollisionWorld::add_reference`] of a static (see
+    /// [`CollisionWorld::add_static_instance`]).
+    pub fn add_static_reference(&mut self, key: u64, model: &str, xf: Mat4) -> Vec<u64> {
+        let replaced = self.add_reference(key, model, xf);
+        let key = instance_of(key & !ANONYMOUS);
+        if let Some(e) = (self.by_key.get(&key)).and_then(|&i| self.entries.get_mut(i)) {
+            e.still = true;
+        }
+        replaced
+    }
+
     /// Wakes the placed bodies that waited for entry `i` to be inserted.
     fn wake_waiting_on(&mut self, i: usize) {
         let wake = self
@@ -1146,6 +1171,7 @@ impl CollisionWorld {
             rest: None,
             enabled: true,
             release: false,
+            still: false,
             wake_on_insert: Vec::new(),
             leaves: Vec::new(),
             door: Door::default(),
@@ -1793,11 +1819,12 @@ impl CollisionWorld {
             e.state = EntryState::Empty;
             return;
         }
-        let (pose, enabled, key) = (e.pose, e.enabled, e.key);
+        let (pose, enabled, key, still) = (e.pose, e.enabled, e.key, e.still);
         // A jointed model's parts do not collide with one another (a sign
         // with its bracket, a wheel with its axle), as Havok's jointed
         // bodies do not.
-        let split = !shapes.joints.is_empty();
+        // A static's moving bodies stand with the rest of it.
+        let split = !shapes.joints.is_empty() && !still;
         let hooks = if split {
             ActiveHooks::FILTER_CONTACT_PAIRS
         } else {
@@ -1851,6 +1878,15 @@ impl CollisionWorld {
                 traps.push((h, pose));
             }
         }
+        for b in shapes.bodies.iter().filter(|_| still) {
+            let c = solid(b.shape.clone(), b.params.friction, b.params.restitution)
+                .position(pose)
+                .collision_groups(groups)
+                .enabled(enabled)
+                .user_data(u128::from(key))
+                .build();
+            handles.push(self.physics.insert_collider(c, None));
+        }
         let sensor = shapes.sensor.as_ref().map(|s| {
             let c = ColliderBuilder::new(s.clone())
                 .position(pose)
@@ -1880,7 +1916,7 @@ impl CollisionWorld {
         let kept: Vec<bool> = shapes
             .bodies
             .iter()
-            .map(|b| body_mass(&b.shape, b.mass).is_some())
+            .map(|b| !still && body_mass(&b.shape, b.mass).is_some())
             .collect();
         let nodes: Vec<u32> = shapes
             .bodies
@@ -3412,7 +3448,16 @@ impl CollisionWorld {
         // Past the fixed colliders come the ones that can move.
         let moving = at.checked_sub(shapes.shapes().count());
         if let Some(moving) = moving {
-            return shapes.keyed.get(moving).map(|k| k.1).filter(|&m| m != 0);
+            if let Some(k) = shapes.keyed.get(moving) {
+                return Some(k.1).filter(|&m| m != 0);
+            }
+            // Then a static's would-be bodies.
+            let materials = &shapes.bodies.get(moving - shapes.keyed.len())?.materials;
+            let m = match materials.len() {
+                1 => materials[0],
+                _ => *materials.get(subshape as usize)?,
+            };
+            return (m != 0).then_some(m);
         }
         // The fixed colliders are the mesh, then the primitives.
         let mesh = at == 0 && shapes.mesh.is_some();
@@ -4753,6 +4798,39 @@ pub(crate) mod tests {
         assert_eq!(w.stats().colliders, 0);
         steps(&mut w, 2);
         assert!(w.take_pose_updates(1.0).is_empty());
+    }
+
+    /// A `STAT`'s reference stands where it is placed (the logs of the
+    /// mine's steps): its model's moving body is a fixed shape that
+    /// nothing wakes, pushes or restores.
+    #[test]
+    fn a_static_with_a_moving_body_stands_where_it_is_placed() {
+        let mut w = world();
+        floor(&mut w);
+        w.add_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        assert!(w.settle(Duration::from_secs(5)));
+        assert!(w.activate(3));
+        steps(&mut w, 5);
+        let pushed = w.body_states();
+        assert_eq!(pushed.len(), 1);
+
+        let mut w = world();
+        floor(&mut w);
+        w.add_static_reference(3, "meshes/clutter.nif", at(0.0, 0.0, 200.0));
+        w.add_static_instance("meshes/clutter.nif", at(500.0, 0.0, 200.0));
+        // A save made while it could be pushed.
+        w.restore_bodies(pushed);
+        assert!(w.settle(Duration::from_secs(5)));
+        steps(&mut w, 30);
+        assert_eq!(w.stats().bodies, 0);
+        assert!(!w.activate(3));
+        assert!(w.body_states().is_empty());
+        assert!(w.take_pose_updates(1.0).is_empty());
+        for x in [0.0, 500.0] {
+            let down = w.world_ray(Vec3::new(x, 0.0, 400.0), Vec3::NEG_Z, 1000.0);
+            let z = down.map(|d| 400.0 - d);
+            assert!(z.is_some_and(|z| z > 190.0), "{x}: {z:?}");
+        }
     }
 
     #[test]

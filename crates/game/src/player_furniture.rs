@@ -29,20 +29,25 @@
 //! or tweens the player to the start of the enter clip, how it picks a
 //! side, or whether moving breaks the clip off. Ours: a short slide
 //! ([`SLIDE_TIME`]), the nearest allowed side, and no getting up until the
-//! enter is over. The game also turns to third person on some furniture
-//! only; here the body is shown on all of it.
+//! enter is over.
 //!
 //! The benches' states raise `StartAnimatedCamera`: the view is then the
 //! actor's camera bone until the player or its graph is up
 //! ([`PlayerFurniture::hear`]).
-//! TODO(unverified): what furniture that raises nothing shows (chairs, the
-//! armor workbench), and the keyword `FurnitureForce3rdPerson`, which is
-//! not read: there the ordinary third-person view is kept, as no public
-//! source says more.
+//! On furniture with [`FORCE_FIRST_PERSON`] (the executioner's blocks are
+//! the only two) the view is from the posed head, its roll too
+//! ([`head_view`]), and the body is not drawn. TODO(unverified): that the
+//! original sees from the head, hides the whole body and lets the mouse
+//! turn the view from there; no public source says.
+//!
+//! Other furniture that raises nothing keeps the third-person view, which
+//! is also what `FurnitureForce3rdPerson` asks, so that keyword is not
+//! read. TODO(unverified): what chairs and the armor workbench without
+//! either keyword show.
 
 use std::f32::consts::{PI, TAU};
 
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use sky_ai::furniture::{Furniture, Marker, MarkerUse, Seat, Side};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
@@ -59,7 +64,14 @@ pub struct PlayerSeat {
     pub marker: Marker,
     /// What the graph is told (the use, the side, a bedroll).
     pub pose: Pose,
+    /// The furniture has [`FORCE_FIRST_PERSON`].
+    pub first_person: bool,
 }
+
+/// `FurnitureForce1stPerson` in `Skyrim.esm` (the default object `FFFP`,
+/// UESP "Skyrim Mod:Mod File Format/DOBJ"): on such furniture the view is
+/// the player's own head's.
+pub const FORCE_FIRST_PERSON: GlobalFormId = GlobalFormId(0x000A_56D7);
 
 impl PlayerSeat {
     /// The seat of `f`'s marker `index` (when it has one).
@@ -72,8 +84,25 @@ impl PlayerSeat {
             },
             marker,
             pose: (marker.kind, marker.side, f.bedroll),
+            first_person: f.keywords.contains(&FORCE_FIRST_PERSON),
         })
     }
+}
+
+/// Where the player looks with its head posed `turn` from its `rest` (both
+/// in the actor's space, where +Y is ahead): the way ahead and up.
+pub fn head_view(turn: Quat, rest: Quat) -> (Vec3, Vec3) {
+    let from_rest = turn * rest.inverse();
+    (from_rest * Vec3::Y, from_rest * Vec3::Z)
+}
+
+/// `(ahead, up)` turned by the mouse: `yaw` radians to the left and
+/// `pitch` up, about the view's own axes.
+pub fn look_about(ahead: Vec3, up: Vec3, yaw: f32, pitch: f32) -> (Vec3, Vec3) {
+    let turn = Quat::from_axis_angle(up.normalize_or(Vec3::Z), yaw);
+    let right = (turn * ahead).cross(up).normalize_or(Vec3::X);
+    let turn = Quat::from_axis_angle(right, pitch) * turn;
+    (turn * ahead, turn * up)
 }
 
 /// The free marker of `f` (`free` says which are) whose entry point is
@@ -198,6 +227,12 @@ pub struct PlayerFurniture {
     pub animated_camera: bool,
     /// That view this frame: its place, yaw and pitch.
     pub bone_view: Option<(Vec3, f32, f32)>,
+    /// The furniture taken keeps the view in first person, until the
+    /// player is up.
+    pub first_person: bool,
+    /// The posed head there this frame: its place, the way it looks, its
+    /// up and the body's yaw.
+    pub head_view: Option<(Vec3, Vec3, Vec3, f32)>,
     /// The furniture last sat on, while still on or getting off it.
     pub used: Option<GlobalFormId>,
 }
@@ -239,6 +274,7 @@ impl PlayerFurniture {
     pub fn hear<'a>(&mut self, raised: impl Iterator<Item = &'a str>) {
         if !self.busy() {
             (self.animated_camera, self.bone_view) = (false, None);
+            (self.first_person, self.head_view) = (false, None);
             return;
         }
         for event in raised {
@@ -367,6 +403,36 @@ pub fn wants_up(settled: bool, moving: bool, jump: bool, activate: bool) -> bool
 mod tests {
     use super::*;
     use sky_ai::furniture::{MarkerUse, Side};
+
+    #[test]
+    fn the_keyword_keeps_the_seat_in_first_person() {
+        let mut f = bench();
+        assert!(!PlayerSeat::of(&f, 0).expect("seat").first_person);
+        f.keywords = vec![FORCE_FIRST_PERSON];
+        assert!(PlayerSeat::of(&f, 0).expect("seat").first_person);
+    }
+
+    #[test]
+    fn the_view_is_the_heads_turn_from_rest_and_the_mouse_from_there() {
+        let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-5, "{a} {b}");
+        // Whatever axes the bone has, at rest it looks ahead and level.
+        let rest = Quat::from_rotation_x(0.7) * Quat::from_rotation_z(1.2);
+        let (ahead, up) = head_view(rest, rest);
+        near(ahead, Vec3::Y);
+        near(up, Vec3::Z);
+        // Turned to the right and laid on its side.
+        let posed = Quat::from_rotation_z(-PI / 2.0) * Quat::from_rotation_y(PI / 2.0) * rest;
+        let (ahead, up) = head_view(posed, rest);
+        near(ahead, Vec3::X);
+        near(up, Vec3::NEG_Y);
+        // The mouse turns about the picture's axes, not the world's.
+        let (turned, kept) = look_about(ahead, up, PI / 2.0, 0.0);
+        near(kept, up);
+        near(turned, up.cross(ahead));
+        let (raised, tipped) = look_about(ahead, up, 0.0, PI / 2.0);
+        near(raised, up);
+        near(tipped, -ahead);
+    }
 
     fn bench() -> Furniture {
         Furniture {

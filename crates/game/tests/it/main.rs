@@ -179,6 +179,7 @@ mod triggers;
 mod unseen_alias_real;
 mod unvisited_real;
 mod use_events_real;
+mod view_real;
 mod viewer_saves_real;
 mod voices_near_real;
 mod walk_away_real;

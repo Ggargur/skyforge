@@ -736,6 +736,7 @@ fn a_corpses_prompt_is_to_search_it() {
         },
         actor: None,
         emittance: None,
+        still: false,
     });
     innkeeper.base = Some(gid(fx::INNKEEPER_BASE));
     let mut h = host(&w);

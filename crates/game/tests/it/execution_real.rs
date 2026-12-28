@@ -111,6 +111,26 @@ fn load_and_lie_down(r: &mut Headless) {
     }
 }
 
+/// The frame's camera, the game standing still.
+fn view(r: &mut Headless) -> sky_render::FlyCamera {
+    r.session
+        .step(0.0, &Default::default(), &mut r.scene, &mut NoRender)
+        .camera
+}
+
+fn seen_from_the_block(r: &mut Headless) {
+    let seen = view(r);
+    let feet = at(r);
+    let over = seen.position.z - feet.z;
+    assert!((20.0..60.0).contains(&over), "the eye {over} over the feet");
+    let along = seen.position.truncate().distance(feet.truncate());
+    assert!((60.0..130.0).contains(&along), "{along}");
+    assert!(seen.roll.abs() > 1.2, "roll {}", seen.roll);
+    assert!(seen.pitch.abs() < 0.5, "pitch {}", seen.pitch);
+    let body = sky_game::player_body::PLAYER_KEY;
+    assert!(!r.scene.instances.iter().any(|i| i.model == body));
+}
+
 fn at(r: &Headless) -> glam::Vec3 {
     let rt = r.session.runtime().expect("scripts");
     rt.position(rt.player()).expect("placed").into()
@@ -146,6 +166,15 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
     wait(r, "stage 100", |r| done(&r.session, 100));
     assert!(plays(r, me, "executioneechop"));
+    wait(r, "the head on its side", |r| {
+        plays(r, me, "idleonblockplayer")
+    });
+    for _ in 0..15 {
+        step(r);
+    }
+    // `FurnitureForce1stPerson`: from the head, low over the block and on
+    // its side, with no body to fill the view.
+    seen_from_the_block(r);
 
     // Lying there, the AI still driving.
     save(r);
@@ -155,8 +184,16 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     wait(r, "the dead off it", |r| {
         r.session.player_on_furniture().is_none() && !r.session.player_controls().ai_driven
     });
+    assert_eq!(view(r).roll, 0.0, "the dead keep the head's view");
     load_and_lie_down(r);
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
+    wait(r, "the head on its side again", |r| {
+        plays(r, me, "idleonblockplayer")
+    });
+    for _ in 0..15 {
+        step(r);
+    }
+    seen_from_the_block(r);
     wait(r, "stage 140", |r| done(&r.session, 140));
     assert!(on_block(r), "up before the pose ended");
     // Handed back on the block: a save now could not be gone on from.
@@ -181,6 +218,11 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     }
     let c = r.session.player_controls();
     assert!(c.movement && c.looking && !c.ai_driven, "{c:?}");
+    // The view from before is back: level, from the standing eye.
+    let up = view(r);
+    let over = up.position.z - at(r).z;
+    assert!(up.roll == 0.0 && over > 90.0, "{over} {}", up.roll);
+    assert!(up.pitch.abs() < 0.1, "left looking {} up", up.pitch);
     // A shout of the dragon's may have him in the air just now.
     wait(r, "player on the ground", |r| r.session.player_grounded());
     let up = at(r);

@@ -2,6 +2,8 @@
 //! marker when asked, held there until the player moves, then until the
 //! exit clip ends; and the first and third person view's log.
 
+use std::f32::consts::{PI, TAU};
+
 use glam::Vec3;
 use sky_ai::furniture::Marker;
 use sky_loadorder::GlobalFormId;
@@ -21,6 +23,7 @@ pub(super) const SIT_WAIT: u32 = 30;
 /// The bone of the human skeleton the furniture clips move the view with
 /// (no parent: it is in the space of the actor's root).
 const CAMERA_BONE: &str = "camera3rd [cam3]";
+const HEAD_BONE: &str = "NPC Head [Head]";
 
 /// Frames a scripted run's [`Session::sit`] waits for its marker.
 const SIT_WAIT_SCRIPTED: u32 = 3000;
@@ -109,9 +112,15 @@ impl<A: AudioOut> Session<A> {
                             target.0, seat.seat.marker, seat.pose
                         );
                         self.furniture.seated = Some(seat);
+                        self.furniture.first_person = seat.first_person;
                         self.furniture.getting_on = Some(GettingOn::new(feet, self.camera.yaw));
                         // TODO(unverified): the view starts along the
                         // marker; looking is as the scripts left it.
+                        if seat.first_person {
+                            // From the head, level: the mouse turns it
+                            // from there.
+                            (self.camera.yaw, self.camera.pitch) = (seat.marker.yaw, 0.0);
+                        }
                         if self.furniture.by_package == Some(target) {
                             self.camera.yaw = seat.marker.yaw;
                             // TODO(unverified): the package counts as
@@ -251,6 +260,12 @@ impl<A: AudioOut> Session<A> {
                 Some((at, yaw))
             }
             Rise::Up { clip_end, marker } => {
+                // Seen from the head until now: the view ends the way the
+                // body faces, with what the mouse had turned it by.
+                if let Some(head) = self.furniture.head_view {
+                    let free = (self.camera.yaw - marker.yaw + PI).rem_euclid(TAU) - PI;
+                    self.camera.yaw = head.3 + free;
+                }
                 let at = self.spot_off(&marker, clip_end);
                 self.put_player(at);
                 eprintln!(
@@ -282,10 +297,34 @@ impl<A: AudioOut> Session<A> {
             self.stand_up();
             return;
         }
+        // Its height, once known.
+        let scale = Some(self.player_body.scale).filter(|s| *s > 0.0);
+        let body = crate::ai::actor_matrix(feet, yaw, scale.unwrap_or(1.0));
+        let on = self
+            .furniture
+            .marker()
+            .filter(|_| self.furniture.first_person);
+        if let Some(marker) = on {
+            let posed = driver.camera_bone(graph.project(), graph.clips(), HEAD_BONE);
+            let rest = driver.bone_rest(graph.project(), HEAD_BONE);
+            // A frame with no clip to pose it keeps the last.
+            if let (Some((at, turn)), Some(rest)) = (posed, rest) {
+                let (ahead, up) = crate::player_furniture::head_view(turn, rest);
+                let (ahead, up) = crate::player_furniture::look_about(
+                    body.transform_vector3(ahead).normalize_or_zero(),
+                    body.transform_vector3(up).normalize_or_zero(),
+                    (self.camera.yaw - marker.yaw + PI).rem_euclid(TAU) - PI,
+                    self.camera.pitch,
+                );
+                let at = body.transform_point3(at);
+                if at.is_finite() && ahead.is_finite() && up.is_finite() {
+                    self.furniture.head_view = Some((at, ahead, up, yaw));
+                }
+            }
+        }
         if !self.furniture.animated_camera {
             return;
         }
-        let body = crate::ai::actor_matrix(feet, yaw, self.player_body.scale);
         let view = driver
             .camera_bone(graph.project(), graph.clips(), CAMERA_BONE)
             .and_then(|(at, turn)| {

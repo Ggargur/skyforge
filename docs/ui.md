@@ -345,7 +345,12 @@ model beside the list, standing still, while the movie asks for it
 (`UpdateItem3D` with true or false, read in `interface/inventorymenu.swf`'s
 compiled ActionScript). The model is the record's `MODL`, armour's ground
 model (`MOD2`), with the record's alternate textures; an item made at play
-shows its base's. It is drawn over the finished frame, under the movie, in a
+shows its base's. A weapon is shown without its scabbard, the shapes under
+its model's `Scb` node (of the game's item records only `WEAP`'s models have
+one, 1167 records', and each keeps other shapes). That is the
+maintainer's report of the original; TODO(unverified): no written source says
+so, nor what a weapon lying in the world or on a rack shows, which is drawn
+with its scabbard. It is drawn over the finished frame, under the movie, in a
 view of its own with its own light (`sky_render::item_view`): the place and
 the light are the INI defaults the STEP guide lists, the pose the model's
 `BSInvMarker`. TODO(unverified): the view's direction and field of view, the
