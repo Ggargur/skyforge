@@ -296,6 +296,8 @@ pub(crate) struct Follower {
     at_carpet: bool,
     /// The alias of `MQ101` it follows, when that is not Ralof.
     pub(crate) other: Option<u32>,
+    /// The one followed by its reference, once `MQ101` holds no alias.
+    pub(crate) guide: Option<GlobalFormId>,
     /// It comes up to the one followed, who has stopped.
     close: bool,
     /// The way round what it was caught on, the next point last.
@@ -353,7 +355,8 @@ impl Follower {
     }
 
     fn leader(&self, r: &Headless) -> glam::Vec3 {
-        position(r, alias(r, self.other.unwrap_or(RALOF)))
+        let guide = self.guide.unwrap_or_else(|| alias(r, self.other.unwrap_or(RALOF)));
+        position(r, guide)
     }
 
     fn watch(&mut self, r: &Headless) {
@@ -411,7 +414,8 @@ impl Follower {
         // Hadvar is followed from a few steps back: at his heels it would
         // be in his way when he steps back.
         let keep = if self.close { 100.0 } else { 250.0 };
-        let at_heels = self.other.is_some() && self.leader(r).distance(here) < keep;
+        let followed = self.other.is_some() || self.guide.is_some();
+        let at_heels = followed && self.leader(r).distance(here) < keep;
         let go = r.session.player_controls().movement
             && !at_heels
             && (to.truncate().length() > near
