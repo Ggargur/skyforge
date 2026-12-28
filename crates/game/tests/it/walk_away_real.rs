@@ -8,22 +8,43 @@
 //!     --test it walk_away_real:: -- --ignored --nocapture
 //! ```
 
+use sky_game::audio::fake::FakeAudio;
+use sky_game::session::SessionConfig;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 use crate::common::real::{Place, start};
 
-/// Wanted in Dragonsreach, until a guard comes and its menu is up.
+/// `CommanderCaiusRef`, the captain of Whiterun's guard.
+const CAIUS: GlobalFormId = GlobalFormId(0x0003_8258);
+
+/// The menus, and lines that last as long as their files: an untimed one
+/// ends only at the 60 s give-up.
+fn talking(c: &mut SessionConfig<FakeAudio>) {
+    c.ui.on = true;
+    c.audio = Some(Box::new(FakeAudio::timed));
+}
+
+/// Wanted in Dragonsreach, until a guard comes and its menu is up. The
+/// guard is Caius, put some 400 units behind the player: his own way there
+/// from the guard house is some 30 000 frames.
 fn arrested(bounty: i32) -> Option<(Headless, GlobalFormId, GlobalFormId)> {
     let cell = Place::Cell("WhiterunDragonsreach");
-    let mut r = start(cell, |c| c.ui.on = true)?;
+    let mut r = start(cell, talking)?;
     let rt = r.session.runtime_mut().expect("runtime");
+    let object = |id| ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+    let at = Value::Object(object(rt.player()));
+    let off = [324.0, -235.0, 0.0].map(Value::Float);
+    let args = [at].into_iter().chain(off).collect();
+    rt.vm_mut().call_method(object(CAIUS), "MoveTo", args);
     let faction = rt.find_faction("CrimeFactionWhiterun").expect("faction");
     assert!(rt.mod_crime_gold(faction, bounty, true));
-    r.until("the arrest", 3600, |s, _| s.menu_open());
+    r.until("the arrest", 120, |s, _| s.menu_open());
     let guard = r.session.runtime().and_then(|r| r.arresting());
-    Some((r, guard.expect("an arrest"), faction))
+    assert_eq!(guard, Some(CAIUS), "the guard who asks");
+    Some((r, CAIUS, faction))
 }
 
 fn resisting(r: &Headless, faction: GlobalFormId) -> bool {
@@ -115,7 +136,7 @@ fn paying_the_bounty_is_not_resisting() {
 #[ignore = "needs a GPU and SKYRIM_DATA"]
 fn tab_during_the_first_of_two_lines_says_its_walk_away() {
     let inn = Place::Cell("RiverwoodSleepingGiantInn");
-    let Some(mut r) = start(inn, |c| c.ui.on = true) else {
+    let Some(mut r) = start(inn, talking) else {
         return;
     };
     let (quest, delphine) = (GlobalFormId(0x0003_2926), GlobalFormId(0x0001_3485));
