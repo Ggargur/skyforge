@@ -104,7 +104,10 @@ dropped and reported.
   it has none);
 - the carts scripts tied to horses, with the path each has followed (section
   `CART`; a save without it has none);
-- the actors tied to vehicles (section `RIDE`; a save without it has none).
+- the actors tied to vehicles (section `RIDE`; a save without it has none);
+- the cart idle each rider was last told (section `CIDL`), told again to
+  the graphs after a load; a save without it has none, and its riders sit
+  in no cart idle until a script plays one.
   The graphs start over on a load, so a rider's idle is not played again;
 - the owners scripts gave references, with the faction rank (section
   `OWNR`; a save without it has the owners the records give);

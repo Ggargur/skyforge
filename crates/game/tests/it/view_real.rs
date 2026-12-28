@@ -128,6 +128,19 @@ fn the_seat_turns_with_the_cart_and_the_view_keeps_its_turn() {
         !s.world_paused() && me.is_some_and(|me| s.ride_pose(me).is_some())
     });
     let before = headings(&fresh);
+    // The graphs are new: the riders play their cart idles again, the
+    // player's seat at seated height.
+    for _ in 0..30 {
+        step(&mut fresh, &Input::default());
+    }
+    let rt = fresh.session.runtime().expect("scripts");
+    let riders: Vec<_> = rt.riders().into_iter().map(|(r, _)| r).collect();
+    assert_eq!(riders.len(), 10);
+    for rider in riders {
+        let playing = fresh.session.playing(rider);
+        let cart = |c: &String| c.to_ascii_lowercase().contains("cart");
+        assert!(playing.iter().any(cart), "{rider:?}: {playing:?}");
+    }
     let kept = apart(before.2 - before.0, saved.2 - saved.0);
     assert!(kept.abs() < 8.0, "a fresh load turned the view {kept}");
     for _ in 0..300 {
