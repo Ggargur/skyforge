@@ -315,6 +315,8 @@ pub(crate) struct Follower {
     /// Jumps made because it was caught, and frames left of backing off.
     caught: u32,
     back: u32,
+    /// Where it last went round before it jumped.
+    went_round: glam::Vec3,
     /// Where Ralof was, and frames he has stood close by while it waited.
     leader_was: glam::Vec3,
     waited: u32,
@@ -478,7 +480,7 @@ impl Follower {
         if self.frames.is_multiple_of(30) {
             input.keys.push(Self::key(KeyCode::Space, false));
         } else if self.frames % 30 == 29 {
-            if go && here.distance(self.was_at) < 40.0 {
+            if go && here.distance(self.was_at) < 40.0 && !self.goes_round(r, here) {
                 input.keys.push(Self::key(KeyCode::Space, true));
                 // Jumping did not do it: back a little way.
                 self.caught += 1;
@@ -507,6 +509,20 @@ impl Follower {
                 self.turns = turned.abs();
             }
         }
+    }
+
+    /// Caught somewhere new, it takes the navmesh's way first, where that
+    /// bends: a jump would put it on top of the torture room's furniture.
+    fn goes_round(&mut self, r: &Headless, here: glam::Vec3) -> bool {
+        if !self.round.is_empty() || here.distance(self.went_round) < 150.0 {
+            return false;
+        }
+        let way = way_round(r, here, self.trail[self.at]);
+        if way.len() < 2 {
+            return false;
+        }
+        (self.went_round, self.round) = (here, way);
+        true
     }
 
     /// A frame of the steps back, when some are left.

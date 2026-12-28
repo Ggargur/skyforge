@@ -546,23 +546,18 @@ fn ralofs_way_down(r: &mut Headless, turns: f32) -> Follower {
 
 /// The automatic load door out of the cave.
 const WAY_OUT: GlobalFormId = GlobalFormId(0x0009_1608);
-/// `MQ102A`, the way on after Hadvar.
-const NEXT_QUEST: GlobalFormId = GlobalFormId(0x0002_BF9C);
+/// `MQ102A` and `MQ102B`, the way on after Hadvar and after Ralof.
+const NEXT_QUEST: [GlobalFormId; 2] = [GlobalFormId(0x0002_BF9C), GlobalFormId(0x0002_610A)];
 
-/// From the store room on: the torture room, where the torturer dies (380).
-/// After Hadvar on over the levers and the bridge by the water (400 to
-/// 500), the spiders' nest, the bear and the way out (700, 800), where
-/// `MQ102` starts. After Ralof the walker is still caught now and then past
-/// the torture room (#288), so his side ends there.
+/// From the store room on: the torture room, where the torturer dies (380),
+/// the levers and the bridge by the water (400 to 500), the spiders' nest,
+/// the bear and the way out (700, 800), where `MQ102` starts.
 fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     follow_to(r, side, &mut follower, 380);
     load_here(r, side, "torture room", false);
-    if side == Side::Ralof {
-        let torturer = alias(r, 71);
-        let rt = r.session.runtime().expect("scripts");
-        assert!(rt.is_dead(torturer), "the torturer lives");
-        return;
-    }
+    let torturer = alias(r, 71);
+    let rt = r.session.runtime().expect("scripts");
+    assert!(rt.is_dead(torturer), "the torturer lives");
     follower.moved();
     for (stage, name) in [(500, "bridge"), (700, "cave")] {
         follow_to(r, side, &mut follower, stage);
@@ -577,7 +572,7 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     while in_keep(r, player(r)) || in_keep(r, guide) {
         assert!(
             frames < 3000,
-            "not out: me {} Hadvar {} (in the keep: {})",
+            "not out: me {} {side:?} {} (in the keep: {})",
             position(r, player(r)),
             position(r, guide),
             in_keep(r, guide)
@@ -602,9 +597,9 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
         // Stage 10's force greet waits in the keep, and no scene package
         // yet: he stays outside all the same.
         let at = position(r, guide);
-        assert!(!in_keep(r, guide), "Hadvar back in the keep at {at}");
+        assert!(!in_keep(r, guide), "{side:?} back in the keep at {at}");
         let rt = r.session.runtime().expect("scripts");
-        let next = rt.quest(NEXT_QUEST).expect("MQ102A");
+        let next = rt.quest(NEXT_QUEST[side as usize]).expect("MQ102A or B");
         assert!(next.stages_done.contains(&5), "no MQ102");
     };
     for _ in 0..300 {
@@ -698,6 +693,6 @@ fn hadvars_side_comes_out_of_the_keep_from_a_save_at_the_choice() {
 
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
-fn ralofs_side_reaches_the_torture_room_from_a_save_at_the_choice() {
+fn ralofs_side_comes_out_of_the_keep_from_a_save_at_the_choice() {
     from_the_choice_out(Side::Ralof);
 }
