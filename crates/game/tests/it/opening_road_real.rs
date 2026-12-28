@@ -83,7 +83,15 @@ pub(crate) fn to_riverwood(out: &mut Headless) {
     follower.stop(&mut r);
     follower.stand(&mut r, 900);
     let waits = apart(&r);
-    assert!(waits < 1200.0, "he went on: {waits}");
+    let me = r.session.runtime().expect("scripts").player();
+    let package = r.session.ai().and_then(|ai| ai.driver.ai.actor(HADVAR));
+    assert!(
+        waits < 1200.0,
+        "he went on: {waits}: him {} me {} in {:?}",
+        position(&r, HADVAR),
+        position(&r, me),
+        package.and_then(|a| a.package()).map(|p| &p.edid)
+    );
     // By the standing stones, with a load: the walk goes on.
     follow_to(&mut r, &mut follower, 22);
     answer(&mut r);
