@@ -2839,7 +2839,13 @@ fn walk_body(a: &mut AiActor, order: Order, how: How, listed: bool, t: &mut Tick
     // The speed past which its turn would not bring it to what it heads
     // for.
     let mut bend = f32::INFINITY;
+    // What it is slowed by is no time to make way in either: one brought
+    // to a stand (two frost spells) goes on when that ends.
+    let slowed = dt * (1.0 - a.speed_mult).max(0.0);
     if strafe.is_some() {
+        if let Some(m) = &mut a.mover {
+            m.turning(slowed);
+        }
         let rate = a.turn_rate(want_gait, true);
         a.yaw = turn_toward(a.yaw, keep.unwrap_or(a.yaw), rate, dt);
     } else if wish != Vec2::ZERO {
@@ -2852,6 +2858,8 @@ fn walk_body(a: &mut AiActor, order: Order, how: How, listed: bool, t: &mut Tick
             && along < 0.5
         {
             m.turning(dt);
+        } else if let Some(m) = &mut a.mover {
+            m.turning(slowed);
         }
         // At speed `v` it goes round a circle of radius `v / rate`, and
         // the circle along its facing that meets a point `ahead` off has

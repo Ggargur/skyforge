@@ -114,8 +114,11 @@ impl Combat {
     }
 
     /// Ends the stagger: the player can act no more (dead, paralyzed, in a
-    /// killmove).
+    /// killmove). A block its graphs were not told to lower yet counts as
+    /// up again: what ends the player's acts lowers it, and tells them.
     pub(super) fn drop_player_stagger(&mut self) {
-        self.player.stagger = None;
+        if self.player.stagger.take().is_some_and(|s| s.lower_block) {
+            self.player.blocking = true;
+        }
     }
 }

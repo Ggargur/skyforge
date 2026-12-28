@@ -2272,13 +2272,13 @@ impl Combat {
         self.decapitated.clear();
         self.blows.clear();
         self.world_blows.clear();
+        self.drop_player_stagger();
         self.player.blocking = false;
         self.player.draw = None;
         self.player_end_swing();
         self.player.revision = None;
         self.player.ammo = None;
         self.player.sneaking = false;
-        self.drop_player_stagger();
         self.stealth = Stealth::default();
         self.arrests.clear();
         self.unreported.clear();

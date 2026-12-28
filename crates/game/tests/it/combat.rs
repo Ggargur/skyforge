@@ -407,6 +407,27 @@ fn worn_weight_and_speed_mult_slow_the_chase() {
     assert!((half / free - 0.5).abs() < 0.02, "{half} {free}");
 }
 
+/// Slowed to a stand (two frost spells do) for longer than a walk takes to
+/// give up, it goes on at its foe afterwards.
+#[test]
+fn one_slowed_to_a_stand_goes_on_when_it_ends() {
+    let mut a = arena(Gear::default(), Vec3::new(1500.0, 0.0, 0.0));
+    a.driver.nav.add(Arc::new(walled_floor()));
+    a.driver.combat.config.slowdown = 0.0;
+    let (npc, player) = (a.npc, a.rt.player());
+    a.driver.combat.start(npc, player);
+    a.run(3.0, |_, _| false);
+    a.rt.set_actor_value(npc, "SpeedMult", 0.0);
+    a.run(0.5, |_, _| false);
+    let feet = |a: &Arena| a.driver.ai.actor(npc).expect("npc").feet();
+    let stood = feet(&a);
+    a.run(20.0, |_, _| false);
+    assert!(feet(&a).distance(stood) < 1.0, "{} {stood}", feet(&a));
+    a.rt.set_actor_value(npc, "SpeedMult", 100.0);
+    a.run(15.0, |_, _| false);
+    assert!(feet(&a).distance(a.player) < 200.0, "{}", feet(&a));
+}
+
 /// A power attack staggers the player, a normal one does not.
 #[test]
 fn a_power_attack_staggers_the_player() {
