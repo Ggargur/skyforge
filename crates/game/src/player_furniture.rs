@@ -233,6 +233,11 @@ pub struct PlayerFurniture {
     /// The posed head there this frame: its place, the way it looks, its
     /// up and the body's yaw.
     pub head_view: Option<(Vec3, Vec3, Vec3, f32)>,
+    /// The camera's yaw and pitch before the seat was taken, for a player
+    /// told up before it was ever on. Not saved, as the furniture is not.
+    pub looked: Option<(f32, f32)>,
+    /// The body's height was asked for on this seat.
+    pub height_asked: bool,
     /// The furniture last sat on, while still on or getting off it.
     pub used: Option<GlobalFormId>,
 }
@@ -275,6 +280,7 @@ impl PlayerFurniture {
         if !self.busy() {
             (self.animated_camera, self.bone_view) = (false, None);
             (self.first_person, self.head_view) = (false, None);
+            self.height_asked = false;
             return;
         }
         for event in raised {
@@ -308,6 +314,7 @@ impl PlayerFurniture {
         self.by_package = None;
         let never_on = self.getting_on.take().is_some() && entering;
         self.getting_up = (!never_on).then_some(seat.marker);
+        self.looked = self.looked.filter(|_| never_on && seat.first_person);
         Some(seat)
     }
 
@@ -642,7 +649,24 @@ mod tests {
             };
             assert_eq!(state.stand_up(entering), Some(seat));
             assert_eq!(state.getting_up.is_some(), up, "{entering} {on}");
+            assert_eq!(state.looked, None, "from a chair the view stays");
             assert!(state.getting_on.is_none() && state.seated.is_none());
+        }
+    }
+
+    #[test]
+    fn told_up_before_it_was_on_the_head_gives_the_view_back() {
+        let mut f = bench();
+        f.keywords = vec![FORCE_FIRST_PERSON];
+        for never_on in [true, false] {
+            let mut state = PlayerFurniture {
+                seated: PlayerSeat::of(&f, 0),
+                getting_on: Some(GettingOn::new(Vec3::X, 0.0)),
+                looked: Some((1.0, -0.5)),
+                ..PlayerFurniture::default()
+            };
+            state.stand_up(never_on);
+            assert_eq!(state.looked, never_on.then_some((1.0, -0.5)));
         }
     }
 
