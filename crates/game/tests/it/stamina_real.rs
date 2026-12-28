@@ -43,9 +43,11 @@ fn sprint_out(r: &mut Headless) -> f32 {
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_sprint_lasts_as_the_armor_lets_it() {
-    let Some(mut r) = start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+    let Some(mut r) = start(Place::Grid("Tamriel", (4, -3)), |_| {}) else {
         return;
     };
+    // Through trees and rocks: a sprint that gets nowhere costs nothing.
+    say(&mut r, "tcl");
     let outfit = |r: &mut Headless, set: &str| {
         for part in ["Cuirass", "Boots", "Gauntlets", "Helmet"] {
             let item = format!("Armor{set}{part}");
@@ -91,6 +93,24 @@ fn a_sprint_lasts_as_the_armor_lets_it() {
         "{} {saved}",
         stamina(&r)
     );
+}
+
+/// A sprint held against a wall gets nowhere and costs nothing.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_sprint_against_a_wall_costs_nothing() {
+    let Some(mut r) = start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    r.step(&Input::act(Act::Sprint));
+    r.wait(120);
+    let began = stamina(&r);
+    r.wait(180);
+    let (from, full) = (r.feet(), stamina(&r));
+    r.wait(60);
+    assert!(began < 100.0, "it sprinted across the room: {began}");
+    assert!(r.feet().distance(from) < 5.0, "{from} {}", r.feet());
+    assert!(stamina(&r) >= full, "{} {full}", stamina(&r));
 }
 
 /// Over a second, after half a second to get going: how far the player

@@ -210,6 +210,16 @@ impl Cover {
         cover
     }
 
+    /// The cover for a swing that can pay for a power attack or not
+    /// (`affords`, a point of stamina): without, one with normal attacks
+    /// swings no power attack, not even at what only that covers.
+    pub fn affording(mut self, affords: bool) -> Cover {
+        if !affords && self.has[0] {
+            (self.has[1], self.covers[1]) = (false, false);
+        }
+        self
+    }
+
     /// Whether it has no attack at all.
     pub fn none(self) -> bool {
         !self.has[0] && !self.has[1]
@@ -446,6 +456,14 @@ mod tests {
         let power = Cover::of(&giant[2..], |_| true, 2.0);
         assert!(power.starts(false) && !power.none());
         assert!(Cover::of(&giant, |_| false, 0.0).none());
+        // Without stamina a power attack is no way out: not at what only
+        // it covers, unless there is nothing else.
+        let off = Cover::of(&giant, |_| true, 100f32.to_radians());
+        assert!(off.starts(true) && !off.affording(false).starts(true));
+        let ahead = Cover::of(&giant[..2], |_| true, 0.0).affording(false);
+        assert!(ahead.starts(true) && !ahead.kind(false));
+        let only = Cover::of(&giant[2..], |_| true, 2.0);
+        assert_eq!(only.affording(false), only);
     }
 
     #[test]

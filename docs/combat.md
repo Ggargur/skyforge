@@ -204,6 +204,11 @@ alike is TODO(unverified). So are the 0.5 s an emptied bar waits at least
 (`fDamagedStaminaRegenDelay`, read from its name), which damage the block's
 cost is taken from (here the attack's, after perks and the sneak multiplier,
 before armor and block) and that a block still holds with no stamina left.
+Against them, case 1 of the same page: an action that costs exactly what is
+left starts no pause there, and one waits 0.5 s here. Not used, and its role
+not known: `fOutOfBreathStaminaRegenDelay` (3.0, CK wiki "Category:Settings").
+A creature without a point of stamina swings no power attack, unless it has no
+other attack.
 A blocked spell costs nothing. Somebody fighting the player puts its health,
 stamina and magicka on their combat rates.
 
@@ -212,7 +217,8 @@ swimming or over-encumbered, and needs a point to start. Worn weight is the
 armor and the weapons equipped, after the perks on each armor piece's weight
 (Conditioning, Unhindered). The Steed Stone's is not applied yet: it comes
 from its effect's perk, which is not given (#516). Once out of stamina the
-sprint ends and the key is pressed anew (TODO(unverified)). Nobody else
+sprint ends and the key is pressed anew (TODO(unverified)). A sprint that
+gets nowhere (held against a wall) costs nothing (TODO(unverified)). Nobody else
 sprints here, and the player rides no horse of its own.
 
 A raised guard slows the run (UESP "Skyrim:Block") to the graph's blocking

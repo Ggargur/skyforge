@@ -3437,6 +3437,8 @@ impl Combat {
             });
             // One with no attack at all is timed out as before.
             let cover = cover.filter(|c| !c.none());
+            let affords = rt.actor_value(id, "stamina").unwrap_or(0.0) >= 1.0;
+            let cover = cover.map(|c| c.affording(affords));
             let covered = cover.map_or(ahead, |c| c.starts(ahead));
             let Some(fighter) = self.fighters.get_mut(&id) else {
                 continue;
@@ -3481,10 +3483,9 @@ impl Combat {
                 continue;
             }
             let dual = self.gear.get(&id).is_some_and(|g| g.dual());
-            let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
             let power_chance =
                 tactics.power_chance(staggered.contains(&target), guarding.contains(&target));
-            let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < power_chance;
+            let power = affords && self.rng.range(0.0, 1.0) < power_chance;
             let power = cover.map_or(power, |c| c.kind(power));
             let swing = attacks::pick_swing(dual, power, self.rng.range(0.0, 1.0));
             let cost = if power {
@@ -4475,7 +4476,7 @@ impl Combat {
 
     /// What `actor` carries on its body and in its hands weighs, after
     /// its perks on each armor piece ("Mod Armor Weight": Conditioning,
-    /// Unhindered, the Steed Stone).
+    /// Unhindered). The Steed Stone's perk is not given yet (#516).
     pub fn worn_weight(&self, rt: &mut Runtime, actor: GlobalFormId) -> f32 {
         use sky_records::perk::entry_point::MOD_ARMOR_WEIGHT;
         let Some(gear) = self.gear.get(&actor) else {

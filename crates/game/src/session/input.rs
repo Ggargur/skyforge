@@ -24,6 +24,10 @@ use std::time::Instant;
 /// How long after asking a second press of the pause key quits, seconds.
 const QUIT_AGAIN: f64 = 3.0;
 
+/// The speed (units a second) below which a sprint gets nowhere.
+/// TODO(unverified): ours.
+const SPRINT_GOES: f32 = 20.0;
+
 /// A key pressed or let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
@@ -597,7 +601,7 @@ impl<A: AudioOut> Session<A> {
             held = MoveInput::default();
             jump = false;
         }
-        self.sprint(&mut held, dt);
+        let sprint = self.sprint(&mut held);
         let mut input = move_input(&held, self.camera.yaw, jump);
         // Run is the other gait while held.
         if self.walk_toggle != self.binds.holds(Event::Run) && !held.fast {
@@ -652,18 +656,24 @@ impl<A: AudioOut> Session<A> {
         self.rig
             .set_can_swim(!self.turn.is_dead() && !self.furniture.busy());
         let at = self.rig.frame(&input, dt, ready);
-        self.camera.position = at + Vec3::Z * EYE_HEIGHT;
+        let eye = at + Vec3::Z * EYE_HEIGHT;
+        let went = (eye - self.camera.position).truncate().length();
+        self.camera.position = eye;
+        if let Some(weight) = sprint.filter(|_| went > SPRINT_GOES * dt) {
+            self.pay_sprint(weight, dt);
+        }
         self.update_swimming();
         self.update_water(dt, ready);
         self.update_fall();
     }
 
-    /// Whether the sprint key in `held` makes a sprint this frame, its
-    /// stamina paid; the key is taken off it when not. Forward only, with
-    /// a point of stamina to start on (UESP "Skyrim:Transport",
-    /// "Skyrim:Stamina"). TODO(unverified): that one run out of stamina
-    /// needs the key pressed anew.
-    fn sprint(&mut self, held: &mut sky_render::MoveInput, dt: f32) {
+    /// Whether the sprint key in `held` makes a sprint this frame, and
+    /// the worn weight it costs by ([`Session::pay_sprint`]); the key is
+    /// taken off it when not. Forward only, with a point of stamina to
+    /// start on (UESP "Skyrim:Transport", "Skyrim:Stamina").
+    /// TODO(unverified): that one run out of stamina needs the key pressed
+    /// anew.
+    fn sprint(&mut self, held: &mut sky_render::MoveInput) -> Option<f32> {
         let was = std::mem::take(&mut self.play.sprinting);
         self.play.winded &= held.fast;
         let can = held.fast
@@ -676,27 +686,35 @@ impl<A: AudioOut> Session<A> {
             && !self.over_encumbered()
             && !self.turn.is_dead()
             && !self.play.winded;
-        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
-            return;
-        };
+        let rt = (self.scripts.as_mut()).and_then(|s| s.host.runtime_mut())?;
         let me = rt.player();
-        let left = |rt: &sky_runtime::Runtime| rt.actor_value(me, "stamina").unwrap_or(0.0);
         // It goes on to the last drop; a start takes a whole point.
-        let stamina = left(rt);
+        let stamina = rt.actor_value(me, "stamina").unwrap_or(0.0);
         let guard = (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.guard_bars_sprint(rt));
         // In god mode nothing is spent, so nothing is needed.
-        let god = rt.god();
-        if can && !guard && (god || stamina >= 1.0 || was && stamina > 0.0) {
+        if can && !guard && (rt.god() || stamina >= 1.0 || was && stamina > 0.0) {
             let weight = self
                 .ai
                 .as_ref()
                 .map_or(0.0, |ai| ai.driver.combat.worn_weight(rt, me));
-            rt.sprint(me, weight, dt);
             self.play.sprinting = true;
-            self.play.winded = !god && left(rt) <= 0.0;
+            Some(weight)
         } else {
             held.fast = false;
+            None
         }
+    }
+
+    /// `dt` seconds of a sprint that got the player somewhere: one held
+    /// against a wall or a door costs nothing (TODO(unverified): what the
+    /// original takes there).
+    fn pay_sprint(&mut self, weight: f32, dt: f32) {
+        let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+            return;
+        };
+        let me = rt.player();
+        rt.sprint(me, weight, dt);
+        self.play.winded = !rt.god() && rt.actor_value(me, "stamina").unwrap_or(0.0) <= 0.0;
     }
 
     /// The player's landing costs what its fall does
