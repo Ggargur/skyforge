@@ -65,7 +65,8 @@ fn a_riders_cart_idle_is_saved_and_told_again_once() {
     let tell = |rt: &mut Runtime, event: &str| {
         let who = Value::Object(ObjRef::new(form_handle(gid(rider)), "Actor"));
         rt.vm_mut()
-            .call_static("Debug", "SendAnimationEvent", vec![who, event.into()]);
+            .call_static("Debug", "SendAnimationEvent", vec![who, event.into()])
+            .expect("called");
         rt.run_ops(10_000);
     };
     // Told on foot: not a rider's.
