@@ -6,6 +6,7 @@
 
 use glam::Vec3;
 use sky_game::sink::RecordingScene;
+use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
 use sky_render::{Aabb, ModelLoader, ModelOptions, PickMesh, harvested_key};
 use winit::keyboard::KeyCode;
@@ -227,12 +228,16 @@ fn plants_and_purses_are_harvested_saved_and_grow_back() {
     r.wait(10);
     assert!(harvested(&r, MUSHROOM) && picked(&r), "still picked");
 
-    // Out in the open while the respawn time passes, and back. The
-    // place left is kept a little while as it was, and no cell is
-    // assembled, so none resets, until that has run out.
-    go(&mut r, MUSHROOM, (-90, 0, 0));
+    // Away while the respawn time passes, and back. A place left is kept
+    // as it was, so that its cell is not assembled and does not reset,
+    // for 30 s or until more places than are kept have been left since:
+    // three are, the basement the first.
     go(&mut r, FLOWER, (-90, 0, 0));
-    std::thread::sleep(sky_game::travel::TravelConfig::default().keep);
+    go(&mut r, PURSE, (-90, 0, 0));
+    r.console("coc WhiterunBanneredMare");
+    let inn = r.session.world().interior_id("WhiterunBanneredMare");
+    let inn = SpaceKey::Interior(inn.expect("the inn"));
+    r.until("the inn", 180, |s, _| s.space() == inn && s.stands());
     r.wait(10);
     r.session.pass_time(24.0 * 31.0);
     go(&mut r, MUSHROOM, (-90, 0, 0));
