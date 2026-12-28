@@ -162,6 +162,7 @@ fn base_esm() -> Vec<u8> {
     disabled.xesp = Some((0x14, 1));
     let mut torch = Refr::new(0xA05, 0x801);
     torch.xrds = Some(64.0);
+    torch.extra = sub(b"XLIG", &f32s(&[0.0, 0.75, 0.0, 0.0]));
     let mut wall = Refr::new(0xA01, 0x800);
     wall.pos = [10.0, 20.0, 30.0];
     wall.rot = [0.1, 0.2, 0.3];
@@ -216,18 +217,20 @@ fn assembles_instances_lights_and_flags() {
     assert_eq!(ep.parent, gid(0, 0x14));
     assert!(ep.opposite_state);
 
-    // Light with mesh: instance and light; radius from XRDS.
+    // Light with mesh: instance and light; radius and fade offsets.
     assert_eq!(s.lights.len(), 2);
     let torch = &s.lights[0];
     assert_eq!(torch.reference.local_id(), 0xA05);
-    assert_eq!(torch.radius_override, Some(64.0));
-    assert_eq!(torch.effective_radius(), 64.0);
+    assert_eq!(torch.radius_offset, Some(64.0));
+    assert_eq!(torch.effective_radius(), torch.data.radius as f32 + 64.0);
+    assert_eq!(torch.fade_offset, 0.75);
+    assert_eq!(torch.effective_fade(), torch.fade + 0.75);
     assert_eq!(torch.data.radius, 256);
     assert_eq!(torch.data.color, 0x00FF_8040);
     assert_eq!(torch.model.as_deref(), Some("meshes/lights/torch.nif"));
     assert_eq!(&*s.instances[3].model, "meshes/lights/torch.nif");
     let bare = &s.lights[1];
-    assert_eq!(bare.radius_override, None);
+    assert_eq!(bare.radius_offset, None);
     assert_eq!(bare.effective_radius(), 128.0);
     assert!(bare.model.is_none());
 

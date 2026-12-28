@@ -90,6 +90,7 @@ mod journal_real;
 mod killmove_real;
 mod launcher_real;
 mod lever_no_anim_real;
+mod lights_real;
 mod live;
 mod live_real;
 mod loading_screen;

@@ -159,8 +159,13 @@ pub struct LightInstance {
     pub data: LightData,
     /// LIGH `FNAM` fade value (default 1.0), scales the light's intensity.
     pub fade: f32,
-    /// `XRDS` radius override on the reference, if present.
-    pub radius_override: Option<f32>,
+    /// `XRDS` on the reference: an offset to the base's radius.
+    pub radius_offset: Option<f32>,
+    /// `XLIG`'s fade offset, added to the base's fade (0 without one).
+    pub fade_offset: f32,
+    /// `XEMI`: the light or region the light takes its colour from (see
+    /// [`World::emittance`]).
+    pub emittance: Option<GlobalFormId>,
     /// Normalised mesh of the light base (e.g. a torch), also emitted as an
     /// [`Instance`].
     pub model: Option<Arc<str>>,
@@ -169,11 +174,29 @@ pub struct LightInstance {
 }
 
 impl LightInstance {
-    /// The `XRDS` override when present, else the LIGH record radius.
+    /// The `LIGH` radius plus the reference's `XRDS`, which xEdit shows as
+    /// base plus value (`wbREFRRadiusToStr`), with the minimum of 20 that
+    /// it hints at; without an `XRDS`, the `LIGH` radius.
     pub fn effective_radius(&self) -> f32 {
-        self.radius_override.unwrap_or(self.data.radius as f32)
+        let base = self.data.radius as f32;
+        match self.radius_offset {
+            Some(offset) if offset.is_finite() => (base + offset).max(MIN_RADIUS),
+            _ => base,
+        }
+    }
+
+    /// The `LIGH` fade plus the reference's fade offset (UESP, the REFR
+    /// format, "Fade Offset from Base Object"); 0 for a sum that is not a
+    /// positive number.
+    pub fn effective_fade(&self) -> f32 {
+        let offset = Some(self.fade_offset).filter(|o| o.is_finite());
+        let fade = self.fade + offset.unwrap_or(0.0);
+        if fade.is_finite() { fade.max(0.0) } else { 0.0 }
     }
 }
+
+/// The least radius a light with an `XRDS` offset gets.
+const MIN_RADIUS: f32 = 20.0;
 
 /// Where and how one reference of a base stands.
 struct BasePlace {
@@ -183,7 +206,8 @@ struct BasePlace {
     flags: RefFlags,
     teleport: Option<DoorLink>,
     emittance: Option<GlobalFormId>,
-    radius_override: Option<f32>,
+    radius_offset: Option<f32>,
+    fade_offset: f32,
 }
 
 /// Adds what `base` is, standing `at`, to `scene`.
@@ -195,7 +219,8 @@ fn place_base(scene: &mut CellScene, base: &Base, at: BasePlace) {
         flags,
         teleport,
         emittance,
-        radius_override,
+        radius_offset,
+        fade_offset,
     } = at;
     match base {
         Base::Model(sig, model, base_flags, alternate, water) => scene.instances.push(Instance {
@@ -233,7 +258,9 @@ fn place_base(scene: &mut CellScene, base: &Base, at: BasePlace) {
                     base: base_id,
                     data: *data,
                     fade: *fade,
-                    radius_override,
+                    radius_offset,
+                    fade_offset,
+                    emittance,
                     model: model.clone(),
                     transform,
                     flags,
@@ -664,7 +691,9 @@ impl World<'_> {
             flags,
             teleport,
             emittance,
-            radius_override: radius_override(placed),
+            radius_offset: placed_float(placed, b"XRDS", 0),
+            // `XLIG`: FOV offset, fade offset, ... (UESP, the REFR format).
+            fade_offset: placed_float(placed, b"XLIG", 4).unwrap_or(0.0),
         };
         match base {
             // A trigger box: the reference is its own volume.
@@ -705,7 +734,8 @@ impl World<'_> {
             flags: RefFlags::default(),
             teleport: None,
             emittance: None,
-            radius_override: None,
+            radius_offset: None,
+            fade_offset: 0.0,
         };
         place_base(&mut scene, &self.load_base(base), at);
         scene
@@ -902,11 +932,13 @@ impl CellScene {
     }
 }
 
-fn radius_override(p: &Placed<'_>) -> Option<f32> {
+/// The float at byte `at` of the reference's `signature` subrecord.
+fn placed_float(p: &Placed<'_>, signature: &[u8; 4], at: usize) -> Option<f32> {
     p.subrecords
         .iter()
-        .find(|s| s.signature == Signature(*b"XRDS"))
-        .and_then(|s| <[u8; 4]>::try_from(s.data).ok())
+        .find(|s| s.signature == Signature(*signature))
+        .and_then(|s| s.data.get(at..at + 4))
+        .and_then(|b| <[u8; 4]>::try_from(b).ok())
         .map(f32::from_le_bytes)
 }
 

@@ -69,6 +69,8 @@ pub fn lighting() -> Lighting {
             color: Vec3::new(0.98, 0.95, 0.83) * 1.75,
             radius: 400.0,
             falloff: 1.0,
+            flicker: None,
+            emittance: None,
         }],
         image_space: None,
         ..Lighting::default()

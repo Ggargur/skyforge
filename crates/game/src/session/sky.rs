@@ -273,6 +273,11 @@ impl<A: AudioOut> Session<A> {
         let weights = timing.weights(self.clock.hour);
         let sources = scene.emittance_sources();
         let world = &self.world;
+        self.emitters.light(
+            &mut self.lighting.points,
+            |id| world.emittance(id),
+            &weights,
+        );
         for (source, color) in self
             .emitters
             .colors(&sources, |id| world.emittance(id), &weights)
@@ -287,6 +292,12 @@ impl<A: AudioOut> Session<A> {
         lighting.points = self
             .selector
             .select(&self.lighting.points, self.camera.position);
+        self.light_time += f64::from(dt);
+        for p in &mut lighting.points {
+            if let Some(f) = p.flicker {
+                p.color *= f.factor(self.light_time);
+            }
+        }
         lighting.points.extend(self.spell_lights.iter().cloned());
         if self.reading.is_some() {
             lighting

@@ -31,7 +31,13 @@
 //! is put back on the navmesh (and counted), so an actor never falls out
 //! of the world. A far actor passes shut gates and locked doors, so one
 //! whose package comes from a default list ([`Package::default_list`])
-//! does not walk for it until it has collision under it again.
+//! does not walk for it until it has collision under it again. A horse
+//! that draws a cart does not walk at all without it, near or far
+//! ([`AiHost::draws_cart`]): the cart moves only over loaded ground, and a
+//! horse walking on by itself leaves it behind and floats over the
+//! triggers on its road.
+//! TODO(unverified): the original loads the cells before its player moves
+//! on, and no public source says what a horse does at one not loaded.
 //!
 //! The tick stops starting new actors once [`AiConfig::budget`] is spent;
 //! the rest keep their time for the next frame, so the frame never waits
@@ -179,6 +185,13 @@ pub trait AiHost {
     /// furniture markers that ask one. By default it has none.
     fn has_keyword(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> bool {
         let _ = (actor, keyword);
+        false
+    }
+    /// Whether `actor` is a horse with a cart tied to it: the cart moves
+    /// over loaded ground only, so the horse waits for it (see the module
+    /// docs). By default none is.
+    fn draws_cart(&mut self, actor: GlobalFormId) -> bool {
+        let _ = actor;
         false
     }
     /// Whether procedure-tree branch conditions pass, run on `actor`
@@ -2549,6 +2562,7 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
         stats,
         furniture,
         crowd,
+        host,
         ..
     } = t;
     let (dt, near) = (*dt, *near);
@@ -2561,6 +2575,8 @@ fn walk_body(a: &mut AiActor, order: Order, allow: Allow, listed: bool, t: &mut 
         Order::Go { .. } if loose && a.combat.is_none() && a.detour.is_none() && listed => {
             Order::Stand
         }
+        // Near or far: the cart behind it stays where no ground is loaded.
+        Order::Go { .. } if !(f.ground_ready)(feet) && host.draws_cart(a.reference) => Order::Stand,
         order => order,
     };
     let mut ahead = f32::INFINITY;
