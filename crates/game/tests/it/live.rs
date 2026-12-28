@@ -12,7 +12,9 @@ use std::time::Duration;
 use glam::Vec3;
 use sky_ai::navmesh::{Edge, NavMeshData, NavTri};
 use sky_ai::package::Target;
-use sky_ai::{ActorSpec, AiConfig, AiHost, GameTime, Location, Package, PackageLocation, ProcedureKind};
+use sky_ai::{
+    ActorSpec, AiConfig, AiHost, GameTime, Location, Package, PackageLocation, ProcedureKind,
+};
 use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_game::adapt::{CellRef, Draw, actor_key};
 use sky_game::ai::{CellActor, CellAi, GameHost, Place, Places, RefCache, Ways};
