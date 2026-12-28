@@ -724,4 +724,46 @@ fn a_far_walk_follows_the_info_map() {
     w.set_info(cell);
     let north = end(&w);
     assert!(north.y > 900.0 && north.x < 300.0, "{north}");
+    // At the end of what is loaded there is no walking back and forth.
+    let mut s = w.begin_path_toward(north, goal).expect("on the mesh");
+    let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+    if let Some(Ok(on)) = r {
+        let further = *on.points.last().expect("end");
+        assert!(further.y > 900.0, "back to {further}");
+    }
+}
+
+/// A search toward a far goal begins again when a mesh comes in, and an
+/// info map that says anything at all ends it.
+#[test]
+fn a_far_search_outlives_a_load_and_a_hostile_info_map() {
+    let mut w = world(vec![grid(1, Vec3::ZERO, 10, 2, 100.0, &[])]);
+    let from = Vec3::new(50.0, 100.0, 0.0);
+    let mut info = InfoMap::default();
+    let here = gid(1000);
+    // Itself, one that is not there, one at no place.
+    let links = [1, 7, 2].map(|l| (gid(l), true)).to_vec();
+    info.insert(gid(1), here, Vec3::ZERO, links);
+    info.insert(gid(2), here, Vec3::splat(f32::NAN), vec![(gid(1), false)]);
+    for goal in [Vec3::splat(1e30), Vec3::splat(f32::INFINITY), Vec3::ZERO] {
+        let way = info.route(gid(1), goal);
+        assert!(way.is_none_or(|w| w.len() == 1), "{goal}");
+    }
+    let cell = Arc::new(std::sync::OnceLock::new());
+    cell.set(info).expect("empty");
+    w.set_info(cell);
+    let far = Vec3::new(9000.0, 100.0, 0.0);
+    let mut s = w.begin_path_toward(from, far).expect("on the mesh");
+    assert!(w.continue_path(&mut s, PathLimits::default(), 2).is_none());
+    w.add(Arc::new(grid(
+        3,
+        Vec3::new(0.0, 500.0, 0.0),
+        1,
+        1,
+        100.0,
+        &[],
+    )));
+    let r = w.continue_path(&mut s, PathLimits::default(), usize::MAX);
+    let path = r.expect("ended").expect("a way");
+    assert!(path.short && path.points.last().expect("end").x > 900.0);
 }
