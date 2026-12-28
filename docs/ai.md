@@ -26,6 +26,12 @@ All 15 966 `NAVM`s of the masters (2.7 M vertices, 3.3 M triangles) and every
 **Paths** are A* over triangles, bounded to 30 000 expansions, then
 string-pulled through the crossed edges. Turning points are kept 24 units off
 the corners they wrap.
+A step onto a preferred triangle (the roads) costs half its length, so a walk
+keeps to the road where that is at most about twice as long (Creation Kit wiki
+"Category:Navmesh", "Preferred Pathing": lower cost; the half is
+TODO(unverified)). Without it Hadvar left the road to Riverwood for the
+shortest way and stopped under a stump's root that the navmesh passes beneath.
+Where no loaded mesh has a preferred triangle the search is unchanged.
 
 ## Packages
 

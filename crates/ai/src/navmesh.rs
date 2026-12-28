@@ -30,9 +30,16 @@
 //! budget leaves the pull to the next slice ([`PathSearch::work`] counts
 //! both).
 //!
+//! A step onto a triangle marked preferred (the roads) costs
+//! [`PREFERRED_COST`] of its length, so a walk keeps to the road where that
+//! is not much longer (CK wiki "Category:Navmesh", Preferred Pathing: such
+//! triangles have a lower cost). With such a mesh loaded the distance left
+//! is estimated at that cost too, so the search finds the road; with none
+//! (interiors) it is as it would be without the rule.
+//!
 //! Unverified (no public source describes the original's search): the
-//! midpoint metric, no extra cost for water or non-preferred triangles,
-//! and the expansion limit.
+//! midpoint metric, how much less a preferred triangle costs, no extra
+//! cost for water, and the expansion limit.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -41,7 +48,7 @@ use std::sync::Arc;
 use glam::{Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_records::FormRef;
-use sky_records::navmesh::NavMeshGeometry;
+use sky_records::navmesh::{NavMeshGeometry, TRI_PREFERRED};
 
 use crate::rng::Rng;
 
@@ -219,6 +226,10 @@ impl Default for PathLimits {
     }
 }
 
+/// What a preferred triangle costs, of its length. TODO(unverified): no
+/// public source gives the figure.
+pub const PREFERRED_COST: f32 = 0.5;
+
 /// A way short of a goal must end this much nearer it than it starts, plan
 /// view. TODO(unverified): the port's own.
 const NEARER: f32 = 64.0;
@@ -301,6 +312,9 @@ pub struct PathSearch {
     found: Option<Vec<TriRef>>,
     generation: u64,
     middle: bool,
+    /// What a unit of the distance left is reckoned to cost: the least a
+    /// unit of path can, [`PREFERRED_COST`] where roads are loaded.
+    per_unit: f32,
 }
 
 impl PathSearch {
@@ -342,6 +356,13 @@ pub struct NavWorld {
     generation: u64,
     /// Door reference → its door triangles (slot, triangle).
     doors: HashMap<GlobalFormId, Vec<TriRef>>,
+    /// Loaded meshes with a preferred triangle.
+    roads: usize,
+}
+
+/// Whether `mesh` has a triangle marked preferred.
+fn has_road(mesh: &NavMeshData) -> bool {
+    mesh.triangles.iter().any(|t| t.flags & TRI_PREFERRED != 0)
 }
 
 fn cell_of(p: Vec2) -> (i32, i32) {
@@ -435,6 +456,7 @@ impl NavWorld {
     pub fn add(&mut self, mesh: Arc<NavMeshData>) {
         self.remove(mesh.id);
         self.generation += 1;
+        self.roads += usize::from(has_road(&mesh));
         let slot = match self.free.pop() {
             Some(s) => s,
             None => {
@@ -484,6 +506,7 @@ impl NavWorld {
         };
         self.generation += 1;
         if let Some(Some(mesh)) = self.slots.get_mut(slot as usize).map(Option::take) {
+            self.roads -= usize::from(has_road(&mesh));
             for (_, door) in &mesh.doors {
                 if let Some(v) = self.doors.get_mut(door) {
                     v.retain(|t| t.slot != slot);
@@ -713,7 +736,12 @@ impl NavWorld {
         let mut best = HashMap::new();
         best.insert(start, (0.0, from, None));
         let mut open = BinaryHeap::new();
-        open.push(Reverse((from.distance(to).to_bits(), start)));
+        let per_unit = if self.roads > 0 {
+            PREFERRED_COST
+        } else {
+            1.0
+        };
+        open.push(Reverse(((from.distance(to) * per_unit).to_bits(), start)));
         PathSearch {
             from,
             to,
@@ -728,6 +756,7 @@ impl NavWorld {
             found: None,
             generation: self.generation,
             middle: false,
+            per_unit,
         }
     }
 
@@ -954,12 +983,14 @@ impl NavWorld {
                 } else {
                     entry_point(c[i], c[(i + 1) % 3], p, to)
                 };
-                let ng = g + p.distance(mid);
+                let preferred = self.flags(n).is_some_and(|f| f & TRI_PREFERRED != 0);
+                let cost = if preferred { PREFERRED_COST } else { 1.0 };
+                let ng = g + p.distance(mid) * cost;
                 if s.best.get(&n).is_some_and(|&(bg, _, _)| bg <= ng) {
                     continue;
                 }
                 s.best.insert(n, (ng, mid, Some(t)));
-                let f = ng + mid.distance(to);
+                let f = ng + mid.distance(to) * s.per_unit;
                 s.open.push(Reverse((f.to_bits(), n)));
             }
             slice += 1;

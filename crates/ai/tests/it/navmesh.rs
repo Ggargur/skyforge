@@ -643,3 +643,31 @@ fn a_far_goal_off_the_loaded_mesh_is_walked_toward() {
     let nowhere = Vec3::new(f32::NAN, 0.0, 0.0);
     assert!(w.begin_path_toward(from, nowhere).is_err());
 }
+
+/// Preferred triangles (the roads) are taken over a shorter way off them,
+/// but not over one much shorter.
+#[test]
+fn a_walk_keeps_to_the_preferred_triangles() {
+    // Two rows apart by a row with its two end cells open: the near one
+    // straight, the far one a road.
+    let blocked: Vec<(u32, u32)> = (1..9).map(|x| (x, 1)).collect();
+    let mut mesh = grid(1, Vec3::ZERO, 10, 3, 100.0, &blocked);
+    let road = |m: &mut NavMeshData| {
+        for t in &mut m.triangles {
+            let [a, b, c] = t.vertices.map(|v| m.vertices[v as usize]);
+            let centre = (a + b + c) / 3.0;
+            if centre.y > 100.0 {
+                t.flags |= sky_records::navmesh::TRI_PREFERRED;
+            }
+        }
+    };
+    let (from, to) = (Vec3::new(50.0, 50.0, 0.0), Vec3::new(950.0, 50.0, 0.0));
+    let highest = |mesh: &NavMeshData| {
+        let w = world(vec![mesh.clone()]);
+        let path = w.find_path(from, to, PathLimits::default()).expect("a way");
+        path.points.iter().map(|p| p.y).fold(0.0, f32::max)
+    };
+    assert!(highest(&mesh) < 100.0);
+    road(&mut mesh);
+    assert!(highest(&mesh) >= 200.0, "{}", highest(&mesh));
+}
