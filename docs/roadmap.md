@@ -41,7 +41,7 @@ Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
-- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
+- Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes and a scene at rest is looked over for its assets only in turns, so recording the passes is the largest part of the renderer's left; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
 
 ### Sky, weather and water
 
@@ -117,11 +117,11 @@ Done:
 - The props of idles in hand: axe, broom, tankard, lute, pickaxe (`ANIO` records)
 - The view in the opening: the seat turns with the cart, and the executioner's block is seen from the first person camera, Alduin on his tower
 - The opening's prisoners stand and walk with their hands bound once off the carts (#642)
+- A load on the opening's cart, in any session, rides on to Helgen (#642)
 
 Open:
 - Turn and stop root motion, other graph modifiers (#254); flying leftovers (#267); additive and blend checks (#269, #307)
 - Idle markers (#516); the 13 props the human `mt_behavior.hkx` does not name (#602); lips of some NPCs, legs when attacking on the move (#602)
-- After a load into a new session the player's cart may stay where it stood (#642)
 - Behavior graphs are not saved: after any load the bound prisoners' hands hang free (#642)
 
 ### AI
