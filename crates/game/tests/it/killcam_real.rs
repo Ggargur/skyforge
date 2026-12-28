@@ -67,3 +67,36 @@ fn a_killmove_is_filmed_and_the_view_given_back() {
     }
     panic!("never given back: {shots:?}");
 }
+
+/// In first person the tree asks the graph whether the move has a first
+/// person clip.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn in_first_person_the_tree_takes_a_first_person_shot_or_films_it() {
+    let Some(mut r) = killmove(false) else { return };
+    let shot = r.session.killcam_shot().expect("a shot").to_owned();
+    let view = r.step(&Input::default());
+    let eye = r.session.camera().position;
+    eprintln!("first person: {shot}, {}", view.camera.position.distance(eye));
+    assert_eq!(shot == "1stPCam", view.camera.position.distance(eye) < 20.0);
+}
+
+/// A save and a menu give the view back with the pair still playing;
+/// a load ends it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_save_a_load_and_the_console_end_the_filming() {
+    for how in ["menu", "save", "load"] {
+        let Some(mut r) = killmove(true) else { return };
+        match how {
+            "menu" => r.session.pause_world(true),
+            "save" => r.quicksave(),
+            _ => {
+                r.quicksave();
+                r.quickload();
+            }
+        }
+        r.step(&Input::default());
+        assert_eq!(r.session.killcam_shot(), None, "{how}");
+    }
+}

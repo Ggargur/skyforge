@@ -338,6 +338,9 @@ impl<A: AudioOut> Session<A> {
         if self.free_camera().is_some() {
             lines.push(self.console_camera_line());
         }
+        if let Some(shot) = self.killcam_shot() {
+            lines.push(format!("killmove camera {shot}"));
+        }
         lines.join("\n")
     }
 
