@@ -590,7 +590,7 @@ without one; without a paired clip (`pa_KillMove1HMDecapKnife`, `pa_KillMoveH2HN
 70 units ahead, facing the attacker, dead after 2.5 s. Each actor plays one
 killmove at a time. The player, on either side, cannot swing, bash, block,
 draw, loose or cast during one; a draw, block or spell it held when it became
-the victim is let go.
+the victim is let go. The player does not walk or turn during one of its own.
 
 The killing blow lands only if the killer is still there at the end: alive,
 and for an NPC still running (its cell not unloaded). Otherwise a victim
@@ -663,6 +663,49 @@ guesses, and the severed head's ball is lost when its cell is unloaded and
 loaded again (the corpse's ragdoll is too; the corpse stays headless).
 Whether a helmet goes with the head is not
 checked: partitions on its biped slots (30 to 43) stay with the body (#190).
+
+### The camera of killing blows
+
+The player's melee killmoves are filmed as the camera paths say (`CPTH`,
+`CAMS`; `crates/game/src/killcam.rs`). The paths are a tree with conditions,
+walked as the idle tree is; the first node with shots wins. A path's shots
+play in turn: the camera stands where the shot's model (`Cameras\*.nif`)
+moves it, in the frame of the actor the shot names, looks at its target, is
+stopped by what stands still, and the game runs at the shot's global time
+multiplier. The player's body is drawn whatever the view, and the view is
+given back after the last shot, or once the pair is over and the shot has had
+its shortest time.
+
+The conditions answered: `GetPairedAnimation`, `IsPC1stPerson`,
+`GetRandomPercent`, `GetIsRace`, `HasKeyword`, `GetGraphVariableInt`,
+`GetVATSValue` for "Vats Action" (a melee blow is none of magic, ranged or
+the player's death; other kinds are not answered) and the four
+`GetVATS...AreaFree` (a ray from that side of the actor the condition runs
+on, for the melee paths the killer).
+One nobody answers fails, and the tree ends at `FailSafeCamera`.
+
+In first person the data itself decides: the leaves `1stPRandom` and
+`1stPFailsafeCam` ask `IsPC1stPerson` and `Is3rdPKillOnly == 0`, a variable
+the killer's graph sets (to 1 for 36 of the human graph's 137 paired events,
+measured; by its name, those to be seen only from outside), so the shots are
+picked after the graph has taken the pair. `1stPCam` leaves the view as it
+is. A third of first-person blows take it at once; the rest go on to the
+outside paths, and `1stPFailsafeCam` catches those none of them films.
+
+A menu, the console and a save give the view back and the pair plays on; a
+load, a loading screen, another space, the player's death, a broken pair and
+a player moved by something else end it. While its killmove runs the player stands where it began, turned as
+it was. None of it is saved.
+
+TODO(unverified), since no public source describes the playback: the walk of
+the tree; the frame a shot's model moves in (x right, y ahead, the origin
+68.9 units over the feet) and the rotation its keys also hold, left out; a
+hit shot starting as the blow lands; times in real seconds; the player's and
+target's time multipliers (1 in every melee shot), left out; that the player
+is held; whose side the area conditions look from (the CK wiki says the
+target's, but the paths ask for the side of the actor they run on where the
+camera is to stand). Not done: the shots' image space modifiers, the camera's own field
+of view, ranged and magic kills, and the player as victim (#642).
 
 ## Ghosts and the invulnerable
 

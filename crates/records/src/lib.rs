@@ -10,6 +10,7 @@
 pub mod actors;
 pub mod armature;
 pub mod avif;
+pub mod camera;
 pub mod condition;
 pub mod crafting;
 pub mod destructible;

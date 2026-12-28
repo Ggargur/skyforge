@@ -332,8 +332,10 @@ impl<A: AudioOut> Session<A> {
                 let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
                 let shake = rt.and_then(|rt| rt.camera_shake());
                 // The free camera is not shaken.
-                self.free_camera()
-                    .unwrap_or_else(|| crate::view::shaken(self.view_camera(), shake))
+                self.free_camera().unwrap_or_else(|| {
+                    let seen = self.killcam_view().unwrap_or_else(|| self.view_camera());
+                    crate::view::shaken(seen, shake)
+                })
             }),
             eye: self
                 .free_camera()
@@ -362,7 +364,7 @@ impl<A: AudioOut> Session<A> {
     /// Whether furniture has the view, a camera of its own or the
     /// player's head: the view key and the wheel wait.
     pub(super) fn view_taken(&self) -> bool {
-        self.bone_view().is_some() || self.head_camera().is_some()
+        self.bone_view().is_some() || self.head_camera().is_some() || self.killcam.takes_view()
     }
 
     /// The view from the posed head, while the player is on furniture

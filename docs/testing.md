@@ -161,7 +161,7 @@ the commands.
 
 | Command | Does |
 |---|---|
-| `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, and the free camera while it is out |
+| `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, the free camera while it is out, and the shot filming a killmove |
 | `near [radius] [kind]` | ours: the references of the loaded cells within `radius` (1000) of the player's feet, nearest first: id, editor id (else the base's), the base's record type (`npc`, `cont`, `door`, ... is the `kind` asked for), distance, on or off (disabled, or gone by its critical stage), 3D loaded or not. 20 lines and how many more (the game's window shows 8 at a time: PageUp) |
 | `frames [n]` | ours: the frame rate over the last `n` frames (at most 300, the default) and the median and worst milliseconds of each part (docs/getting-started.md, "Where a frame goes"), in any build. Frames drawn under the console, where the world stands still, are not counted. Seven lines, which fit the console's window |
 | `tgm` | the original's god mode (UESP "Skyrim:Console"), the player's: blows, falls, drowning and harmful effects take no health, magicka or stamina from him, casting and stamina acts cost nothing and need nothing left, he is never over-encumbered, arrows are not used up and the voice needs no recovery. A script's `DamageActorValue` on health and `kill` still work; an enchantment's charge is still spent and a lasting drain (a disease's, a vampire's in the sun) still lowers its value while it is on him. Again to end it; a load ends it |

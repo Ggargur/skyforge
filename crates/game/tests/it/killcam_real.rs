@@ -1,0 +1,147 @@
+//! The camera of the player's melee killing blows on the real data.
+
+use glam::Vec3;
+use sky_game::killcam::CamPath;
+use sky_game::player::Act;
+use sky_game::session::Input;
+use sky_loadorder::GlobalFormId;
+
+use crate::common::Headless;
+use crate::common::real::{Place, start};
+
+/// The bandit nearest the start, whom `meet` picks.
+const BANDIT: &str = "000b6dbb";
+
+/// The player with an iron sword beside a bandit about to fall, who
+/// swings until the blow is a killmove the camera films.
+fn killmove(third_person: bool) -> Option<Headless> {
+    let mut r = start(Place::Cell("EmbershardMine01"), |c| {
+        c.third_person = third_person;
+    })?;
+    for line in [
+        "tgm",
+        "player.additem 00012eb7 1",
+        "player.equipitem 00012eb7",
+    ] {
+        r.console(line);
+    }
+    r.wait(30);
+    r.step(&Input::act(Act::Meet));
+    r.wait(60);
+    r.console(&format!("prid {BANDIT}"));
+    r.console("setav health 1");
+    for _ in 0..40 {
+        r.step(&Input::act(Act::Face));
+        r.step(&Input::act(Act::Attack));
+        for _ in 0..90 {
+            r.step(&Input::default());
+            if r.session.killcam_shot().is_some() {
+                return Some(r);
+            }
+        }
+        eprintln!("{}", r.console(&format!("ai {BANDIT}")));
+    }
+    panic!("no killmove");
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_killmove_is_filmed_and_the_view_given_back() {
+    let Some(mut r) = killmove(true) else { return };
+    let mut shots = vec![r.session.killcam_shot().expect("a shot").to_owned()];
+    let began = r.feet();
+    for frame in 0..900 {
+        let view = r.step(&Input::default());
+        match r.session.killcam_shot() {
+            Some(s) => {
+                if shots.last().is_none_or(|l| l != s) {
+                    shots.push(s.to_owned());
+                }
+                if frame % 20 == 0 {
+                    let at = view.camera.position;
+                    eprintln!("{s} {frame}: camera {at} from {}", at.distance(began));
+                    assert!(at.distance(r.session.camera().position) > 20.0);
+                }
+                assert!(r.feet().distance(began) < 2.0, "the killer moved");
+            }
+            None => {
+                eprintln!("shots {shots:?}, given back after {frame}");
+                let eye: Vec3 = r.session.camera().position;
+                assert!(view.camera.position.distance(eye) < 400.0);
+                // And the player walks again, soon.
+                r.hold(winit::keyboard::KeyCode::KeyW, 240);
+                let gone = r.feet().distance(began);
+                assert!(gone > 50.0, "walked {gone}");
+                return;
+            }
+        }
+    }
+    panic!("never given back: {shots:?}");
+}
+
+/// A shot's model without keys holds the camera where its node is, behind
+/// the killer and to its left; one with keys starts at the first.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_camera_model_without_keys_still_films() {
+    let Some(r) = start(Place::Cell("EmbershardMine01"), |_| {}) else {
+        return;
+    };
+    let at = |name: &str| {
+        let bytes = r.session.vfs().read(&format!("meshes/cameras/{name}.nif"));
+        let nif = sky_nif::Nif::parse(&bytes.expect("the model")).expect("a nif");
+        CamPath::from_nif(&nif).expect("a path").at(1.0)
+    };
+    let still = at("killcam_frontsidefara");
+    assert!(still.x < -100.0 && still.y < -100.0, "{still}");
+    let moved = at("rsidecam01");
+    assert!(moved.x > 100.0, "{moved}");
+}
+
+/// In first person the tree asks the graph whether the move has a first
+/// person clip.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn in_first_person_the_tree_takes_a_first_person_shot_or_films_it() {
+    let Some(mut r) = killmove(false) else { return };
+    let shot = r.session.killcam_shot().expect("a shot").to_owned();
+    let view = r.step(&Input::default());
+    let eye = r.session.camera().position;
+    eprintln!(
+        "first person: {shot}, {}",
+        view.camera.position.distance(eye)
+    );
+    assert_eq!(shot == "1stPCam", view.camera.position.distance(eye) < 20.0);
+}
+
+/// A save and a menu give the view back with the pair still playing; a
+/// load, the player's death, the victim leaving and a trip end it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_save_a_load_and_the_console_end_the_filming() {
+    for how in ["menu", "save", "load", "death", "gone", "moved"] {
+        let Some(mut r) = killmove(true) else { return };
+        match how {
+            "menu" => r.session.pause_world(true),
+            "save" => r.quicksave(),
+            "moved" => {
+                r.console(&format!("player.moveto {BANDIT} 200 0 20"));
+                r.wait(10);
+            }
+            "death" => {
+                r.console("player.kill");
+            }
+            "gone" => {
+                let id = GlobalFormId::new(0, u32::from_str_radix(BANDIT, 16).expect("hex"));
+                let rt = r.session.runtime_mut().expect("runtime");
+                assert!(rt.set_disabled(id, true));
+            }
+            _ => {
+                r.quicksave();
+                r.quickload();
+            }
+        }
+        r.wait(30);
+        assert_eq!(r.session.killcam_shot(), None, "{how}");
+    }
+}

@@ -43,6 +43,7 @@ pub mod item_menus;
 pub mod items;
 pub mod journal;
 pub mod keys;
+pub mod killcam;
 pub mod live;
 pub mod load;
 pub mod loading;

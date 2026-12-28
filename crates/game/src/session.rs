@@ -52,6 +52,7 @@ mod input;
 mod items;
 mod jail;
 mod journal;
+mod killcam;
 mod loading;
 mod local_map;
 mod markers;
@@ -682,6 +683,7 @@ pub struct Session<A: AudioOut> {
     act_target: ActTarget,
     /// What is the game being played's alone.
     play: GameInPlay,
+    killcam: killcam::KillCamera,
 }
 
 /// The script runtime's side of a session.
@@ -871,7 +873,9 @@ impl<A: AudioOut> Session<A> {
         let scripted = config.scripts.is_some();
         let started = config.started;
         let padding = sky_world::settings::float_settings(&world, &["fGameplayVoiceFilePadding"]);
+        let killcam = killcam::KillCamera::read(&world, &vfs);
         Session {
+            killcam,
             line_pause: crate::dialogue::line_pause(padding[0]),
             heads: crate::head_track::HeadTracking::new(crate::head_track::Settings::read(&world)),
             world,
@@ -1210,6 +1214,13 @@ impl<A: AudioOut> Session<A> {
         // the scripts' answers to them go on.
         let paused = self.world_paused();
         self.menu_clock += f64::from(dt);
+        // A killmove's camera slows the game; a menu or the console gives
+        // the view back.
+        let real = dt;
+        if paused {
+            self.killcam.drop_view();
+        }
+        let dt = dt * self.killcam.rate();
         let work = Instant::now();
         if paused {
             self.play.jump = false;
@@ -1267,6 +1278,11 @@ impl<A: AudioOut> Session<A> {
         frame_parts::time(Part::Animation, || {
             self.update_player_body(dt, paused, scene)
         });
+        // After the player's graphs have taken the pair: they say which
+        // moves only a camera from outside can film.
+        if !paused {
+            self.update_killcam(real);
+        }
         self.draw_splash(world_dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for
@@ -1301,7 +1317,7 @@ impl<A: AudioOut> Session<A> {
         }
         self.tick_times.push_back(work.elapsed());
         if !(self.covered || self.loading.up || self.travel.is_waiting()) {
-            self.saves.played += f64::from(dt);
+            self.saves.played += f64::from(real);
         }
         let fade = if self.covered || self.loading.up || self.loading.settling.is_some() {
             1.0

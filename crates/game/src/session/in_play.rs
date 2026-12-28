@@ -117,6 +117,7 @@ impl<A: AudioOut> Session<A> {
         self.end_talk(scene);
         self.heads.clear(scene);
         self.trap_contacts.clear();
+        self.killcam.forget();
         // Its message boxes: one left up would hold the loaded world still.
         if let Some(ui) = self.ui.as_mut() {
             ui.clear_messages();
@@ -186,6 +187,8 @@ impl<A: AudioOut> Session<A> {
         let Session {
             // Done here.
             play,
+            // Forgotten above.
+            killcam: _,
             travel,
             turn,
             saves,
