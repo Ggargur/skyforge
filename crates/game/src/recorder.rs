@@ -29,6 +29,12 @@ pub const REPORT_KEY: KeyCode = KeyCode::F10;
 
 /// Seconds of play between two base saves.
 const BASE_EVERY: f64 = 120.0;
+/// A base save holds the frame for some tens of ms, so one that is due
+/// waits for a moment it goes unnoticed: the player has done nothing for
+/// this long, or has just arrived somewhere.
+const QUIET: f64 = 1.0;
+/// Seconds after the last base when it waits no longer.
+const BASE_LATEST: f64 = 300.0;
 /// The oldest base kept is the last one at least this old, seconds.
 const KEEP: f64 = 180.0;
 /// The most the recording holds; the oldest frames go first.
@@ -59,6 +65,9 @@ pub struct Frame {
     pub dt: f32,
     /// Ticked without a picture ([`crate::session::Session::step_hidden`]).
     pub hidden: bool,
+    /// A loading screen or a trip had the player waiting: how long that
+    /// takes differs from run to run, and a replay is to know.
+    pub waiting: bool,
     pub input: Input,
     /// The eye after the frame: x, y, z, yaw, pitch.
     pub view: [f32; 5],
@@ -105,6 +114,8 @@ pub struct Recorder {
     held: BTreeSet<String>,
     /// When the next base may be tried.
     base_after: f64,
+    /// When the player last did something.
+    active: f64,
     writers: Vec<JoinHandle<()>>,
     last_name: String,
 }
@@ -167,6 +178,9 @@ impl Recorder {
             }
         }
         self.time += f64::from(frame.dt);
+        if !frame.input.is_empty() || !self.held.is_empty() {
+            self.active = self.time;
+        }
         self.bytes += frame.bytes();
         self.frames.push_back(frame);
         self.trim(MAX_BYTES);
@@ -180,9 +194,15 @@ impl Recorder {
         self.events.push_back((at, line));
     }
 
-    /// Whether a base save is due.
-    pub fn wants_base(&self) -> bool {
-        self.time >= self.base_after
+    /// Whether a base save is to be taken now; `arrived` says the player
+    /// has just come to another cell.
+    pub fn wants_base(&self, arrived: bool) -> bool {
+        let unnoticed = || {
+            self.bases.back().is_none_or(|b| {
+                arrived || self.time - self.active >= QUIET || self.time - b.time >= BASE_LATEST
+            })
+        };
+        self.time >= self.base_after && unnoticed()
     }
 
     /// The base could not be taken now: asked again in a second.
@@ -456,13 +476,19 @@ fn button_name(b: PointerButton) -> &'static str {
     }
 }
 
-/// A line of `input.txt`: the time step, 1 for a hidden frame, the view,
+/// A line of `input.txt`: the time step, `h` for a hidden frame and `w` for
+/// a waiting one (else `-`), the view,
 /// then a field for each thing done, apart by tabs. A key the game has no
 /// scan code for is left out: nothing can be bound to it.
 pub fn encode(f: &Frame) -> String {
     let [x, y, z, yaw, pitch] = f.view;
-    let hidden = u8::from(f.hidden);
-    let mut out = format!("{}\t{hidden}\t{x} {y} {z} {yaw} {pitch}", f.dt);
+    let flags = match (f.hidden, f.waiting) {
+        (false, false) => "-",
+        (true, false) => "h",
+        (false, true) => "w",
+        (true, true) => "hw",
+    };
+    let mut out = format!("{}\t{flags}\t{x} {y} {z} {yaw} {pitch}", f.dt);
     for p in &f.input.pointer {
         let _ = match *p {
             Pointer::Cursor { x, y } => write!(out, "\tC {x} {y}"),
@@ -492,12 +518,12 @@ pub fn encode(f: &Frame) -> String {
     out
 }
 
-/// The time step, whether the frame was hidden, and what the mouse and the
+/// The time step, whether the frame was waiting, and what the mouse and the
 /// keys did, of a line of `input.txt`. `None` for a line that is not one.
 pub fn decode(line: &str) -> Option<(f32, bool, Input)> {
     let mut fields = line.split('\t');
     let dt: f32 = fields.next()?.parse().ok()?;
-    let hidden = fields.next()? == "1";
+    let waiting = fields.next()?.contains('w');
     fields.next()?;
     if !dt.is_finite() || !(0.0..=1.0).contains(&dt) {
         return None;
@@ -539,7 +565,7 @@ pub fn decode(line: &str) -> Option<(f32, bool, Input)> {
             _ => {}
         }
     }
-    Some((dt, hidden, input))
+    Some((dt, waiting, input))
 }
 
 #[cfg(test)]
@@ -555,6 +581,7 @@ mod tests {
         Frame {
             dt,
             hidden: false,
+            waiting: true,
             input,
             view: [1.0, 2.0, 200.0, 0.5, -0.25],
             parts: None,
@@ -576,8 +603,8 @@ mod tests {
             Pointer::FocusLost,
         ];
         let line = encode(&frame(0.016_666_7, input.clone()));
-        let (dt, hidden, read) = decode(&line).expect("a line");
-        assert_eq!((dt, hidden), (0.016_666_7, false));
+        let (dt, waiting, read) = decode(&line).expect("a line");
+        assert_eq!((dt, waiting), (0.016_666_7, true));
         assert_eq!(read.pointer, input.pointer);
         assert_eq!(read.keys, input.keys);
         for bad in [
@@ -596,7 +623,7 @@ mod tests {
     fn play(r: &mut Recorder, seconds: usize) {
         for _ in 0..seconds {
             r.push(frame(1.0, Input::default()));
-            if r.wants_base() {
+            if r.wants_base(false) {
                 r.base("view", Vec::new);
             }
         }
@@ -617,7 +644,29 @@ mod tests {
         r.event("stage".into());
         r.restart();
         assert!(r.frames.is_empty() && r.bases.is_empty() && r.events.is_empty());
-        assert!(r.wants_base());
+        assert!(r.wants_base(false));
+    }
+
+    #[test]
+    fn a_base_waits_for_a_quiet_moment_an_arrival_or_long_enough() {
+        let mut r = Recorder::new(String::new());
+        r.push(frame(1.0, Input::press(KeyCode::KeyW)));
+        assert!(r.wants_base(false), "the first does not wait");
+        r.base("view", Vec::new);
+        let busy = |r: &mut Recorder, s: usize| {
+            for _ in 0..s {
+                r.push(frame(1.0, Input::default()));
+            }
+        };
+        busy(&mut r, 200);
+        assert!(!r.wants_base(false), "W is held");
+        assert!(r.wants_base(true));
+        busy(&mut r, 100);
+        assert!(r.wants_base(false));
+        r.base("view", Vec::new);
+        r.push(frame(1.0, Input::release(KeyCode::KeyW)));
+        busy(&mut r, 130);
+        assert!(r.wants_base(false), "nothing is done");
     }
 
     #[test]

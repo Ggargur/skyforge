@@ -1077,8 +1077,9 @@ impl<A: AudioOut> Session<A> {
         render: &mut dyn RenderSink,
     ) -> FrameView {
         self.saves.hidden = 0.0;
+        let waiting = self.waiting();
         let (fade, world_dt) = self.tick(dt, input, scene, render);
-        self.record(dt, input, false);
+        self.record(dt, input, (false, waiting));
         frame_parts::time(Part::Hud, || self.update_ui(dt));
         self.update_sky(world_dt, fade, render);
         self.update_screen_blood(world_dt, render);
@@ -1123,8 +1124,9 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
         render: &mut dyn RenderSink,
     ) -> FrameView {
+        let waiting = self.waiting();
         let (fade, world_dt) = self.tick(dt, input, scene, render);
-        self.record(dt, input, true);
+        self.record(dt, input, (true, waiting));
         // No picture will be drawn: the report is written without one.
         drop(self.take_report_picture());
         if let Some(sky) = self.sky.as_mut() {

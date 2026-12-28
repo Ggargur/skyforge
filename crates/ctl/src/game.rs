@@ -176,6 +176,7 @@ pub(crate) fn run(socket: Option<PathBuf>, command: Command, out: &mut dyn Write
         Command::State => "state".into(),
         Command::Stop => "stop".into(),
         Command::Compare { .. } => bail!("compare needs no game"),
+        Command::Report { .. } => bail!("report needs no game"),
     };
     let text = Game::connect(&socket)?.line(&line)?;
     Ok(writeln!(out, "{text}")?)

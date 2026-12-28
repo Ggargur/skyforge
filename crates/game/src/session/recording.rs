@@ -68,8 +68,13 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
-    /// The frame just ticked.
-    pub(super) fn record(&mut self, dt: f32, input: &super::Input, hidden: bool) {
+    /// The frame just ticked; `waiting` as it was when its input came.
+    pub(super) fn record(
+        &mut self,
+        dt: f32,
+        input: &super::Input,
+        (hidden, waiting): (bool, bool),
+    ) {
         if self.recording.is_none() {
             return;
         }
@@ -115,13 +120,21 @@ impl<A: AudioOut> Session<A> {
         r.recorder.push(Frame {
             dt,
             hidden,
+            waiting,
             input: input.clone(),
             view: [at.x, at.y, at.z, self.camera.yaw, self.camera.pitch],
             parts: None,
         });
-        if r.recorder.wants_base() {
+        // An arrival hitches already: a base goes unnoticed there.
+        if r.recorder.wants_base(moved) {
             self.record_base();
         }
+    }
+
+    /// A loading screen, or a trip under way, has the player waiting: how
+    /// long differs from run to run.
+    pub fn waiting(&self) -> bool {
+        self.loading.up || self.covered || self.travel.is_waiting()
     }
 
     /// The cell the player is in, by its editor id, and the grid outside.
