@@ -6,7 +6,8 @@
 //! leaves it standing; a disabled cart is left alone (the opening's carts
 //! have their horses as enable parents, so they go with them); a cart whose cell
 //! unloaded is where it was, and takes its horse again when it loads. A
-//! save holds the tie and the trail, and the cart's placement.
+//! save holds the tie and the trail, and the cart's placement; a loaded
+//! cell that does not list a tied cart standing in it shows it all the same.
 //!
 //! TODO(unverified): how far above and below the ground is looked for and
 //! how far a cart pushes the player in a frame are the port's own.
@@ -15,6 +16,7 @@ use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
+use sky_runtime::CREATED_PLUGIN;
 use sky_runtime::tether::{CartGeometry, Trail};
 
 use super::Session;
@@ -52,6 +54,7 @@ impl<A: AudioOut> Session<A> {
         };
         let tethers = rt.tethers();
         for (cart, tether) in tethers {
+            self.bring_cart(cart);
             let Some(rig) = self.rig.world.cart_rig(cart.0) else {
                 continue;
             };
@@ -133,6 +136,34 @@ impl<A: AudioOut> Session<A> {
             if push.length_squared() > 0.0 && dt > 0.0 {
                 self.rig.shove(push.clamp_length_max(MOST_PUSH));
             }
+        }
+    }
+
+    /// Shows a tied cart that stands in a loaded cell which does not list
+    /// it: a load has it where it was saved, far from the cell its record
+    /// places it in, and without its collision it would stay there.
+    fn bring_cart(&mut self, cart: GlobalFormId) {
+        let Some(sc) = self.scripts.as_mut() else {
+            return;
+        };
+        // One made at play is in its cell with what else was made there.
+        if cart.plugin_index() == CREATED_PLUGIN || sc.host.is_listed(cart) {
+            return;
+        }
+        let Some(rt) = sc.host.runtime() else {
+            return;
+        };
+        let cell = crate::scripts::standing_cell(rt, cart);
+        let Some(key) = cell.and_then(|c| sc.host.loaded_key(c)) else {
+            return;
+        };
+        // Once per cart and cell: it is listed from here on.
+        let scene = self.world.placed_object(cart);
+        let mut refs = crate::adapt::cell_refs(&scene, &[cart]);
+        crate::names::set_pick_roles(&self.world, &mut refs);
+        crate::objects::mark_furniture(&self.world, &mut refs);
+        if let Some(r) = refs.pop() {
+            sc.host.visit(key, r);
         }
     }
 
