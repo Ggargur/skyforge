@@ -339,7 +339,7 @@ fn kept_in(
 
 /// [`Runtime::parent_cell`], but for a reference of a worldspace's
 /// persistent cell the grid cell it stands in.
-fn standing_cell(rt: &Runtime, id: GlobalFormId) -> Option<GlobalFormId> {
+pub(crate) fn standing_cell(rt: &Runtime, id: GlobalFormId) -> Option<GlobalFormId> {
     let cell = rt.parent_cell(id)?;
     let world = rt.world();
     let Some(CellSpace::Exterior {
@@ -1752,6 +1752,10 @@ impl ScriptHost {
         }
         let id = r.id;
         self.take_out(id);
+        // It follows its enable parent as a listed one does.
+        if let Some(p) = r.enable_parent {
+            self.table.children.entry(p).or_default().push(id);
+        }
         let mut e = Entry::new(cell, r);
         e.visitor = true;
         e.falls = falls;
@@ -1768,6 +1772,12 @@ impl ScriptHost {
             });
         }
         true
+    }
+
+    /// The loaded cell whose `CELL` record is `cell`.
+    pub fn loaded_key(&self, cell: GlobalFormId) -> Option<CellKey> {
+        let mut loaded = self.table.cell_ids.iter();
+        loaded.find(|c| *c.1 == cell).map(|(&k, _)| k)
     }
 
     /// The shown reference `id` moved into the loaded cell `cell`: it
@@ -3058,6 +3068,22 @@ mod tests {
         host.frame(&mut scene, &input());
         assert!(host.is_shown(id(1)));
         assert_eq!(scene.count("meshes/a.nif"), 1);
+    }
+
+    #[test]
+    fn a_visitor_is_listed_under_its_enable_parent_until_it_goes() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        host.cell_loaded(CellKey::Grid((0, 0)), vec![]);
+        let mut r = drawn(1, "meshes/v.nif", 1.0);
+        r.enable_parent = Some(id(9));
+        assert!(host.visit(CellKey::Grid((0, 0)), r.clone()));
+        assert!(host.visit(CellKey::Grid((0, 0)), r.clone()));
+        assert_eq!(host.table.children[&id(9)], [id(1)]);
+        host.leave(id(1));
+        assert!(host.table.children[&id(9)].is_empty());
+        assert!(host.visit(CellKey::Grid((0, 0)), r));
+        host.cell_unloaded(CellKey::Grid((0, 0)));
+        assert!(!host.table.children.contains_key(&id(9)));
     }
 
     #[test]

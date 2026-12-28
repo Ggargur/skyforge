@@ -648,6 +648,23 @@ impl World<'_> {
         scene.actors.pop()
     }
 
+    /// The one placed object `reference`, assembled as its cell would
+    /// (one a save has away from the cells that list it). Empty when it is
+    /// not a `REFR` or does not assemble.
+    pub fn placed_object(&self, reference: GlobalFormId) -> CellScene {
+        let mut scene = CellScene::empty(reference);
+        if let Some(&loc) = self.records.get(&reference) {
+            let span = (loc.plugin, loc.offset, loc.offset + 1);
+            if self
+                .place_refs(&mut scene, vec![reference], &[span])
+                .is_err()
+            {
+                return CellScene::empty(reference);
+            }
+        }
+        scene
+    }
+
     fn place(
         &self,
         scene: &mut CellScene,

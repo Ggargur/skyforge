@@ -47,7 +47,7 @@ fn holds(r: &Headless, on_cart: f32) {
 }
 
 /// A session over `r`'s saves that started no game of its own.
-fn session_in(r: &Headless) -> Headless {
+pub(crate) fn session_in(r: &Headless) -> Headless {
     let data = std::env::var("SKYRIM_DATA").expect("checked");
     let setup = open_worldspace(Path::new(&data), None, None, "Tamriel", (0, 0)).expect("Tamriel");
     let mut config = SessionConfig::<FakeAudio>::default();
