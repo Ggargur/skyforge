@@ -116,6 +116,9 @@ impl C {
 
 #[derive(Default)]
 struct Mock {
+    first_person: Option<bool>,
+    vats: HashMap<(i32, i32), f32>,
+    areas: HashMap<Side, f32>,
     actors: HashSet<GlobalFormId>,
     friend_hits: std::collections::HashMap<GlobalFormId, u32>,
     /// Those with their 3D, where the host knows.
@@ -212,6 +215,15 @@ struct Mock {
 }
 
 impl Queries for Mock {
+    fn first_person(&mut self) -> Option<bool> {
+        self.first_person
+    }
+    fn vats_value(&mut self, kind: i32, value: i32) -> Option<f32> {
+        self.vats.get(&(kind, value)).copied()
+    }
+    fn vats_area_free(&mut self, side: Side) -> Option<f32> {
+        self.areas.get(&side).copied()
+    }
     fn has_3d(&mut self, reference: GlobalFormId) -> Option<bool> {
         self.loaded.as_ref().map(|l| l.contains(&reference))
     }
@@ -1402,6 +1414,39 @@ fn combat_functions_of_the_attack_and_killmove_idles() {
             c(675, EQ, 0.0).cis1("iTempSwitch")
         ]
     ));
+}
+
+/// What the camera of a killing blow asks: unknown ones are counted.
+#[test]
+fn camera_functions() {
+    let mut m = Mock {
+        player: Some(g(PLAYER)),
+        ..Default::default()
+    };
+    let asks: Vec<Cond> = [
+        c(391, EQ, 1.0),
+        c(407, EQ, 0.0).p1(6).p2(3),
+        c(517, GE, 150.0),
+        c(518, LE, 100.0),
+    ]
+    .iter()
+    .map(C::build)
+    .collect();
+    let mut strict = Evaluator::new();
+    strict.set_strict(true);
+    let who = Subjects {
+        subject: Some(g(PLAYER)),
+        target: None,
+    };
+    for a in &asks {
+        assert!(!strict.evaluate(std::slice::from_ref(a), who, &mut m), "{a:?}");
+    }
+    assert_eq!(strict.unknown_functions().len(), 4);
+    m.first_person = Some(true);
+    m.vats.insert((6, 3), 0.0);
+    m.areas.insert(Side::Back, 200.0);
+    m.areas.insert(Side::Front, 50.0);
+    assert!(strict.evaluate(&asks, who, &mut m));
 }
 
 /// The functions vanilla music tracks (`MUST`) use.

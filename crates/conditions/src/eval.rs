@@ -439,6 +439,20 @@ pub trait Queries {
     fn paired_animation(&mut self, actor: GlobalFormId) -> Option<bool> {
         None
     }
+    /// `IsPC1stPerson`: the player sees from its own eyes.
+    fn first_person(&mut self) -> Option<bool> {
+        None
+    }
+    /// `GetVATSValue(kind, value)`, the camera of a killing blow (the CK
+    /// wiki "GetVATSValue" lists the kinds).
+    fn vats_value(&mut self, kind: i32, value: i32) -> Option<f32> {
+        None
+    }
+    /// `GetVATS{Front,Back,Left,Right}AreaFree`: how far that camera can
+    /// move from the target, away from that side of it (the CK wiki).
+    fn vats_area_free(&mut self, side: Side) -> Option<f32> {
+        None
+    }
     /// `GetAttackState`: 0 none, 1 drawing, 2 swinging, 3 hitting, 6
     /// bashing, 8.. the bow's states (as the engine numbers them).
     fn attack_state(&mut self, actor: GlobalFormId) -> Option<f32> {
@@ -529,6 +543,15 @@ pub trait Queries {
     }
 }
 
+/// A side of the target ([`Queries::vats_area_free`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    Front,
+    Back,
+    Left,
+    Right,
+}
+
 /// The two speech attempts the engine decides
 /// ([`Queries::speech_would_succeed`]). Persuasion is not one: its
 /// checks are conditions on the Speech skill in the dialogue's data.
@@ -585,11 +608,11 @@ pub const IMPLEMENTED: &[u16] = &[
     1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72,
     73, 74, 75, 77, 80, 84, 101, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161,
     182, 185, 214, 249, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 353, 354, 359,
-    360, 362, 365, 372, 375, 376, 402, 403, 426, 430, 448, 453, 454, 459, 491, 497, 499, 500, 501,
-    503, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597,
-    605, 606, 610, 612, 613, 614, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 654, 655, 659,
-    660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 720, 721, 722, 724, 730,
-    734,
+    360, 362, 365, 372, 375, 376, 391, 402, 403, 407, 426, 430, 448, 453, 454, 459, 491, 497, 499,
+    500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574,
+    576, 579, 580, 584, 590, 597, 605, 606, 610, 612, 613, 614, 627, 629, 630, 631, 635, 638, 639,
+    640, 641, 650, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707,
+    713, 720, 721, 722, 724, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -1219,6 +1242,15 @@ fn function(
             Some(s) => q.attack_state(s)?,
             None => 0.0,
         },
+        391 => b(q.first_person()?),
+        407 => match (p1, p2) {
+            (&Param::Number(kind), &Param::Number(value)) => q.vats_value(kind, value)?,
+            _ => return None,
+        },
+        515 => q.vats_area_free(Side::Right)?,
+        516 => q.vats_area_free(Side::Left)?,
+        517 => q.vats_area_free(Side::Back)?,
+        518 => q.vats_area_free(Side::Front)?,
         674 => b(match on {
             Some(s) => q.is_last_hostile_actor(s)?,
             None => false,
