@@ -59,7 +59,7 @@ use sky_world::World;
 
 use crate::adapt::Spawn;
 use crate::doors::{self, Destination, Fade};
-use crate::exterior::{ExteriorStream, remove_instances};
+use crate::exterior::{ExteriorStream, SlowDisk, remove_instances};
 use crate::scripts::{CellKey, ScriptHost};
 use crate::setup::{InteriorData, assemble_interior};
 use crate::sink::SceneSink;
@@ -93,7 +93,7 @@ pub enum Space {
 }
 
 /// Parameters of a [`Travel`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TravelConfig {
     /// Cell loader threads of each exterior stream.
     pub threads: usize,
@@ -115,6 +115,8 @@ pub struct TravelConfig {
     pub give_up: Duration,
     /// Staged spaces kept at most; the least recently wanted go first.
     pub max_staged: usize,
+    /// How late the exterior cells load ([`crate::exterior::SlowDisk`]).
+    pub slow_disk: SlowDisk,
 }
 
 impl Default for TravelConfig {
@@ -129,6 +131,7 @@ impl Default for TravelConfig {
             cold_cap: Duration::from_millis(1500),
             give_up: Duration::from_secs(10),
             max_staged: 2,
+            slow_disk: SlowDisk::default(),
         }
     }
 }
@@ -358,6 +361,11 @@ impl Travel {
     }
 
     /// The current space's exterior stream, in a worldspace.
+    /// The setting of every stream of this game.
+    pub fn slow_disk(&self) -> &SlowDisk {
+        &self.cfg.slow_disk
+    }
+
     pub fn exterior(&self) -> Option<&ExteriorStream> {
         match &self.space {
             Space::Exterior { stream, .. } => Some(stream),
@@ -495,13 +503,15 @@ impl Travel {
                 Slot::Loading(rx)
             }
             Destination::Exterior { world, at } => Slot::Ready(Space::Exterior {
-                stream: ExteriorStream::detached(
+                stream: ExteriorStream::with_slow_disk(
                     Arc::clone(&self.world),
                     world,
                     self.cfg.stream,
                     self.cfg.threads,
                     self.cfg.scripted,
-                ),
+                    Arc::clone(&self.cfg.slow_disk),
+                )
+                .unattached(),
                 at,
             }),
         };

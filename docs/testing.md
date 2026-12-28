@@ -154,7 +154,7 @@ Pull requests that could change frame cost report these numbers.
 The game's console window gives it what a player types; a program reaches it
 by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state`, `near`, `frames`, `lookat`, `ai`, `cam` and `strike` are ours. Forms are hex ids through the load order (leading zeros
+`state`, `near`, `frames`, `slowdisk`, `lookat`, `ai`, `cam` and `strike` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
@@ -166,6 +166,7 @@ the commands.
 | `frames [n]` | ours: the frame rate over the last `n` frames (at most 300, the default) and the median and worst milliseconds of each part (docs/getting-started.md, "Where a frame goes"), in any build. Frames drawn under the console, where the world stands still, are not counted |
 | `tgm` | the original's god mode (UESP "Skyrim:Console"), the player's: no damage (nor any detrimental effect), no magicka or stamina spent, nobody over-encumbered, arrows not used up, no shout cooldown. An enchantment's charge and soul gems are used, and `kill` still kills. Again to end it; a load ends it |
 | `tcl` | the original's (UESP "Skyrim:Console"; CK wiki "ToggleCollision"), the player's only: through walls and floors, no gravity, the movement keys going where he looks, at the speeds he walks and runs. He stays in the world: seen, and in triggers. Again to end it: he stands and falls from where he is (inside a wall or under the ground he may stick or fall for good: `tcl` again). Not saved; a load ends it |
+| `slowdisk <seconds>` | ours: each load of an exterior cell from now on waits a random time up to that (to 60; 0 ends it) on its loader thread, as on a slow disk. Kept over loads; interiors are not held back |
 | `prid <ref>` | picks the reference |
 | `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |

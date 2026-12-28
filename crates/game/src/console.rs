@@ -4,7 +4,7 @@
 //!
 //! Names and arguments are the original console's (UESP "Skyrim:Console";
 //! CK wiki "Category:Console Commands"); `state`, `near`, `frames`, `ai`,
-//! `lookat`, `cam` and `strike` are ours. This module reads
+//! `lookat`, `cam`, `slowdisk` and `strike` are ours. This module reads
 //! the line, `session/console.rs` carries it out.
 
 /// Longest line taken.
@@ -38,6 +38,11 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         &["tcl", "togglecollision"],
         "",
         "the player goes through walls and the air",
+    ),
+    (
+        &["slowdisk"],
+        "<seconds>",
+        "holds back each exterior cell load, to 60 s; 0 ends it",
     ),
     (
         &["prid", "pickrefbyid"],

@@ -1,7 +1,8 @@
-//! The console's `near` and `frames` (ours, #607): what is round the
-//! player, and what the last frames cost. They only read.
+//! The console's `near`, `frames` and `slowdisk` (ours, #607): what is
+//! round the player, what the last frames cost, and a disk made slow.
 
 use std::fmt::Write;
+use std::sync::atomic::Ordering;
 
 use glam::Vec3;
 use sky_runtime::CREATED_PLUGIN;
@@ -15,6 +16,8 @@ use crate::frame_parts;
 const NEAR_RADIUS: f32 = 1000.0;
 /// The most references `near` lists: what the console's window shows.
 const NEAR_LINES: usize = 20;
+/// The most `slowdisk` holds a load back, seconds.
+const SLOWEST: f32 = 60.0;
 
 impl<A: AudioOut> Session<A> {
     /// `near [radius] [kind]`: the references of the loaded cells within
@@ -81,6 +84,20 @@ impl<A: AudioOut> Session<A> {
             let _ = write!(out, "\nand {} more", found.len() - NEAR_LINES);
         }
         Ok(out)
+    }
+
+    /// `slowdisk <seconds>`: every load of an exterior cell from now on
+    /// is held back by a random time up to that, as a slow disk would;
+    /// 0 ends it. A setting of the running game, kept over loads.
+    pub(super) fn console_slow_disk(&self, seconds: &str) -> Result<String, String> {
+        let most = seconds
+            .parse::<f32>()
+            .ok()
+            .filter(|s| (0.0..=SLOWEST).contains(s))
+            .ok_or_else(|| format!("seconds are 0 to {SLOWEST}"))?;
+        let millis = (most * 1000.0).round() as u32;
+        self.travel.slow_disk().store(millis, Ordering::Relaxed);
+        Ok(format!("cells load up to {most} s late"))
     }
 
     /// `frames [n]`: what the last `n` frames cost ([`frame_parts`]).

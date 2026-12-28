@@ -100,6 +100,10 @@ fn near_and_frames_read_what_is_round_and_what_a_frame_costs() {
     assert!(r.session.console_checked("frames").is_err(), "none yet");
     sky_game::frame_parts::end_frame(std::time::Duration::from_millis(20));
     has(&mut r, "frames 5", "last 1 frames: 50.0 frames a second");
+    assert_eq!(r.console("slowdisk 2.5"), "cells load up to 2.5 s late");
+    for bad in ["slowdisk", "slowdisk -1", "slowdisk 61", "slowdisk NaN"] {
+        assert!(r.session.console_checked(bad).is_err(), "{bad}");
+    }
 }
 
 /// `tgm`: nothing harms the player and nothing is spent. `tcl`: no fall, and
