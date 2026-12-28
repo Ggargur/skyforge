@@ -339,7 +339,7 @@ fn kept_in(
 
 /// [`Runtime::parent_cell`], but for a reference of a worldspace's
 /// persistent cell the grid cell it stands in.
-fn standing_cell(rt: &Runtime, id: GlobalFormId) -> Option<GlobalFormId> {
+pub(crate) fn standing_cell(rt: &Runtime, id: GlobalFormId) -> Option<GlobalFormId> {
     let cell = rt.parent_cell(id)?;
     let world = rt.world();
     let Some(CellSpace::Exterior {
@@ -1752,6 +1752,10 @@ impl ScriptHost {
         }
         let id = r.id;
         self.take_out(id);
+        // It follows its enable parent as a listed one does.
+        if let Some(p) = r.enable_parent {
+            self.table.children.entry(p).or_default().push(id);
+        }
         let mut e = Entry::new(cell, r);
         e.visitor = true;
         e.falls = falls;
@@ -1768,6 +1772,12 @@ impl ScriptHost {
             });
         }
         true
+    }
+
+    /// The loaded cell whose `CELL` record is `cell`.
+    pub fn loaded_key(&self, cell: GlobalFormId) -> Option<CellKey> {
+        let mut loaded = self.table.cell_ids.iter();
+        loaded.find(|c| *c.1 == cell).map(|(&k, _)| k)
     }
 
     /// The shown reference `id` moved into the loaded cell `cell`: it
