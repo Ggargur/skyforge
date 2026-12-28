@@ -24,6 +24,7 @@ use sky_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
+use crate::local_map::picture_up;
 
 const RIVERWOOD: u32 = 0x162A4;
 /// "Before the Storm" and its objective "Talk to the Jarl of Whiterun".
@@ -744,7 +745,7 @@ fn a_refused_show_on_map_is_not_kept_for_the_next_map() {
     wait(&mut r, 5);
     // No world map from here: the local one opens, and L stays on it.
     r.until("the map", 30, |s, _| s.world_paused());
-    assert!(r.step(&Input::default()).local_map.is_some());
+    picture_up(&mut r);
     tap(&mut r, KeyCode::KeyL);
     wait(&mut r, 3);
     assert!(r.step(&Input::default()).local_map.is_some());
