@@ -55,7 +55,7 @@ impl InfoMap {
     }
 
     /// The way from the navmesh `from` to the one of its space nearest
-    /// `goal`: per navmesh on it, how far along it is and where the next
+    /// `goal` among those it leads to: per navmesh on it, how far along it is and where the next
     /// one (at the end, the goal) lies.
     pub fn route(
         &self,
@@ -64,7 +64,7 @@ impl InfoMap {
     ) -> Option<HashMap<GlobalFormId, (u32, Vec3)>> {
         let start = self.nodes.get(&from)?;
         let off = |n: &Node| n.at.distance_squared(goal);
-        let (&end, last) = self
+        let (&target, last) = self
             .nodes
             .iter()
             .filter(|(_, n)| n.space == start.space)
@@ -74,16 +74,23 @@ impl InfoMap {
         let mut best = HashMap::from([(from, (0.0f32, None))]);
         let mut open = BinaryHeap::from([Reverse((left(start.at).to_bits(), from))]);
         let mut done = std::collections::HashSet::new();
+        // The nearest of those reached: when nothing leads to the target,
+        // everything is searched and this is the nearest of the group.
+        let (mut end, mut nearest) = (from, off(start));
         while let Some(Reverse((_, id))) = open.pop() {
-            if id == end {
-                break;
-            }
             if !done.insert(id) {
                 continue;
             }
             let (Some(node), Some(&(cost, _))) = (self.nodes.get(&id), best.get(&id)) else {
                 continue;
             };
+            if off(node) < nearest {
+                (end, nearest) = (id, off(node));
+            }
+            if id == target {
+                end = id;
+                break;
+            }
             for &(next, preferred) in &node.links {
                 let Some(n) = self.nodes.get(&next) else {
                     continue;

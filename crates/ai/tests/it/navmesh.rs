@@ -771,3 +771,25 @@ fn a_far_search_outlives_a_load_and_a_hostile_info_map() {
     let path = r.expect("ended").expect("a way");
     assert!(path.short && path.points.last().expect("end").x > 900.0);
 }
+
+/// The way ends at the navmesh nearest the goal among those the start's
+/// group leads to, not at a nearer one nothing leads to.
+#[test]
+fn an_info_map_way_ends_within_the_starts_own_group() {
+    let mut info = InfoMap::default();
+    let here = gid(1000);
+    for (id, x, links) in [
+        (1, 0.0, vec![2]),
+        (2, 1000.0, vec![1, 3]),
+        (3, 2000.0, vec![2]),
+        // Nearest the goal, on its own.
+        (4, 9000.0, vec![]),
+    ] {
+        let links = links.into_iter().map(|l| (gid(l), false)).collect();
+        info.insert(gid(id), here, Vec3::new(x, 0.0, 0.0), links);
+    }
+    let goal = Vec3::new(9000.0, 0.0, 0.0);
+    let way = info.route(gid(1), goal).expect("a way in its group");
+    assert_eq!(way.len(), 3, "{way:?}");
+    assert_eq!(way[&gid(3)], (2, goal));
+}

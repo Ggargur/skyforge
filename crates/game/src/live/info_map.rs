@@ -1,6 +1,8 @@
 //! Reading the navmesh info map (`NAVI`) for long walks
 //! ([`sky_ai::infomap`]).
 
+use std::collections::HashSet;
+
 use glam::Vec3;
 use sky_ai::infomap::InfoMap;
 use sky_loadorder::GlobalFormId;
@@ -28,12 +30,13 @@ pub fn read(world: &World<'_>) -> InfoMap {
             let (Some(mesh), Some(space)) = (resolve(n.navmesh.raw()), resolve(space.raw())) else {
                 continue;
             };
-            let preferred: Vec<_> = n.preferred_merges.iter().map(|f| f.raw()).collect();
-            let mut links = Vec::new();
+            // Sets: a list's length is the file's to say.
+            let preferred: HashSet<_> = n.preferred_merges.iter().map(|f| f.raw()).collect();
+            let (mut links, mut seen) = (Vec::new(), HashSet::new());
             for f in n.merged_to.iter().chain(&n.preferred_merges) {
                 let road = preferred.contains(&f.raw());
                 if let Some(other) = resolve(f.raw())
-                    && !links.contains(&(other, road))
+                    && seen.insert((other, road))
                 {
                     links.push((other, road));
                 }

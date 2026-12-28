@@ -322,6 +322,12 @@ pub struct PathSearch {
 }
 
 impl PathSearch {
+    /// Whether it goes toward a goal off the mesh
+    /// ([`NavWorld::begin_path_toward`]).
+    pub(crate) fn is_toward(&self) -> bool {
+        self.goal.is_none()
+    }
+
     /// Triangles expanded so far.
     pub fn expanded(&self) -> usize {
         self.expanded

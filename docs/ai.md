@@ -742,14 +742,18 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
 - A goal off the loaded navmesh (512 units or more away, in a cell not
   read) is walked toward. The navmesh info map (`NAVI`) says which navmesh
   leads to which over the whole world, with a preferred merge counted at half
-  its length: the way over it to the navmesh nearest the goal is found, the
-  whole loaded mesh is searched, and the walk goes to the reached point
+  its length: the way over it to the navmesh nearest the goal, among those
+  the walker's leads to, is found, the whole loaded mesh is searched, and the walk goes to the reached point
   furthest along that way. At its end a new way is asked for, and these ends
   count as no failure. Hadvar so takes the road past the Guardian Stones to
   Riverwood, where the point nearest the goal would have led him east.
   Without an info map (or a way in it) the walk goes to where the loaded mesh
-  comes nearest the goal. TODO(unverified): that the original plans long
-  walks this way.
+  comes nearest the goal. After a search that found no way, the actor waits
+  a second before its next (a follower at the end of the mesh would search it
+  every frame). Only a goal in the actor's own space is walked toward this
+  way, judged by where the reference is now: an interior's coordinates are no
+  place in the worldspace, and one who follows somebody gone indoors stays
+  where he is. TODO(unverified): that the original plans long walks this way.
 - A walker that stalls twice on one walk asks for a path through the middle
   of each navmesh edge instead of the one pulled tight round the corners:
   what stands at a corner can reach into the navmesh (the pillar of the

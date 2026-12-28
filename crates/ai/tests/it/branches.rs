@@ -24,9 +24,15 @@ const ACTOR: u32 = 0x50;
 struct Host {
     refs: HashMap<GlobalFormId, Vec3>,
     near: bool,
+    /// The player is in another space.
+    apart: bool,
 }
 
 impl AiHost for Host {
+    fn shares_space(&mut self, _: GlobalFormId, r: GlobalFormId) -> bool {
+        !(self.apart && r == gid(PLAYER))
+    }
+
     fn conditions_pass(&mut self, _: GlobalFormId, _: &Package) -> bool {
         true
     }
@@ -130,6 +136,7 @@ impl Sim {
                 (gid(PLAYER), Vec3::new(2900.0, 100.0, 0.0)),
             ]),
             near: false,
+            apart: false,
         };
         Sim {
             ai,
@@ -214,6 +221,24 @@ fn an_escort_waits_at_its_package_s_distance() {
     s.run(1.0);
     let held = s.x();
     s.run(2.0);
+    assert!((s.x() - held).abs() < 1.0, "waits: {held} -> {}", s.x());
+}
+
+/// Escorted one gone to another space: its coordinates there are far, and
+/// the escort waits.
+#[test]
+fn an_escort_still_waits_for_one_in_another_space() {
+    let mut s = Sim::new();
+    s.host.near = true;
+    s.behind(200.0);
+    s.run(3.0);
+    s.host.apart = true;
+    s.host
+        .refs
+        .insert(gid(PLAYER), Vec3::new(-30_000.0, 0.0, 0.0));
+    s.run(1.0);
+    let held = s.x();
+    s.run(3.0);
     assert!((s.x() - held).abs() < 1.0, "waits: {held} -> {}", s.x());
 }
 

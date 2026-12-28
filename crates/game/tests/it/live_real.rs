@@ -1230,3 +1230,34 @@ fn a_patrol_that_starts_at_the_nearest_point_leaves_its_actor_there() {
     let off = patrol.at.distance(feet);
     assert!(off < 64.0, "its place is {off} away");
 }
+
+/// One who follows somebody gone indoors stays outdoors: the coordinates
+/// of an interior are no place in the worldspace. Virkmund follows Agni
+/// about Morthal (`MorthalVirkmundFollowAgni8x4`) while her own day has her
+/// in Falion's house.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_follower_of_one_gone_indoors_does_not_walk_off_after_her() {
+    let virkmund = GlobalFormId(0x0001_AA6C);
+    let at = Vec3::new(-38254.0, 66347.0, -13808.0);
+    let Some(mut town) = Town::in_space(|_| RecordingScene::default(), "Tamriel", |_, _| at) else {
+        return;
+    };
+    town.clock = SkyClock::new(11.2, TIME_SCALE);
+    town.settle();
+    let (x, y) = sky_world::grid_of(at.x, at.y);
+    let cell = town.world.exterior_id(town.ws, x, y).expect("a cell");
+    let rt = town.host.runtime_mut().expect("runtime");
+    assert!(rt.set_reference_location(virkmund, at.to_array(), [0.0; 3], cell));
+    town.read_ai();
+    let mut farthest = 0.0f32;
+    for _ in 0..(30.0 / DT) as usize {
+        town.frame(true);
+        let now = town.position(virkmund).expect("Virkmund");
+        farthest = farthest.max(now.distance(at));
+    }
+    let run = town.ai.driver.ai.actor(virkmund).expect("run");
+    let package = run.package().map(|p| p.edid.clone());
+    assert_eq!(package.as_deref(), Some("MorthalVirkmundFollowAgni8x4"));
+    assert!(farthest < 500.0, "he walked off: {farthest}");
+}

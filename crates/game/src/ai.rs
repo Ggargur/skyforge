@@ -1479,6 +1479,21 @@ pub struct GameHost<'a, 'w> {
 }
 
 impl GameHost<'_, '_> {
+    /// The space `reference` is in now ([`Runtime::parent_cell`], which
+    /// follows it as it is moved; else its record's cell). The player is in
+    /// the space the AI runs in.
+    fn space_now(&self, reference: GlobalFormId) -> Option<SpaceKey> {
+        let Some(rt) = self.runtime else {
+            return space_of_reference(self.world, reference);
+        };
+        if reference == rt.player() {
+            return self.ways.and_then(|w| w.here);
+        }
+        rt.parent_cell(reference)
+            .and_then(|c| space_of_cell(self.world, c))
+            .or_else(|| space_of_reference(self.world, reference))
+    }
+
     /// The door toward `space` when it is not the actors' space: the
     /// point in front of it on the navmesh (its door triangle), else the
     /// door itself.
@@ -1562,10 +1577,16 @@ impl AiHost for GameHost<'_, '_> {
     /// (None when no shown door leads there).
     fn way_to(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> Option<Vec3> {
         let at = self.position_of(reference);
-        match self.way_out(actor, space_of_reference(self.world, reference), at) {
+        match self.way_out(actor, self.space_now(reference), at) {
             Some(door) => door,
             None => at,
         }
+    }
+
+    /// A space that cannot be told is taken for the actor's.
+    fn shares_space(&mut self, actor: GlobalFormId, reference: GlobalFormId) -> bool {
+        let spaces = self.space_now(actor).zip(self.space_now(reference));
+        spaces.is_none_or(|(a, b)| a == b)
     }
 
     fn way_into(&mut self, actor: GlobalFormId, cell: GlobalFormId) -> Option<Vec3> {
