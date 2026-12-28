@@ -2,6 +2,11 @@
 //! still beside the list, over the stopped world and under the movie
 //! ([`crate::Scene::set_item_view`]).
 //!
+//! A weapon is shown without its scabbard, the shapes under its model's
+//! `Scb` node (the maintainer's report of the original's view).
+//! TODO(unverified): no written source says so, nor whether a weapon lying
+//! in the world or on a rack shows its own; those are drawn with it.
+//!
 //! The view's space has the eye at the origin looking along -Y with Z up.
 //! The item's place and the light are the `Skyrim.ini` settings for a wide
 //! screen as the STEP guide lists their defaults
