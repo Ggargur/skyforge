@@ -233,20 +233,17 @@ impl Combat {
         let player = rt.player();
         let stamina = rt.actor_value(player, "stamina").unwrap_or(0.0);
         let power = power && !bash && stamina >= 1.0;
-        let cost = if bash {
-            let cost = self.config.bash.stamina;
-            if stamina < cost {
+        let full = if bash {
+            if stamina < 1.0 {
                 return Press::Ignored;
             }
-            cost
+            self.config.bash.stamina
         } else if power {
-            self.swing_cost(rt, player, swing).min(stamina)
+            self.swing_cost(rt, player, swing)
         } else {
             0.0
         };
-        if cost > 0.0 {
-            rt.damage_actor_value(player, "stamina", cost);
-        }
+        let cost = rt.spend_stamina(player, full);
         if !bash {
             let reach = self.swing_reach(rt, player, swing);
             let target = Self::player_target(ai, rt, feet, yaw, reach);

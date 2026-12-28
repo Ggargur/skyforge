@@ -732,9 +732,12 @@ fn a_weapon_blocks_fists_by_its_base_share_alone() {
     a.equip(GREATSWORD).expect("carried");
     assert!(a.driver.combat.player_block(&a.rt, true));
     a.driver.combat.start(a.npc, player);
+    a.rt.set_actor_value(player, "StaminaRate", 0.0);
     let blows = a.run(40.0, |_, b| !b.is_empty());
     let b = blows.first().expect("a hit");
     assert!(b.blocked && b.source.is_none(), "{b:?}");
+    // The block cost a quarter of what came in (`fStaminaBlockDmgMult`).
+    close(a.av(player, "Stamina"), 100.0 - 0.25 * b.raw);
     // 30%: neither the greatsword nor the fists' damage adds to it.
     let share = 0.3 * if b.power { 0.66 } else { 1.0 };
     close(b.damage, b.raw * (1.0 - share));
@@ -771,9 +774,13 @@ fn a_bash_costs_stamina_staggers_and_hurts_a_little() {
     a.tick();
     let b = a.swing(false).expect("in bash reach");
     close(b.raw, 7.0 * 0.16);
-    // Out of stamina, nothing happens (65 − 35 = 30 is left).
+    // Short of its cost it still bashes, with what there is (UESP
+    // "Skyrim:Stamina": a point is enough); 65 − 35 = 30 was left.
+    close(a.av(player, "Stamina"), 30.0);
+    assert!(a.swing(false).is_some());
+    close(a.av(player, "Stamina"), 0.0);
+    // With none, nothing happens.
     assert!(a.swing(false).is_none());
-    close(a.av(player, "Stamina"), a.av(player, "Stamina").min(35.0));
     // Out of reach it still costs.
     a.rt.restore_actor_value(player, "Stamina", 1000.0);
     a.player = Vec3::new(-400.0, 0.0, 0.0);

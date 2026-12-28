@@ -92,6 +92,7 @@ mod sound;
 mod stage_items;
 mod stage_items_real;
 mod stats;
+mod stamina;
 mod story;
 mod taken_gear;
 mod talking_objects;

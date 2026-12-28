@@ -159,6 +159,7 @@ mod sleep_real;
 mod speeds_real;
 mod spell_art_real;
 mod spell_ready_real;
+mod stamina_real;
 mod stealth;
 mod stuck_real;
 mod survival_text_real;

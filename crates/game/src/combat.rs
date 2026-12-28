@@ -3459,10 +3459,10 @@ impl Combat {
                 let bash_reach =
                     self.config.bash.reach * me.scale + hull::apart(ai, (id, &me), (target, &foe));
                 let bash = dist <= bash_reach
-                    && rt.actor_value(id, "stamina").unwrap_or(0.0) >= cost
+                    && rt.actor_value(id, "stamina").unwrap_or(0.0) >= 1.0
                     && self.rng.range(0.0, 1.0) < bash_chance;
                 if bash {
-                    rt.damage_actor_value(id, "stamina", cost);
+                    let cost = rt.spend_stamina(id, cost);
                     rt.bash_bark(id);
                     let played = anim.is_some_and(|a| a.send_event("bashStart"));
                     fighter.attack(Phase::Bashing { hit: false }, cost, played);
@@ -3488,13 +3488,11 @@ impl Combat {
             let power = cover.map_or(power, |c| c.kind(power));
             let swing = attacks::pick_swing(dual, power, self.rng.range(0.0, 1.0));
             let cost = if power {
-                self.swing_cost(rt, id, swing).min(stamina)
+                let full = self.swing_cost(rt, id, swing);
+                rt.spend_stamina(id, full)
             } else {
                 0.0
             };
-            if power {
-                rt.damage_actor_value(id, "stamina", cost);
-            }
             let project = anim.as_deref().map(|a| Arc::clone(a.project()));
             let foe_yaw = if target == player_id {
                 self.player.yaw
@@ -4475,6 +4473,24 @@ impl Combat {
         (bash_damage(base, skill, range), weapon.map(|w| w.form))
     }
 
+    /// What `actor` carries on its body and in its hands weighs, after
+    /// its perks on each armor piece ("Mod Armor Weight": Conditioning,
+    /// Unhindered, the Steed Stone).
+    pub fn worn_weight(&self, rt: &mut Runtime, actor: GlobalFormId) -> f32 {
+        use sky_records::perk::entry_point::MOD_ARMOR_WEIGHT;
+        let Some(gear) = self.gear.get(&actor) else {
+            return 0.0;
+        };
+        let weapons = [&gear.weapon, &gear.left, &gear.ranged];
+        let held: f32 = weapons.iter().copied().flatten().map(|w| w.info.weight).sum();
+        let worn: f32 = gear
+            .armor
+            .iter()
+            .map(|a| rt.perk_value(actor, MOD_ARMOR_WEIGHT, a.weight, [a.form, None]))
+            .sum();
+        (held + worn).max(0.0)
+    }
+
     /// The share the target's block takes off the hit `s`: its shield's
     /// when it can raise one, else a weapon block's, by the weapon that
     /// strikes (none: `fBlockWeaponBase` alone).
@@ -5220,6 +5236,10 @@ impl Combat {
             power: s.power,
             blocked: s.blocking,
         });
+        // A blow taken on a block costs stamina, by what came in.
+        if s.blocking && s.kind != BlowKind::Spell && outcome != HitOutcome::Ignored {
+            rt.block_stamina(s.target, raw * sneak);
+        }
         if s.target == player {
             // Dead (or down): its block and draw end.
             if !matches!(outcome, HitOutcome::Damaged(_)) {
