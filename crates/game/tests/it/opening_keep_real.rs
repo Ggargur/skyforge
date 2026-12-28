@@ -557,9 +557,12 @@ const NEXT_QUEST: [GlobalFormId; 2] = [GlobalFormId(0x0002_BF9C), GlobalFormId(0
 fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     follow_to(r, side, &mut follower, 380);
     load_here(r, side, "torture room", false);
-    let torturer = alias(r, 71);
-    let rt = r.session.runtime().expect("scripts");
-    assert!(rt.is_dead(torturer), "the torturer lives");
+    // Ralof's side kills him; Hadvar's finds him alive.
+    if side == Side::Ralof {
+        let torturer = alias(r, 71);
+        let rt = r.session.runtime().expect("scripts");
+        assert!(rt.is_dead(torturer), "the torturer lives");
+    }
     follower.moved();
     for (stage, name) in [(500, "bridge"), (700, "cave")] {
         follow_to(r, side, &mut follower, stage);
