@@ -2180,7 +2180,8 @@ impl AiDriver {
     /// A save loaded ([`crate::combat::Combat::loaded`]). The player's graphs
     /// outlive the game left behind: a block still up in them (raised at the
     /// load, or when the player died) comes down, or they would not hear the
-    /// stance again until the next one; so do a draw, a cast and a shout.
+    /// stance again until the next one; so do a draw, a cast and a shout, and
+    /// hands bound in the opening are let go.
     pub fn forget_fights(&mut self) {
         // What the load is about to forget, told below.
         let drawing = self.combat.player.draw.is_some();
@@ -2202,6 +2203,7 @@ impl AiDriver {
         for g in self.player_graphs() {
             g.stop_pair();
             g.stop_lunge();
+            g.free_arms();
             g.drop_cast();
             g.drop_held();
         }
