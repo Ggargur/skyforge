@@ -18,7 +18,9 @@ use sky_world::{CellSpace, World};
 
 use crate::actors::ActorData;
 use crate::forms::FormData;
-use crate::handle::{alias_handle, form_handle, papyrus_type, player_base, player_ref};
+use crate::handle::{
+    Target, alias_handle, form_handle, handle_target, papyrus_type, player_base, player_ref,
+};
 use crate::quest::{EarlierRun, QuestDef, QuestState};
 use crate::scripts::PropValue;
 
@@ -319,6 +321,10 @@ pub(crate) struct State {
     pub(crate) started_once: std::collections::HashSet<GlobalFormId>,
     /// The last finished run of each quest reset since.
     pub(crate) earlier_runs: BTreeMap<GlobalFormId, EarlierRun>,
+    /// Quests whose shut-down stage's fragments are pending or running:
+    /// still running, aliases and all, until they end. Not saved: a restore
+    /// finds them again in the commands and fragments it holds.
+    pub(crate) stopping: BTreeSet<GlobalFormId>,
     pub aliases: Vec<AliasSlot>,
     pub(crate) alias_index: HashMap<(GlobalFormId, u32), usize>,
     /// The alias slots and who fills them, indexed both ways.
@@ -532,6 +538,7 @@ impl State {
             quests: HashMap::new(),
             started_once: Default::default(),
             earlier_runs: Default::default(),
+            stopping: Default::default(),
             aliases: Vec::new(),
             alias_index: HashMap::new(),
             alias_table: Default::default(),
@@ -778,6 +785,11 @@ impl State {
         let Some(def) = self.quest_def(id) else {
             return false;
         };
+        // TODO(unverified): what `Start` does while the quest is stopping;
+        // here it is refused.
+        if self.stopping.contains(&id) {
+            return false;
+        }
         if self.quest_state(id).running {
             return true;
         }
@@ -811,14 +823,91 @@ impl State {
         true
     }
 
-    /// Stops a quest and clears its aliases. The rest of the run is kept
-    /// until the quest starts again.
+    /// Stops a quest: its shut-down stage runs first, while the aliases
+    /// still hold ([`State::stopping`]), and [`State::finish_stop`] follows.
+    /// Nothing while it is stopping already.
     pub fn stop_quest(&mut self, id: GlobalFormId) {
+        if self.stopping.contains(&id) {
+            return;
+        }
+        if self.quest_state(id).running
+            && let Some(def) = self.quest_def(id)
+            && let Some(stage) = def.shut_down_stage(&self.quest_state(id).stages_done)
+            && self.set_stage(id, i32::from(stage))
+        {
+            self.quest_state(id).active = false;
+            return;
+        }
+        self.finish_stop(id);
+    }
+
+    /// A fragment that was to stop `quest` when it ended has ended, and no
+    /// other is running for it.
+    pub(crate) fn stop_after_fragment(&mut self, quest: GlobalFormId) {
+        if !self.stopping.contains(&quest) {
+            // A scene's end fragment (`Stop Quest on End`).
+            self.stop_quest(quest);
+        } else if !self.shut_down_queued(quest) {
+            self.finish_stop(quest);
+        }
+    }
+
+    /// Whether the fragments of a shut-down stage of `quest` are still to
+    /// be started.
+    fn shut_down_queued(&mut self, quest: GlobalFormId) -> bool {
+        let Some(def) = self.quest_def(quest) else {
+            return false;
+        };
+        self.commands.iter().any(|c| {
+            matches!(c, Command::StageSet { quest: q, stage }
+                if *q == quest && def.stage(*stage).is_some_and(crate::quest::is_shut_down))
+        })
+    }
+
+    /// Finds [`State::stopping`] again after a restore: the running quests
+    /// with a shut-down stage done whose fragments `fragments` or the
+    /// queued commands still hold.
+    pub(crate) fn find_stopping(&mut self, fragments: &[(u64, Option<GlobalFormId>)]) {
+        let mut pending: Vec<_> = fragments.iter().filter_map(|f| f.1).collect();
+        pending.extend(self.commands.iter().filter_map(|c| match c {
+            Command::StageSet { quest, .. } => Some(*quest),
+            _ => None,
+        }));
+        self.stopping.clear();
+        for quest in pending {
+            let Some(def) = self.quest_def(quest) else {
+                continue;
+            };
+            let state = self.quest_state(quest);
+            let mut done = def
+                .stages
+                .iter()
+                .filter(|s| state.stages_done.contains(&s.index));
+            if state.running && done.any(crate::quest::is_shut_down) {
+                self.stopping.insert(quest);
+            }
+        }
+    }
+
+    /// The end of a stop: the quest no longer runs, its aliases are cleared
+    /// and, as it was running, its registered updates and theirs end (CK
+    /// wiki "RegisterForUpdate - Form"). The rest of the run is kept until
+    /// the quest starts again.
+    pub(crate) fn finish_stop(&mut self, id: GlobalFormId) {
+        self.stopping.remove(&id);
         let q = self.quest_state(id);
-        q.running = false;
+        let was_running = std::mem::replace(&mut q.running, false);
         q.active = false;
+        let slots = self.alias_table.slots_of(id);
+        if was_running {
+            self.timers.retain(|t| match handle_target(t.handle) {
+                Target::Form(f) => f != id,
+                Target::Alias(slot) => !slots.contains(&slot),
+                Target::Effect(_) => true,
+            });
+        }
         let mut held = Vec::new();
-        for slot in self.alias_table.slots_of(id) {
+        for slot in slots {
             held.extend(self.aliases.get(slot).and_then(|a| a.filled));
             self.fill_slot(slot, None);
         }
@@ -832,7 +921,8 @@ impl State {
     /// Quest") or a Run Once one ("Quest Data Tab").
     pub fn reset_quest(&mut self, id: GlobalFormId) {
         let run_once = self.quest_def(id).is_some_and(|d| d.data.run_once());
-        if run_once || !self.quest_state(id).running {
+        // Not after `Stop` (CK wiki "Reset - Quest").
+        if run_once || !self.quest_state(id).running || self.stopping.contains(&id) {
             return;
         }
         let last = self.clear_run(id);
@@ -921,6 +1011,9 @@ impl State {
         // runs without moving the quest back.
         st.stages_done.insert(index);
         st.stage = st.stage.max(stage);
+        if def.stage(index).is_some_and(crate::quest::is_shut_down) {
+            self.stopping.insert(id);
+        }
         // `SetStage` returns when the stage's work is done (CK wiki
         // "SetCurrentStageID - Quest"), and here it does not wait: what
         // ends the quest whatever the conditions say ends it now, so that
@@ -1452,7 +1545,7 @@ impl State {
             return;
         }
         // An effect that ended gets no more updates.
-        if let crate::handle::Target::Effect(id) = crate::handle::handle_target(handle)
+        if let Target::Effect(id) = handle_target(handle)
             && self
                 .magic
                 .objects

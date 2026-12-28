@@ -788,6 +788,10 @@ impl State {
     /// TODO(unverified): that the original offers no talk to an actor in
     /// combat.
     pub fn approach(&mut self, actor: GlobalFormId) -> Option<Approach> {
+        // An object has no race to refuse, and no pocket.
+        if self.talking_activator(actor).is_some() {
+            return Some(Approach::Talk);
+        }
         let flags = self.race_data_flags(actor).unwrap_or(u32::MAX);
         let target = self.combat_target(actor);
         let me = self.player;

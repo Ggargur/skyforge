@@ -61,6 +61,11 @@ pub trait SceneSink {
     /// placed at `xf`; `None` when it misses or the model's triangles are
     /// not known (yet).
     fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32>;
+    /// Where the ray crosses the hidden shapes of a `model` that has no
+    /// other triangle to meet.
+    fn hidden_hit(&self, _model: &str, _xf: &Mat4, _origin: Vec3, _dir: Vec3) -> Option<f32> {
+        None
+    }
     /// [`SceneSink::ray_hit`], with the normal of the triangle met, turned
     /// toward the ray's origin: for what is to stay on the surface, so
     /// `None` on a model that swings open (a door).
@@ -601,6 +606,10 @@ impl SceneSink for Scene {
         Scene::ray_hit(self, model, xf, origin, dir)
     }
 
+    fn hidden_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32> {
+        Scene::hidden_hit(self, model, xf, origin, dir)
+    }
+
     fn surface_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
         Scene::surface_hit(self, model, xf, origin, dir)
     }
@@ -863,6 +872,8 @@ pub struct RecordingScene {
     /// Triangles of models, for [`SceneSink::ray_hit`] (none by default:
     /// no model has known triangles).
     pub picks: HashMap<String, PickMesh>,
+    /// What [`SceneSink::hidden_hit`] answers for every model.
+    pub hidden: Option<f32>,
     /// The last [`SceneSink::set_prefetch`] call.
     pub prefetch: (Vec<String>, Vec<String>),
     /// Prefetched models not resident yet: the prefetched models not in
@@ -1060,6 +1071,10 @@ impl SceneSink for RecordingScene {
 
     fn model_bounds(&self, _: &str) -> Option<Aabb> {
         self.bounds
+    }
+
+    fn hidden_hit(&self, _: &str, _: &Mat4, _: Vec3, _: Vec3) -> Option<f32> {
+        self.hidden
     }
 
     fn ray_hit(&self, model: &str, xf: &Mat4, origin: Vec3, dir: Vec3) -> Option<f32> {

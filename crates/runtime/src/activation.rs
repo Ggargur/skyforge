@@ -114,7 +114,8 @@ pub(crate) fn decide(
         "Container" if f.locked => (locked, None),
         "Container" => (DefaultAction::Container, None),
         "Actor" if f.dead => (DefaultAction::Container, None),
-        "Actor" => (DefaultAction::Talk, None),
+        // An object one talks to (CK wiki "TalkingActivator").
+        "Actor" | "TalkingActivator" => (DefaultAction::Talk, None),
         "Weapon" | "Armor" | "Ammo" | "MiscObject" | "Key" | "Potion" | "Ingredient"
         | "SoulGem" | "Scroll" => (DefaultAction::PickUp, None),
         "Book" => (DefaultAction::Read, None),

@@ -483,6 +483,8 @@ impl Runtime {
             // Empty between frames: the host seats them in the frame they
             // are made in.
             furniture_uses: _,
+            // Taken by the host the frame after.
+            player_talk: _,
         } = self;
         let vm = vm.snapshot();
         let mut attached: Vec<_> = attached.iter().map(|(&h, v)| (h, v.clone())).collect();
@@ -647,6 +649,8 @@ impl Runtime {
             user_logs,
             weather,
             // A cache of records, rebuilt on demand.
+            // Found again from the fragments and commands on a restore.
+            stopping: _,
             world: _,
         } = &mut *guard;
         let barter = barter.snapshot();
@@ -1094,6 +1098,7 @@ impl Runtime {
             .collect();
         self.teleports = snap.teleports.iter().copied().collect();
         self.furniture_uses.clear();
+        self.player_talk = None;
         let mut guard = lock(&self.shared);
         let st = &mut *guard;
 
@@ -1189,6 +1194,7 @@ impl Runtime {
                 CommandSnapshot::StageSet { quest, stage } => Command::StageSet { quest, stage },
             })
             .collect();
+        st.find_stopping(&snap.fragments);
         st.refused_quests = snap.refused_quests.clone();
         st.rng = snap.rng;
         st.questions.restore(&snap.questions, &self.vm);
