@@ -306,8 +306,9 @@ its way is moved aside, at most 12 units a frame.
   20 and the ride stopped for good. TODO(unverified): what the original's
   horse does at a cell not loaded.
 - A save holds the tie and the trail (`CART`) and the cart's placement. A
-  cart is shown after a load only if the cell its record places it in is
-  among those loaded.
+  tied cart is shown in the loaded cell it stands in, also when the cell its
+  record places it in is not loaded (a load on the opening's road, where the
+  cart is cells away from where it started).
 - The horse does not move to the pole when tied, as the original moves it
   into place: the cart comes to the horse.
 

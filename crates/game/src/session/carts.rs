@@ -6,7 +6,8 @@
 //! leaves it standing; a disabled cart is left alone (the opening's carts
 //! have their horses as enable parents, so they go with them); a cart whose cell
 //! unloaded is where it was, and takes its horse again when it loads. A
-//! save holds the tie and the trail, and the cart's placement.
+//! save holds the tie and the trail, and the cart's placement; a loaded
+//! cell that does not list a tied cart standing in it shows it all the same.
 //!
 //! TODO(unverified): how far above and below the ground is looked for and
 //! how far a cart pushes the player in a frame are the port's own.
@@ -15,6 +16,7 @@ use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 use sky_loadorder::GlobalFormId;
+use sky_runtime::CREATED_PLUGIN;
 use sky_runtime::tether::{CartGeometry, Trail};
 
 use super::Session;
@@ -144,7 +146,8 @@ impl<A: AudioOut> Session<A> {
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
-        if sc.host.is_listed(cart) {
+        // One made at play is in its cell with what else was made there.
+        if cart.plugin_index() == CREATED_PLUGIN || sc.host.is_listed(cart) {
             return;
         }
         let Some(rt) = sc.host.runtime() else {

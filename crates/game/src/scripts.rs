@@ -3071,6 +3071,22 @@ mod tests {
     }
 
     #[test]
+    fn a_visitor_is_listed_under_its_enable_parent_until_it_goes() {
+        let mut host = ScriptHost::new(HostConfig::default());
+        host.cell_loaded(CellKey::Grid((0, 0)), vec![]);
+        let mut r = drawn(1, "meshes/v.nif", 1.0);
+        r.enable_parent = Some(id(9));
+        assert!(host.visit(CellKey::Grid((0, 0)), r.clone()));
+        assert!(host.visit(CellKey::Grid((0, 0)), r.clone()));
+        assert_eq!(host.table.children[&id(9)], [id(1)]);
+        host.leave(id(1));
+        assert!(host.table.children[&id(9)].is_empty());
+        assert!(host.visit(CellKey::Grid((0, 0)), r));
+        host.cell_unloaded(CellKey::Grid((0, 0)));
+        assert!(!host.table.children.contains_key(&id(9)));
+    }
+
+    #[test]
     fn a_visitor_shows_in_the_cell_it_visits_until_it_leaves_or_the_cell_unloads() {
         let mut host = ScriptHost::new(HostConfig::default());
         let mut scene = RecordingScene::default();
