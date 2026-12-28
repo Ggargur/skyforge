@@ -187,6 +187,13 @@ fn the_player_goes_down_on_the_block(r: &mut Headless) {
     assert_eq!(view(r).roll, 0.0, "the dead keep the head's view");
     load_and_lie_down(r);
     wait(r, "chop", |r| plays(r, me, "executioneechop"));
+    wait(r, "the head on its side again", |r| {
+        plays(r, me, "idleonblockplayer")
+    });
+    for _ in 0..15 {
+        step(r);
+    }
+    seen_from_the_block(r);
     wait(r, "stage 140", |r| done(&r.session, 140));
     assert!(on_block(r), "up before the pose ended");
     // Handed back on the block: a save now could not be gone on from.

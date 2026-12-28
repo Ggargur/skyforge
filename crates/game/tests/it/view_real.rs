@@ -9,10 +9,12 @@ use sky_game::audio::fake::FakeAudio;
 use sky_game::boot::GameLog;
 use sky_game::exterior::open_worldspace;
 use sky_game::session::{Input, Pointer, Session, SessionConfig};
-use sky_game::sink::RecordingScene;
+use sky_game::sink::{NoRender, RecordingScene};
+use sky_loadorder::GlobalFormId;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
+use crate::common::real::{Place, start};
 use crate::opening_unbroken_real::{done, new_game, run_to, save_as, step};
 
 /// Degrees from `b` to `a`, the short way.
@@ -149,4 +151,43 @@ fn the_seat_turns_with_the_cart_and_the_view_keeps_its_turn() {
     let (_, seat, view) = headings(&r);
     let off = apart(view, seat).abs();
     assert!((off - 150.0).abs() < 1.0, "{off}");
+}
+
+/// The opening's block, by itself: taken in third person, seen from its own
+/// head whatever the view key asks, and third person again once up.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_block_is_first_person_and_gives_the_view_back() {
+    let spot = glam::Vec3::new(15584.0, -81423.0, 8210.0);
+    let Some(mut r) = start(Place::Spot("Tamriel", spot), |_| {}) else {
+        return;
+    };
+    // The frame's camera: how far from the eye, and its roll.
+    let seen = |r: &mut Headless| {
+        let shown = r.session.step(0.0, &Default::default(), &mut r.scene, &mut NoRender);
+        let eye = r.session.camera().position;
+        (shown.camera.position.distance(eye), shown.camera.roll)
+    };
+    r.tap(KeyCode::KeyF);
+    r.wait(2);
+    assert!(seen(&mut r).0 > 50.0, "not in third person");
+    r.session.sit(GlobalFormId(0x000A_A7CC));
+    r.until("the head on the block", 60, |s, _| {
+        s.player_on_furniture().is_some() && s.camera().position.z > 0.0
+    });
+    r.wait(240);
+    let (_, roll) = seen(&mut r);
+    assert!(roll != 0.0, "not from the head: {roll}");
+    // The view key and the wheel do nothing under it.
+    r.tap(KeyCode::KeyF);
+    r.step(&Input {
+        pointer: vec![Pointer::Wheel { notches: 3.0 }],
+        ..Input::default()
+    });
+    r.wait(2);
+    r.hold(KeyCode::KeyW, 30);
+    r.until("the player up", 60, |s, _| s.player_on_furniture().is_none());
+    r.wait(30);
+    let (far, roll) = seen(&mut r);
+    assert!(far > 50.0 && roll == 0.0, "third person is not back: {far}");
 }

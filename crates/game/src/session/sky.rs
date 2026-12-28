@@ -359,6 +359,12 @@ impl<A: AudioOut> Session<A> {
             .filter(|_| self.furniture.busy() && self.rig.mode() == Mode::Walk)
     }
 
+    /// Whether furniture has the view, a camera of its own or the
+    /// player's head: the view key and the wheel wait.
+    pub(super) fn view_taken(&self) -> bool {
+        self.bone_view().is_some() || self.head_camera().is_some()
+    }
+
     /// The view from the posed head, while the player is on furniture
     /// that keeps it in first person.
     fn head_camera(&self) -> Option<FlyCamera> {

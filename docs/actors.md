@@ -735,7 +735,8 @@ from the head bone as the graph's clips pose it, turned from its rest pose,
 so a head laid on the block sees the headsman on its side. The body and the
 first person arms are not drawn. The mouse turns the view about the
 picture's own axes, where the scripts leave looking. Up again, the view is
-level and faces as the body does. TODO(unverified): that the original sees
+level and faces as the body does. The view key and the wheel
+wait, as under a bench's camera. TODO(unverified): that the original sees
 from that bone and no eye offset from it, hides the whole body and lets the
 mouse turn the view so.
 

@@ -279,8 +279,8 @@ impl<A: AudioOut> Session<A> {
                         .map()
                         .event(GAMEPLAY, Device::Mouse, code, &Default::default());
                 if matches!(bound.and_then(Event::named), Some(Event::Zoom { .. })) {
-                    // Nor under the bench's camera (the view key's rule).
-                    if !self.player_controls().cam_switch || self.bone_view().is_some() {
+                    // Nor while furniture has the view (the view key's rule).
+                    if !self.player_controls().cam_switch || self.view_taken() {
                         return;
                     }
                     let was = self.view.third_person;
