@@ -80,10 +80,10 @@ Done:
 - The story manager's change of location, sent for the player (#514)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
-- Hadvar's side plays from the keep to Riverwood and into Alvor's house; Ralof's to the torture room
+- Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to the torture room
 
 Open:
-- The talk in Alvor's house and on; Ralof's side past the torture room and to Riverwood (#288)
+- On from Alvor's errand to Whiterun; Ralof's side past the torture room and to Riverwood (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules, story manager events, alias filling (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
@@ -147,13 +147,13 @@ Done:
 - Sprinting and blocking cost stamina, with a pause when it runs short
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
-- The camera paths film the player's melee killmoves
+- The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
 
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
 - Worn weight does not slow anybody, and the player is never staggered (#516)
-- Camera paths for ranged and magic kills, dragons and creatures, and the player as victim (#642)
+- Ranged, magic, dragon and creature killing blows are not filmed, and the dead player has no fall (#642)
 
 ### Items
 

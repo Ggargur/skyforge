@@ -596,11 +596,13 @@ fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     ] {
         assert!(done(&r.session, stage), "{side:?}: no {stage}");
     }
-    // Not asked of the guide from here on: he is still found back inside
-    // now and then (#288).
     let out = |r: &Headless| {
         let at = position(r, player(r));
         assert!(!in_keep(r, player(r)), "the player in the keep at {at}");
+        // Stage 10's force greet waits in the keep, and no scene package
+        // yet: he stays outside all the same.
+        let at = position(r, guide);
+        assert!(!in_keep(r, guide), "Hadvar back in the keep at {at}");
         let rt = r.session.runtime().expect("scripts");
         let next = rt.quest(NEXT_QUEST).expect("MQ102A");
         assert!(next.stages_done.contains(&5), "no MQ102");

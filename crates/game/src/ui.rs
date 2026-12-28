@@ -34,6 +34,7 @@ pub fn hud_state(runtime: Option<&Runtime>, yaw: f32, prompt: Option<&str>) -> H
         }),
         markers: Vec::new(),
         mode: None,
+        filmed: false,
         stealth: None,
         survival: runtime
             .and_then(Runtime::survival_mode)

@@ -64,7 +64,6 @@ impl<A: AudioOut> Session<A> {
 
     /// Snapshots the game now and writes it to `path` on a worker.
     pub(super) fn save(&mut self, path: PathBuf, what: &str) {
-        self.killcam.drop_view();
         if self.turn.is_dead() {
             return self.refuse_save(what, "the player is dead");
         }
@@ -104,6 +103,9 @@ impl<A: AudioOut> Session<A> {
         let Some((mut save, snapshot)) = captured else {
             return self.refuse_save(what, "the scripts are still starting");
         };
+        // The save is taken: its picture is the player's own view. A
+        // refused one leaves the killmove's camera.
+        self.killcam.drop_view();
         save.info.place = place;
         save.info.play_seconds = self.saves.played as u64;
         save.info.race = self.race_name().unwrap_or_default();

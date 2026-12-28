@@ -154,7 +154,7 @@ Pull requests that could change frame cost report these numbers.
 The game's console window gives it what a player types; a program reaches it
 by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state`, `near`, `frames`, `slowdisk`, `lookat`, `ai`, `cam` and `strike` are ours. Forms are hex ids through the load order (leading zeros
+`state`, `near`, `frames`, `slowdisk`, `lookat`, `ai`, `cam`, `strike` and `killmove` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
@@ -179,6 +179,7 @@ the commands.
 | `fw <weather> [1]` | as `ForceActive`; `1` keeps the place from replacing it |
 | `ai <ref>` | ours: of an actor, one thing a line: alive, dead or off and where; package, procedure and activity; the move, its goal and path; furniture held and in use; combat target and order; scene and phase; hands; the graph's states and clips with weights; what an idle has it hold. One the AI does not run (its cell is not loaded) says so; the player is `state`'s |
 | `strike <ref> <weapon or spell>`, `<attacker>.strike ...` | ours: a killing blow from the player or the attacker. The target is brought to the brink of death, then the weapon's blow (its damage by the attacker's skill, perks, armour and difficulty; a bow or crossbow throws as a shot) or the hostile spell (of a concentration spell, one second of it) lands through the fight's code, so crime, events, the push and the ragdoll are the fight's. Reach, aim, block and stamina are passed over; the weapon's enchantment is what the weapon carries. An essential one goes down; one that lives through it has its health back |
+| `killmove <victim> [pa_event] [camera path]`, `<attacker>.killmove ...` | ours: the player's or the attacker's killmove on the victim starts, whatever their healths, the foes near and the way they face (the attacker turns to the victim, who is put where the pair wants it). Without an event the idle tree picks as for a killing blow of the attacker's weapons (weapon out). A camera path (a `CPTH` editor id, such as `KillCamSlowFrontSideFarA`) films a pair the player is in, its conditions unasked. Refused for the dead, those who cannot die, the player in god mode or on furniture and a pair the attacker's graph does not play |
 | `set <global> to <value>` | `gamehour`, `timescale` (0 freezes the hour) and `gamedayspassed` set the clock; a load goes back to the launch's `timescale`. Days set forward move the game-time clock too (cell resets, vendors, update registrations; no actor is moved to where its day would have it); days set back, and `gamehour`, move the date and hour only. Any other global is kept in the save |
 | `player.setangle <x\|z> <degrees>` | `z` the compass heading, `x` the pitch, below zero up; answers the angle he has after the limit |
 | `lookat <ref>` | ours: the player turns so the crosshair's line passes through the middle of the reference's bounds, as far as the pitch allows; refused where it is not. What stands in between stays: `state`'s `crosshair` line says what is met, a frame later |

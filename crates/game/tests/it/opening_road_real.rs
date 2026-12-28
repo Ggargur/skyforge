@@ -1,6 +1,7 @@
 //! The road from Helgen's cave to Riverwood with Hadvar (`MQ102A`), on the
 //! real data: out of the cave, down the road by the Guardian Stones, into the
-//! village and up to Alvor, with no stage set. It goes on from where the
+//! village and up to Alvor, with no stage set, and into his house
+//! (`opening_alvor_real.rs`). It goes on from where the
 //! keep test (`opening_keep_real.rs`) comes out, in a game whose lines last
 //! as long as their voice files, with a load on the way.
 
@@ -10,6 +11,7 @@ use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 use crate::common::real::{self, Place};
+use crate::opening_alvor_real;
 use crate::opening_unbroken_real::{Follower, position, save_as};
 
 /// `MQ102A`.
@@ -114,4 +116,5 @@ pub(crate) fn to_riverwood(out: &mut Headless) {
     for stage in [20, 22, 30, 35, 40] {
         assert!(stages.contains(&stage), "no {stage}: {stages:?}");
     }
+    opening_alvor_real::in_the_house(&mut r);
 }

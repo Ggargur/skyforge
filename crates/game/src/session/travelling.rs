@@ -40,6 +40,8 @@ impl<A: AudioOut> Session<A> {
         let autosave = self.saves.flow.arrived();
         let journey = self.play.journey.take();
         self.forget_furniture();
+        // A killmove does not hold him where he no longer is.
+        self.killcam.let_go();
         // The doors around where he lands count as entered.
         self.auto_doors.forget();
         // A swing under way does not reach through the door.
