@@ -78,10 +78,10 @@ Done:
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
 - The story manager's change of location, sent for the player (#514)
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
-- In the keep, Hadvar's side plays to the way out and `MQ102`, Ralof's to the torture room
+- Hadvar's side plays from the keep to Riverwood and into Alvor's house; Ralof's to the torture room
 
 Open:
-- The rest of the keep and the opening (#288)
+- The talk in Alvor's house and on; Ralof's side past the torture room and to Riverwood (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Talking objects, quest item and script rules, story manager events, alias filling (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -122,6 +122,7 @@ Open:
 Done:
 - Packages (own, default and quest alias), procedures, sandboxing, followers and their first orders
 - Travel through doors and load doors, jumping down ledges, flying dragons, animals that warn or attack
+- Roads kept to, and walks to places beyond the loaded cells planned over the navmesh info map
 - People of places never visited are where their packages put them; guides wait for the player
 - Whoever activates furniture uses it, levers and pull chains apart; sandboxes keep off special furniture when told
 - Sandboxes that let sleep send their actor to bed at night, in no one else's bed
