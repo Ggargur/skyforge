@@ -30,6 +30,16 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         "what the last frames cost, by part, and the frame rate",
     ),
     (
+        &["tgm", "togglegodmode"],
+        "",
+        "the player takes no harm and spends nothing",
+    ),
+    (
+        &["tcl", "togglecollision"],
+        "",
+        "the player goes through walls and the air",
+    ),
+    (
         &["prid", "pickrefbyid"],
         "<ref>",
         "picks the reference later commands act on",
@@ -135,8 +145,6 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
 
 /// Commands the original has that are not done here.
 pub const NOT_DONE: &[&str] = &[
-    "tgm",
-    "tcl",
     "tim",
     "tai",
     "tcai",

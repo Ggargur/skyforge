@@ -164,6 +164,8 @@ the commands.
 | `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, and the free camera while it is out |
 | `near [radius] [kind]` | ours: the references of the loaded cells within `radius` (1000) of the player's feet, nearest first: id, editor id (else the base's), the base's record type (`npc`, `cont`, `door`, ... is the `kind` asked for), distance, on or off (disabled, or gone by its critical stage), 3D loaded or not. 20 lines and how many more |
 | `frames [n]` | ours: the frame rate over the last `n` frames (at most 300, the default) and the median and worst milliseconds of each part (docs/getting-started.md, "Where a frame goes"), in any build. Frames drawn under the console, where the world stands still, are not counted |
+| `tgm` | the original's god mode (UESP "Skyrim:Console"), the player's: no damage (nor any detrimental effect), no magicka or stamina spent, nobody over-encumbered, arrows not used up, no shout cooldown. An enchantment's charge and soul gems are used, and `kill` still kills. Again to end it; a load ends it |
+| `tcl` | the original's (UESP "Skyrim:Console"; CK wiki "ToggleCollision"), the player's only: through walls and floors, no gravity, the movement keys going where he looks, at the speeds he walks and runs. He stays in the world: seen, and in triggers. Again to end it: he stands and falls from where he is (inside a wall or under the ground he may stick or fall for good: `tcl` again). Not saved; a load ends it |
 | `prid <ref>` | picks the reference |
 | `getstage`, `sqs`, `sqv <quest>` | stage; stages done; the quest scripts' variables |
 | `getpos <x\|y\|z>`, `getav <name>`, `showinventory` | about the reference |
@@ -181,7 +183,7 @@ the commands.
 | `lookat <ref>` | ours: the player turns so the crosshair's line passes through the middle of the reference's bounds, as far as the pitch allows; refused where it is not. What stands in between stays: `state`'s `crosshair` line says what is met, a frame later |
 | `<ref>.activate [activator]` | the player, if no activator: from the next frame as the activate key (a door's trip, picking up, a chair, a lock), reach aside, dropped if he dies, a menu (the console aside) stops the world or a trip begins before it. The original's second argument (RunOnActivateBlock) is refused: `OnActivate` always runs. Another actor: the default processing and `OnActivate`; nobody moves and nothing is taken |
 
-A known command not done (`tgm`, `tcl`, ...) answers "not done yet".
+A known command not done (`tim`, `tai`, ...) answers "not done yet".
 A test runs a line with `Headless::console`, which fails on a refused or
 unknown one; `Session::console` alone would change nothing in silence.
 The replies' wording is ours (TODO(unverified): the original's).

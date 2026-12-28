@@ -582,6 +582,24 @@ impl Player {
         (facing * f * speeds.along(f) + right * r * speeds.across(r)) * self.speed_scale
     }
 
+    /// A step through everything (the console's `tcl`): the movement's
+    /// speeds, forward and back along the look, with no collision, gravity
+    /// or fall.
+    pub fn noclip_step(&mut self, input: &MoveInput, dt: f32) {
+        let flat = self.wish_velocity(input);
+        let ahead = input.facing.try_normalize().unwrap_or(Vec2::X);
+        let forward = flat.dot(ahead);
+        let along = ahead * forward * input.pitch.cos();
+        let velocity = (flat - ahead * forward + along).extend(forward * input.pitch.sin());
+        let from = self.feet;
+        let to = from + velocity * dt;
+        if to.is_finite() {
+            self.stand_at(to);
+            // Drawn between the steps.
+            self.prev_feet = from;
+        }
+    }
+
     /// Where the player's capsule is, for trigger volumes (game units).
     pub fn sense(&self, world: &mut CollisionWorld) {
         let c = self.feet + Vec3::new(0.0, 0.0, self.cfg.height * 0.5);

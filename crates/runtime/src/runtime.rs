@@ -1286,6 +1286,16 @@ impl Runtime {
         st.aliases[i].filled
     }
 
+    /// The console's `tgm` for the player ([`Runtime::god`]).
+    pub fn set_god(&mut self, on: bool) {
+        lock(&self.shared).god = on;
+    }
+
+    /// Whether the player is in god mode.
+    pub fn god(&self) -> bool {
+        lock(&self.shared).god
+    }
+
     /// Whether a reference is disabled (enable parents included).
     pub fn is_disabled(&self, id: GlobalFormId) -> bool {
         lock(&self.shared).is_disabled(id)

@@ -2504,6 +2504,27 @@ fn line_of_sight_is_answered_by_the_actors_and_the_camera() {
     assert_eq!(looked(&mut a, player, npc), None);
 }
 
+/// God mode: an arrow loosed stays in the quiver, and no load is too heavy.
+#[test]
+fn god_mode_keeps_the_arrows_and_the_load_is_light() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let me = a.rt.player();
+    a.give(BOW, 1);
+    a.equip(BOW).expect("carried");
+    a.give(ARROW, 2);
+    a.equip(ARROW).expect("carried");
+    a.rt.set_actor_value(me, "carryweight", 0.01);
+    assert!(a.rt.is_over_encumbered(me));
+    a.rt.set_god(true);
+    assert!(!a.rt.is_over_encumbered(me));
+    a.tick();
+    assert_eq!(a.driver.combat.player_draw(&a.rt), Ok(()));
+    a.run(2.2, |_, _| false);
+    let eye = Vec3::Z * 96.0;
+    assert!(a.driver.combat.player_loose(&mut a.rt, eye, Vec3::X).is_ok());
+    assert_eq!(a.rt.item_count(me, gear_id(ARROW)), 2);
+}
+
 /// The console's `strike` gives back only the health its brink took: a
 /// wounded ghost stays wounded.
 #[test]

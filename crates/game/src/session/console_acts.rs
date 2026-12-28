@@ -115,6 +115,26 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// `tgm` and `tcl`: the player's (UESP "Skyrim:Console"), off again
+    /// after a load.
+    pub(super) fn console_toggle(&mut self, name: &str, target: Option<&str>) -> Reply {
+        if let Some(word) = target
+            && self.console_ref(word)? != self.rt()?.player()
+        {
+            return Err("only the player's is done".into());
+        }
+        let on = |on| if on { "on" } else { "off" };
+        Ok(if name == "tgm" {
+            self.play.god = !self.play.god;
+            let god = self.play.god;
+            self.rt()?.set_god(god);
+            format!("god mode {}", on(god))
+        } else {
+            self.play.noclip = !self.play.noclip;
+            format!("collision {}", on(!self.play.noclip))
+        })
+    }
+
     /// `[<attacker>.]strike <ref> <weapon or spell>` (ours): the fight
     /// lands it on `target` to kill ([`crate::combat::console_strike`]).
     pub(super) fn console_strike(&mut self, by: &str, target: &str, with: &str) -> Reply {

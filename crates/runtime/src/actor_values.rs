@@ -685,6 +685,9 @@ impl State {
         if !(cost.is_finite() && cost > 0.0) {
             return 0.0;
         }
+        if self.is_god(actor) {
+            return cost;
+        }
         let set = self.av_settings();
         let fighting = self.fighting(actor);
         let Some(v) = self.actor_values(actor) else {
@@ -755,8 +758,9 @@ impl State {
         if self.reference(id).is_some_and(|r| r.dead) {
             return HitOutcome::Ignored;
         }
-        // A ghost and the invulnerable keep what they have.
-        if amount > 0.0 && self.unharmed(id) {
+        // A ghost and the invulnerable keep what they have, as the player
+        // does in god mode.
+        if amount > 0.0 && (self.unharmed(id) || self.is_god(id)) {
             let left = self.av_get(id, HEALTH);
             return left.map_or(HitOutcome::Ignored, HitOutcome::Damaged);
         }

@@ -4636,8 +4636,10 @@ impl Combat {
         // `ShouldAttackKill`: the blow takes the last of its health and
         // the blow can kill it (an essential actor bleeds out, a
         // protected one too unless the player strikes).
-        // Nor does a killmove play on a ghost or the invulnerable.
-        let can_die = !rt.is_ghost(target)
+        // Nor does a killmove play on a ghost, the invulnerable or the
+        // player in god mode.
+        let can_die = !(target == player && rt.god())
+            && !rt.is_ghost(target)
             && !rt.is_invulnerable(target)
             && may_be_killed(
                 rt.is_essential(target),
@@ -5130,7 +5132,8 @@ impl Combat {
         } else {
             archery::draw_power(held, speed).ok_or(NoShot::TooSoon)?
         };
-        if rt.remove_item(player, ammo.form, 1) == 0 {
+        // God mode's arrows do not run out.
+        if !rt.god() && rt.remove_item(player, ammo.form, 1) == 0 {
             return Err(NoShot::NoAmmo);
         }
         let skill = NAMES
