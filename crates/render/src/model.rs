@@ -13,12 +13,12 @@
 
 use std::collections::HashMap;
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use sky_nif::{BSSkyShaderProperty, BSWaterShaderProperty, Block, Mesh, Nif};
 
 use crate::error::Result;
 use crate::material::{Material, Shading};
-use crate::mesh::{Aabb, PackedMesh, Vertex, pack_mesh};
+use crate::mesh::{Aabb, Indices, PackedMesh, Vertex, pack_mesh};
 use crate::skin::{MorphVertex, ShapeSkin};
 
 /// Objects named `EditorMarker` are editor-only helpers inside otherwise
@@ -366,6 +366,9 @@ pub struct Model {
     /// volumes, bone markers, particle emitter meshes. Nothing draws them
     /// (see the module docs); the crosshair's ray and the bounds take them.
     pub unshaded: Vec<ModelShape>,
+    /// The corners of the triangles of the shapes the NIF hides (editor
+    /// markers aside): no part of the model to draw or to size it by.
+    pub hidden: Vec<[Vec3; 3]>,
     /// Model-space bounds of every shape, those of `unshaded` included.
     pub bounds: Option<Aabb>,
     /// Set once [`Model::set_weight_sibling`] attached a weight morph:
@@ -471,6 +474,7 @@ impl Model {
         Ok(Model {
             shapes,
             unshaded,
+            hidden: Vec::new(),
             bounds,
             weight_heavy: None,
             hangs_from,
@@ -542,6 +546,7 @@ impl Model {
         let flags = cull_flags(nif);
         let off = nif.undrawn(opts.harvested);
         let mut parts = Vec::new();
+        let mut hidden_triangles = Vec::new();
         let mut meshes = nif.meshes().collect::<std::result::Result<Vec<_>, _>>()?;
         morph_meshes(&mut meshes, morphs);
         for mut mesh in meshes {
@@ -549,7 +554,7 @@ impl Model {
                 .block(mesh.block)
                 .and_then(|b| b.av_object())
                 .is_some_and(|av| av.flags & 1 != 0);
-            if hidden || !keep(mesh.block) || off.get(mesh.block as usize) == Some(&true) {
+            if !keep(mesh.block) || off.get(mesh.block as usize) == Some(&true) {
                 continue;
             }
             let (marker, particles) = flags
@@ -557,6 +562,12 @@ impl Model {
                 .copied()
                 .flatten()
                 .unwrap_or((is_editor_marker_name(mesh.name.as_deref()), false));
+            if hidden {
+                if !marker {
+                    hidden_triangles.extend(corners(&mesh));
+                }
+                continue;
+            }
             if let Some(sky) = nif.get_ref::<BSSkyShaderProperty>(mesh.shader_property) {
                 if keep_sky_shape(marker, opts) {
                     let shape = SkyShape::from_property(sky);
@@ -580,7 +591,9 @@ impl Model {
                 parts.push((mesh, material, None));
             }
         }
-        Model::from_parts(parts, Some(nif), opts.draw_effects)
+        let mut model = Model::from_parts(parts, Some(nif), opts.draw_effects)?;
+        model.hidden = hidden_triangles;
+        Ok(model)
     }
 
     /// Whether any shape is skinned.
@@ -647,6 +660,25 @@ impl Model {
     pub fn world_bounds(&self, m: &Mat4) -> Option<Aabb> {
         self.bounds.map(|b| b.transformed(m))
     }
+}
+
+/// The corners of `mesh`'s triangles, in model space.
+fn corners(mesh: &Mesh) -> Vec<[Vec3; 3]> {
+    let Ok(packed) = pack_mesh(mesh) else {
+        return Vec::new();
+    };
+    let at = |i: usize| {
+        let v = packed.vertices.get(i)?;
+        Some(packed.transform.transform_point3(Vec3::from(v.position)))
+    };
+    let indices: Vec<usize> = match &packed.indices {
+        Indices::U16(v) => v.iter().map(|&i| usize::from(i)).collect(),
+        Indices::U32(v) => v.iter().map(|&i| i as usize).collect(),
+    };
+    let triangles = indices.as_chunks::<3>().0.iter();
+    triangles
+        .filter_map(|&[a, b, c]| Some([at(a)?, at(b)?, at(c)?]))
+        .collect()
 }
 
 /// The most vertices [`sibling_order`] compares for one shape. Ours: a

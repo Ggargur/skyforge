@@ -56,6 +56,22 @@ the list starts with nothing selected; the menu selects the first topic so Enter
 choosing it. A fade-out the movie never ends (it never calls `CloseMenu`) closes the menu after
 3 seconds (`TODO(unverified)`: the number; the vanilla fade lasts about half a second).
 
+## Talking objects
+
+A talking activator (`TACT`; CK wiki "TalkingActivator") is talked to like a person when it
+has a name: the crosshair says "Talk" and the name (the verb is `TODO(unverified)`), and
+activating it, by the key or by a script's `Activate` with the player (CK wiki "Activate -
+ObjectReference"; the Whispering Door's script does that), opens the conversation. Its voice
+type is its base's `VNAM` (UESP "Skyrim Mod:Mod File Format/TACT") and its lines are heard
+from where it lies. Conditions such as `GetIsID` hold for it. No face, head or body moves, and
+walking away ends the talk 400 units beyond where it began (`TODO(unverified)`). A disabled
+one's line is cut. A response with an `ANAM` speaker takes that NPC's voice, whatever says it
+(CK wiki "Topic Info", "Speaker"), which is how the markers of the masters speak.
+
+The Augur of Dunlain's model draws only effect shapes, which the crosshair's ray passes. A
+talking activator with nothing to meet is met on the shapes its model hides
+(`TODO(unverified)`: what the original's pick meets there).
+
 ## Faces, turning, scripted lines
 
 - **Lip sync.** The `.lip` section of the FUZ file is parsed by `sky-audio` (`Lip`): a
@@ -309,7 +325,7 @@ per session (a load clears them). The masters have 311 `HIT_`, 140 `DETH`, 76 `B
 
 A `SCEN` record ([`scene.rs`](../crates/records/src/scene.rs),
 [`scenes.rs`](../crates/runtime/src/scenes.rs)) is phases, each with start and completion
-conditions, and actions inside them: an actor says a topic, an actor runs a package, a timer
+conditions, and actions inside them: an actor (or an [object](#talking-objects)) says a topic, an actor runs a package, a timer
 runs. A scene starts with its quest when its flags say so, or with `Scene.Start` and
 `ForceStart` (which skips the scene's conditions), and stops with `Scene.Stop`, with its quest,
 or when its last phase ends (stopping its quest too if its flags say so, once the end fragment

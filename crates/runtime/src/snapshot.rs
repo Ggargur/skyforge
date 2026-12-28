@@ -483,6 +483,8 @@ impl Runtime {
             // Empty between frames: the host seats them in the frame they
             // are made in.
             furniture_uses: _,
+            // Taken by the host the frame after.
+            player_talk: _,
         } = self;
         let vm = vm.snapshot();
         let mut attached: Vec<_> = attached.iter().map(|(&h, v)| (h, v.clone())).collect();
@@ -1096,6 +1098,7 @@ impl Runtime {
             .collect();
         self.teleports = snap.teleports.iter().copied().collect();
         self.furniture_uses.clear();
+        self.player_talk = None;
         let mut guard = lock(&self.shared);
         let st = &mut *guard;
 
