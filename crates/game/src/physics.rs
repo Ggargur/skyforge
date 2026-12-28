@@ -794,6 +794,22 @@ pub struct Rig {
     frame_times: std::collections::VecDeque<Duration>,
     /// Ragdolls handed to the scene at rest (not again until they move).
     ragdolls_resting: Vec<u64>,
+    /// Where the player's feet were as its body fell ([`Rig::fall`]):
+    /// while set it has a ragdoll and no capsule, and is not moved.
+    fallen: Option<Vec3>,
+}
+
+/// The key of the player's ragdoll: its reference's, as any corpse's (its
+/// capsule's is [`PLAYER`]).
+pub const PLAYER_BODY: u64 = crate::player_body::PLAYER_REF as u64;
+
+/// The scene's name of the actor whose ragdoll is `key`.
+fn ragdoll_key(key: u64) -> String {
+    if key == PLAYER_BODY {
+        crate::player_body::PLAYER_KEY.to_owned()
+    } else {
+        crate::adapt::actor_key(GlobalFormId(key))
+    }
 }
 
 impl Rig {
@@ -819,6 +835,7 @@ impl Rig {
             step_times: std::collections::VecDeque::new(),
             frame_times: std::collections::VecDeque::new(),
             ragdolls_resting: Vec::new(),
+            fallen: None,
         }
     }
 
@@ -890,7 +907,7 @@ impl Rig {
     /// there is resident (a load door, a fly-to-walk switch).
     pub fn teleport(&mut self, feet: Vec3) {
         self.player.teleport(feet);
-        if self.mode == Mode::Walk {
+        if self.mode == Mode::Walk && self.fallen.is_none() {
             let c = self.player.config();
             self.world.set_actor(PLAYER, feet, c.radius, c.height);
         }
@@ -959,6 +976,39 @@ impl Rig {
         }
     }
 
+    /// The player's body falls, as a dead actor's does: a ragdoll of the
+    /// skeleton `path` drawn at `xf`, from `pose` ([`CollisionWorld::add_actor_ragdoll`]),
+    /// pushed by what killed it. Its capsule leaves the world and it moves
+    /// no more until [`Rig::stand`].
+    pub fn fall(&mut self, path: &str, xf: Mat4, pose: &dyn Fn(&str) -> Option<Mat4>) {
+        self.fallen = Some(self.player.feet());
+        self.world.leave_all(PLAYER);
+        self.world.remove_actor(PLAYER);
+        self.world
+            .add_actor_ragdoll(PLAYER_BODY, path, xf, pose, Vec3::ZERO);
+    }
+
+    /// Where the player's feet were as it fell, while it lies.
+    pub fn fallen(&self) -> Option<Vec3> {
+        self.fallen
+    }
+
+    /// The fallen player stands again: its ragdoll goes, its capsule is
+    /// back where its feet now are.
+    pub fn stand(&mut self, scene: &mut dyn SceneSink) {
+        if self.fallen.take().is_none() {
+            return;
+        }
+        self.world.remove_ragdoll(PLAYER_BODY);
+        self.ragdolls_resting.retain(|&k| k != PLAYER_BODY);
+        scene.set_ragdoll(crate::player_body::PLAYER_KEY, None);
+        if self.mode == Mode::Walk {
+            let c = self.player.config();
+            self.world
+                .set_actor(PLAYER, self.player.feet(), c.radius, c.height);
+        }
+    }
+
     /// Runs the physics for a frame of `dt` seconds. `space_ready` says
     /// whether the cell under the player is loaded (the caller's streaming
     /// knows). Returns the feet position to draw. Never blocks.
@@ -988,6 +1038,10 @@ impl Rig {
     }
 
     fn walk_step(&mut self, input: &MoveInput, space_ready: bool) {
+        if self.fallen.is_some() {
+            self.player.hold();
+            return;
+        }
         if self.noclip {
             (self.held_since, self.stalled_since) = (None, None);
             self.player.noclip_step(input, STEP);
@@ -1083,7 +1137,7 @@ impl Rig {
             }
             if let Some((names, bones)) = self.world.ragdoll_bones(key) {
                 scene.set_ragdoll(
-                    &crate::adapt::actor_key(GlobalFormId(key)),
+                    &ragdoll_key(key),
                     Some(BonePose { names, bones }),
                 );
             }

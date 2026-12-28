@@ -118,6 +118,8 @@ impl<A: AudioOut> Session<A> {
         self.heads.clear(scene);
         self.trap_contacts.clear();
         self.killcam.forget();
+        // The dead player's body gets up with the game it lay in.
+        self.rig.stand(scene);
         // Its message boxes: one left up would hold the loaded world still.
         if let Some(ui) = self.ui.as_mut() {
             ui.clear_messages();

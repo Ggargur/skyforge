@@ -32,6 +32,7 @@ use sky_world::World;
 
 use crate::boot::VfsScripts;
 use crate::live::{FeetOf, LiveAi};
+use crate::physics::PLAYER_BODY;
 use crate::scripts::ScriptHost;
 
 /// The quicksave file in `dir`.
@@ -129,6 +130,8 @@ pub fn world_state(
     // A summon that died is taken out of the game when the save loads:
     // its ragdoll would be kept for nothing.
     ragdolls.retain(|r| summons.iter().all(|s| s.creature.0 != r.key));
+    // The player's body is its death's, which no save holds.
+    ragdolls.retain(|r| r.key != PLAYER_BODY);
     WorldState {
         ai: ai.map(LiveAi::memories).unwrap_or_default(),
         flights: ai.map(LiveAi::flight_memories).unwrap_or_default(),
@@ -143,10 +146,12 @@ pub fn world_state(
 /// simulation (bodies and ragdolls take their saved state as they come
 /// into the world).
 pub fn apply_world(
-    world: WorldState,
+    mut world: WorldState,
     ai: Option<&mut LiveAi>,
     collision: Option<&mut sky_physics::CollisionWorld>,
 ) {
+    // One would lie in wait for the player's next death.
+    world.ragdolls.retain(|r| r.key != PLAYER_BODY);
     if let Some(ai) = ai {
         ai.loaded(world.ai);
         ai.restore_flights(world.flights);
