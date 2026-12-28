@@ -2545,6 +2545,7 @@ fn swung(
     use sky_game::combat::swing::Press;
     // The last swing's graph states end.
     for _ in 0..(1.5 / DT) as usize {
+        f.rt.damage_actor_value(f.bandit.reference, "Stamina", 1000.0);
         player_frame(f, drawn, None);
     }
     let at = f
@@ -2565,6 +2566,9 @@ fn swung(
         t += DT;
         let due = again.is_some_and(|a| t >= a);
         let press = (due || (every && t < 0.2)).then_some(keys);
+        // Without stamina the bandit has no power attack or bash, which
+        // would stagger the player out of its swing.
+        f.rt.damage_actor_value(f.bandit.reference, "Stamina", 1000.0);
         if due {
             again = None;
         }
