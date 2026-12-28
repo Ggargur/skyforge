@@ -6,8 +6,12 @@
 //!     --test it object_sounds_real:: -- --ignored --nocapture
 //! ```
 
+use std::sync::Arc;
+
 use glam::Vec3;
 use sky_papyrus::ObjRef;
+use sky_ui::{UiAssets, UiLayer, UiOptions};
+use sky_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -111,6 +115,39 @@ fn a_door_is_heard_at_its_place_as_it_opens_and_shuts_and_not_after_a_load() {
     let from = asked(&r);
     r.console("00016072.activate");
     once(&mut r, from, "fx/drs");
+}
+
+/// Menus not loaded yet bring the loading screen, as in `loading_screen`.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_door_that_swings_under_the_loading_screen_is_not_heard_after_it() {
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    r.wait(120);
+    let vfs = Arc::new(Vfs::builder().build().expect("vfs"));
+    r.session.set_ui(UiLayer::stepped(
+        UiAssets::from_vfs(vfs),
+        None,
+        (1280, 720),
+        UiOptions::default(),
+    ));
+    r.until("the screen", 60, |s, _| s.loading_screen_up());
+    let from = asked(&r);
+    let id = sky_loadorder::GlobalFormId(0x000C_8FB9);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.activate(id, None);
+    r.wait(30);
+    assert!(r.session.loading_screen_up(), "it would prove nothing");
+    while !r.session.ui_mut().expect("ui").load_next() {}
+    r.until("the world", 60, |s, _| !s.loading_screen_up());
+    r.wait(60);
+    let late = played(&r, from, "fx/drs");
+    assert!(late.is_empty(), "{late:?}");
+    // It did swing: the next is its closing, heard.
+    let from = asked(&r);
+    r.console(&format!("{DOOR}.activate"));
+    once(&mut r, from, "close");
 }
 
 #[test]

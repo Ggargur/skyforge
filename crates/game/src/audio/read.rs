@@ -304,7 +304,9 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
 }
 
 /// The looping sound (`SNAM`) of an `MSTT`, `ACTI` or `LIGH` record (UESP
-/// "Skyrim Mod:Mod File Format/MSTT", "/ACTI", "/LIGH").
+/// "Skyrim Mod:Mod File Format/MSTT", "/ACTI", "/LIGH"). UESP calls a
+/// light's the "Holding Sound", the CK wiki ("Light") the object's sound:
+/// that a placed one is heard is TODO(unverified).
 fn base_loop(world: &World<'_>, base: GlobalFormId) -> Option<GlobalFormId> {
     world
         .with_record(base, |info, body| {

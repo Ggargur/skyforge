@@ -80,10 +80,9 @@ impl<A: AudioOut> Session<A> {
     // TODO(unverified): no public source says which of the original's
     // world sounds are held or muted under a menu.
     pub(super) fn update_audio(&mut self, dt: f32, world_dt: f32) {
-        // Taken whether or not they are heard. Nothing is under a loading
-        // screen.
+        // Taken whether or not there is audio to hear them.
         let swings = self.scripts.as_mut().map(|s| s.host.take_door_swings());
-        let swings = swings.filter(|_| !self.loading.up).unwrap_or_default();
+        let swings = swings.unwrap_or_default();
         let container = self.open_container_place();
         let Some(audio) = self.audio.as_mut() else {
             return;

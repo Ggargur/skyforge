@@ -140,6 +140,8 @@ main thread spends about 0.01 ms a frame on audio.
 - The flash brightness, the thunder delay and the player's cadence.
 - Whether a door or container plays its model's sound, its record's or
   both, and when in the swing.
+- Whether a placed light plays its `SNAM` (UESP: "Holding Sound") or only
+  a torch held in the hand does.
 - Where in a music track the playing position is: counted from the
   frames it is heard, not read back from the mixer.
 - The fade of a track cut at a cue point.
