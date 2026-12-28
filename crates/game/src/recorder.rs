@@ -531,6 +531,11 @@ pub fn encode(f: &Frame) -> String {
     out
 }
 
+/// A number of the mouse's: no file makes the view turn without end.
+fn number(word: &str) -> Option<f64> {
+    word.parse().ok().filter(|n: &f64| n.abs() <= 1e6)
+}
+
 /// The time step, whether the frame was waiting, and what the mouse and the
 /// keys did, of a line of `input.txt`. `None` for a line that is not one.
 pub fn decode(line: &str) -> Option<(f32, bool, Input)> {
@@ -548,8 +553,8 @@ pub fn decode(line: &str) -> Option<(f32, bool, Input)> {
         let mut word = || words.next();
         match kind {
             "C" => input.pointer.push(Pointer::Cursor {
-                x: word()?.parse().ok()?,
-                y: word()?.parse().ok()?,
+                x: number(word()?)?,
+                y: number(word()?)?,
             }),
             "B" => {
                 let button = match word()? {
@@ -562,11 +567,11 @@ pub fn decode(line: &str) -> Option<(f32, bool, Input)> {
                 input.pointer.push(Pointer::Button { button, pressed });
             }
             "M" => input.pointer.push(Pointer::Motion {
-                dx: word()?.parse().ok()?,
-                dy: word()?.parse().ok()?,
+                dx: number(word()?)? as f32,
+                dy: number(word()?)? as f32,
             }),
             "W" => input.pointer.push(Pointer::Wheel {
-                notches: word()?.parse().ok()?,
+                notches: number(word()?)? as f32,
             }),
             "F" => input.pointer.push(Pointer::FocusLost),
             "K" => input.keys.push(Key {
@@ -627,6 +632,9 @@ mod tests {
             "1e30\t0\tv",
             "0.1\t0\tv\tK 99999 1 0 0",
             "0.1\t0\tv\tM 1",
+            "0.1\t0\tv\tM NaN 0",
+            "0.1\t0\tv\tC 1e30 0",
+            "0.1\t0\tv\tW inf",
         ] {
             assert!(decode(bad).is_none(), "{bad}");
         }
