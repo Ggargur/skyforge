@@ -137,6 +137,10 @@ fn the_guard_stands_at_the_gate_and_his_lines_open_it() {
     r.quickload();
     at_the_gate(&mut r, false);
     let door = Vec3::new(19312.0, -7424.0, -3470.0);
+    // Put on the door's side of him: the talk left the player in front of
+    // him, and he faces the way he came back to his post.
+    r.console("player.moveto 000DC9E4 130 -150 0");
+    r.wait(60);
     r.walk_to(door, 150.0);
     r.face(door);
     for _ in 0..20 {
