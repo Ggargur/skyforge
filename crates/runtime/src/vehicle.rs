@@ -21,10 +21,30 @@ use crate::state::State;
 /// Most actors riding at once (the opening has ten).
 pub const MAX_RIDERS: usize = 64;
 
+/// Longest event kept as a rider's cart idle (the longest in `Skyrim.esm`
+/// has 31 characters).
+pub const MAX_CART_IDLE: usize = 64;
+
+fn untie(st: &mut State, rider: GlobalFormId) {
+    st.riders.remove(&rider);
+    st.cart_idles.remove(&rider);
+    st.cart_replay.remove(&rider);
+}
+
+/// A script told `actor`'s graph `event`: a rider's cart idle is kept, as a
+/// graph is not saved.
+pub(crate) fn heard(st: &mut State, actor: GlobalFormId, event: &str) {
+    let cart = (event.get(..8)).is_some_and(|p| p.eq_ignore_ascii_case("IdleCart"));
+    if cart && event.len() <= MAX_CART_IDLE && st.riders.contains_key(&actor) {
+        st.cart_idles.insert(actor, event.to_owned());
+        st.cart_replay.remove(&actor);
+    }
+}
+
 pub(crate) fn set_vehicle(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let rider = this_ref(st, c)?;
     let Some(vehicle) = form_arg(c, 0).filter(|&v| v != rider) else {
-        st.riders.remove(&rider);
+        untie(st, rider);
         return Ok(Value::None);
     };
     // Nor may the vehicle ride this actor, at any remove.
@@ -59,6 +79,18 @@ impl Runtime {
 
     /// Lets `rider` go, as `SetVehicle(None)`.
     pub fn leave_vehicle(&mut self, rider: GlobalFormId) {
-        lock(&self.shared).riders.remove(&rider);
+        untie(&mut lock(&self.shared), rider);
+    }
+
+    /// Tells `rider`'s graph the cart idle a load found it in, once it has
+    /// a graph to hear it.
+    pub fn replay_cart_idle(&mut self, rider: GlobalFormId) {
+        let st = &mut *lock(&self.shared);
+        if st.cart_replay.contains(&rider)
+            && let Some(event) = st.cart_idles.get(&rider)
+            && st.anim.send(rider, event)
+        {
+            st.cart_replay.remove(&rider);
+        }
     }
 }

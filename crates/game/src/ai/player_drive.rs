@@ -42,6 +42,8 @@ pub(super) struct Driven {
     left: Vec3,
     /// The heading the host was last told.
     yaw: f32,
+    /// The last one walked on foot: furniture turns the body at once.
+    walking: f32,
     /// The player took furniture itself since the walk began: the seats
     /// it holds are not the walk's to give up.
     pub(super) taken: bool,
@@ -85,7 +87,7 @@ impl AiDriver {
             self.driven = Driven::default();
             self.driven.ai = Ai::new(AiConfig::default());
             self.driven.left = spec.feet;
-            self.driven.yaw = spec.yaw;
+            (self.driven.yaw, self.driven.walking) = (spec.yaw, spec.yaw);
             let feet = on_nav(spec.feet);
             self.driven.ai.add(ActorSpec { feet, ..spec });
         } else if off.truncate().length() > MOVED.0 || off.z.abs() > MOVED.1 {
@@ -104,12 +106,24 @@ impl AiDriver {
     }
 
     /// Where the walk has the player's feet, and how far its heading
-    /// turned since the last call.
+    /// turned since the last call. None on furniture: the walk gives the
+    /// body its marker's heading at once, and the view turns with the body
+    /// as it gets on.
     pub fn player_walked(&mut self) -> Option<(Vec3, f32)> {
         let a = self.driven.ai.actors().first()?;
-        let (feet, yaw) = (a.feet(), a.yaw());
+        let (feet, yaw, on) = (a.feet(), a.yaw(), a.using().is_some());
         let turn = yaw - std::mem::replace(&mut self.driven.yaw, yaw);
+        if on {
+            return Some((feet, 0.0));
+        }
+        self.driven.walking = yaw;
         Some((feet, turn))
+    }
+
+    /// Where the walk headed on foot, last.
+    pub fn player_walk_heading(&self) -> Option<f32> {
+        self.driven.ai.actors().first()?;
+        Some(self.driven.walking)
     }
 
     /// The furniture the walk has got the player onto, for the player to

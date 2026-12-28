@@ -1555,6 +1555,24 @@ fn riders_twice_on_themselves_or_too_many_are_refused() {
 }
 
 #[test]
+fn cart_idles_twice_too_long_or_too_many_are_refused() {
+    use sky_runtime::vehicle::{MAX_CART_IDLE, MAX_RIDERS};
+    let order = world();
+    let idle = |rider: u32| (gid(rider), "IdleCartDriverIdle".to_owned());
+    for idles in [
+        vec![idle(0x900), idle(0x900)],
+        vec![(gid(0x900), "x".repeat(MAX_CART_IDLE + 1))],
+        (0..=MAX_RIDERS as u32).map(|n| idle(0x1000 + n)).collect(),
+    ] {
+        let mut save = SaveGame::default();
+        save.runtime.cart_idles = idles;
+        let bytes = sky_save::write(&save, order.load_order());
+        let r = sky_save::read(&bytes, order.load_order());
+        assert!(matches!(r, Err(Error::Corrupt(_))), "{r:?}");
+    }
+}
+
+#[test]
 fn every_section_listed_twice_is_refused() {
     let order = world();
     let mut save = SaveGame {

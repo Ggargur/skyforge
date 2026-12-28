@@ -731,14 +731,21 @@ wheel under the bench's camera; ours takes neither.
 Furniture with the keyword `FurnitureForce1stPerson` (`000A56D7`, the
 default object `FFFP`: the two executioner's blocks) keeps the player in
 first person while on it, and the view from before is back once up. It is
-from the head bone as the graph's clips pose it, turned from its rest pose,
-so a head laid on the block sees the headsman on its side. The body and the
-first person arms are not drawn. The mouse turns the view about the
+from the first person skeleton's `Camera1st [Cam1]`, as the first person
+clips of the files the graph plays pose it (`_1stperson` has all five
+`AOExecutionee` clips), else from the head bone, turned from its rest pose.
+On the block it looks left, up and rolled by some 40 degrees, at the
+headsman and the tower Alduin lands on, as UESP's picture of it does
+(Skyrim:Unbound, `File:SR-quest-Unbound 12.jpg` and `13.jpg`, by eye). The
+head bone lies a quarter turn over and looks below level, with the dragon
+out of the picture. The camera only moves as the headsman's clips push the
+player down, so furniture sat down on by itself is seen from the eye. The
+body and the first person arms are not drawn. The mouse turns the view about the
 picture's own axes, where the scripts leave looking. Up again, the view is
-level and faces as the body does. The view key and the wheel
-wait, as under a bench's camera. TODO(unverified): that the original sees
-from that bone and no eye offset from it, hides the whole body and lets the
-mouse turn the view so.
+level and faces as the body does, but for what the mouse had turned it by,
+which is kept. The view key and the wheel
+wait, as under a bench's camera. TODO(unverified): that the original hides
+the whole body and lets the mouse turn the view so.
 
 Other furniture whose state raises no camera event (chairs, beds, the armor
 workbench) keeps the third-person view, which is also all that
@@ -750,6 +757,11 @@ Loading a save, going through a door, a scripted move and dying all
 forget the furniture: the marker is released, a pending request dropped,
 and the player is no longer held on it. A marker more than 2048 units from
 the player (`SEAT_REACH`) is never taken.
+
+A package's walk gives its body the marker's heading in one step. The view
+does not take that step: it turns the short way with the body as it gets on,
+and what the player had looked away from the walk's heading is kept, on the
+block too. A player told up before it was ever on looks where it did.
 
 TODO(unverified): no public source says how the game brings the player to
 the start of the enter clip, how it picks a side, or whether moving breaks

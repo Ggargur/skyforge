@@ -462,6 +462,9 @@ impl State {
         // A reset parts a cart and its horse.
         self.tethers.retain(|&cart, t| cart != id && t.horse != id);
         self.riders.retain(|&r, v| r != id && *v != id);
+        let riders = &self.riders;
+        self.cart_idles.retain(|r, _| riders.contains_key(r));
+        self.cart_replay.retain(|r| riders.contains_key(r));
     }
 
     /// A container that respawns empties and rolls its contents anew (a
