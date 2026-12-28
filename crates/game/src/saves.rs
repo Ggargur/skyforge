@@ -158,6 +158,14 @@ pub fn apply_world(
     }
 }
 
+/// The statics a save saw physics simulate (a log pushed away) go back to
+/// where their records place them.
+pub fn put_back_statics(world: &WorldState, runtime: &mut Runtime) {
+    for b in &world.bodies {
+        runtime.put_back_static(GlobalFormId(b.key));
+    }
+}
+
 /// A save loaded where no AI runs: the summons it lists cannot come
 /// back, and their references (made at play, kept with the runtime's)
 /// would stay in every later save, so they are taken out of `runtime`.

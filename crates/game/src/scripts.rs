@@ -495,6 +495,7 @@ impl Table {
                             emittance: d.emittance.map(|e| e.0),
                             alternate: d.alternate.clone(),
                             water: d.water.map(|w| w.0),
+                            still: d.still,
                         },
                     ));
                 }
@@ -2628,6 +2629,7 @@ mod tests {
                 model: model.to_owned(),
                 transform: at(x),
                 emittance: None,
+                still: false,
             }),
             light: None,
             enable_parent: None,

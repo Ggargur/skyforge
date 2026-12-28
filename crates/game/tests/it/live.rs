@@ -347,6 +347,7 @@ fn drawn_actor() -> CellRef {
             emittance: None,
             alternate: None,
             water: None,
+            still: false,
         }),
         light: None,
         enable_parent: None,

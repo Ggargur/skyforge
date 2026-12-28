@@ -357,6 +357,7 @@ fn a_worn_weapons_glow_plays_on_its_actor() {
         emittance: None,
         alternate: None,
         water: None,
+        still: false,
     }]);
     let mut settle = |scene: &mut Scene| {
         for _ in 0..40 {
@@ -404,6 +405,7 @@ fn a_change_of_gear_forks_the_face_anew() {
         emittance: None,
         alternate: None,
         water: None,
+        still: false,
     }]);
     let mut settle = |scene: &mut Scene| {
         for _ in 0..40 {

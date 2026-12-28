@@ -406,6 +406,7 @@ fn scan_interior(cell: &str, step: f32) -> ScanReport {
             emittance: None,
             alternate: None,
             water: None,
+            still: false,
         })
         .collect();
     for i in setup
