@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use sky_game::console_socket::ConsoleSocket;
-use sky_game::session::Input;
+use sky_game::session::{Input, Pointer, PointerButton};
 use tempfile::TempDir;
 use winit::keyboard::KeyCode;
 
@@ -111,6 +111,43 @@ fn the_socket_is_its_owners_and_touches_no_file_of_another_kind() {
     assert!(!path.exists());
 }
 
+/// The mouse buttons go down and up as a player's do, together with keys,
+/// and one two clients hold stays down for the longer of them.
+#[test]
+fn mouse_buttons_are_held_as_keys_are() {
+    let (_dir, path) = place();
+    let mut socket = ConsoleSocket::open(&path).expect("open");
+    let mut r = boot();
+    r.until("the scripts", 60, |s, _| s.runtime().is_some());
+    r.let_the_player_go();
+    let mut c = Client::new(&path);
+    let mut second = Client::new(&path);
+    c.send(b"keys 6 lmb w RMB lmb\n");
+    second.send(b"keys 2 lmb\n");
+    let (mut down, mut up, mut keys) = (Vec::new(), Vec::new(), 0);
+    for frame in 0..2000 {
+        let input = socket.drive(Some(&mut r.session));
+        for p in &input.pointer {
+            if let Pointer::Button { button, pressed } = *p {
+                let list = if pressed { &mut down } else { &mut up };
+                list.push((frame, button));
+            }
+        }
+        keys += input.keys.len();
+        r.step(&input);
+        if up.len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let buttons = |of: &[(i32, PointerButton)]| of.iter().map(|&(_, b)| b).collect::<Vec<_>>();
+    assert_eq!(buttons(&down), [PointerButton::Left, PointerButton::Right]);
+    assert_eq!(buttons(&up), [PointerButton::Left, PointerButton::Right]);
+    assert!(up[0].0 >= down[0].0 + 6, "{down:?} {up:?}");
+    assert_eq!(keys, 2, "w down and up");
+    assert_eq!(c.answer(&mut r, &mut socket), "ok held 6 frames");
+}
+
 #[test]
 fn requests_are_run_between_frames() {
     let (dir, path) = place();
@@ -127,7 +164,7 @@ fn requests_are_run_between_frames() {
     );
     // A refused line is an `err`, with the console's words.
     for (line, answer) in [
-        ("console tgm", "err tgm: not done yet"),
+        ("console tim", "err tim: not done yet"),
         ("console nosuch", "err unknown command: nosuch"),
         ("console getstage Nothing", "err getstage: no quest Nothing"),
     ] {

@@ -208,7 +208,7 @@ console's words.
 |---|---|
 | `ready` | `ok` while the player stands, with no load or trip under way: wait for it after a start, a quickload or `coc` |
 | `console <line>` | the console line, between two frames |
-| `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`. Answers once they are up |
+| `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`, and the mouse buttons `lmb` and `rmb`. Answers once they are up |
 | `wait <frames>` | answers after that many frames of the game (1 to 3600), with no key held |
 | `turn <dx> <dy>` | a mouse motion, in counts: how far it turns the eye is the player's sensitivity |
 | `look <path>` | the next presented frame, as a PNG at a full path where no file is. A hidden window presents none, and the request gives up |
@@ -242,8 +242,9 @@ needs no game and exits 0 whether or not the pictures differ.
 The keys named are physical ones, pressed as the player's are: what they do
 follows the bindings, and they reach whatever has the input, a menu too
 (`tilde` opens the console, where letters, digits and `space` type as on a US
-layout). The
-mouse buttons are not there yet. A hold counts on under a loading screen,
+layout). `lmb` and `rmb`
+go the window's own way, so in a menu they click where its cursor is, which no
+request moves yet. A hold counts on under a loading screen,
 while the game has let its keys go: after a door, wait for `ready` and hold
 again. A request is at most 4160 bytes. A game
 killed by a signal leaves the socket's file, and the next run replaces it.
