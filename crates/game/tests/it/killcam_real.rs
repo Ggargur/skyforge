@@ -260,3 +260,41 @@ fn a_refused_save_keeps_the_view_and_a_short_move_is_not_undone() {
     let gone = r.feet().distance(from);
     assert!((15.0..64.0).contains(&gone), "moved {gone}");
 }
+
+/// A killmove on the player is filmed too: its body is seen, it is not
+/// held as a killer is, and the shots go on past its death.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_killmove_on_the_player_is_filmed_through_its_death() {
+    let Some(mut r) = armed(false) else { return };
+    r.console("tgm");
+    let line = "killmove player pa_KillMove1HMDecap KillCamSlowFrontSideFarA";
+    r.console(&format!("{BANDIT}.{line}"));
+    let (mut filmed, mut dead) = (0, 0);
+    for frame in 0..200 {
+        let view = r.step(&Input::default());
+        let outside = view.camera.position.distance(r.session.camera().position) > 20.0;
+        if outside {
+            assert!(r.scene.has_actor(PLAYER_KEY), "frame {frame}");
+            filmed += 1;
+            dead += usize::from(r.session.is_dead());
+        }
+    }
+    assert!(filmed > 60 && dead > 0, "filmed {filmed}, {dead} of them dead");
+}
+
+/// A load ends the filming of the player's death.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_ends_the_filming_of_the_players_death() {
+    let Some(mut r) = armed(true) else { return };
+    r.quicksave();
+    r.console("tgm");
+    r.console(&format!("{BANDIT}.killmove player pa_KillMove1HMDecap"));
+    r.wait(60);
+    assert!(r.session.killcam_shot().is_some());
+    r.quickload();
+    r.wait(10);
+    assert_eq!(r.session.killcam_shot(), None);
+    assert!(!r.session.is_dead());
+}

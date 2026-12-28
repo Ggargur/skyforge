@@ -1,9 +1,10 @@
 //! The player's killmove as the session holds it: the camera of
-//! [`crate::killcam`] filming it, and the player standing where it began.
+//! [`crate::killcam`] filming it, whether the player kills or is killed,
+//! and the player standing where one of its own began.
 //!
 //! None of it is saved: a killmove is not ([`crate::combat::Combat::loaded`]).
-//! It goes with the pair's break, the player's death, a loading screen,
-//! another space and a load; a menu, the console and a save give the view
+//! It goes with the pair's break, a loading screen, another space, a load
+//! and the player's death (the killmove it dies by is filmed on); a menu, the console and a save give the view
 //! back and leave the pair playing.
 
 use glam::Vec3;
@@ -35,7 +36,10 @@ pub(super) struct KillCamera {
 }
 
 struct Pair {
+    killer: GlobalFormId,
     victim: GlobalFormId,
+    /// The player is the victim.
+    on_me: bool,
     /// Feet and yaw of the two, where the pair began.
     killer_at: (Vec3, f32),
     victim_at: (Vec3, f32),
@@ -107,7 +111,7 @@ impl KillCamera {
 
     /// Feet and yaw the player is held at while it kills.
     pub(super) fn held(&self) -> Option<(Vec3, f32)> {
-        let pair = self.pair.as_ref().filter(|p| !p.moved);
+        let pair = self.pair.as_ref().filter(|p| !p.moved && !p.on_me);
         pair.map(|p| p.killer_at)
     }
 
@@ -158,43 +162,58 @@ impl<A: AudioOut> Session<A> {
     /// given its shots.
     pub(super) fn update_killcam(&mut self, dt: f32) {
         let here = self.travel.current();
-        let dead = self.turn.is_dead() || self.loading.up;
-        let Some(ai) = self.ai.as_ref().filter(|_| !dead) else {
+        // The killmove the player dies by is filmed past its death.
+        let on_me = self.killcam.pair.as_ref().is_some_and(|p| p.on_me);
+        let gone = self.loading.up || (self.turn.is_dead() && !on_me);
+        let Some(ai) = self.ai.as_ref().filter(|_| !gone) else {
             return self.killcam.forget();
         };
         let Some(rt) = self.scripts.as_ref().and_then(|s| s.host.runtime()) else {
             return self.killcam.forget();
         };
         let me = rt.player();
-        let mut running = ai.driver.combat.killmoves().iter();
-        let running = running.find(|k| k.attacker == me);
-        let graph = ai.driver.player_graph();
+        let moves = ai.driver.combat.killmoves();
+        let running = (moves.iter().find(|k| k.attacker == me))
+            .or_else(|| moves.iter().find(|k| k.victim == me));
+        // The killer's graph: it says what films the pair, and plays it on.
+        let graph_of = |killer: GlobalFormId| match killer == me {
+            true => ai.driver.player_graph().map(|g| g.animator()),
+            false => ai.driver.animator(killer),
+        };
         // One running after the last one's blow is another pair.
         if let Some(k) = running
             && self
                 .killcam
                 .pair
                 .as_ref()
-                .is_none_or(|p| p.victim != k.victim || p.since.is_some())
+                .is_none_or(|p| {
+                    p.killer != k.attacker || p.victim != k.victim || p.since.is_some()
+                })
         {
-            let feet = self.rig.player().feet();
-            let killer_at = (feet, self.camera.yaw);
-            let victim_at = align(feet, self.camera.yaw, &k.pairing);
+            let killer_at = if k.attacker == me {
+                (self.rig.player().feet(), self.camera.yaw)
+            } else if let Some(a) = ai.driver.ai.actor(k.attacker) {
+                (a.feet(), a.yaw())
+            } else {
+                return self.killcam.forget();
+            };
+            let victim_at = align(killer_at.0, killer_at.1, &k.pairing);
+            let graph = graph_of(k.attacker);
             let first_person = !(self.view.third_person || self.furniture.busy());
-            let variable = |name: &str| graph.and_then(|g| g.animator().variable(name));
+            let variable = |name: &str| graph.and_then(|g| g.variable(name));
             let ray = |from, dir, max| self.rig.world.camera_ray(from, dir, max);
             let KillCamera {
                 tree, rng, forced, ..
             } = &mut self.killcam;
             let forced = forced.take();
             let who = Subjects {
-                subject: Some(me),
+                subject: Some(k.attacker),
                 target: Some(k.victim),
             };
             let camera = rt.with_queries(|inner| {
                 let mut q = CameraQueries {
                     inner,
-                    killer: me,
+                    killer: k.attacker,
                     victim: k.victim,
                     killer_at,
                     victim_at,
@@ -210,7 +229,9 @@ impl<A: AudioOut> Session<A> {
                 .and_then(Playback::new)
             });
             self.killcam.pair = Some(Pair {
+                killer: k.attacker,
                 victim: k.victim,
+                on_me: k.victim == me,
                 killer_at,
                 victim_at,
                 clip: k.clip.as_ref().map(|c| c.0),
@@ -241,7 +262,8 @@ impl<A: AudioOut> Session<A> {
             *since += dt;
         }
         let playing = pair.clip.is_some_and(|clip| {
-            graph.is_some_and(|g| g.clips().iter().any(|c| c.animation == clip))
+            graph_of(pair.killer)
+                .is_some_and(|g| g.clips().iter().any(|c| c.animation == clip))
         });
         let over = pair.since.is_some_and(|s| !playing || s > LINGER);
         if let Some(camera) = &mut pair.camera {
