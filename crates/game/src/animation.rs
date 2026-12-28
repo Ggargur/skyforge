@@ -205,6 +205,9 @@ pub const DROP_POSE: &str = "IdleForceDefaultState";
 /// Dragonborn's Tel Mithryn float furniture (`idletelvannitower_floatup`
 /// and `floatdown`) rides its clip about 2,100 units.
 pub const MAX_ROOT_OFFSET: f32 = 4096.0;
+
+/// The state of the vanilla human graph that holds the cart idles.
+pub(crate) const CART_STATE: &str = "Cart_State";
 /// The vanilla human graph's state of standing, walking and running.
 const STANDING_STATE: &str = "MT_Standing_State";
 /// Longest wait, once up, for the graph to fade out of the furniture
@@ -453,6 +456,9 @@ pub struct Animator {
     /// A move start or stop no state took yet: sent again while it still
     /// holds.
     unsent: Option<u16>,
+    /// The arm offset a cart's exit clip asked for, sent again once the
+    /// graph is out of the cart state ([`Animator::keep_cart_offset`]).
+    cart_offset: Option<u16>,
     /// Whether an enter event is sent until a state takes it
     /// ([`Animator::insist_on_enter`]), and the one not taken yet.
     insists: bool,
@@ -600,6 +606,7 @@ impl Animator {
             exit: None,
             settle: None,
             unsent: None,
+            cart_offset: None,
             insists: false,
             inhale: Default::default(),
             owed_enter: None,
@@ -750,6 +757,28 @@ impl Animator {
         }
     }
 
+    /// The cart exit clips of the vanilla human graph raise
+    /// `OffsetBoundStandingStart` or `...CartStart` before their end, while
+    /// the graph is still in its cart state, where the arm machines that
+    /// take them are not running: the event would be lost and the prisoner
+    /// would stand with his hands free. It is sent again once the graph has
+    /// left that state. TODO(unverified): how the original carries it over.
+    fn keep_cart_offset(&mut self) {
+        let p = &*self.project;
+        let asked = self.instance.raised().iter().copied().find(|&e| {
+            let name = p.events.get(usize::from(e));
+            name.is_some_and(|n| n.to_ascii_lowercase().starts_with("offsetboundstanding"))
+        });
+        if asked.is_none() && self.cart_offset.is_none() {
+            return;
+        }
+        if self.instance.active_states(p).iter().any(|s| s == CART_STATE) {
+            self.cart_offset = asked.or(self.cart_offset);
+        } else if let Some(e) = self.cart_offset.take() {
+            self.instance.send(e);
+        }
+    }
+
     /// What its graph has it hold.
     pub fn held(&self) -> &Held {
         &self.held
@@ -854,6 +883,7 @@ impl Animator {
         self.lunge = None;
         self.attack_sent = None;
         self.root_step = Offset::ZERO;
+        self.cart_offset = None;
     }
 
     /// Takes a graph playing its side of a pair out of it: the pair broke,
@@ -1289,6 +1319,7 @@ impl Animator {
         }
         self.sneaking.1 = sneaking;
         self.instance.update(p, dt);
+        self.keep_cart_offset();
         for &e in self.instance.raised() {
             if let Some(name) = p.events.get(usize::from(e)) {
                 self.nocked = nocked_after(self.nocked, name);

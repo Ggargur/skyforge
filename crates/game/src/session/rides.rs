@@ -17,11 +17,10 @@ use sky_loadorder::GlobalFormId;
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
 use crate::ai::Ride;
+use crate::animation::CART_STATE;
 use crate::audio::AudioOut;
 use crate::root_motion;
 
-/// The state of the vanilla human graph that holds the cart idles.
-const CART_STATE: &str = "Cart_State";
 const EXIT_EVENT: &str = "CartExit";
 const EXITED: &str = "ExitCartEnd";
 const HEAD: &str = "NPC Head [Head]";

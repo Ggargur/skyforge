@@ -296,6 +296,81 @@ fn project_with_root_motion() -> Arc<Project> {
     Arc::new(p)
 }
 
+/// [`project`] with a cart state, whose exit clip asks for the bound arms
+/// before its end and is left by `CartExit`, and the default state under a
+/// machine of the arms, as the human graph has them.
+fn project_with_a_cart() -> Arc<Project> {
+    project_built(true, 1.0, |g, c| {
+        let first = g.events.len() as i32;
+        let events = ["OffsetBoundStandingStart", "EnterCart", "CartExit"];
+        g.events.extend(events.map(String::from));
+        let [bound, enter, leave] = [first, first + 1, first + 2];
+        let to = |event, to_state| Transition {
+            event,
+            ..on("moveStart", to_state)
+        };
+        let [arms, bound_clip, exit] = [0, 1, 2].map(|n| g.nodes.len() as u32 + n);
+        let free = state(0, 1, vec![]);
+        let tied = state(1, bound_clip, vec![]);
+        g.nodes
+            .push(machine("Arms", vec![free, tied], vec![to(bound, 1)]));
+        g.nodes.push(looping("Animations\\male\\Bound.hkx"));
+        g.nodes.push(clip(
+            "Animations\\male\\CartExit.hkx",
+            ClipMode::SinglePlay,
+            vec![ClipTrigger {
+                local_time: -0.5,
+                event: bound,
+                relative_to_end: true,
+            }],
+        ));
+        if let NodeKind::StateMachine(root) = &mut g.nodes[0].kind {
+            root.states[0].generator = Some(arms);
+            let mut cart = state(10, exit, vec![to(leave, 0)]);
+            cart.name = "Cart_State".into();
+            root.states.push(cart);
+            root.wildcard.push(to(enter, 10));
+        }
+        for name in ["Bound", "CartExit"] {
+            c.animations.push(format!("Animations\\male\\{name}.hkx"));
+        }
+    })
+}
+
+/// The human graph's cart exit clips ask for the bound hands while the arm
+/// machines do not run: the offset is taken once the cart is left.
+#[test]
+fn the_bound_arms_a_cart_exit_asks_for_are_taken_after_the_cart() {
+    let mut p = (*project_with_a_cart()).clone();
+    for i in 7..9 {
+        p.set_length(i, 1.0);
+    }
+    let mut a = Animator::new(Arc::new(p), 0.0);
+    let run = |a: &mut Animator, n| {
+        for _ in 0..n {
+            a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        }
+    };
+    let tied = |a: &Animator| a.clips().iter().any(|c| c.animation == 7);
+    run(&mut a, 2);
+    assert!(a.send_event("EnterCart"));
+    run(&mut a, 15);
+    assert!(!tied(&a), "{:?}", a.states());
+    assert!(a.send_event("CartExit"));
+    run(&mut a, 3);
+    assert!(tied(&a), "{:?}", a.states());
+
+    // A load leaves what was asked behind.
+    let mut a = Animator::new(a.project().clone(), 0.0);
+    run(&mut a, 2);
+    a.send_event("EnterCart");
+    run(&mut a, 15);
+    a.stop_lunge();
+    a.send_event("CartExit");
+    run(&mut a, 3);
+    assert!(!tied(&a), "{:?}", a.states());
+}
+
 fn top(a: &Animator) -> u32 {
     a.clips().first().expect("a clip plays").animation
 }

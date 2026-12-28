@@ -466,6 +466,12 @@ idles hold the body at its seat from there. It neither walks nor falls.
 global wildcards of the behavior graph's cart machine. An exit idle walks
 the root out by the clip's root motion; when the clip is over the ride ends
 on the ground, the scripts get `ExitCartEnd` and the packages go on. The
+prisoners' exit clips also raise `OffsetBoundStandingStart` or
+`...CartStart` before their end, while the graph is still in its cart state
+where no arm machine runs: the event is sent again once the graph has left
+it, so they stand and walk with their hands bound (TODO(unverified): how the
+original carries it over). Graph states are not saved, so after a load
+into a new session their hands hang free. The
 player's view is from the head of the idle, turns with the cart, and the
 body is not drawn from there in first person. The way the seated player
 faces is the body's (`NPC COM`) in the idle; with no cart idle playing (not
