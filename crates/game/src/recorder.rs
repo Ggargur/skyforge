@@ -117,7 +117,8 @@ pub struct Recorder {
     /// When the player last did something.
     active: f64,
     writers: Vec<JoinHandle<()>>,
-    last_name: String,
+    /// The time of the last report asked for, and its number in it.
+    last_name: (String, u32),
 }
 
 impl Recorder {
@@ -152,7 +153,9 @@ impl Recorder {
         }
     }
 
-    pub fn push(&mut self, frame: Frame) {
+    pub fn push(&mut self, mut frame: Frame) {
+        // The times in a report are sums of these (`max` drops a NaN).
+        frame.dt = frame.dt.max(0.0).min(1.0);
         for p in &frame.input.pointer {
             match p {
                 Pointer::Button { button, pressed } => {
@@ -282,13 +285,20 @@ impl Recorder {
         words: &str,
         picture: Receiver<sky_save::Screenshot>,
     ) -> String {
-        let mut name = made.to_owned();
-        let mut n = 1;
-        while dir.join(&name).exists() || name <= self.last_name {
+        // The folder of one asked for just before may not be there yet.
+        let mut n = match &self.last_name {
+            (last, n) if last == made => n + 1,
+            _ => 1,
+        };
+        let numbered = |n| match n {
+            1 => made.to_owned(),
+            n => format!("{made}_{n:02}"),
+        };
+        while dir.join(numbered(n)).exists() {
             n += 1;
-            name = format!("{made}_{n:02}");
         }
-        self.last_name = name.clone();
+        let name = numbered(n);
+        self.last_name = (made.to_owned(), n);
         let copy = Recorder {
             options: self.options.clone(),
             frames: self.frames.clone(),

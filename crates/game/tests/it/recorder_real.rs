@@ -60,7 +60,7 @@ fn a_report_of_a_short_stretch_plays_again_to_about_the_same_place() {
     assert!(
         r.session
             .last_notice()
-            .is_some_and(|n| n.starts_with("Report saved: ")),
+            .is_some_and(|n| n.starts_with("Writing report ")),
         "{:?}",
         r.session.last_notice()
     );

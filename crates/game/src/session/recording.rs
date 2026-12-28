@@ -1,7 +1,7 @@
 //! What the session gives the playtest recorder ([`crate::recorder`]): the
 //! frames, what changed in them, the base saves, and the report the key and
-//! the console's `report` ask for. It reads what the session knows; it
-//! changes nothing of the game.
+//! the console's `report` ask for. It reads what the session knows; a base
+//! save does to the game only what taking any save does.
 
 use std::path::Path;
 use std::time::Instant;
@@ -235,7 +235,7 @@ impl<A: AudioOut> Session<A> {
         let (shutter, picture) = Shutter::pair();
         r.picture = Some(shutter);
         let name = r.recorder.report(dir, &made.to_string(), words, picture);
-        self.notify(&format!("Report saved: {name}"));
+        self.notify(&format!("Writing report {name}"));
         Ok(name)
     }
 
