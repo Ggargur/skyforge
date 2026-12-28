@@ -37,6 +37,7 @@ pub mod head_track;
 pub mod help;
 pub mod hit_effects;
 pub mod idles;
+pub mod killcam;
 pub mod impacts;
 pub mod inventory;
 pub mod item_menus;
