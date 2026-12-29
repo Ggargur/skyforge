@@ -185,8 +185,9 @@ fn worn_armor_masks_the_skin_and_hides_other_slots() {
     assert_eq!(a.parts[1].hidden_slots, slot(32));
     assert_eq!(a.parts[2].hidden_slots, worn);
     assert_eq!(
-        a.parts[4].hidden_slots, worn,
-        "head: hair hidden by the helmet"
+        a.parts[4].hidden_slots,
+        slot(31),
+        "head: hair hidden by the helmet, nothing by the cuirass"
     );
 }
 

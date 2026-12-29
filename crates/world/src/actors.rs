@@ -43,7 +43,8 @@
 //! * **Slot masking.** Each part carries the slots worn by *other* items
 //!   ([`AppearancePart::hidden_slots`]); the renderer hides the
 //!   dismemberment partitions of the part that fall in those slots (the
-//!   hair partition under a hood, for instance).
+//!   hair partition under a hood, for instance). Parts of the head only
+//!   look at the slots of the head ([`HEAD_SLOTS`]).
 //! * **Head.** The FaceGen head NIF of the NPC that provides the traits:
 //!   `meshes/actors/character/facegendata/facegeom/<plugin>/<id>.nif`, the
 //!   plugin that defines the NPC and its FormID without the load-order
@@ -659,6 +660,16 @@ pub struct WornArmor {
 
 /// Biped slot 39 (`BOD2` bit 9): a shield.
 pub const SHIELD_SLOT: u32 = 1 << 9;
+
+/// The biped slots that can hide parts of a head: 30 (head), 31 (hair), 41
+/// (long hair), 42 (circlet) and 43 (ears).
+///
+/// What is worn on the body must not count here: the game's own hairline
+/// `hairline04.nif`, on 56 FaceGen heads, is marked 132, and mods mark eyes,
+/// brows, lashes and mouths as slot 32. TODO(unverified): which slots exactly
+/// the game looks at; these are the ones all other partitions of the game's
+/// heads use.
+pub const HEAD_SLOTS: u32 = 1 | 1 << 1 | 1 << 11 | 1 << 12 | 1 << 13;
 
 impl WornArmor {
     pub fn is_shield(&self) -> bool {
@@ -1462,7 +1473,7 @@ pub fn resolve_appearance_with(
         parts.push(AppearancePart {
             model: head,
             weighted: false,
-            hidden_slots: worn_slots,
+            hidden_slots: worn_slots & HEAD_SLOTS,
             kind: PartKind::Head,
             addon: None,
             textures: Vec::new(),
@@ -1472,7 +1483,7 @@ pub fn resolve_appearance_with(
         });
     } else {
         let at = parts.len();
-        parts.extend(head_parts(db, &traits, &race, sex, worn_slots));
+        parts.extend(head_parts(db, &traits, &race, sex, worn_slots & HEAD_SLOTS));
         let is_face = |h: HeadPartInfo| h.model.is_some().then_some(h.part_type);
         let face = head_part_list(db, &traits, &race, sex)
             .into_iter()

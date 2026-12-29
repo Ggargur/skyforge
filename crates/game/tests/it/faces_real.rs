@@ -13,9 +13,12 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 use sky_game::adapt;
 use sky_loadorder::GlobalFormId;
+use sky_nif::Nif;
+use sky_nif::blocks::{BSTriShape, NiSkinInstance};
+use sky_render::skin::slot_bit;
 use sky_render::{FlyCamera, Gpu, Instance, Offscreen, Renderer, Scene, ShadingSpace};
 use sky_world::World;
-use sky_world::actors::{ActorRecords, Appearance, Form, PartKind};
+use sky_world::actors::{ActorRecords, Appearance, Form, HEAD_SLOTS, PartKind};
 
 const MASTERS: [&str; 5] = [
     "Skyrim.esm",
@@ -101,6 +104,66 @@ fn percentile(sorted: &[f32], p: f64) -> f32 {
 /// Every vanilla human NPC: the head built from its head parts and face
 /// morphs has the FaceGen head's shapes (one per head part, named after
 /// it) and, vertex for vertex, its positions.
+/// The dismemberment partitions on the game's head parts and FaceGen heads
+/// fall in [`HEAD_SLOTS`] or in no slot, but for one: a hairline is marked
+/// 132, the body's slot, and must not go when its owner wears a cuirass.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn heads_use_the_slots_of_the_head_but_for_a_hairline() {
+    let dir = data_dir();
+    let vfs = vanilla_vfs(&dir);
+    let world = World::open(&dir, &MASTERS).expect("world");
+    let mut models: Vec<String> = world
+        .ids_with_signature(*b"HDPT")
+        .into_iter()
+        .filter_map(|id| match ActorRecords::form(&world, id) {
+            Some(Form::HeadPart(h)) => h.model,
+            _ => None,
+        })
+        .collect();
+    models.extend(
+        vfs.list("meshes/actors/character/facegendata/facegeom/")
+            .filter(|p| p.ends_with(".nif"))
+            .map(str::to_owned),
+    );
+    models.sort_unstable();
+    models.dedup();
+    let mut read = 0;
+    let mut parts: BTreeMap<u16, usize> = BTreeMap::new();
+    let mut outside: BTreeMap<(u16, String), usize> = BTreeMap::new();
+    for path in &models {
+        let Some(nif) = vfs.read(path).ok().and_then(|b| Nif::parse(&b).ok()) else {
+            continue;
+        };
+        read += 1;
+        for shape in (0..nif.blocks().len() as u32).filter_map(|i| nif.get::<BSTriShape>(i)) {
+            let skin = nif.get_ref::<NiSkinInstance>(shape.skin);
+            for part in skin
+                .and_then(|s| s.dismember_partitions.as_ref())
+                .into_iter()
+                .flatten()
+            {
+                *parts.entry(part.body_part).or_default() += 1;
+                if slot_bit(part.body_part).is_some_and(|b| b & !HEAD_SLOTS != 0) {
+                    let name = shape.av.net.name.clone().unwrap_or_default();
+                    *outside.entry((part.body_part, name)).or_default() += 1;
+                }
+            }
+        }
+    }
+    println!("{read} of {} head models read", models.len());
+    println!("body parts of their partitions: {parts:?}");
+    println!("outside the head's slots: {outside:?}");
+    assert!(read > 2500, "{read}");
+    assert!(!outside.is_empty());
+    assert!(
+        outside
+            .keys()
+            .all(|(part, name)| *part == 132 && name.to_lowercase().contains("hairline")),
+        "{outside:?}"
+    );
+}
+
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn morph_built_heads_match_facegen() {

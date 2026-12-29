@@ -27,7 +27,9 @@ For each placed NPC, `sky-world` resolves:
    [report of gaps in the arms](https://afktrack.afkmods.com/index.php?a=issues&i=22097)
    under unpatched Skyrim SE blames the conversion of the meshes. That the
    original pairs by number is inferred from it, not stated anywhere.
-5. Biped slot masking.
+5. Biped slot masking. Parts of the head look only at the slots of the head: a
+   cuirass takes no hairline or eyes marked as slot 32 away (unverified which
+   slots the original looks at).
 6. The head: the FaceGen file if there is one, else a head built from head
    parts.
 
