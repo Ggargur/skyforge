@@ -283,8 +283,13 @@ fn swing_lands(w: &mut Walker, foe: GlobalFormId, yaw: f32) -> bool {
     for _ in 0..20 {
         move_before(w, foe, yaw);
         w.run(0.3);
-        while w.r.session.player_staggered() {
-            w.run(0.1);
+        // The graph takes no attack in the frame after its stagger's end.
+        loop {
+            let free = !w.r.session.player_staggered();
+            w.r.wait(2);
+            if free && !w.r.session.player_staggered() {
+                break;
+            }
         }
         move_before(w, foe, yaw);
         let rt = w.r.session.runtime().expect("scripts");
