@@ -553,17 +553,25 @@ const NEXT_QUEST: [GlobalFormId; 2] = [GlobalFormId(0x0002_BF9C), GlobalFormId(0
 
 /// From the store room on: the torture room, where the torturer dies (380),
 /// the levers and the bridge by the water (400 to 500), the spiders' nest,
-/// the bear and the way out (700, 800), where `MQ102` starts.
+/// the bear and the way out (700, 800), where `MQ102` starts. After Ralof
+/// the player is set down beside him past the torture room: the test's
+/// walker is now and then caught on its furniture (#288).
 fn way_out(r: &mut Headless, side: Side, mut follower: Follower) {
     follow_to(r, side, &mut follower, 380);
     load_here(r, side, "torture room", false);
-    // Ralof's side kills him; Hadvar's finds him alive.
+    follower.moved();
     if side == Side::Ralof {
+        // Ralof's side kills him; Hadvar's finds him alive.
         let torturer = alias(r, 71);
         let rt = r.session.runtime().expect("scripts");
         assert!(rt.is_dead(torturer), "the torturer lives");
+        // He goes ahead and waits; the console sets the player beside him.
+        follower.stand(r, 900);
+        let guide = alias(r, side.guide());
+        r.console(&format!("player.moveto {:08x}", guide.0));
+        follower.stand(r, 60);
+        follower.moved();
     }
-    follower.moved();
     for (stage, name) in [(500, "bridge"), (700, "cave")] {
         follow_to(r, side, &mut follower, stage);
         load_here(r, side, name, false);
