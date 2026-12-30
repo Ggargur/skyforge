@@ -660,9 +660,12 @@ impl<A: AudioOut> Session<A> {
             self.rig.stand(scene);
             self.player_body.fall_wait = 0.0;
         }
+        if !self.death_view() || self.rig.fallen().is_some() {
+            return;
+        }
         // Just moved, the scene's pose is still of the place left behind;
         // and no floor holds a body before the collision there is in.
-        if moved || !self.death_view() || self.rig.fallen().is_some() {
+        if moved || self.rig.is_held() {
             return;
         }
         let pose = scene

@@ -3,6 +3,7 @@
 
 use glam::Vec3;
 use sky_game::adapt::EYE_HEIGHT;
+use sky_game::physics::RESIDENT_RADIUS;
 use sky_game::player::Act;
 use sky_game::player_body::{PLAYER_KEY, PLAYER_REF, VIEW_MODEL_KEY};
 use sky_game::session::Input;
@@ -250,7 +251,12 @@ fn a_body_taken_through_a_door_falls_where_it_arrives() {
     r.until("the second fall", 1200, |s, _| {
         s.collision().ragdoll(u64::from(PLAYER_REF)).is_some()
     });
-    let places = r.session.collision().ragdoll_places(u64::from(PLAYER_REF));
+    let collision = r.session.collision();
+    assert!(
+        collision.resident_around(r.feet(), RESIDENT_RADIUS),
+        "it falls before the floor is in"
+    );
+    let places = collision.ragdoll_places(u64::from(PLAYER_REF));
     let off = places.expect("a ragdoll")[0] - r.feet();
     assert!(off.length() < 150.0, "it falls {off} from the feet");
     r.wait(240);
