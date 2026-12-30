@@ -6,7 +6,9 @@ rest is reference.
 ## The one hard rule
 
 Skyforge is an independent reimplementation. **Do not disassemble or decompile
-the game's executable, and do not copy or translate its code from anywhere.**
+the game's native binaries, do not work from a published listing of their code
+or from leaked material, and do not copy or translate code from the game or from
+a reverse-engineering project.**
 Facts that others have published about the engine, such as CommonLibSSE's
 layouts and enums, may be used if you name the source. Do not commit game data.
 

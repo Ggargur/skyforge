@@ -11,14 +11,14 @@ keeps its old name because many of them link to it.
 
 ## The rule
 
-**Facts may come from published research. Code may not come from Bethesda.**
+**Facts may come from published research. Code is never copied or translated.**
 
 Not allowed as a source, for code, comments, constants or documentation:
 
 - your own disassembly, decompilation or memory dump of `SkyrimSE.exe` or any
   other native game binary (`.exe`, `.dll`);
 - a listing of the game's native code that someone else published: disassembly,
-  decompiler output, or a port or translation of it;
+  decompiler output, or code that transcribes it;
 - leaked source code or internal documents.
 
 Do not contribute code written from such a listing, even in your own words.
@@ -48,7 +48,9 @@ documentation leaves out. It may be used, with these conditions:
 - **Take facts, not code.** Facts are names, enum values, flags, offsets, class
   layouts, constants, formulas, and the order in which things happen. Describe
   them in your own words and write your own code. Do not copy or translate the
-  project's code, whatever its licence.
+  project's code, whatever its licence. Some projects rewrite functions of the
+  engine in their own source: you may learn a formula or an order from one, but
+  do not follow its structure.
 - **It must be published openly by the people who did the work.** Read their
   description or their own source. If what they published is a listing of the
   game's native code, the rule above applies: leave it alone.
@@ -59,8 +61,8 @@ documentation leaves out. It may be used, with these conditions:
   AE and VR. Note which one the source describes.
 - **Check it where you can**, against the game's data or the running game. A
   published claim can be wrong, and a name does not prove what a value means.
-  What rests on such a source alone says so, and what is only inferred from a
-  name stays `TODO(unverified)`.
+  If a claim rests on such a source alone, say so where you use it. What is only
+  inferred from a name stays `TODO(unverified)`.
 
 ## The interface movies
 

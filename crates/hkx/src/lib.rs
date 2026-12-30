@@ -35,8 +35,9 @@
 //!
 //! Implemented from published descriptions; no Havok SDK or Bethesda code
 //! was used or consulted. The class descriptions have their origin in the
-//! game: see the second and third points, and `docs/clean-room.md` ("The
-//! animation files"), which allows them for this file format only.
+//! game: see the second and third points, and `docs/clean-room.md`
+//! ("Published reverse-engineering" and "The animation files") for the
+//! conditions.
 //!
 //! * the packfile layout (header, section headers, fixup tables, class
 //!   name records) as documented by the open-source hkxpack project

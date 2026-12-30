@@ -47,7 +47,7 @@
 //! TODO(unverified): no public page can be named that this description
 //! rests on and whose author says how they learned it, so it cannot be
 //! told whether it comes from documentation or, in the end, from Havok's
-//! or the game's programs (`docs/clean-room.md` asks for the former).
+//! or the game's programs (`docs/clean-room.md` asks for a named source).
 //! It was credited to notes of HavokLib / HavokMax and a forum, with no
 //! page and no record of what was read. What was looked at since (#348):
 //! the README and commit messages of HavokLib and HavokMax
