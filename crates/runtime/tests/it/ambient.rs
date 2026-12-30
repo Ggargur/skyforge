@@ -491,6 +491,21 @@ fn world_interactions_are_answered_from_the_package() {
     runs(&mut rt, 1, ALL_FLAGS);
     assert!(asks(&rt, 0, 0.0) && !asks(&rt, 0, 1.0));
     assert!(asks(&rt, 1, 1.0) && !asks(&rt, 1, 0.0));
+    // The player has no package to allow them.
+    let c = |value| Cond {
+        function: 503,
+        operator: Some(Operator::Equal),
+        or: false,
+        swap_subject_target: false,
+        against: Against::Float(value),
+        params: [Param::Number(0), Param::Number(0)],
+        run_on: RunOn::Subject,
+        reference: None,
+        param3: -1,
+        link_keyword: None,
+    };
+    assert!(rt.conditions_pass(rt.player(), &[c(0.0)]));
+    assert!(!rt.conditions_pass(rt.player(), &[c(1.0)]));
 }
 
 fn blow(rt: &Runtime, target: u32, damage: f32) -> Hit {

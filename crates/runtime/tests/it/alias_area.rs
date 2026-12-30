@@ -13,6 +13,8 @@ const FIRE: u32 = 0x870;
 const STONE: u32 = 0x871;
 const LIST: u32 = 0x880;
 const QUEST: u32 = 0xD00;
+/// A closest alias the player would pass, and one that takes any fire.
+const ANY: u32 = 0xD01;
 /// Fires, 300, 100 and 200 units from the player.
 const FAR: u32 = 0xA01;
 const NEAR: u32 = 0xA02;
@@ -81,7 +83,19 @@ fn plugin() -> Vec<u8> {
         alias(4, closest, &[ctda(EQ, 1.0, 71, FACT, 0)]),
     ]
     .concat();
-    f.extend(group(*b"QUST", 0, &record(b"QUST", 0, QUEST, &quest)));
+    // `GetDisabled == 0`: true of the player too.
+    let any = [
+        edid("Any"),
+        sub(b"DNAM", &dnam(0)),
+        alias(0, closest, &[ctda(EQ, 0.0, 35, 0, 0)]),
+        alias(1, LOADED, &fire),
+    ]
+    .concat();
+    let quests = [
+        record(b"QUST", 0, QUEST, &quest),
+        record(b"QUST", 0, ANY, &any),
+    ];
+    f.extend(group(*b"QUST", 0, &quests.concat()));
     let refs = [
         placed(b"REFR", FAR, 0, FIRE, 300.0),
         placed(b"REFR", NEAR, 0, FIRE, 100.0),
@@ -145,4 +159,28 @@ fn a_reference_nowhere_is_not_the_nearest() {
         assert!(rt.start_quest(gid(QUEST)));
         assert_eq!(rt.alias_ref(gid(QUEST), 0), Some(gid(MID)), "{bad}");
     }
+}
+
+/// The player is no bystander: he is not offered to the loaded area.
+#[test]
+fn the_player_does_not_fill_a_loaded_area_alias() {
+    let (mut rt, _) = run(&ALL);
+    assert!(rt.start_quest(gid(ANY)));
+    assert_eq!(rt.alias_ref(gid(ANY), 0), Some(gid(ROCK)));
+    let (mut rt, _) = run(&[]);
+    assert!(rt.start_quest(gid(ANY)));
+    assert_eq!(rt.alias_ref(gid(ANY), 0), None);
+}
+
+/// Without "Closest" it is any of the matches, not always the same one.
+#[test]
+fn without_closest_any_match_is_taken() {
+    let (mut rt, _) = run(&ALL);
+    let mut taken = std::collections::BTreeSet::new();
+    for _ in 0..60 {
+        assert!(rt.start_quest(gid(ANY)));
+        taken.extend(rt.alias_ref(gid(ANY), 1).map(|r| r.local_id()));
+        rt.stop_quest(gid(ANY));
+    }
+    assert_eq!(taken.into_iter().collect::<Vec<_>>(), [FAR, NEAR, MID]);
 }
