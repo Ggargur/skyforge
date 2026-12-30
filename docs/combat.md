@@ -250,7 +250,8 @@ weapon the gear holds counts, a bow an actor carries with its sword drawn too
 walk and run clips follow it. A creature whose clips have their own speed
 keeps the pace within a quarter of the slowed gait, and may slide when slowed
 further (frost). The game changes the player's speed only when its carried
-weight does (CK wiki "Actor Value"); here it changes at once. Flight, fast
+weight does (CK wiki "Actor Value"), and an NPC's only then or when it draws or
+sheathes a weapon (UESP "Skyrim:Slow", as a bug); here both change at once. Flight, fast
 travel's time and the turn rates are not scaled.
 
 ## Swings
@@ -342,8 +343,9 @@ cleared `bAttached` and `currentDefaultState`, so both are told again with the
 stagger: without them the graph takes no attack afterwards. Meanwhile its
 swing, draw, block, casts and shout end, and it can neither fight, sprint nor
 jump; it still walks (UESP "Skyrim:Combat", "Staggering", which wants that
-verified). A load ends a stagger: it is not saved. The console's `stagger`
-does it by hand.
+verified). On furniture or a ride it is not staggered, as that would take it
+out of the pose (TODO(unverified)). A load ends a stagger: it is not saved.
+The console's `stagger` does it by hand.
 
 TODO(unverified): the player follows the others' rule, so a power attack
 staggers through a block, and armor's weight counts for nothing. UESP

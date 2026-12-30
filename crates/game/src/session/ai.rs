@@ -821,6 +821,9 @@ impl<A: AudioOut> Session<A> {
         if self.turn.is_dead() {
             rt.edit_controls(|c| c.ai_driven = false);
         }
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        let seated = self.furniture.busy() || ai.driver.ride_pose(me).is_some();
+        self.turn.set_seated(seated);
         if self.furniture.busy() {
             self.play
                 .acts

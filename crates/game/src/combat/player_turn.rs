@@ -62,6 +62,8 @@ pub struct PlayerTurn {
     drawn: bool,
     /// The player swims ([`PlayerTurn::set_swimming`]).
     swimming: bool,
+    /// The player is on furniture or a ride ([`PlayerTurn::set_seated`]).
+    seated: bool,
     /// The attack buttons held.
     buttons: Buttons,
     /// `fInitialPowerAttackDelay`, set by the host.
@@ -91,6 +93,14 @@ impl PlayerTurn {
     pub fn set_swimming(&mut self, on: bool) {
         self.swimming = on;
         self.drawn &= !on;
+    }
+
+    /// The game says whether furniture (being got off too) or a ride has
+    /// the player's body: no stagger takes it out of that pose, which
+    /// would leave it standing in its chair. TODO(unverified): what the
+    /// original does with a blow on a seated player.
+    pub fn set_seated(&mut self, on: bool) {
+        self.seated = on;
     }
 
     /// A save is about to load: its death is over, and no reload is
@@ -359,7 +369,7 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     }
     let mut eye = f.eye;
     let can_act = !out.paralyzed && !f.turn.is_dead();
-    if can_act {
+    if can_act && !f.turn.seated {
         for told in f.driver.combat.take_player_stagger() {
             f.driver.player_act(told);
         }

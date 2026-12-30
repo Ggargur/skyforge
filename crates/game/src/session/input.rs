@@ -601,6 +601,8 @@ impl<A: AudioOut> Session<A> {
             held = MoveInput::default();
             jump = false;
         }
+        // Neither its body nor its graph.
+        jump &= !self.player_staggered();
         let sprint = self.sprint(&mut held);
         let mut input = move_input(&held, self.camera.yaw, jump);
         // Run is the other gait while held.
@@ -610,7 +612,7 @@ impl<A: AudioOut> Session<A> {
         input.pitch = self.camera.pitch;
         // A swimmer does not jump, nor does one the shout carries: its
         // clip would be cut.
-        jump &= !self.rig.swimming() && !self.rig.player().dashing() && !self.player_staggered();
+        jump &= !self.rig.swimming() && !self.rig.player().dashing();
         // On furniture the jump key only gets up.
         if jump
             && !self.play.noclip

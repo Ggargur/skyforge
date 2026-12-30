@@ -364,3 +364,22 @@ fn a_crafting_station_is_not_jumped_onto() {
     smooth(&path, from);
     assert!(off(path[path.len() - 1].0) < 1.0);
 }
+
+/// A stagger does not stand the body up in the chair it stays held to.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_stagger_leaves_the_seated_body_in_its_pose() {
+    let Some(mut r) = in_the_mare() else { return };
+    stand_by(&mut r, CHAIR, Side::Front, 120.0);
+    sit(&mut r, CHAIR, 6.0);
+    r.session
+        .console_checked("player.stagger")
+        .expect("staggers");
+    r.wait(60);
+    assert!(seated(&r, CHAIR) && !r.session.player_staggered());
+    let playing = clips(&r);
+    assert!(
+        playing.iter().any(|c| c.contains("chair_idle")),
+        "{playing:?}"
+    );
+}

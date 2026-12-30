@@ -2326,6 +2326,24 @@ fn a_blow_that_staggers_and_paralyses_lowers_the_block() {
     assert!(!a.driver.combat.player.blocking && !a.driver.combat.player_staggered());
 }
 
+/// Furniture or a ride has the body: its graph is told of no stagger.
+#[test]
+fn a_seated_player_is_not_staggered() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let mut turn = PlayerTurn::default();
+    for seated in [true, false] {
+        turn.set_seated(seated);
+        a.driver.combat.stagger_actor(player);
+        a.driver.told = Some(Vec::new());
+        acts(&mut a, &mut turn, Vec::new());
+        assert_eq!(a.driver.combat.player_staggered(), !seated);
+        let told = a.driver.told.take().expect("told");
+        assert_eq!(told.is_empty(), seated, "{told:?}");
+    }
+}
+
 #[test]
 fn a_two_handed_spell_is_cast_once_by_the_left_key_too() {
     let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));

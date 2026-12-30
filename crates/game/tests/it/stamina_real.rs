@@ -7,6 +7,7 @@ use sky_game::session::Input;
 use crate::common::real::{Place, start};
 use crate::common::{DT, Headless};
 use sky_loadorder::GlobalFormId;
+use winit::keyboard::KeyCode;
 
 fn stamina(r: &Headless) -> f32 {
     let rt = r.session.runtime().expect("runtime");
@@ -223,6 +224,30 @@ fn the_player_staggers_in_both_views() {
         "it fights after the load: {}",
         stamina(&r)
     );
+}
+
+/// The jump key does not lift a staggered player off the ground.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_staggered_player_does_not_jump() {
+    let Some(mut r) = start(Place::Cell("RiverwoodSleepingGiantInn"), |_| {}) else {
+        return;
+    };
+    r.wait(120);
+    for staggered in [true, false] {
+        assert!(r.session.player_grounded());
+        if staggered {
+            say(&mut r, "player.stagger");
+        }
+        r.tap(KeyCode::Space);
+        let mut left = false;
+        for _ in 0..20 {
+            r.wait(1);
+            left |= !r.session.player_grounded();
+        }
+        assert_eq!(left, !staggered);
+        r.wait(120);
+    }
 }
 
 /// Over a second, after half a second to get going: how far the player
