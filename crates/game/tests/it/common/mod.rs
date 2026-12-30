@@ -39,6 +39,18 @@ pub struct Headless {
     pub dir: tempfile::TempDir,
 }
 
+/// No test over a game may end with the player having said a bystander's
+/// line: scenes and barks never have him as speaker, unless the data names
+/// him by a forced or unique alias. None of the tests plays such a line.
+impl Drop for Headless {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let n = self.session.player_lines();
+            assert_eq!(n, 0, "the player said {n} lines (see the `say` log)");
+        }
+    }
+}
+
 pub fn boot() -> Headless {
     boot_from(0, |_| {})
 }
