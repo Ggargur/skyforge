@@ -18,4 +18,4 @@ body:
     id: result
     attributes:
       label: Result
-      description: What the original game does, if you checked. Observation only; nothing from the executable.
+      description: What the original game does, if you checked. Observation, or a link to published research; no disassembly or decompiled code.
