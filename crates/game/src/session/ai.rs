@@ -643,8 +643,9 @@ impl<A: AudioOut> Session<A> {
 
     /// The dead player falls as a dead actor does, from the pose its body
     /// is drawn in; alive again (a load), or moved from where it fell, it
-    /// stands. A body not drawn yet (it died in first person) is awaited
-    /// for [`FALL_WAIT`], then falls from the skeleton's rest pose.
+    /// stands, to fall again where it now is once the collision there is
+    /// in. A body not drawn yet (it died in first person) is awaited for
+    /// [`FALL_WAIT`], then falls from the skeleton's rest pose.
     fn fall_dead_player(
         &mut self,
         dt: f32,
@@ -653,12 +654,15 @@ impl<A: AudioOut> Session<A> {
         scene: &mut dyn SceneSink,
     ) {
         use crate::player_body::{PLAYER_KEY, player_appearance, player_recipe};
-        let moved = |at: Vec3| at != self.rig.player().feet();
-        if !self.turn.is_dead() || self.rig.fallen().is_some_and(moved) {
+        let feet_now = self.rig.player().feet();
+        let moved = self.rig.fallen().is_some_and(|at| at != feet_now);
+        if !self.turn.is_dead() || moved {
             self.rig.stand(scene);
             self.player_body.fall_wait = 0.0;
         }
-        if !self.death_view() || self.rig.fallen().is_some() {
+        // Just moved, the scene's pose is still of the place left behind;
+        // and no floor holds a body before the collision there is in.
+        if moved || !self.death_view() || self.rig.fallen().is_some() {
             return;
         }
         let pose = scene

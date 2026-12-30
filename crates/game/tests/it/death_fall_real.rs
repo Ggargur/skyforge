@@ -220,3 +220,39 @@ fn a_fall_that_kills_leaves_the_body_on_the_floor() {
     assert!(r.session.is_dead());
     assert!((0.0..30.0).contains(&hips(&r)), "{}", hips(&r));
 }
+
+/// Dead on its way through a door, the body falls where the door leads,
+/// not where it was drawn before.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_body_taken_through_a_door_falls_where_it_arrives() {
+    let Some(mut r) = start(Place::Cell("EmbershardMine01"), |c| c.third_person = true) else {
+        return;
+    };
+    r.wait(90);
+    r.console("player.kill");
+    r.until("the fall", 180, |s, _| {
+        s.collision().ragdoll(u64::from(PLAYER_REF)).is_some()
+    });
+    // As the scene tells the pose the body is drawn in.
+    let me = u64::from(PLAYER_REF);
+    let (names, bones) = r.session.collision().ragdoll_bones(me).expect("its bones");
+    let drawn = r.scene.motions[PLAYER_KEY].0.inverse();
+    for (name, bone) in names.iter().zip(bones) {
+        let node = (PLAYER_KEY.to_owned(), name.clone());
+        r.scene.model_nodes.insert(node, drawn * bone);
+    }
+    let (space, before) = (r.session.space(), r.feet());
+    r.session.use_nearest_door();
+    r.until("the arrival", 1200, |s, _| s.space() != space);
+    assert!(r.session.is_dead(), "the load came first");
+    assert!(r.feet().distance(before) > 500.0);
+    r.until("the second fall", 1200, |s, _| {
+        s.collision().ragdoll(u64::from(PLAYER_REF)).is_some()
+    });
+    let places = r.session.collision().ragdoll_places(u64::from(PLAYER_REF));
+    let off = places.expect("a ragdoll")[0] - r.feet();
+    assert!(off.length() < 150.0, "it falls {off} from the feet");
+    r.wait(240);
+    assert!((-5.0..45.0).contains(&hips(&r)), "{}", hips(&r));
+}

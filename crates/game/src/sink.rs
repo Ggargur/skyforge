@@ -1262,6 +1262,20 @@ impl SceneSink for RecordingScene {
         self.motions.insert(key.to_owned(), (transform, pose));
     }
 
+    /// The nodes of [`RecordingScene::model_nodes`], where the actor was
+    /// last drawn.
+    fn actor_pose(&self, key: &str) -> Option<BonePose> {
+        let at = self.motions.get(key)?.0;
+        let (names, bones): (Vec<String>, Vec<Mat4>) = (self.model_nodes.iter())
+            .filter(|((actor, _), _)| actor == key)
+            .map(|((_, node), m)| (node.clone(), at * *m))
+            .unzip();
+        (!names.is_empty()).then(|| BonePose {
+            names: names.into(),
+            bones,
+        })
+    }
+
     fn actor_ready(&mut self, _recipe: &sky_render::ActorRecipe) -> bool {
         !self.actors_loading
     }

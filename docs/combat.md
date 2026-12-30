@@ -1006,7 +1006,8 @@ is third person, about the body, and the arms go (UESP, "Skyrim:First Time
 Players": a third person view of the death, then the latest save). One that
 died in first person waits up to a second for its body to be drawn, and then
 falls from the skeleton's rest pose. While it lies it has no capsule and does
-not move; a script that moves it takes the body along, to fall there again. A
+not move; what moves it (the door it was going through as it died, a script)
+takes the body along, to fall there again once the collision there is in. A
 load stands it up. No save holds its body.
 
 TODO(unverified): that the crosshair goes; where the camera looks from; what
