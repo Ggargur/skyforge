@@ -4,7 +4,7 @@
 //!
 //! Names and arguments are the original console's (UESP "Skyrim:Console";
 //! CK wiki "Category:Console Commands"); `state`, `near`, `frames`, `ai`,
-//! `lookat`, `cam`, `slowdisk` and `strike` are ours. This module reads
+//! `lookat`, `cam`, `slowdisk`, `report` and `strike` are ours. This module reads
 //! the line, `session/console.rs` carries it out.
 
 /// Longest line taken.
@@ -23,6 +23,11 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         &["near"],
         "[radius] [kind]",
         "references round the player, nearest first",
+    ),
+    (
+        &["report"],
+        "[words]",
+        "keeps the last minutes of play in a report, with the words",
     ),
     (
         &["frames"],

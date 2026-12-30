@@ -660,6 +660,8 @@ impl Runtime {
             // Found again from the fragments and commands on a restore.
             stopping: _,
             world: _,
+            // The playtest recorder's, of this run alone.
+            stages_set: _,
         } = &mut *guard;
         let barter = barter.snapshot();
         let books = books.snapshot();

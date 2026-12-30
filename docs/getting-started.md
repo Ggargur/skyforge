@@ -104,6 +104,20 @@ What only the viewer has:
 | F4 | Put the next spell known in the right hand |
 | F6 | Power attack at once |
 | F7, F8 | With a weapon in each hand: swing both, the dual power attack |
+| F10 | Write a playtest report of the last minutes (below) |
+
+### When something goes wrong
+
+The viewer keeps the last few minutes of play by itself. Press **F10** when
+you see a bug or a slow place: a report is written and a message says its
+name. It works in menus and on the death screen. To add a line of your own,
+open the console (~) and type `report the door did not open`.
+
+Reports are folders in `reports`, beside the saves' folder, a few MiB each.
+They stay on your machine: nothing is sent anywhere. The newest 20 are kept;
+one with your words, or one you renamed, is never removed. Loading a save
+starts the recording again, so press F10 before you load.
+`skyforge-ctl report <folder>` reads one as text.
 
 ### The bindings file
 
@@ -182,6 +196,7 @@ ini.
 | `--no-ui` | No HUD or menus. Notifications and message boxes are logged |
 | `--no-prefetch` | Load doors fade to black while the destination loads |
 | `--no-autosave` | No autosave on load doors |
+| `--no-record` | The last minutes of play are not kept; F10 and the console's `report` write nothing |
 | `--no-nif-water` | Hide stream and pool meshes |
 
 ### Opt-in

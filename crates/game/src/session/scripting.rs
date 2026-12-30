@@ -239,6 +239,13 @@ impl<A: AudioOut> Session<A> {
                 a.handlers,
                 describe(&a.action)
             );
+            if let Some(r) = self.recording.as_mut() {
+                r.note(format!(
+                    "activate {:08x}: {}",
+                    a.target.local_id(),
+                    describe(&a.action)
+                ));
+            }
             // A body is searched like a container; a living actor
             // the player sneaks up on is pickpocketed.
             let rt = sc.host.runtime();

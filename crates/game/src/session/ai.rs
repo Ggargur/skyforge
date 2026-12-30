@@ -944,6 +944,24 @@ impl<A: AudioOut> Session<A> {
                 Some(&self.rig.world),
                 self.audio.as_mut(),
             );
+            if let Some(r) = self.recording.as_mut() {
+                let me = rt.player();
+                for l in &o.landed {
+                    let b = &l.blow;
+                    // A stream lands a little every frame.
+                    if (b.attacker == me || b.target == me)
+                        && !(b.kind == crate::combat::BlowKind::Spell && b.damage < 2.0)
+                    {
+                        r.note(format!(
+                            "hit: {:08x} struck {:08x} for {:.0}: {:?}",
+                            b.attacker.local_id(),
+                            b.target.local_id(),
+                            b.damage,
+                            b.outcome
+                        ));
+                    }
+                }
+            }
         }
         if !o.world_blows.is_empty() {
             let impacts = self

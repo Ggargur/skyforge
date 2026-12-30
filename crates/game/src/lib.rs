@@ -69,6 +69,7 @@ pub mod player_furniture;
 pub mod player_graph;
 pub mod progression_menus;
 pub mod quest_targets;
+pub mod recorder;
 pub mod root_motion;
 pub mod routes;
 pub mod saves;

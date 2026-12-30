@@ -1,3 +1,5 @@
 /target
 /graphify-out
 /.claude/worktrees
+# Playtest reports beside a `saves` folder here: the player's own.
+/reports

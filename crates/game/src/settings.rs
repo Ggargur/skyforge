@@ -252,6 +252,13 @@ impl Settings {
         v.or_else(default).unwrap_or(1.0)
     }
 
+    /// Every option and its value, a line each.
+    pub fn listing(&self) -> String {
+        (OPTIONS.iter())
+            .map(|o| format!("{} {}\n", o.0, self.get(o.0)))
+            .collect()
+    }
+
     pub fn on(&self, key: &str) -> bool {
         self.get(key) >= 0.5
     }

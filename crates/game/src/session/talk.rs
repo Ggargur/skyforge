@@ -178,7 +178,7 @@ pub(super) struct Scripted {
     /// The speaker's face files were asked for.
     warmed: bool,
     /// Said for an activation without the menu, begun in this space.
-    free: Option<SpaceKey>,
+    pub(super) free: Option<SpaceKey>,
 }
 
 impl Scripted {
