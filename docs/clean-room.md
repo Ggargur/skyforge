@@ -1,24 +1,27 @@
-# Clean-room policy
+# Source policy
 
-Skyforge is a reimplementation, not a decompilation. This is what keeps the
-project legal, and it is the project's one hard rule. It has a single exception,
-for the layout of the animation files, described below.
+Skyforge is an independent reimplementation: its code is its own, and none of it
+is copied or translated from Bethesda's. What others have published about how the
+engine works may be used as a source of facts.
+
+Until 29 December 2026 the policy was stricter, a clean room: published
+reverse-engineering was forbidden too, with one exception for the animation
+files. Module docs and pull requests from before then may still say so. The file
+keeps its old name because many of them link to it.
 
 ## The rule
 
-**Nothing in this repository may come from Bethesda's executable.**
+**Facts may come from published research. Code may not come from Bethesda.**
 
 Not allowed as a source, for code, comments, constants or documentation:
 
-- disassembly or decompilation of `SkyrimSE.exe` or any other native game binary
-  (`.exe`, `.dll`);
-- code or notes derived from someone else's disassembly, such as address
-  libraries and reverse-engineered class layouts of the engine (one exception:
-  [the animation files](#the-animation-files));
+- your own disassembly, decompilation or memory dump of `SkyrimSE.exe` or any
+  other native game binary (`.exe`, `.dll`);
+- a listing of the game's native code that someone else published: disassembly,
+  decompiler output, or a port or translation of it;
 - leaked source code or internal documents.
 
-If you have studied the executable's disassembly for some system, do not
-contribute to that system here.
+Do not contribute code written from such a listing, even in your own words.
 
 ## Allowed sources
 
@@ -29,13 +32,35 @@ contribute to that system here.
 | Bethesda's shipped script sources | The `.psc` files, to learn what a script expects of a native |
 | Open-source mods and their docs | SkyUI's ActionScript, the xLODGen and DynDOLOD docs |
 | The code inside the interface movies | The ActionScript of the game's `.swf` files, read under the conditions below |
-| HKX2Library | The layout of the `.hkx` files, under the conditions below |
+| Published reverse-engineering | CommonLibSSE, SKSE's headers, address libraries, HKX2Library, the source of open SKSE plugins, notes on UESP and forums, under the conditions below |
 | Public specifications | The SWF spec, WAV and xWMA formats |
 | Observing the game | Playing it and measuring what it does |
 | Open-source tools as a reference | NifSkope's preview shaders, FFmpeg's decoders (mind their licences) |
 
 Say which source you used. Parsers cite their format source in the module
 docs, and pull requests state their sources.
+
+## Published reverse-engineering
+
+Modders have worked out and published much of what the public format
+documentation leaves out. It may be used, with these conditions:
+
+- **Take facts, not code.** Facts are names, enum values, flags, offsets, class
+  layouts, constants, formulas, and the order in which things happen. Describe
+  them in your own words and write your own code. Do not copy or translate the
+  project's code, whatever its licence.
+- **It must be published openly by the people who did the work.** Read their
+  description or their own source. If what they published is a listing of the
+  game's native code, the rule above applies: leave it alone.
+- **Say so.** The module docs and the pull request name the project or page, with
+  a link, and the version or commit when it has one. An excerpt from a web search
+  is not a source: open the page.
+- **Mind the version.** Many offsets and some values differ between Skyrim LE, SE,
+  AE and VR. Note which one the source describes.
+- **Check it where you can**, against the game's data or the running game. A
+  published claim can be wrong, and a name does not prove what a value means.
+  What rests on such a source alone says so, and what is only inferred from a
+  name stays `TODO(unverified)`.
 
 ## The interface movies
 
@@ -63,36 +88,23 @@ Skeletons, animations and behavior graphs are Havok packfiles (`.hkx`), and a
 packfile is the memory layout of Havok's classes written to disk, so describing
 the file is describing the classes. The member lists `sky-hkx` uses come from
 [HKX2Library](https://github.com/ret2end/HKX2Library) (MIT). Its README says
-they were generated from Skyrim's classes, dumped by an SKSE plugin. The
-maintainer allows this one source, with these conditions:
+they were generated from Skyrim's classes, dumped by an SKSE plugin.
 
-- It is for the `.hkx` file format only: the container (header, sections,
-  fixups) and the class and member names, types, offsets and enum values that
-  are needed to read the files. It is no source for what
-  the engine does with them, nor for any other class of the engine.
-- Each layout taken from it is checked against the game's own files, and the
-  module docs say how. A name does not prove what a value means: unless the
-  game's files or the running game show it, mark the meaning as
-  `TODO(unverified)`.
-- Beyond those names and numbers, nothing of its code is copied, translated or
-  linked.
-- Say so, in the module docs and in the pull request.
-
-CommonLibSSE, address libraries and any other source of the engine's class
-layouts stay forbidden, for `.hkx` files too. Published notes on the data inside
-a file, such as how an animation is compressed, are format documentation like
-any other, as long as they do not come from the executable.
+The conditions for published reverse-engineering apply, and one more: each layout
+is checked against the game's own files, and the module docs say how. Unless the
+game's files, the running game or a source that explains it show what a value
+means, mark the meaning as `TODO(unverified)`.
 
 ## When the sources run out
 
-Public documentation leaves many behaviours open. When it does:
+The allowed sources still leave behaviours open. When they do:
 
 1. Pick the behaviour that best fits the data and what the game visibly does.
 2. Write it down as unverified, in the crate or module docs or as a
    `TODO(unverified)`.
 3. If it matters, open an issue to check it against the running game.
 
-Never fill a gap by looking at the executable.
+Never fill a gap by looking at the executable yourself.
 
 ## Game data
 
