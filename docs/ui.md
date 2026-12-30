@@ -15,7 +15,7 @@ Skyforge contains no Scaleform code, and the movies' code is not to be copied.
 What the menus' movies call and expect comes from SkyUI's open-source AS2, the
 SKSE Scaleform docs, mods' `UI.Invoke` calls, looking at the running movies
 and, for some menus, reading the movies' own ActionScript. The
-[clean-room policy](clean-room.md#the-interface-movies) has the conditions for
+[source policy](clean-room.md#the-interface-movies) has the conditions for
 that, and [Sources of the menus](#sources-of-the-menus) says what was read
 for each.
 
@@ -1041,7 +1041,7 @@ Not done: clicking a reference to select it, and the line that names it
 
 The movies are the game's own, in `interface/`. "Running" is what a movie
 answers and calls in our player. "ActionScript" is its compiled code, read
-under the [clean-room policy](clean-room.md#the-interface-movies). When the
+under the [source policy](clean-room.md#the-interface-movies). When the
 menus were checked against the policy
 ([#342](https://github.com/Ggargur/skyforge/issues/342)), every movie below
 was read that way and compared with our code, except `quest_journal.swf`,

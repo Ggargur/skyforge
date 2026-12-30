@@ -5,10 +5,12 @@ rest is reference.
 
 ## The one hard rule
 
-Skyforge is a clean-room reimplementation. **Do not use disassembly or
-decompilation of the game's executable, or anything derived from it, as a
-source.** Do not commit game data. The policy names one exception, for the
-layout of the animation files.
+Skyforge is an independent reimplementation. **Do not disassemble or decompile
+the game's native binaries, do not work from a published listing of their code
+or from leaked material, and do not copy or translate code from the game or from
+a reverse-engineering project.**
+Facts that others have published about the engine, such as CommonLibSSE's
+layouts and enums, may be used if you name the source. Do not commit game data.
 
 The full policy, with the list of allowed sources, is in
 [docs/clean-room.md](docs/clean-room.md). A pull request that breaks it cannot
