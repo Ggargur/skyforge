@@ -179,6 +179,7 @@ impl<A: AudioOut> Session<A> {
         // The walk of a follower's favour is a detour of its actor in
         // the AI, which the load drops with every actor (`LiveAi::loaded`):
         // nothing of `play.favor_run` is given back here.
+        self.restart_recording();
         self.forget_game_in_play();
     }
 
@@ -189,6 +190,8 @@ impl<A: AudioOut> Session<A> {
         let Session {
             // Done here.
             play,
+            // Begun anew by `leave_game`.
+            recording: _,
             // Forgotten above.
             killcam: _,
             travel,

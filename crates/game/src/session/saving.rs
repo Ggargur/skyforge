@@ -129,6 +129,7 @@ impl<A: AudioOut> Session<A> {
             path,
             snapshot: snapshot + game_state,
         };
+        self.note(|_| format!("save: {what}"));
         if check == saves::SaveCheck::Queue {
             eprintln!("save: {what} waits for the save being written");
             self.saves.flow.queue(pending);
@@ -159,6 +160,7 @@ impl<A: AudioOut> Session<A> {
 
     /// Writes what is still to be written, before the program ends.
     pub fn finish_saves(&mut self) {
+        self.finish_reports();
         self.saves.shutters.clear();
         while let Some(rx) = self.saves.writing.take() {
             match rx.recv() {
@@ -179,7 +181,7 @@ impl<A: AudioOut> Session<A> {
     /// player there again.
     ///
     /// TODO(unverified): the original saves there; this is the port's.
-    fn holds_an_unsaved_pose(&self) -> bool {
+    pub(super) fn holds_an_unsaved_pose(&self) -> bool {
         self.furniture.package_seat().is_some() && !self.player_controls().ai_driven
     }
 
@@ -478,6 +480,7 @@ impl<A: AudioOut> Session<A> {
             self.toggle_fly();
         }
         self.leave_game(scene);
+        self.note(|_| format!("loaded: {}", l.info.description));
         if let Some(ai) = self.ai.as_mut() {
             // Out of the old runtime, before the new one comes.
             ai.drop_summons(self.scripts.as_mut().map(|s| &mut s.host));

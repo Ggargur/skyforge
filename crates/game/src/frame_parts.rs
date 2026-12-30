@@ -50,12 +50,17 @@ const PARTS: [(Part, &str); 9] = [
     (Part::Display, "display wait"),
 ];
 
+/// A frame's row: the parts, what none covers, and the whole.
+pub const COLUMNS: usize = PARTS.len() + 2;
+
 /// The last frames by part, in milliseconds: the parts, what none of them
 /// covers, and the whole.
 #[derive(Debug, Default)]
 pub struct FrameParts {
     now: [Duration; PARTS.len()],
-    kept: VecDeque<[f32; PARTS.len() + 2]>,
+    kept: VecDeque<[f32; COLUMNS]>,
+    /// Frames filed so far.
+    filed: u64,
 }
 
 impl FrameParts {
@@ -66,7 +71,7 @@ impl FrameParts {
     /// The frame took `whole`; what was added to it is filed.
     pub fn end_frame(&mut self, whole: Duration) {
         let now = std::mem::take(&mut self.now);
-        let mut row = [0.0; PARTS.len() + 2];
+        let mut row = [0.0; COLUMNS];
         for (slot, part) in row.iter_mut().zip(now) {
             *slot = part.as_secs_f32() * 1e3;
         }
@@ -76,6 +81,7 @@ impl FrameParts {
             self.kept.pop_front();
         }
         self.kept.push_back(row);
+        self.filed += 1;
     }
 
     /// Mean, median and worst of each part; empty without a frame.
@@ -160,6 +166,21 @@ pub fn end_frame(whole: Duration) {
 /// [`FrameParts::drop_frame`] of this thread.
 pub fn drop_frame() {
     FRAME.with_borrow_mut(FrameParts::drop_frame);
+}
+
+/// This thread's frame filed last, and its number.
+pub fn latest() -> Option<(u64, [f32; COLUMNS])> {
+    FRAME.with_borrow(|f| Some((f.filed, *f.kept.back()?)))
+}
+
+/// A row's parts in words, those of 0.1 ms or more.
+pub fn describe(row: &[f32; COLUMNS]) -> String {
+    let names = PARTS.iter().map(|p| p.1).chain(["other"]);
+    let parts: Vec<String> = (names.zip(row))
+        .filter(|(_, ms)| **ms >= 0.1)
+        .map(|(name, ms)| format!("{name} {ms:.1}"))
+        .collect();
+    parts.join(", ")
 }
 
 /// This thread's last `n` frames ([`FrameParts::last`]).

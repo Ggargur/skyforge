@@ -500,6 +500,28 @@ struct Args {
     /// folder must be yours alone.
     #[arg(long)]
     console_socket: Option<Option<PathBuf>>,
+    /// Do not keep the last minutes of play: F10 and the console's
+    /// `report` then write nothing (docs/testing.md, "Playtest reports").
+    #[arg(long)]
+    no_record: bool,
+}
+
+/// The viewer's flags for a report, with no folder of this machine: of a
+/// path only the file's name.
+fn flags_for_a_report() -> String {
+    let flags: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            let a = a.to_string_lossy();
+            let (flag, value) = match a.split_once('=') {
+                Some((f, v)) if f.starts_with('-') => (format!("{f}="), v),
+                _ => (String::new(), &*a),
+            };
+            let name = value.trim_end_matches(['/', '\\']);
+            format!("{flag}{}", name.rsplit(['/', '\\']).next().unwrap_or(""))
+        })
+        .collect();
+    format!("flags {}", flags.join(" "))
 }
 
 /// The frame to be drawn ahead of the compositor.
@@ -1641,6 +1663,17 @@ impl App {
                 Err(e) => eprintln!("screenshot: {e:#}"),
             }
         }
+        // A report's picture is the whole screen, the interface and all.
+        if let Some(shutter) = view.report_picture.take() {
+            let size = (gfx.config.width, gfx.config.height);
+            gfx.copier.copy(
+                &gfx.gpu.device,
+                &gfx.gpu.queue,
+                &frame.texture,
+                size,
+                move |rgb| shutter.take_sized(size, rgb),
+            );
+        }
         if let Some(look) = self.socket.as_mut().and_then(ConsoleSocket::take_look) {
             match capture(&gfx.gpu, &frame.texture) {
                 Ok((width, height, rgba)) => look.save(width, height, rgba),
@@ -1999,6 +2032,7 @@ fn session_config(
         cell: args.cell.is_some(),
         // Set when the session starts, from the frames drawn until then.
         start_frame: 0,
+        record: (!args.no_record).then(flags_for_a_report),
         act_target: ActTarget {
             actor: args.meet_ref.map(form_id),
             distance: args.meet_distance,

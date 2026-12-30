@@ -160,6 +160,7 @@ impl<A: AudioOut> Session<A> {
     /// A line of the game's own on the HUD (logged without menus).
     pub(super) fn notify(&mut self, text: &str) {
         self.notice = Some(text.to_owned());
+        self.note(|_| format!("message: {text}"));
         match self.ui.as_mut() {
             Some(ui) => ui.notify(text),
             None => eprintln!("notification: {text}"),
@@ -183,6 +184,9 @@ impl<A: AudioOut> Session<A> {
                 Some(ui) => ui.announce(update),
                 None => eprintln!("quest update: {update:?}"),
             }
+        }
+        for text in m.notifications.iter().chain(&m.message_boxes) {
+            self.note(|_| format!("message: {text}"));
         }
         for text in &m.notifications {
             match self.ui.as_mut() {

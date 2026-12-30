@@ -95,7 +95,11 @@ impl Shutter {
 
     /// `rgb`, of [`PICTURE_SIZE`], is the save's picture.
     pub fn take(&self, rgb: Vec<u8>) {
-        let (width, height) = PICTURE_SIZE;
+        self.take_sized(PICTURE_SIZE, rgb);
+    }
+
+    /// [`Shutter::take`] of a picture of another size.
+    pub fn take_sized(&self, (width, height): (u32, u32), rgb: Vec<u8>) {
         let _ = self.0.try_send(Screenshot { width, height, rgb });
     }
 }
