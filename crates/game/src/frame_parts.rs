@@ -9,7 +9,7 @@
 //!
 //! The console's `frames parts` turns on a finer record, for hitches
 //! ([`FrameParts::watch`]): what was taken in ([`note`]) is kept with each
-//! frame, the frames over [`SLOW_MS`] and [`SLOWEST_MS`] are counted and
+//! frame, the frames over 25 and 50 ms ([`SLOW_MS`]) are counted and
 //! those over twice the median are logged. Off, it costs a test of a flag.
 
 use std::cell::RefCell;
