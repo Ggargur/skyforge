@@ -6,6 +6,11 @@
 //! The parts are told where they happen ([`add`]) and kept for the frame
 //! thread ([`end_frame`]). Nothing of it is game state: no save holds it.
 //! It costs a clock read around each part.
+//!
+//! The console's `frames parts` turns on a finer record, for hitches
+//! ([`FrameParts::watch`]): what was taken in ([`note`]) is kept with each
+//! frame, the frames over [`SLOW_MS`] and [`SLOWEST_MS`] are counted and
+//! those over twice the median are logged. Off, it costs a test of a flag.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -14,6 +19,52 @@ use std::time::{Duration, Instant};
 
 /// Frames the report is made of, the last ones.
 pub const KEPT: usize = 300;
+
+/// The milliseconds over which `frames parts` counts a frame.
+pub const SLOW_MS: [f32; 2] = [25.0, 50.0];
+/// The worst frames `frames parts` keeps with their details.
+const WORST: usize = 3;
+
+/// What one step of a frame took, and how many things it took in.
+type Note = (&'static str, Duration, usize);
+
+/// The record `frames parts` keeps while it is on.
+#[derive(Debug, Default)]
+struct Watch {
+    now: Vec<Note>,
+    frames: u64,
+    over: [u64; SLOW_MS.len()],
+    /// The longest frames and what each did, longest first.
+    worst: Vec<(f32, String)>,
+}
+
+/// The notes of a frame in words: those of 0.1 ms or more, one name summed.
+fn said(notes: &[Note]) -> String {
+    let mut sums: Vec<Note> = Vec::new();
+    for &(name, took, n) in notes {
+        match sums.iter_mut().find(|s| s.0 == name) {
+            Some(s) => {
+                s.1 += took;
+                s.2 += n;
+            }
+            None => sums.push((name, took, n)),
+        }
+    }
+    sums.retain(|s| s.1.as_secs_f32() >= 1e-4);
+    sums.sort_by_key(|s| std::cmp::Reverse(s.1));
+    let words: Vec<String> = sums
+        .iter()
+        .map(|&(name, took, n)| {
+            let ms = took.as_secs_f32() * 1e3;
+            if n == 0 {
+                format!("{name} {ms:.1}")
+            } else {
+                format!("{name} {ms:.1} ({n})")
+            }
+        })
+        .collect();
+    words.join(", ")
+}
 
 /// A part of a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +112,7 @@ pub struct FrameParts {
     kept: VecDeque<[f32; COLUMNS]>,
     /// Frames filed so far.
     filed: u64,
+    watch: Option<Watch>,
 }
 
 impl FrameParts {
@@ -77,6 +129,10 @@ impl FrameParts {
         }
         row[PARTS.len()] = whole.saturating_sub(now.iter().sum()).as_secs_f32() * 1e3;
         row[PARTS.len() + 1] = whole.as_secs_f32() * 1e3;
+        let line = self.watch.as_mut().and_then(|w| w.file(&self.kept, &row));
+        if let Some(line) = line {
+            eprintln!("{line}");
+        }
         if self.kept.len() == KEPT {
             self.kept.pop_front();
         }
@@ -138,6 +194,64 @@ impl FrameParts {
     /// Forgets the frame under way: it is not one of the game's.
     pub fn drop_frame(&mut self) {
         self.now = Default::default();
+        if let Some(w) = &mut self.watch {
+            w.now.clear();
+        }
+    }
+
+    /// Starts the finer record anew, or ends it.
+    pub fn watch(&mut self, on: bool) {
+        self.watch = on.then(Watch::default);
+    }
+
+    pub fn note(&mut self, name: &'static str, took: Duration, count: usize) {
+        if let Some(w) = &mut self.watch {
+            w.now.push((name, took, count));
+        }
+    }
+
+    /// The finer record: the frames since it was turned on, those over
+    /// [`SLOW_MS`] and the worst with what they did. `None` while off.
+    pub fn watched(&self) -> Option<String> {
+        let w = self.watch.as_ref()?;
+        let mut out = format!("{} frames", w.frames);
+        for (ms, n) in SLOW_MS.iter().zip(w.over) {
+            let _ = write!(out, ", {n} over {ms} ms");
+        }
+        for (_, line) in &w.worst {
+            let _ = write!(out, "\n{line}");
+        }
+        Some(out)
+    }
+}
+
+impl Watch {
+    /// Counts `row`; the line to log when it is over twice the median of
+    /// the frames in `kept`.
+    fn file(&mut self, kept: &VecDeque<[f32; COLUMNS]>, row: &[f32; COLUMNS]) -> Option<String> {
+        let notes = std::mem::take(&mut self.now);
+        let whole = row[COLUMNS - 1];
+        self.frames += 1;
+        for (ms, n) in SLOW_MS.iter().zip(&mut self.over) {
+            *n += u64::from(whole > *ms);
+        }
+        let mut before: Vec<f32> = kept.iter().map(|r| r[COLUMNS - 1]).collect();
+        before.sort_by(f32::total_cmp);
+        let slow = before
+            .get(before.len() / 2)
+            .is_some_and(|m| whole > 2.0 * m);
+        let kept_as_worst =
+            self.worst.len() < WORST || self.worst.last().is_some_and(|w| whole > w.0);
+        if !slow && !kept_as_worst {
+            return None;
+        }
+        let line = format!("{whole:.1} ms: {}; {}", describe(row), said(&notes));
+        if kept_as_worst {
+            let at = self.worst.partition_point(|w| w.0 >= whole);
+            self.worst.insert(at, (whole, line.clone()));
+            self.worst.truncate(WORST);
+        }
+        slow.then(|| format!("slow frame {}: {line}", self.frames))
     }
 }
 
@@ -148,6 +262,38 @@ thread_local! {
 /// Adds `took` to a part of this thread's frame.
 pub fn add(part: Part, took: Duration) {
     FRAME.with_borrow_mut(|f| f.add(part, took));
+}
+
+/// [`FrameParts::watch`] of this thread.
+pub fn watch(on: bool) {
+    FRAME.with_borrow_mut(|f| f.watch(on));
+}
+
+/// Whether this thread keeps the finer record.
+pub fn watching() -> bool {
+    FRAME.with_borrow(|f| f.watch.is_some())
+}
+
+/// [`FrameParts::note`] of this thread.
+pub fn note(name: &'static str, took: Duration, count: usize) {
+    FRAME.with_borrow_mut(|f| f.note(name, took, count));
+}
+
+/// Runs `work`, noting its time under `name` while the finer record is
+/// kept.
+pub fn noted<T>(name: &'static str, count: usize, work: impl FnOnce() -> T) -> T {
+    if !watching() {
+        return work();
+    }
+    let start = Instant::now();
+    let out = work();
+    note(name, start.elapsed(), count);
+    out
+}
+
+/// [`FrameParts::watched`] of this thread.
+pub fn watched() -> Option<String> {
+    FRAME.with_borrow(FrameParts::watched)
 }
 
 /// Runs `work` and adds its time to `part`.
@@ -235,6 +381,33 @@ mod tests {
         assert!(r.contains("median/worst: frame 18.0/25.0"), "{r}");
         assert!(r.lines().count() <= 8, "{r}");
         assert!(f.last(1000).expect("frames").starts_with("last 4 frames"));
+    }
+
+    #[test]
+    fn a_watch_counts_slow_frames_and_keeps_what_the_worst_did() {
+        let ms = Duration::from_millis;
+        let mut f = FrameParts::default();
+        f.note("cells", ms(9), 1);
+        assert_eq!(f.watched(), None, "off");
+        f.watch(true);
+        for whole in [10, 10, 60, 10, 30] {
+            f.note("cells", ms(whole / 2), 1);
+            f.note("cells", ms(1), 2);
+            f.end_frame(ms(whole));
+        }
+        // A frame dropped leaves no note behind.
+        f.note("lost", ms(5), 0);
+        f.drop_frame();
+        f.end_frame(ms(11));
+        let r = f.watched().expect("on");
+        assert!(r.starts_with("6 frames, 2 over 25 ms, 1 over 50 ms"), "{r}");
+        let worst: Vec<&str> = r.lines().skip(1).collect();
+        assert_eq!(worst.len(), 3, "{r}");
+        assert!(worst[0].starts_with("60.0 ms: "), "{r}");
+        assert!(worst[0].contains("cells 31.0 (3)"), "{r}");
+        assert!(!r.contains("lost"), "{r}");
+        f.watch(false);
+        assert_eq!(f.watched(), None);
     }
 
     #[test]

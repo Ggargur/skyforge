@@ -1539,7 +1539,11 @@ impl App {
         scene.set_animation_time(view.anim_time);
         let update = Instant::now();
         scene.take_pose_time();
+        scene.set_timed(frame_parts::watching());
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
+        for &(name, took, count) in scene.laps() {
+            frame_parts::note(name, took, count);
+        }
         let posing = scene.take_pose_time();
         frame_parts::add(Part::Animation, posing);
         frame_parts::add(Part::Upload, update.elapsed().saturating_sub(posing));
