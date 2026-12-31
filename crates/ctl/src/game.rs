@@ -173,6 +173,7 @@ pub(crate) fn run(socket: Option<PathBuf>, command: Command, out: &mut dyn Write
         Command::Keys { frames, keys } => format!("keys {frames} {}", keys.join(" ")),
         Command::Wait { frames } => format!("wait {frames}"),
         Command::Turn { dx, dy } => format!("turn {dx} {dy}"),
+        Command::Cursor { x, y } => format!("cursor {x} {y}"),
         Command::State => "state".into(),
         Command::Stop => "stop".into(),
         Command::Compare { .. } => bail!("compare needs no game"),

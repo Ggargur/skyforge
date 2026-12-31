@@ -315,6 +315,12 @@ take all) and F (favourite) are the game's. "Take All" sends only `TakeAllItems`
 game takes what the menu lists and closes the container menu, as its
 `CloseMenu` would (UESP, Skyrim talk:Glitches/Archive 1, a talk page).
 
+In the inventory and on the player's side of a container the right button (the
+key bound to "LeftEquip") calls the movie's `AttemptEquip` with the left
+hand's slot, which answers with `ItemSelect` or `EquipItem` and that slot; a
+click or E sends none, the right hand. The movie only answers with the cursor
+over the list.
+
 Tab, Escape and I leave a menu. The inventory movie fades itself out
 (`StartMenuFade`, then `CloseMenu`). The container and barter movies have no
 fade-out of their own, so they close at once. The barter menu's bar shows a

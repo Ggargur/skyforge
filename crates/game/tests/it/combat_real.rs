@@ -2608,6 +2608,112 @@ fn player_frame(
     (blows, pressed)
 }
 
+/// Seconds from the start of the bandit's swing with `gear` to its
+/// `HitFrame`, the player standing before it.
+fn npc_hit_time(data: &Path, gear: sky_game::combat::Gear) -> f32 {
+    let mut f = fight(data);
+    f.driver.remove_actor(f.guard.reference);
+    let bandit = f.bandit.reference;
+    let at = f.driver.ai.actor(bandit).expect("bandit").feet();
+    f.player = at - Vec3::X * 70.0;
+    f.driver.combat.set_gear(bandit, gear);
+    let me = f.rt.player();
+    let mut since = None;
+    for _ in 0..(60.0 / DT) as usize {
+        f.tick();
+        f.rt.restore_actor_value(me, "Health", 1000.0);
+        let phase = f.driver.combat.fighter(bandit).map(|x| x.phase);
+        let swinging = matches!(phase, Some(Phase::Attacking { power: false, .. }));
+        match &mut since {
+            None if swinging => since = Some(0.0),
+            Some(t) if swinging => {
+                *t += DT;
+                if f.driver.animator(bandit).expect("graph").raised("HitFrame") {
+                    return *t;
+                }
+            }
+            _ => since = None,
+        }
+    }
+    panic!("the bandit never hit");
+}
+
+/// The bandit is restrained: it takes blows and deals none.
+fn hold_back(f: &mut Fight) {
+    let bandit = f.bandit.reference;
+    f.rt.edit_controls(|c| {
+        c.restrained.insert(bandit);
+    });
+}
+
+/// Every melee weapon type, hammered: from hit to hit it takes what UESP
+/// says, 13/15 s over its speed with one hand ("Skyrim:One-handed") and
+/// 34/45 s with two ("Skyrim:Two-handed"). The hit is timed by the body's
+/// graph in both views (the arms' is told the same attacks).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn every_melee_weapon_type_swings_at_its_speed() {
+    use sky_game::combat::Swing;
+    use sky_game::player_graph::{Hands, PlayerGraph};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
+    let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
+    let first = source(sky_world::actors::FIRST_PERSON_BEHAVIOR).expect("arms");
+    f.driver.set_player_graph(Some(PlayerGraph::new(third)));
+    f.driver
+        .set_view_graph(Some(PlayerGraph::first_person(first)));
+    // It only stands there: a blow of its own would stagger the player
+    // out of a swing and cut a period short.
+    hold_back(&mut f);
+    let me = f.rt.player();
+    let mut wrong = Vec::new();
+    for (item, right, one_attack) in [
+        ("IronDagger", 2, 13.0 / 15.0),
+        ("IronSword", 1, 13.0 / 15.0),
+        ("IronWarAxe", 3, 13.0 / 15.0),
+        ("IronMace", 4, 13.0 / 15.0),
+        ("IronGreatsword", 5, 34.0 / 45.0),
+        ("IronBattleaxe", 6, 34.0 / 45.0),
+        ("IronWarhammer", 6, 34.0 / 45.0),
+    ] {
+        outfit(&mut f, &[(item, 1)]);
+        let speed = f.driver.combat.gear(me).expect("gear").weapon.as_ref();
+        let speed = speed.expect("the weapon").info.speed;
+        let drawn = Hands { right, left: 0 };
+        for _ in 0..(3.0 / DT) as usize {
+            player_frame(&mut f, drawn, None);
+        }
+        let at = f.driver.ai.actor(f.bandit.reference).expect("bandit");
+        f.player = at.feet() - Vec3::X * 70.0;
+        let mut hits = Vec::new();
+        for frame in 0..(12.0 / DT) as usize {
+            let (blows, _) = player_frame(&mut f, drawn, Some((Swing::Right, false)));
+            hits.extend(blows.iter().map(|_| frame as f32 * DT));
+            if hits.len() == 5 {
+                break;
+            }
+        }
+        // The NPC with the same weapon takes as long to its hit: it plays
+        // the same clip, at the same speed.
+        let click = hits.first().copied().unwrap_or(0.0);
+        let gear = f.driver.combat.gear(me).expect("gear").clone();
+        let npc = npc_hit_time(&data, gear);
+        let periods: Vec<f32> = hits.windows(2).map(|w| w[1] - w[0]).collect();
+        let want = one_attack / speed;
+        eprintln!(
+            "{item} ({speed}): hit to hit {periods:.3?}, want {want:.3}; \
+             to the hit: player {click:.3}, NPC {npc:.3}"
+        );
+        let slow = periods.iter().any(|p| (p - want).abs() > 0.05);
+        if periods.len() < 4 || slow || (npc - click).abs() > 0.05 {
+            wrong.push((item, periods, want, click, npc));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 /// The blows of one swing, with when they came (seconds from the press),
 /// and how long it lasted. `again` presses the same keys `again` seconds
 /// in; `every` presses them every frame of the first 0.2 s (before the
@@ -2726,7 +2832,7 @@ fn the_player_s_swing_lasts_as_its_clip_does() {
         ((Swing::Right, false), 1),
         ((Swing::Left, false), 1),
         ((Swing::Dual, false), 2),
-        ((Swing::Dual, true), 2),
+        ((Swing::Dual, true), 3),
         ((Swing::Left, true), 1),
     ] {
         let (hits, lasted) = swung(&mut f, hands(1, 1), keys, None, false);
@@ -2751,6 +2857,78 @@ fn the_player_s_swing_lasts_as_its_clip_does() {
     assert_eq!(hits.len(), 1, "two handed bash");
     assert_eq!(hits[0].1.kind, sky_game::combat::BlowKind::Bash);
     assert!((0.15..0.3).contains(&hits[0].0), "{}", hits[0].0);
+}
+
+/// The dual power attack is three blows, left, right, left, each with its
+/// clip's `HitFrame`, at the left weapon's speed; an NPC's too.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_dual_power_attack_is_three_blows() {
+    use sky_game::combat::Swing;
+    use sky_game::player_graph::{Hands, PlayerGraph};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
+    let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
+    f.driver.set_player_graph(Some(PlayerGraph::new(third)));
+    // It only stands there: a blow of its own would stagger the player
+    // out of a swing and cut a period short.
+    hold_back(&mut f);
+    let me = f.rt.player();
+    // A sword in the right (7 damage), a dagger in the left (4, faster).
+    let ids = outfit(&mut f, &[("IronSword", 1), ("IronDagger", 1)]);
+    sky_game::inventory::equip(&*f.setup.world, &mut f.rt, me, ids[0]).expect("right");
+    sky_game::inventory::equip_left(&*f.setup.world, &mut f.rt, me, ids[1]).expect("left");
+    f.tick();
+    let one_handed = f.rt.actor_value(me, "OneHanded").unwrap();
+    let stamina = f.rt.actor_value(me, "Stamina").unwrap();
+    let keys = (Swing::Dual, true);
+    let (hits, lasted) = swung(&mut f, Hands { right: 1, left: 2 }, keys, None, false);
+    let raw: Vec<f32> = hits.iter().map(|h| h.1.raw).collect();
+    let times: Vec<f32> = hits.iter().map(|h| h.0).collect();
+    eprintln!("dual power: {raw:?} at {times:?}, over at {lasted:.2}");
+    let of = |damage: f32| damage * (1.0 + one_handed / 200.0) * 1.5;
+    let want = [of(4.0), of(7.0), of(4.0)];
+    assert_eq!(raw.len(), 3);
+    assert!(raw.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-3));
+    // The clip's frames, 0.35 and 0.45 s apart, at the dagger's 1.3.
+    assert!((times[1] - times[0] - 0.35 / 1.3).abs() < 0.05, "{times:?}");
+    assert!((times[2] - times[1] - 0.45 / 1.3).abs() < 0.05, "{times:?}");
+    // Three power attacks' stamina at half each (`swung` fills it up).
+    let cost = stamina - f.rt.actor_value(me, "Stamina").unwrap();
+    eprintln!("stamina {cost}");
+    // Weapon weights 9 and 2: (22 + 29 + 22), less what came back.
+    assert!((68.0..73.1).contains(&cost), "{cost}");
+    // The NPC with the same two.
+    let gear = f.driver.combat.gear(me).expect("gear").clone();
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let bandit = f.bandit.reference;
+    f.player = f.driver.ai.actor(bandit).expect("bandit").feet() - Vec3::X * 70.0;
+    f.driver.combat.set_gear(bandit, gear);
+    let me = f.rt.player();
+    let (mut of_swing, mut counted) = (0, Vec::new());
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        f.rt.restore_actor_value(me, "Health", 1000.0);
+        f.rt.restore_actor_value(bandit, "Stamina", 1000.0);
+        let phase = f.driver.combat.fighter(bandit).map(|x| x.phase);
+        let blows = f.driver.combat.take_blows();
+        if let Some(Phase::Attacking {
+            power: true,
+            swing: Swing::Dual,
+            ..
+        }) = phase
+        {
+            of_swing += blows.iter().filter(|b| b.attacker == bandit).count();
+        } else if of_swing > 0 {
+            counted.push(std::mem::take(&mut of_swing));
+        }
+    }
+    eprintln!("the bandit's dual power attacks: {counted:?}");
+    assert!(counted.contains(&3), "{counted:?}");
+    assert!(counted.iter().all(|&n| n <= 3), "{counted:?}");
 }
 
 /// Frames until the player's swing is over, `at` seconds in doing `what`:

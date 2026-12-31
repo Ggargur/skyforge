@@ -69,7 +69,12 @@ fn two_handed(world: &World<'_>, rt: &Runtime, form: GlobalFormId) -> bool {
     matches!(db.form(form), Some(Form::Weapon(w)) if w.two_handed())
 }
 
-fn item_mark(world: &World<'_>, rt: &Runtime, form: GlobalFormId, kind: ItemType) -> EquipMark {
+pub(crate) fn item_mark(
+    world: &World<'_>,
+    rt: &Runtime,
+    form: GlobalFormId,
+    kind: ItemType,
+) -> EquipMark {
     // A scroll is held as a spell is.
     if kind == ItemType::Scroll {
         return magic_menu::mark(rt, form);
@@ -175,7 +180,7 @@ pub fn activate(
     magic_menu::choose(cx.rt, cx.world, form.0, hand == Some(true)).is_ok()
 }
 
-fn activate_item(
+pub(crate) fn activate_item(
     view: &mut ItemsView,
     cx: &mut ItemsContext<'_>,
     form: GlobalFormId,

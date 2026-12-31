@@ -147,6 +147,7 @@ Open:
 
 Done:
 - Melee, blocking, bows with arrows and quiver, dual wielding, combat styles, killmoves, difficulty, perks
+- Two-handed weapons swing at their speed, the dual power attack is three blows, and the inventory fills either hand (#659, #668)
 - Detection and sneaking, crime, arrests and jail, death, bleedout, blood on screen, actors and ground
 - Sprinting and blocking cost stamina, with a pause when it runs short
 - Worn weight and `SpeedMult` slow everybody; the player is staggered as others are
