@@ -4,6 +4,7 @@
 
 mod activate_parents;
 mod activate_parents_real;
+mod alias_index_real;
 mod actor_bodies;
 mod actor_traits;
 mod alias_area;

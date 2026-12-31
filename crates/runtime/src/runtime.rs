@@ -3225,6 +3225,18 @@ impl Runtime {
         lock(&self.shared).evaluator.unknown_functions().clone()
     }
 
+    /// How many alias candidates have had their match conditions run.
+    pub fn alias_candidates_tried(&self) -> u64 {
+        lock(&self.shared).lookups.candidates_tried
+    }
+
+    /// For tests that compare: alias fills look at every candidate, as
+    /// without the index (`alias_index.rs`).
+    #[doc(hidden)]
+    pub fn scan_every_alias_candidate(&mut self) {
+        lock(&self.shared).lookups.scan_all = true;
+    }
+
     /// Quests that refused to start because a non-optional alias could not
     /// be filled, in order.
     pub fn refused_quests(&self) -> Vec<GlobalFormId> {

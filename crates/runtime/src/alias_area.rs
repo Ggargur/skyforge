@@ -35,7 +35,7 @@ const IS_IN_LIST: u16 = 372;
 const GET_IS_VOICE_TYPE: u16 = 426;
 
 /// The conditions every candidate has to pass by themselves.
-fn required(conditions: &[Cond]) -> impl Iterator<Item = &Cond> {
+pub(crate) fn required(conditions: &[Cond]) -> impl Iterator<Item = &Cond> {
     conditions.iter().enumerate().filter_map(|(i, c)| {
         let alone = !c.or && (i == 0 || !conditions[i - 1].or);
         (alone
