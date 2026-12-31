@@ -2444,10 +2444,12 @@ impl AiDriver {
         } else if old != Some(scale) {
             self.ai.set_capsule(reference, spec.capsule);
         }
-        // Held only while its animator gets it up: a new animator (or
-        // none) is not getting up from anything.
-        let busy = self.animators.get(&reference).is_some_and(Animator::busy);
-        self.ai.hold(reference, busy);
+        // Held only while its animator gets it up or a killmove has it: a
+        // new animator (or none) is not getting up from anything.
+        let still = self.animators.get(&reference);
+        let still = still.is_some_and(Animator::holds_still);
+        self.ai
+            .hold(reference, still || self.combat.in_pair(reference));
     }
 
     /// The quest whose alias gave `actor` its package `package`.
@@ -2581,8 +2583,8 @@ impl AiDriver {
             return false;
         };
         let up = a.get_up();
-        let busy = a.busy();
-        self.ai.hold(reference, busy);
+        let still = a.holds_still() || self.combat.in_pair(reference);
+        self.ai.hold(reference, still);
         up
     }
 
@@ -3294,8 +3296,9 @@ impl AiDriver {
             if let Some(at) = anim.take_landing() {
                 landed.push((a.reference, at));
             }
-            if anim.busy() != self.ai.is_held(a.reference) {
-                held.push((a.reference, anim.busy()));
+            let still = anim.holds_still() || self.combat.in_pair(a.reference);
+            if still != self.ai.is_held(a.reference) {
+                held.push((a.reference, still));
             }
         }
         for (r, h) in held {
@@ -3599,8 +3602,9 @@ impl AiDriver {
             Some((
                 self.keys.get(&a.reference)?.as_str(),
                 place,
-                // A killmove's victim plays the second side of the pair.
-                anim.map(|m| m.mix().with_support(self.combat.is_victim(a.reference))),
+                // A killmove's victim plays the second side of the pair,
+                // also once dead and past the killmove.
+                anim.map(|m| m.mix().with_support(m.plays_victim())),
             ))
         })
     }
