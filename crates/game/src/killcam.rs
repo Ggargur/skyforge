@@ -9,10 +9,14 @@
 //!
 //! A shot's model (`meshes/cameras/*.nif`) moves a node; its translation
 //! is where the camera stands in the frame of the actor the shot names as
-//! its location: x to its right, y ahead. It looks at its target: the
-//! flag for that ([`sky_records::camera::FOLLOWS_TARGET`]) is set in every
+//! its location: x to its right, y ahead, seen with the model's own
+//! `NiCamera` angle (vertical 20 to 51 degrees in the melee shots). It
+//! looks at its target's posed torso ([`TORSO_TARGET`]): the flag for
+//! that ([`sky_records::camera::FOLLOWS_TARGET`]) is set in every
 //! `CAMS` of the masters but `1stPCam`, so it is not asked (a mod's shot
-//! without it would turn as its model's rotation keys say).
+//! without it would turn as its model's rotation keys say). The model
+//! node's rotation is not the view itself: taken so, the melee shots hold
+//! the pair in under one frame in ten.
 //!
 //! TODO(unverified), none said by a public source (the CK wiki has no page
 //! on the camera paths' playback): the walk; the frame's origin, taken as
@@ -60,6 +64,16 @@ const AREA_REACH: f32 = 4096.0;
 const MAX_DEPTH: usize = 64;
 /// No path takes the camera further from its actor.
 const MAX_OFFSET: f32 = 4096.0;
+/// The node a shot looks at on its target: the "VATS Target" of the
+/// torso in `BPTD` `DefaultBodyPartData` (0000001D). TODO(unverified):
+/// that the camera paths look there and not at another part.
+pub const TORSO_TARGET: &str = "npc spine2 [spn2]";
+/// A posed torso further than this from its actor's feet is not believed
+/// (the melee pairs carry one under 400 units).
+const MAX_BODY: f32 = 600.0;
+/// The widest and narrowest a model's camera is taken at (the masters'
+/// are between 20 and 65 degrees).
+const FOV_RANGE: (f32, f32) = (0.1, 2.6);
 /// The slowest a shot runs the game: the slowest of the game's (UESP,
 /// "CAMS").
 const MIN_RATE: f32 = 0.025;
@@ -94,6 +108,8 @@ pub struct CamPath {
     pub keys: KeyGroup<sky_nif::Vec3>,
     /// The node's own translation, for a model with no keys.
     pub rest: Vec3,
+    /// The vertical field of view of the model's `NiCamera`, radians.
+    pub fov_y: Option<f32>,
 }
 
 impl CamPath {
@@ -112,6 +128,14 @@ impl CamPath {
     /// The path of the node `nif` animates; one with no keys (the
     /// masters' `KillCam_FrontSideFarA.nif`) stays where the node is.
     pub fn from_nif(nif: &Nif) -> Option<CamPath> {
+        // The frustum's top is half its height at a distance of one.
+        let fov_y = nif.walk_with_roots().find_map(|v| match v.block {
+            Block::Camera(c) => Some(2.0 * c.frustum_top.abs().atan()),
+            _ => None,
+        });
+        let fov_y = fov_y
+            .filter(|f| f.is_finite() && *f > 0.0)
+            .map(|f| f.clamp(FOV_RANGE.0, FOV_RANGE.1));
         nif.walk_with_roots().find_map(|v| {
             let node = v.block.as_node()?;
             let controller = nif.resolve(node.av.net.controller);
@@ -134,6 +158,7 @@ impl CamPath {
             Some(CamPath {
                 keys,
                 rest: Vec3::from(node.av.transform.translation),
+                fov_y,
             })
         })
     }
@@ -385,6 +410,38 @@ impl Queries for CameraQueries<'_> {
     }
 }
 
+/// An actor as a shot sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Stand {
+    pub feet: Vec3,
+    pub yaw: f32,
+    /// Where [`TORSO_TARGET`] is posed, when a body is.
+    pub torso: Option<Vec3>,
+}
+
+impl From<(Vec3, f32)> for Stand {
+    fn from((feet, yaw): (Vec3, f32)) -> Stand {
+        Stand {
+            feet,
+            yaw,
+            torso: None,
+        }
+    }
+}
+
+impl Stand {
+    /// About the hips, where the actor stands.
+    fn middle(&self) -> Vec3 {
+        self.feet + Vec3::Z * ORIGIN_HEIGHT
+    }
+
+    /// What is looked at: the posed torso, else [`Stand::middle`].
+    fn aim(&self) -> Vec3 {
+        let near = |p: &Vec3| p.distance(self.feet) <= MAX_BODY;
+        self.torso.filter(near).unwrap_or_else(|| self.middle())
+    }
+}
+
 /// The shots of one killing blow, playing.
 #[derive(Debug, Clone)]
 pub struct Playback {
@@ -422,6 +479,11 @@ impl Playback {
         self.shot().rate
     }
 
+    /// The shot's own vertical field of view, radians.
+    pub fn fov_y(&self) -> Option<f32> {
+        self.shot().path.as_ref()?.fov_y
+    }
+
     /// `dt` real seconds go by; `struck` once the blow has landed. The
     /// shot after comes at the longest time, a hit shot as the blow lands
     /// (after the shortest).
@@ -450,14 +512,16 @@ impl Playback {
         (over && self.time >= s.min) || (last && self.time >= s.max)
     }
 
-    /// Where the camera stands and what it looks at, of the attacker's and
-    /// victim's feet and yaws; `ray` stops it at walls.
+    /// Where the camera stands and what it looks at, of the attacker and
+    /// the victim; `ray` stops it at walls, measured from where the
+    /// target stands, so a body that falls does not move the camera.
     pub fn view(
         &self,
-        attacker: (Vec3, f32),
-        victim: (Vec3, f32),
+        attacker: impl Into<Stand>,
+        victim: impl Into<Stand>,
         ray: &dyn Fn(Vec3, Vec3, f32) -> Option<f32>,
     ) -> Option<(Vec3, Vec3)> {
+        let (attacker, victim) = (attacker.into(), victim.into());
         let shot = self.shot();
         let path = shot.path.as_ref()?;
         // The target's and the projectile's places are the victim's; the
@@ -466,15 +530,17 @@ impl Playback {
             1 | 2 => (victim, attacker),
             _ => (attacker, victim),
         };
-        let ((feet, yaw), _) = pick(shot.location);
-        let turn = Quat::from_rotation_z(yaw - std::f32::consts::FRAC_PI_2);
-        let at = feet + Vec3::Z * ORIGIN_HEIGHT + turn * path.at(self.model_time);
-        let ((aim, _), (other, _)) = pick(shot.target);
-        let look = aim.lerp(other, shot.between / 100.0) + Vec3::Z * ORIGIN_HEIGHT;
-        let (dir, far) = (at - look)
+        let (from, _) = pick(shot.location);
+        let turn = Quat::from_rotation_z(from.yaw - std::f32::consts::FRAC_PI_2);
+        let at = from.middle() + turn * path.at(self.model_time);
+        let (aim, other) = pick(shot.target);
+        let between = shot.between / 100.0;
+        let anchor = aim.middle().lerp(other.middle(), between);
+        let (dir, far) = (at - anchor)
             .try_normalize()
-            .map(|d| (d, look.distance(at)))?;
-        Some((look + clear_of_walls(look, dir, far, ray), look))
+            .map(|d| (d, anchor.distance(at)))?;
+        let position = anchor + clear_of_walls(anchor, dir, far, ray);
+        Some((position, aim.aim().lerp(other.aim(), between)))
     }
 }
 
