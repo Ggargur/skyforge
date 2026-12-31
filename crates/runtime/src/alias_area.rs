@@ -1,6 +1,16 @@
 //! The candidates of "find matching reference in loaded area" (the alias
 //! flag `0x20`; the Creation Kit's "In Loaded Area" on a Find Matching
-//! Reference alias): the player and the references the host has loaded.
+//! Reference alias): the references the host has loaded, the player not
+//! among them.
+//!
+//! TODO(unverified): that the player is no candidate. An inference from the
+//! data of the five masters: none of their loaded-area aliases excludes him,
+//! while aliases that search everywhere do (`GetIsID Player == 0`), and
+//! many would always begin with him as the closest.
+//!
+//! With "Closest" the nearest match is taken, without it any of the matches,
+//! by the runtime's own random numbers (CK wiki "Quest Alias Tab",
+//! <https://ck.uesp.net/wiki/Quest_Alias_Tab>).
 //!
 //! The loaded area holds thousands of references and a quest may start every
 //! few seconds (Survival Mode's `Survival_HeatSourceLocatorQuest`), so the
@@ -38,10 +48,9 @@ fn required(conditions: &[Cond]) -> impl Iterator<Item = &Cond> {
 }
 
 impl State {
-    /// The loaded references `conditions` could pass for, the player first;
-    /// nearest the player first with `closest`, else in FormID order.
-    // TODO(unverified): which of several matches the original takes when the
-    // alias does not ask for the closest.
+    /// The loaded references `conditions` could pass for; nearest the player
+    /// first with `closest`, else in a random order, so that the first that
+    /// passes is any of those that would.
     pub(crate) fn loaded_candidates(
         &mut self,
         conditions: &[Cond],
@@ -94,9 +103,14 @@ impl State {
             };
             found.push((distance, id));
         }
+        // The set they came from has no order of its own.
         found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        std::iter::once(player)
-            .chain(found.into_iter().map(|(_, id)| id))
-            .collect()
+        if !closest {
+            for i in (1..found.len()).rev() {
+                let j = self.next_random() % (i as u64 + 1);
+                found.swap(i, j as usize);
+            }
+        }
+        found.into_iter().map(|(_, id)| id).collect()
     }
 }

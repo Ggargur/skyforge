@@ -80,6 +80,7 @@ Done:
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
 - Movable statics that animate at a script's word, as the hall that falls in on Helgen's keep (#642)
 - The story manager's change of location, sent for the player (#514)
+- Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to the torture room
@@ -147,6 +148,7 @@ Done:
 - Melee, blocking, bows with arrows and quiver, dual wielding, combat styles, killmoves, difficulty, perks
 - Detection and sneaking, crime, arrests and jail, death, bleedout, blood on screen, actors and ground
 - Sprinting and blocking cost stamina, with a pause when it runs short
+- Worn weight and `SpeedMult` slow everybody; the player is staggered as others are
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
 - The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
@@ -155,7 +157,7 @@ Done:
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
-- Worn weight does not slow anybody, and the player is never staggered (#516)
+- The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 
 ### Items

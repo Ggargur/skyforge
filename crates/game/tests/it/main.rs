@@ -22,6 +22,7 @@ mod blood;
 mod boat_ride_real;
 mod books_real;
 mod bow_ammo_real;
+mod bystander_real;
 mod calendar_real;
 mod cart_load_real;
 mod carts_real;

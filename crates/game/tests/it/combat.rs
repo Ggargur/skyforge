@@ -375,6 +375,89 @@ fn world() -> Arc<World<'static>> {
     .expect("world")
 }
 
+/// What the other wears, and its `SpeedMult`, slow its run at its foe.
+#[test]
+fn worn_weight_and_speed_mult_slow_the_chase() {
+    let run = |weight: f32, speed_mult: f32| {
+        let gear = Gear {
+            armor: vec![WornArmor {
+                weight,
+                ..CUIRASS_WORN
+            }],
+            ..Gear::default()
+        };
+        let mut a = arena(gear, Vec3::new(1500.0, 0.0, 0.0));
+        a.driver.nav.add(Arc::new(walled_floor()));
+        // It runs all the way.
+        a.driver.combat.config.slowdown = 0.0;
+        let npc = a.npc;
+        a.rt.set_actor_value(npc, "SpeedMult", speed_mult);
+        let player = a.rt.player();
+        a.driver.combat.start(npc, player);
+        // Past the draw and up to speed.
+        a.run(3.5, |_, _| false);
+        a.driver.ai.actor(npc).expect("npc").drive_speed()
+    };
+    let free = run(0.0, 100.0);
+    assert!((free - 370.0).abs() < 10.0, "{free}");
+    let daedric = run(81.0, 100.0);
+    let share = 1.0 - 81.0 * 3.0 / 2300.0;
+    assert!((daedric / free - share).abs() < 0.02, "{daedric} {free}");
+    let half = run(0.0, 50.0);
+    assert!((half / free - 0.5).abs() < 0.02, "{half} {free}");
+}
+
+/// Slowed to a stand (two frost spells do) for longer than a walk takes to
+/// give up, it goes on at its foe afterwards.
+#[test]
+fn one_slowed_to_a_stand_goes_on_when_it_ends() {
+    let mut a = arena(Gear::default(), Vec3::new(1500.0, 0.0, 0.0));
+    a.driver.nav.add(Arc::new(walled_floor()));
+    a.driver.combat.config.slowdown = 0.0;
+    let (npc, player) = (a.npc, a.rt.player());
+    a.driver.combat.start(npc, player);
+    a.run(3.0, |_, _| false);
+    a.rt.set_actor_value(npc, "SpeedMult", 0.0);
+    a.run(0.5, |_, _| false);
+    let feet = |a: &Arena| a.driver.ai.actor(npc).expect("npc").feet();
+    let stood = feet(&a);
+    a.run(20.0, |_, _| false);
+    assert!(feet(&a).distance(stood) < 1.0, "{} {stood}", feet(&a));
+    a.rt.set_actor_value(npc, "SpeedMult", 100.0);
+    a.run(15.0, |_, _| false);
+    assert!(feet(&a).distance(a.player) < 200.0, "{}", feet(&a));
+}
+
+/// A power attack staggers the player, a normal one does not.
+#[test]
+fn a_power_attack_staggers_the_player() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut a = arena(gear, Vec3::new(80.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.rt.set_actor_value(player, "Health", 100_000.0);
+    a.driver.combat.start(a.npc, player);
+    let (mut power, mut normal) = (false, false);
+    for _ in 0..40 {
+        let blows = a.run(30.0, |_, blows| !blows.is_empty());
+        let hit = blows.first().expect("a blow");
+        assert_eq!(a.driver.combat.player_staggered(), hit.power, "{hit:?}");
+        power |= hit.power;
+        normal |= !hit.power;
+        if power && normal {
+            break;
+        }
+        // A load ends it; the fight starts over.
+        a.driver.combat.loaded();
+        assert!(!a.driver.combat.player_staggered());
+        a.driver.combat.start(a.npc, player);
+    }
+    assert!(power && normal, "{power} {normal}");
+}
+
 const CUIRASS_WORN: WornArmor = WornArmor {
     rating: 2500,
     armor_type: 1,
@@ -2978,6 +3061,8 @@ fn moving_fighter(circle: f32, fallback: f32, body: impl Fn(&mut sky_physics::Mo
     (t.circle, t.fallback, t.flank, t.stalk_time) = (circle, fallback, None, 0.0);
     (t.block_chance, t.avoid_threat) = (0.0, 0.0);
     t.attack_pause = (2.0, 2.0);
+    // Its power attacks stagger the player: that cuts no pause short here.
+    t.attack_staggered = 0.0;
     a.driver.combat.set_tactics(a.npc, t);
     let player = a.rt.player();
     a.rt.set_actor_value(player, "Health", 100_000.0);

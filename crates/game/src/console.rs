@@ -100,6 +100,7 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
         "sets an actor value's base",
     ),
     (&["kill", "killactor"], "", "kills the actor"),
+    (&["stagger"], "", "the actor reels, as from a power attack"),
     (
         &["resurrect", "resurrectactor"],
         "",

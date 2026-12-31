@@ -1078,7 +1078,7 @@ impl Combat {
 
     /// The player's cast in `hand` ends without its key: its graph is
     /// told, as the key will not be taken for that hand any more.
-    fn end_player_cast(&mut self, player: GlobalFormId, hand: usize) {
+    pub(super) fn end_player_cast(&mut self, player: GlobalFormId, hand: usize) {
         if self.spells.player[hand].take().is_some() {
             self.spells.owe(player, RELEASE_EVENT[hand]);
         }
@@ -1384,7 +1384,7 @@ impl Combat {
     /// `target` is staggered with `magnitude` by a spell or a knock.
     fn spell_stagger(&mut self, player: GlobalFormId, target: GlobalFormId, magnitude: f32) {
         if target == player {
-            self.player_end_swing();
+            self.stagger_player(player, Some(magnitude));
         }
         // As with a blow: not one going down, or one held by a killmove or
         // paralysis.
@@ -1455,18 +1455,7 @@ impl Combat {
         let v = push_velocity(from, to, force);
         if target == player.0 {
             *self.spells.player_knock.get_or_insert(Vec3::ZERO) += v;
-            self.player.blocking = false;
-            // Its graph is told what broke off: no key will.
-            if self.player.draw.take().is_some() {
-                self.spells.owe(target, "attackStop");
-            }
-            self.player_end_swing();
-            self.end_player_cast(target, HAND_LEFT);
-            self.end_player_cast(target, HAND_RIGHT);
-            if self.spells.player_shout.take().is_some() {
-                self.spells.owe(target, "shoutStop");
-            }
-            self.break_player_power();
+            self.stagger_player(target, Some(1.0));
             return;
         }
         if push_throws_down(force) {

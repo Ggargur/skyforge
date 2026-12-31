@@ -281,7 +281,8 @@ gates `HELO`, "Allow Idle Chatter" `IDLE`, "Random conversations" both actors of
 event, "Friendly fire comments" the `HIT_` line for a friend's blow (a friend
 by [relationship](https://ck.uesp.net/wiki/Relationship), else by faction, or a teammate the player
 strikes), and "World Interactions" the condition `GetAllowWorldInteractions`
-([page](https://ck.uesp.net/wiki/GetAllowWorldInteractions)). The override of the running
+([page](https://ck.uesp.net/wiki/GetAllowWorldInteractions); the player runs no package, so it
+is false of him unless he does a favor). The override of the running
 procedure (`PFOR`, `PFO2`) wins over the package's flags; the masters override these bits in one
 template, `DLC2SleepBuild`. The other lines ask no flag.
 

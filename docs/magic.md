@@ -441,9 +441,10 @@ within the radius, the player among them, but not the reference itself or the
 dead, and as a stagger effect does: not one down, paralysed, fleeing, drawing
 a weapon or in a killmove. The
 game's scripts call it a stagger (`dragonActorSCRIPT`,
-`HelgenHallCollapseScript`). The player's graph plays no stagger yet (as with
-a stagger effect): its swing ends. `TODO(unverified)`: whether the original
-also throws them back or down or moves loose things, which this does not. The
+`HelgenHallCollapseScript`). The player reels as the others do
+([Combat](combat.md#the-player-staggered)). `TODO(unverified)`: whether the
+original also throws them back or down or moves loose things, which this does
+not. The
 dragons' and giants' calls take their radius from `GetLength`, which is not
 bound, so they knock nobody.
 
@@ -458,7 +459,8 @@ Frost Breath, Firebolt Storm and the gargoyles' hits at 1; Mora's Agony at
 1.75; an NPC's dual cast Impact over 1), and only
 `VoiceUnrelentingForceEffect03` calls `PushActorAway`. The threshold and
 how long the actor lies are `TODO(unverified)`: the original's are not
-public. A weaker push still slides the actor.
+public. A weaker push still slides the actor. The player is never thrown: a
+push slides it and staggers it.
 
 How it runs:
 

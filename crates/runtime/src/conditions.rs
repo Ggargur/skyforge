@@ -692,11 +692,11 @@ impl Queries for StateQueries<'_> {
     // (<https://ck.uesp.net/wiki/GetAllowWorldInteractions>). For an actor
     // whose package is not known (it is not loaded) it stays unevaluated.
     fn allows_world_interactions(&mut self, reference: GlobalFormId) -> Option<bool> {
-        if reference == self.st.player || self.st.npc_base(reference).is_none() {
-            // TODO(unverified): the player counts as an actor with none.
-            return (reference != self.st.player).then_some(true);
+        // The player is an actor that runs no package.
+        if reference == self.st.player {
+            return Some(self.st.is_doing_favor(reference));
         }
-        if self.st.is_doing_favor(reference) {
+        if self.st.npc_base(reference).is_none() || self.st.is_doing_favor(reference) {
             return Some(true);
         }
         let flags = self.st.interrupt_flags(reference)?;

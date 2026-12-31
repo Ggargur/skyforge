@@ -218,9 +218,9 @@ impl Mover {
         true
     }
 
-    /// The body spent `dt` seconds turning on the spot: not time it could
-    /// have made way in, so the stuck rule does not count it (a mammoth
-    /// takes four seconds to turn about).
+    /// The body spent `dt` seconds turning on the spot, or lost them to
+    /// what slows it: not time it could have made way in, so the stuck
+    /// rule does not count it (a mammoth takes four seconds to turn about).
     pub fn turning(&mut self, dt: f32) {
         self.window = (self.window - dt).max(0.0);
     }

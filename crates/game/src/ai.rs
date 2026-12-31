@@ -2250,6 +2250,7 @@ impl AiDriver {
         };
         g.update(frame, dt);
         self.combat.player_power_heard(g);
+        self.combat.player_stagger_heard(g);
         let first = self.footsteps.len();
         let told = self.anim_events.len();
         let heard = self.sounds.len();
@@ -3166,8 +3167,12 @@ impl AiDriver {
         let mut holds = Vec::new();
         let mut seats = Vec::new();
         let mut over = Vec::new();
+        let mut mults = Vec::new();
         self.holding.clear();
         for (i, a) in self.ai.actors().iter().enumerate() {
+            if let Some(rt) = runtime {
+                mults.push((a.reference, self.combat.move_mult(rt, a.reference)));
+            }
             let Some(anim) = self.animators.get_mut(&a.reference) else {
                 continue;
             };
@@ -3326,6 +3331,9 @@ impl AiDriver {
         }
         for (r, yaw) in turns {
             self.ai.set_yaw(r, yaw);
+        }
+        for (r, mult) in mults {
+            self.ai.set_speed_mult(r, mult);
         }
         for (r, pace) in paces {
             self.ai.set_pace(r, pace);

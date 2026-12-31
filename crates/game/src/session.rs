@@ -632,6 +632,9 @@ pub struct Session<A: AudioOut> {
     talk: Option<Talk>,
     /// The lines scripts have actors say, until they end.
     scripted: Vec<talk::Scripted>,
+    /// How many of those lines had the player himself as speaker, since the
+    /// session began: the tests over the game's data want none.
+    player_lines: u32,
     /// The actors whose face or head the dialogue moves now.
     face_keys: std::collections::HashSet<String>,
     /// The `fFavorRequest*` settings, read once.
@@ -1013,6 +1016,7 @@ impl<A: AudioOut> Session<A> {
             talk: None,
             favor_limits: None,
             scripted: Vec::new(),
+            player_lines: 0,
             face_keys: Default::default(),
             items: Default::default(),
             rest: None,
@@ -1359,6 +1363,16 @@ impl<A: AudioOut> Session<A> {
     /// The mouse's settings: how far a motion turns the view, and which way.
     pub fn controls(&self) -> ControlSettings {
         self.controls
+    }
+
+    /// Whether the player reels from a blow.
+    pub fn player_staggered(&self) -> bool {
+        (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.player_staggered())
+    }
+
+    /// Whether the player holds its block up.
+    pub fn player_blocks(&self) -> bool {
+        (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.player_blocks_now())
     }
 
     /// Whether the player stands on something: off the ground its body

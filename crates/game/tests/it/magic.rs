@@ -2297,6 +2297,68 @@ fn acts(a: &mut Arena, turn: &mut PlayerTurn, acts: Vec<Act>) {
     );
 }
 
+/// Staggered and paralysed by the same blow, before the graph was told of
+/// the stagger: it is still told that the block comes down.
+#[test]
+fn a_blow_that_staggers_and_paralyses_lowers_the_block() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.driver.combat.player.blocking = true;
+    a.driver.combat.stagger_actor(player);
+    let paralyze = a.rt.magic_item(id(mx::PARALYZE)).expect("paralyze");
+    a.rt.apply_magic(Cast {
+        item: &paralyze,
+        target: player,
+        caster: Some(a.npc),
+        seconds: None,
+        splash: false,
+    });
+    a.driver.told = Some(Vec::new());
+    acts(&mut a, &mut PlayerTurn::default(), Vec::new());
+    assert!(!a.driver.combat.player.blocking);
+    assert!(!a.driver.combat.player_staggered());
+    assert_eq!(a.driver.told.take(), Some(vec!["Block(false)".to_owned()]));
+    // A load forgets both.
+    a.driver.combat.player.blocking = true;
+    a.driver.combat.stagger_actor(player);
+    a.driver.combat.loaded();
+    assert!(!a.driver.combat.player.blocking && !a.driver.combat.player_staggered());
+}
+
+/// Furniture, a ride or the water has the body: its graph is told of no
+/// stagger, which would take it out of that pose. A block still comes down.
+#[test]
+fn a_seated_or_swimming_player_is_not_staggered() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    let mut turn = PlayerTurn::default();
+    for seated in [true, false] {
+        turn.set_seated(seated);
+        a.driver.combat.stagger_actor(player);
+        a.driver.told = Some(Vec::new());
+        acts(&mut a, &mut turn, Vec::new());
+        assert_eq!(a.driver.combat.player_staggered(), !seated);
+        let told = a.driver.told.take().expect("told");
+        assert_eq!(told.is_empty(), seated, "{told:?}");
+    }
+    // Into the water while it reels, and struck there.
+    turn.set_swimming(true);
+    for struck in [false, true] {
+        a.driver.combat.player.blocking = struck;
+        if struck {
+            a.driver.combat.stagger_actor(player);
+        }
+        a.driver.told = Some(Vec::new());
+        acts(&mut a, &mut turn, Vec::new());
+        assert!(!a.driver.combat.player_staggered(), "{struck}");
+        let told = a.driver.told.take().expect("told");
+        let block = struck.then(|| "Block(false)".to_owned());
+        assert_eq!(told, Vec::from_iter(block));
+    }
+}
+
 #[test]
 fn a_two_handed_spell_is_cast_once_by_the_left_key_too() {
     let mut a = arena(bare, Vec3::new(400.0, 0.0, 0.0));

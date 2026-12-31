@@ -39,7 +39,9 @@ impl Combat {
         }
         if hit.stagger > 0.0 {
             if player {
-                self.player_end_swing();
+                if matches!(outcome, HitOutcome::Damaged(_)) {
+                    self.stagger_player(target, Some(hit.stagger));
+                }
             } else if matches!(outcome, HitOutcome::Damaged(_))
                 && let Some(f) = self.fighters.get_mut(&target)
                 && !matches!(

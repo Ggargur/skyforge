@@ -293,6 +293,7 @@ impl Combat {
             self.throw_down(ai, rt, player, id, push + Vec3::Z * speed * 0.25);
         } else if away != Vec2::ZERO && rt.actor_can_be_knocked_down(id) {
             // The player is never thrown: a shove stands for it.
+            self.stagger_player(id, Some(1.0));
             *self.spells.player_knock.get_or_insert(Vec3::ZERO) += push;
         }
     }

@@ -62,6 +62,15 @@ impl<A: AudioOut> Session<A> {
                 self.rt()?.set_actor_value(r, &av, value);
                 Ok(format!("{av} set to {value}"))
             }
+            "stagger" => {
+                self.actor(r)?;
+                if self.rt()?.is_dead(r) {
+                    return Err("it is dead already".into());
+                }
+                let ai = self.ai.as_mut().ok_or("no actors run")?;
+                ai.driver.combat.stagger_actor(r);
+                Ok(format!("staggered {}", self.describe(r)))
+            }
             "kill" => {
                 self.actor(r)?;
                 if self.rt()?.is_dead(r) {

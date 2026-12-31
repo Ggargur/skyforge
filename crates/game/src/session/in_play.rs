@@ -269,6 +269,7 @@ impl<A: AudioOut> Session<A> {
             menu_clock: _,
             paused_by_host: _,
             line_pause: _,
+            player_lines: _,
             tick_times: _,
             quit: _,
             main_menu_asked: _,
