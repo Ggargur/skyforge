@@ -493,3 +493,86 @@ fn the_one_handed_pairs_stay_together() {
 fn the_two_handed_pairs_stay_together() {
     pairs(&["pa_KillMove2HMStabA", "pa_KillMove2HWA"]);
 }
+
+/// On a hillside by Riverwood, some 14 degrees: whichever of the two
+/// kills, uphill or down, the victim is set on the ground.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn on_a_slope_both_stand_on_the_ground() {
+    const EMBRY: GlobalFormId = GlobalFormId(0x0003_550C);
+    let Some(mut r) = start(Place::Grid("Tamriel", (5, -12)), |c| c.third_person = true) else {
+        return;
+    };
+    r.wait(300);
+    r.quicksave();
+    let low = Vec3::new(21628.0, -46704.0, -95.7);
+    let high = low + Vec3::X * 70.0 + Vec3::Z * 15.0;
+    for (killer, victim) in [(ME, EMBRY), (EMBRY, ME)] {
+        for (from, to) in [(low, high), (high, low)] {
+            r.quickload();
+            r.wait(60);
+            let (mine, theirs) = match killer {
+                ME => (from, to),
+                _ => (to, from),
+            };
+            let o = mine - feet(&r, EMBRY).expect("Embry");
+            r.console(&format!(
+                "player.moveto 3550c {} {} {}",
+                o.x,
+                o.y,
+                o.z + 20.0
+            ));
+            r.wait(90);
+            let ai = &mut r.session.ai_mut().expect("actors").driver.ai;
+            ai.teleport(EMBRY, theirs);
+            r.wait(3);
+            let (by, on) = (line_name(killer), line_name(victim));
+            r.console(&format!("{by}.killmove {on} pa_KillMove1HMRepeatStabDown"));
+            r.wait(30);
+            for who in [killer, victim] {
+                let at = feet(&r, who).expect("there");
+                let collision = r.session.collision();
+                let floor = collision.fixed_ground_below(at + Vec3::Z * 40.0, 200.0);
+                let up = at.z - floor.expect("ground");
+                assert!(up.abs() < 3.0, "{by} on {on}: {who:?} {up} off the ground");
+            }
+        }
+    }
+}
+
+/// The hold lasts as long as a clip of the pair and no longer: after the
+/// kill, after a pair that breaks and after a load over one.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_hold_ends_with_the_clip_and_a_load() {
+    let Some(mut r) = start(Place::Cell(CELL), |_| {}) else {
+        return;
+    };
+    r.wait(120);
+    r.quicksave();
+    // Held, and not by a furniture clip of its own (a load puts one of
+    // them back getting into bed).
+    let held = |r: &Headless, who| {
+        let driver = &r.session.ai().expect("actors").driver;
+        driver.ai.is_held(who) && !driver.animator(who).is_some_and(|a| a.busy())
+    };
+    for how in ["kill", "break", "load"] {
+        r.quickload();
+        r.wait(60);
+        let (by, on) = (line_name(AHLAM), line_name(ELRINDIR));
+        r.console(&format!("{by}.killmove {on} pa_KillMove1HMRepeatStabDown"));
+        r.wait(30);
+        assert!(held(&r, AHLAM) && held(&r, ELRINDIR), "{how}");
+        match how {
+            // The killer dies: the pair breaks and the victim lives.
+            "break" => drop(r.console(&format!("{:x}.kill", AHLAM.0))),
+            "load" => r.quickload(),
+            _ => r.wait(240),
+        }
+        r.wait(90);
+        assert!(how == "break" || !held(&r, AHLAM), "{how}: killer held");
+        if how != "kill" {
+            assert!(!held(&r, ELRINDIR), "{how}: the victim is still held");
+        }
+    }
+}
