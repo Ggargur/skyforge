@@ -1100,7 +1100,8 @@ impl App {
         if let Some(gfx) = self.gfx.as_mut()
             && let Some(frame) = gfx.held.take()
         {
-            frame_parts::time(Part::Display, || present(gfx, frame));
+            // Its time is counted with the wait since the last frame.
+            present(gfx, frame);
             if self.pace.ahead() {
                 self.ahead = Ahead::Next;
             }

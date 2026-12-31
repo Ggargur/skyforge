@@ -33,7 +33,7 @@ pub enum Part {
     Record,
     /// The interface movies, advanced and drawn.
     Hud,
-    /// The swap chain's picture, the present, the time between redraws
+    /// The swap chain's picture, the present, the time between frames
     /// (vsync) and, with vsync off, the wait for the GPU.
     Display,
 }
