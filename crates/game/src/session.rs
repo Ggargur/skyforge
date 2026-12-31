@@ -1365,6 +1365,16 @@ impl<A: AudioOut> Session<A> {
         self.controls
     }
 
+    /// Whether the player reels from a blow.
+    pub fn player_staggered(&self) -> bool {
+        (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.player_staggered())
+    }
+
+    /// Whether the player holds its block up.
+    pub fn player_blocks(&self) -> bool {
+        (self.ai.as_ref()).is_some_and(|ai| ai.driver.combat.player_blocks_now())
+    }
+
     /// Whether the player stands on something: off the ground its body
     /// falls and its steps are not heard.
     pub fn player_grounded(&self) -> bool {

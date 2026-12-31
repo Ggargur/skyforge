@@ -178,6 +178,7 @@ mod package_act;
 mod package_weapon;
 pub mod player_turn;
 pub mod shout;
+mod stagger;
 pub mod style;
 pub mod summon;
 pub mod swing;
@@ -1243,6 +1244,15 @@ impl Fighter {
     }
 }
 
+/// Whether a blow of `kind` staggers: a power attack or a bash.
+fn staggers(kind: BlowKind, power: bool) -> bool {
+    match kind {
+        BlowKind::Melee => power,
+        BlowKind::Bash => true,
+        BlowKind::Shot | BlowKind::Spell => false,
+    }
+}
+
 /// How a hit was dealt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlowKind {
@@ -1614,6 +1624,8 @@ pub struct PlayerFight {
     swing: Option<swing::PlayerSwing>,
     /// The next swing of a combo started.
     chained: bool,
+    /// Its stagger under way ([`stagger`]).
+    stagger: Option<stagger::Stagger>,
 }
 
 /// The player as the others sense it, and what they make of it.
@@ -2192,7 +2204,9 @@ impl Combat {
 
     /// Staggers a running actor, as a blow does.
     pub fn stagger_actor(&mut self, actor: GlobalFormId) {
-        if let Some(f) = self.fighters.get_mut(&actor) {
+        if actor == GlobalFormId::new(0, crate::player_body::PLAYER_REF) {
+            self.stagger_player(actor, None);
+        } else if let Some(f) = self.fighters.get_mut(&actor) {
             f.stagger();
         }
     }
@@ -2272,6 +2286,7 @@ impl Combat {
         self.decapitated.clear();
         self.blows.clear();
         self.world_blows.clear();
+        self.drop_player_stagger();
         self.player.blocking = false;
         self.player.draw = None;
         self.player_end_swing();
@@ -2438,6 +2453,7 @@ impl Combat {
             rt.set_held(id, hands);
         }
         self.advance_killmoves(ai, animators, scales, rt, (player_id, player), dt);
+        self.advance_player_stagger(dt);
         self.aim_summons(ai, scales, rt, (player_id, player));
         // Who fought whom last frame, for those who help.
         let fights: Vec<(GlobalFormId, GlobalFormId)> = self
@@ -2464,6 +2480,7 @@ impl Combat {
             .iter()
             .filter(|(_, f)| f.phase == Phase::Staggered)
             .map(|(&id, _)| id)
+            .chain(self.player_staggered().then(|| rt.player()))
             .collect();
         let mut guarding: std::collections::HashSet<GlobalFormId> = self
             .fighters
@@ -3451,6 +3468,8 @@ impl Combat {
             });
             // One with no attack at all is timed out as before.
             let cover = cover.filter(|c| !c.none());
+            let affords = rt.actor_value(id, "stamina").unwrap_or(0.0) >= 1.0;
+            let cover = cover.map(|c| c.affording(affords));
             let covered = cover.map_or(ahead, |c| c.starts(ahead));
             let Some(fighter) = self.fighters.get_mut(&id) else {
                 continue;
@@ -3495,10 +3514,9 @@ impl Combat {
                 continue;
             }
             let dual = self.gear.get(&id).is_some_and(|g| g.dual());
-            let stamina = rt.actor_value(id, "stamina").unwrap_or(0.0);
             let power_chance =
                 tactics.power_chance(staggered.contains(&target), guarding.contains(&target));
-            let power = stamina >= 1.0 && self.rng.range(0.0, 1.0) < power_chance;
+            let power = affords && self.rng.range(0.0, 1.0) < power_chance;
             let power = cover.map_or(power, |c| c.kind(power));
             let swing = attacks::pick_swing(dual, power, self.rng.range(0.0, 1.0));
             let cost = if power {
@@ -4498,8 +4516,8 @@ impl Combat {
 
     /// What `actor` carries on its body and in its hands weighs, after
     /// its perks on each armor piece ("Mod Armor Weight": Conditioning,
-    /// Unhindered, the Steed Stone).
-    pub fn worn_weight(&self, rt: &mut Runtime, actor: GlobalFormId) -> f32 {
+    /// Unhindered). The Steed Stone's perk is not given yet (#516).
+    pub fn worn_weight(&self, rt: &Runtime, actor: GlobalFormId) -> f32 {
         use sky_records::perk::entry_point::MOD_ARMOR_WEIGHT;
         let Some(gear) = self.gear.get(&actor) else {
             return 0.0;
@@ -4517,6 +4535,14 @@ impl Combat {
             .map(|a| rt.perk_value(actor, MOD_ARMOR_WEIGHT, a.weight, [a.form, None]))
             .sum();
         (held + worn).max(0.0)
+    }
+
+    /// What `actor` walks, runs and sprints at, of its movement type's
+    /// speeds: its `SpeedMult`, less what it wears
+    /// ([`attacks::move_mult`]).
+    pub fn move_mult(&self, rt: &Runtime, actor: GlobalFormId) -> f32 {
+        let speed = rt.actor_value(actor, "speedmult").unwrap_or(100.0);
+        attacks::move_mult(speed, self.worn_weight(rt, actor))
     }
 
     /// The share the target's block takes off the hit `s`: its shield's
@@ -4844,6 +4870,7 @@ impl Combat {
     /// its graph is to be told of it (a killmove's pair takes the graph
     /// over, and tells it nothing).
     pub fn release_player(&mut self) -> Vec<PlayerAct> {
+        self.drop_player_stagger();
         self.player_end_swing();
         let mut told = Vec::new();
         if self.player.draw.take().is_some() {
@@ -5312,6 +5339,8 @@ impl Combat {
             if !matches!(outcome, HitOutcome::Damaged(_)) {
                 self.player.blocking = false;
                 self.player.draw = None;
+            } else if !s.quiet && staggers(s.kind, s.power) {
+                self.stagger_player(player, None);
             }
         } else if matches!(outcome, HitOutcome::Damaged(_)) && !s.quiet {
             // An arrow meant for someone else that hits a friend or an
@@ -5328,11 +5357,7 @@ impl Combat {
                 );
             // The target fights back; a power attack or a bash staggers it.
             let f = self.answer(rt, s.attacker, s.target, stray);
-            let staggers = match s.kind {
-                BlowKind::Melee => s.power,
-                BlowKind::Bash => true,
-                BlowKind::Shot | BlowKind::Spell => false,
-            };
+            let staggers = staggers(s.kind, s.power);
             // Nothing staggers one held by a killmove or paralysis, or
             // down. TODO(unverified): the original's rule; its graphs
             // play no stagger from those states.

@@ -396,6 +396,9 @@ impl ActorValues {
         if s.carry_weight.is_finite() && s.carry_weight > 0.0 {
             put("carryweight", s.carry_weight);
         }
+        if s.speed_mult > 0.0 {
+            put("speedmult", s.speed_mult);
+        }
         put("healrate", s.health_rate);
         put("magickarate", s.magicka_rate);
         put("staminarate", s.stamina_rate);
@@ -1013,5 +1016,24 @@ impl State {
             r.remove(0);
         }
         r.push((id, target));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The record's speed multiplier is the base `SpeedMult`; none, or a
+    /// 0, leaves the usual 100.
+    #[test]
+    fn a_record_s_speed_multiplier_is_the_base_speed_mult() {
+        for (record, base) in [(70.0, 70.0), (150.0, 150.0), (0.0, 100.0)] {
+            let stats = BaseStats {
+                speed_mult: record,
+                ..BaseStats::default()
+            };
+            let v = ActorValues::from_stats(&stats);
+            assert_eq!(v.state("speedmult").base, base);
+        }
     }
 }

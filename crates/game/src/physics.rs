@@ -857,6 +857,11 @@ impl Rig {
         self.mode == Mode::Walk && self.player.swimming()
     }
 
+    /// [`Player::set_speed_scale`].
+    pub fn set_speed_scale(&mut self, scale: f32) {
+        self.player.set_speed_scale(scale);
+    }
+
     /// [`Player::set_gait_speeds`].
     pub fn set_gait_speeds(&mut self, speeds: Option<(sky_physics::Speeds, sky_physics::Speeds)>) {
         self.player.set_gait_speeds(speeds);

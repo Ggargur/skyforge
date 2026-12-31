@@ -1870,3 +1870,34 @@ fn the_players_graph_plays_the_whirlwind_sprint_and_its_clips_give_the_way() {
         }
     }
 }
+
+/// A stagger takes both graphs out of the water's state for good, so a
+/// swimmer is told of none; one that reels when it goes in swims.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_stagger_ends_in_the_water_and_none_starts_there() {
+    let Some((p, v)) = male() else { return };
+    let first = vfs_projects(v)("meshes/actors/character/_1stperson/firstperson.hkx")
+        .expect("the first person project");
+    for (view, start) in [
+        ("third", PlayerGraph::new(p)),
+        ("first", PlayerGraph::first_person(first)),
+    ] {
+        for swims_first in [false, true] {
+            let mut g = start.clone();
+            let mut f = PlayerFrame {
+                grounded: true,
+                ..PlayerFrame::default()
+            };
+            f.swimming = swims_first;
+            go(&mut g, &mut f, 0.0, 2.0);
+            g.act(PlayerAct::Stagger { magnitude: None });
+            go(&mut g, &mut f, 0.0, 0.3);
+            assert!(any(&playing(&g), "stagger"), "{view}: {:?}", playing(&g));
+            f.swimming = true;
+            go(&mut g, &mut f, 0.0, 4.0);
+            let swims = any(&playing(&g), "swim");
+            assert_eq!(swims, !swims_first, "{view}: {:?}", playing(&g));
+        }
+    }
+}

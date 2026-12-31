@@ -509,6 +509,12 @@ fn with_a_bow_in_hand_the_attack_key_draws_in_the_same_frame() {
     assert_eq!(a.driver.combat.player.draw, None);
     let told = a.driver.told.take().expect("told");
     assert!(told.iter().any(|t| t == "attackStop"), "{told:?}");
+    // The push staggers: nothing is drawn until that is over.
+    a.turn_only(vec![Act::Attack]);
+    assert_eq!(a.driver.combat.player.draw, None);
+    for _ in 0..90 {
+        a.frame(Vec::new());
+    }
     a.turn_only(vec![Act::Attack]);
     a.driver.told = Some(Vec::new());
     a.driver.forget_fights();

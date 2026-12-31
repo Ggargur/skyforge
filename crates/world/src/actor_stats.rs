@@ -70,6 +70,9 @@ pub struct BaseStats {
     pub stamina: f32,
     /// The race's starting carry weight (`RACE` `DATA`).
     pub carry_weight: f32,
+    /// `ACBS` speed multiplier of the stats NPC, percent (the base
+    /// `SpeedMult`; 0: none).
+    pub speed_mult: f32,
     /// In the `DNAM` / [`SKILL_COUNT`] order.
     pub skills: [f32; SKILL_COUNT],
     /// Percent of the maximum regenerated per second.
@@ -264,6 +267,7 @@ pub fn base_stats_with(
         magicka: magicka.max(0.0),
         stamina: stamina.max(0.0),
         carry_weight: rd.carry_weight,
+        speed_mult: f32::from(acbs.speed_multiplier),
         skills,
         health_rate: rd.health_regen,
         magicka_rate: rd.magicka_regen,
