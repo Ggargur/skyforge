@@ -15,7 +15,7 @@
 //! Unverified: the worn armor is the player's equipped `ARMO`s as they
 //! are, without the NPCs' best-per-slot pick.
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_render::ActorRecipe;
 use sky_runtime::character::Look;
@@ -57,6 +57,38 @@ pub fn view_model_matrix(eye: Vec3, yaw: f32, pitch: f32, camera: Vec3) -> Mat4 
     crate::ai::actor_matrix(eye, yaw, 1.0)
         * Mat4::from_rotation_x(pitch)
         * Mat4::from_translation(-camera)
+}
+
+/// No paired clip carries the camera node further from its rest.
+const NODE_REACH: f32 = 200.0;
+
+/// The view and the view model of a killmove seen from the eyes: the model
+/// stands where it would at rest with its eye at `eye`, and the eye goes
+/// and turns as the posed camera node does from its rest (`rest`,
+/// `rest_turn`), so the clip's own travel, pitch and roll are seen. The
+/// model's matrix, then the eye, the way ahead and up; `None` for a node
+/// that is no place.
+///
+/// TODO(unverified): that the original's camera takes the node's whole
+/// turn during a pair; no public source says so.
+pub fn pair_view(
+    eye: Vec3,
+    (yaw, pitch): (f32, f32),
+    (rest, rest_turn): (Vec3, Quat),
+    node: Mat4,
+) -> Option<(Mat4, [Vec3; 3])> {
+    let (_, turn, at) = node.to_scale_rotation_translation();
+    if !(at.is_finite() && turn.is_finite() && at.distance(rest) <= NODE_REACH) {
+        return None;
+    }
+    let place = view_model_matrix(eye, yaw, pitch, rest);
+    let (ahead, up) = crate::player_furniture::head_view(turn.normalize(), rest_turn);
+    let seen = [
+        place.transform_point3(at),
+        place.transform_vector3(ahead),
+        place.transform_vector3(up),
+    ];
+    Some((place, seen))
 }
 
 /// How far the first person eye is off where it stands: what the posed
@@ -270,6 +302,28 @@ fn no_ammo() -> EquippedAmmo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A node at rest leaves the view as it is; one that goes and turns
+    /// takes the eye along; no place is made of a hostile one.
+    #[test]
+    fn the_pairs_view_is_the_camera_nodes_own_move() {
+        let rest = (Vec3::new(0.0, 0.0, 120.0), Quat::IDENTITY);
+        let eye = Vec3::new(5.0, 6.0, 7.0);
+        let seen = |node: Mat4| pair_view(eye, (0.0, 0.0), rest, node).map(|v| v.1);
+        let [at, ahead, up] = seen(Mat4::from_translation(rest.0)).expect("a view");
+        assert!(at.distance(eye) < 1e-3, "{at}");
+        assert!(up.angle_between(Vec3::Z) < 1e-3, "{up}");
+        let turned = Quat::from_rotation_x(-0.5);
+        let moved = Mat4::from_rotation_translation(turned, rest.0 + Vec3::Y * 40.0);
+        let [to, down, _] = seen(moved).expect("a view");
+        // Ahead of a view at yaw 0 is the world's +x.
+        assert!(to.distance(eye + ahead * 40.0) < 1e-3, "{to}");
+        assert!(down.z < -0.4, "{down}");
+        for bad in [f32::NAN, f32::INFINITY, 1e30, 500.0] {
+            let node = Mat4::from_translation(rest.0 + Vec3::X * bad);
+            assert_eq!(seen(node), None, "{bad}");
+        }
+    }
     use sky_render::FlyCamera;
     use sky_world::actors::{EquippedWeapon, WeaponInfo, WornArmor};
 

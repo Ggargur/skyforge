@@ -208,6 +208,7 @@ fn a_models_keys_move_the_camera() {
             keys: vec![key(0.0, 10.0), key(2.0, 30.0)],
         },
         rest: Vec3::ONE,
+        fov_y: None,
     };
     assert_eq!(path.at(1.0).x, 20.0);
     assert_eq!(path.at(1e30).x, 30.0);
@@ -258,5 +259,28 @@ fn a_camera_at_what_it_looks_at_does_not_panic() {
                 assert!(eye.is_finite(), "{off}");
             }
         }
+    }
+}
+
+/// The look is at the posed torso of the target, between the two by the
+/// shot's percent, and the camera stays where it was: a torso out of all
+/// reach of its actor is not believed.
+#[test]
+fn a_posed_torso_turns_the_look_and_not_the_camera() {
+    let p = Playback::new(&[shot("a", 0, 0, 1.0, 5.0)]).expect("shot");
+    let stand = |x: f32, torso: Option<Vec3>| Stand {
+        feet: Vec3::X * x,
+        yaw: 0.0,
+        torso,
+    };
+    let view = |torso| {
+        let (killer, victim) = (stand(0.0, None), stand(80.0, torso));
+        p.view(killer, victim, &|_, _, _| None).expect("a view")
+    };
+    let (at, look) = view(None);
+    let down = Vec3::new(90.0, 10.0, 12.0);
+    assert_eq!(view(Some(down)), (at, down));
+    for bad in [Vec3::splat(f32::NAN), Vec3::splat(1e30), Vec3::X * 2000.0] {
+        assert_eq!(view(Some(bad)), (at, look), "{bad}");
     }
 }

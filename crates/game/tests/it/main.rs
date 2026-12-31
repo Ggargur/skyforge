@@ -93,6 +93,7 @@ mod jail_real;
 mod journal;
 mod journal_real;
 mod keep_collapse_real;
+mod killcam_frame_real;
 mod killcam_real;
 mod killmove_pair_real;
 mod killmove_real;
