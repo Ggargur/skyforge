@@ -151,6 +151,7 @@ Done:
 - Sprinting and blocking cost stamina, with a pause when it runs short
 - Worn weight and `SpeedMult` slow everybody; the player is staggered as others are
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
+- Weapon skill adds far more to others' blows and arrows than to the player's, and the player's Sneak counts as 10 + 0.4 x skill, by the game's settings
 - A fight on sight asks for a free line to the enemy
 - The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
 - The dead player falls as a dead actor does, seen from behind, until the load
