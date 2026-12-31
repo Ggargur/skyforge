@@ -424,7 +424,11 @@ mod tests {
         assert_eq!(outside, FovSettings::default());
         for bad in ["", "nan", "inf", "-inf", "wide"] {
             let text = format!("[Display]\nfDefaultWorldFOV={bad}\nfDefault1stPersonFOV={bad}");
-            assert_eq!(FovSettings::from_ini(&text), FovSettings::default(), "{bad}");
+            assert_eq!(
+                FovSettings::from_ini(&text),
+                FovSettings::default(),
+                "{bad}"
+            );
         }
         for (given, kept) in [("0", 20.0), ("-90", 20.0), ("1e30", 150.0)] {
             let text = format!("[Display]\nfDefaultWorldFOV={given}");
