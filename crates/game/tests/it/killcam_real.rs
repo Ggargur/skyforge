@@ -1,7 +1,8 @@
 //! The camera of the player's melee killing blows on the real data.
 
-use glam::Vec3;
-use sky_game::killcam::CamPath;
+use glam::{Mat4, Vec3};
+use sky_game::adapt::actor_key;
+use sky_game::killcam::{CamPath, TORSO_TARGET};
 use sky_game::player::Act;
 use sky_game::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use sky_game::session::Input;
@@ -381,4 +382,31 @@ fn a_named_path_goes_with_a_pair_broken_at_once() {
     r.wait(60);
     strike_down(&mut r);
     assert_ne!(r.session.killcam_shot(), Some("F10aHeadOnCamR01"));
+}
+
+/// A shot looks at its target's torso where the scene has it posed, with
+/// the angle of its model's camera.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_shot_looks_at_the_posed_torso_with_its_models_angle() {
+    let Some(mut r) = armed(true) else { return };
+    let eye_fov = r.session.camera().fov_y;
+    r.console(&format!(
+        "killmove {BANDIT} pa_KillMove1HMDecap KillCamSlowFrontSideCloseUpA"
+    ));
+    let view = r.step(&Input::default());
+    assert_eq!(r.session.killcam_shot(), Some("KillCam_FrontSideCloseUpA"));
+    assert!((view.camera.fov_y.to_degrees() - 51.1).abs() < 0.2);
+    let id = GlobalFormId::new(0, u32::from_str_radix(BANDIT, 16).expect("hex"));
+    let torso = r.feet() + Vec3::new(40.0, 30.0, 150.0);
+    let node = (actor_key(id), TORSO_TARGET.to_owned());
+    r.scene.nodes.insert(node, Mat4::from_translation(torso));
+    let view = r.step(&Input::default());
+    let ahead = (torso - view.camera.position).normalize();
+    let off = view.camera.forward().angle_between(ahead).to_degrees();
+    assert!(off < 1.0, "looks {off} degrees off the torso");
+    // And the view's own angle comes back with the view.
+    r.quicksave();
+    let after = r.step(&Input::default());
+    assert_eq!(after.camera.fov_y, eye_fov);
 }

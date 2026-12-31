@@ -16,9 +16,12 @@ use sky_world::World;
 
 use super::Session;
 use crate::adapt::EYE_HEIGHT;
+use crate::adapt::actor_key;
 use crate::audio::{AudioOut, Rng};
 use crate::combat::killmove::{PAIR_SLACK, align};
-use crate::killcam::{CameraQueries, CameraTree, Playback};
+use crate::killcam::{CameraQueries, CameraTree, Playback, Stand, TORSO_TARGET};
+use crate::player_body::PLAYER_KEY;
+use crate::sink::SceneSink;
 use crate::travel::SpaceKey;
 
 /// A pair whose clip has not left this long after the blow is over all the
@@ -43,6 +46,8 @@ struct Pair {
     /// Feet and yaw of the two, where the pair began.
     killer_at: (Vec3, f32),
     victim_at: (Vec3, f32),
+    /// The posed torsos of the two, killer's first, as last drawn.
+    torsos: [Option<Vec3>; 2],
     /// The paired clip's animation in the player's graph.
     clip: Option<u32>,
     space: SpaceKey,
@@ -148,9 +153,16 @@ impl<A: AudioOut> Session<A> {
         let pair = self.killcam.pair.as_ref()?;
         let camera = self.killcam.filming().filter(|_| !self.killcam.bodiless)?;
         let ray = |from, dir, max| self.rig.world.camera_ray(from, dir, max);
-        let (position, look) = camera.view(pair.killer_at, pair.victim_at, &ray)?;
+        let stand = |(feet, yaw): (Vec3, f32), torso| Stand { feet, yaw, torso };
+        let [killer, victim] = pair.torsos;
+        let (position, look) = camera.view(
+            stand(pair.killer_at, killer),
+            stand(pair.victim_at, victim),
+            &ray,
+        )?;
         let mut view = FlyCamera {
             position,
+            fov_y: camera.fov_y().unwrap_or(self.camera.fov_y),
             ..self.camera
         };
         view.aim(look - position, Vec3::Z);
@@ -159,7 +171,7 @@ impl<A: AudioOut> Session<A> {
 
     /// Follows the player's killmove, `dt` real seconds on: a new one is
     /// given its shots.
-    pub(super) fn update_killcam(&mut self, dt: f32) {
+    pub(super) fn update_killcam(&mut self, dt: f32, scene: &dyn SceneSink) {
         let here = self.travel.current();
         // The killmove the player dies by is filmed past its death.
         let on_me = self.killcam.pair.as_ref().is_some_and(|p| p.on_me);
@@ -231,6 +243,7 @@ impl<A: AudioOut> Session<A> {
                 on_me: k.victim == me,
                 killer_at,
                 victim_at,
+                torsos: [None; 2],
                 clip: k.clip.as_ref().map(|c| c.0),
                 space: here,
                 kill_at: k.pairing.kill_at,
@@ -247,6 +260,17 @@ impl<A: AudioOut> Session<A> {
             self.killcam.forced = None;
             return;
         };
+        // The bodies as they were last drawn; one not posed this frame
+        // keeps its place.
+        for (torso, who) in pair.torsos.iter_mut().zip([pair.killer, pair.victim]) {
+            let key = match who == me {
+                true => PLAYER_KEY.to_owned(),
+                false => actor_key(who),
+            };
+            let posed = scene.actor_node_world(&key, TORSO_TARGET);
+            let posed = posed.map(|m| m.w_axis.truncate());
+            *torso = posed.filter(|p| p.is_finite()).or(*torso);
+        }
         match running {
             Some(k) => pair.timer = k.timer,
             // Gone: at the blow if the victim died by it, else broken.

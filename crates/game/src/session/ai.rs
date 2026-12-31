@@ -459,7 +459,7 @@ impl<A: AudioOut> Session<A> {
         // player's graphs have taken the pair (they say which moves only a
         // camera from outside can film).
         if !paused {
-            self.update_killcam(real);
+            self.update_killcam(real, &*scene);
         }
         let world = &self.world;
         // A first person player's body may still have its models to load:
