@@ -19,9 +19,9 @@
 //! The third-person graph's events count, in both views (the first
 //! person graph is told the same attacks): one swing is one hit whatever
 //! the camera. TODO(unverified): which graph the engine listens to in
-//! first person (its `attackStop` comes some 0.2 s later than the body's),
-//! that a dual attack whose clip raises several `HitFrame`s hits once
-//! with each hand, and that nothing chains out of a power attack.
+//! first person (its `attackStop` comes some 0.2 s later than the body's)
+//! and that nothing chains out of a power attack. The dual power attack
+//! hits once a `HitFrame`, three times ([`attacks::Swing::blows`]).
 //!
 //! A swing is not saved: a load drops it, and a save made in the middle
 //! loads with the stamina paid and no hit to come.
@@ -36,7 +36,8 @@ use sky_runtime::Runtime;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
 use super::{
-    BASH_HIT, BASH_TIME, Blow, BlowKind, Combat, SWING_HIT, SWING_MAX, Strike, Swing, attacks,
+    BASH_HIT, BASH_TIME, Blow, BlowKind, Combat, SWING_HIT, SWING_MAX, Strike, Swing,
+    attacks::{self, Blows},
     objects,
 };
 use crate::player_graph::PlayerGraph;
@@ -73,8 +74,9 @@ pub struct PlayerSwing {
     pub swing: Swing,
     pub power: bool,
     pub bash: bool,
-    /// The hit frame passed.
+    /// The first hit frame passed.
     pub hit: bool,
+    blows: Blows,
     /// Seconds at the weapon's speed, as its clip plays (a bash's: real
     /// seconds).
     timer: f32,
@@ -274,12 +276,13 @@ impl Combat {
                 return Press::Killmove;
             }
         }
-        let speed = self.swing_speeds(rt, player)[usize::from(swing == Swing::Left)];
+        let speed = self.swing_speeds(rt, player)[swing.speed_of()];
         self.player.swing = Some(PlayerSwing {
             swing,
             power,
             bash,
             hit: false,
+            blows: Blows::default(),
             timer: 0.0,
             speed,
             weapons: self.weapons_of(player),
@@ -293,19 +296,35 @@ impl Combat {
         Press::Started
     }
 
-    /// The player's swing hits now, if it has not yet: the nearest actor
-    /// in reach in front of it takes the blow, a breakable thing before
-    /// it, and with neither the world ([`super::world_blow`]).
+    /// What of the player's swing has not landed hits now.
     pub(super) fn land_player_swing(
+        &mut self,
+        ai: &Ai,
+        scales: &HashMap<GlobalFormId, f32>,
+        rt: &mut Runtime,
+        at: (Vec3, f32),
+        collision: Option<&CollisionWorld>,
+    ) -> Option<Blow> {
+        let s = self.player.swing.as_mut()?;
+        let (swing, power) = (s.swing, s.power);
+        let hands = s.blows.rest(swing, power);
+        self.player_blow(ai, scales, rt, at, collision, hands)
+    }
+
+    /// `hands` of the player's swing hit: the nearest actor in reach in
+    /// front of it takes the blows, a breakable thing before it, and with
+    /// neither the world ([`super::world_blow`]).
+    fn player_blow(
         &mut self,
         ai: &Ai,
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
         (feet, yaw): (Vec3, f32),
         collision: Option<&CollisionWorld>,
+        hands: &[usize],
     ) -> Option<Blow> {
         let player = rt.player();
-        let s = self.player.swing.as_mut().filter(|s| !s.hit)?;
+        let s = self.player.swing.as_mut().filter(|_| !hands.is_empty())?;
         s.hit = true;
         let (swing, power, bash) = (s.swing, s.power, s.bash);
         let reach = if bash {
@@ -322,7 +341,7 @@ impl Combat {
             None => things.in_reach(feet, yaw, reach),
         };
         if let Some(thing) = thing {
-            self.strike_thing(rt, thing, (swing, power, bash));
+            self.strike_thing(rt, thing, (swing, power, bash), hands);
             return None;
         }
         let Some(target) = target else {
@@ -349,7 +368,7 @@ impl Combat {
             ));
         }
         let blocking = self.blocks(ai, scales, (player, feet), target, feet);
-        self.hit_with(rt, player, target, (swing, power), blocking)
+        self.hit_with(rt, player, target, (swing, power, hands), blocking)
     }
 
     /// The player's swing goes on `dt` seconds: it hits, hears the combo
@@ -413,8 +432,16 @@ impl Combat {
             s.window |= at_hit;
         }
         let at = (feet, self.player.yaw);
-        if at_hit {
-            self.land_player_swing(ai, scales, rt, at, collision);
+        // Without a graph to count its blows they land as one.
+        let hands = match graph {
+            Some(_) => {
+                let frame = raised("HitFrame");
+                s.blows.step(s.swing, s.power, frame, !s.hit && at_hit)
+            }
+            None => (at_hit && !s.hit).then(|| s.swing.blows(s.power)),
+        };
+        if let Some(hands) = hands {
+            self.player_blow(ai, scales, rt, at, collision, hands);
         }
         let Some(s) = self.player.swing.as_ref() else {
             return;

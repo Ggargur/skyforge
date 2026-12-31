@@ -135,6 +135,79 @@ impl Swing {
             Swing::Dual => &[HAND_RIGHT, HAND_LEFT],
         }
     }
+
+    /// The hands of the swing's blows, in order: the dual power attack is
+    /// three, two by the left hand and one by the right (UESP
+    /// "Skyrim:Combat"; "Skyrim:Weapons" counts their damage so). Its
+    /// clips raise `weaponLeftSwing`, `weaponSwing`, `weaponSwing`, a
+    /// `HitFrame` after each. TODO(unverified): that the third is the
+    /// left's, as the count needs, whatever its sound says.
+    pub(super) fn blows(self, power: bool) -> &'static [usize] {
+        use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
+        match self {
+            Swing::Dual if power => &[HAND_LEFT, HAND_RIGHT, HAND_LEFT],
+            _ => self.hands(),
+        }
+    }
+
+    /// Whose speed the swing is: 0 the right weapon's, 1 the left's. A
+    /// dual attack is the left's (UESP "Skyrim:Combat").
+    pub(super) fn speed_of(self) -> usize {
+        usize::from(self != Swing::Right)
+    }
+}
+
+/// The blows of a swing as its graph raises `HitFrame`: the dual power
+/// attack's land one at a time, any other swing's all at once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Blows {
+    landed: u8,
+    /// The last look saw a `HitFrame`: a graph not updated since still
+    /// shows it.
+    raised: bool,
+}
+
+impl Blows {
+    /// The hands that strike now, `frame` being a `HitFrame` raised and
+    /// `due` the swing's first hit (by it, or by time).
+    pub(super) fn step(
+        &mut self,
+        swing: Swing,
+        power: bool,
+        frame: bool,
+        due: bool,
+    ) -> Option<&'static [usize]> {
+        let seen = std::mem::replace(&mut self.raised, frame);
+        let new = frame && !seen;
+        let all = swing.blows(power);
+        let many = swing == Swing::Dual && power;
+        let next = usize::from(self.landed);
+        let now = if next == 0 {
+            due
+        } else {
+            many && new && next < all.len()
+        };
+        if !now {
+            return None;
+        }
+        self.landed += 1;
+        Some(if many { &all[next..=next] } else { all })
+    }
+
+    /// The hands whose blows have not landed, all of them now.
+    pub(super) fn rest(&mut self, swing: Swing, power: bool) -> &'static [usize] {
+        let all = swing.blows(power);
+        let many = swing == Swing::Dual && power;
+        let done = if many {
+            usize::from(self.landed).min(all.len())
+        } else if self.landed > 0 {
+            all.len()
+        } else {
+            0
+        };
+        self.landed = all.len() as u8;
+        &all[done..]
+    }
 }
 
 /// What the race's attack data says of an attack.
@@ -320,6 +393,27 @@ pub fn speed_mult(value: f32) -> f32 {
 mod tests {
     use super::*;
     use sky_loadorder::GlobalFormId;
+
+    #[test]
+    fn the_dual_power_attacks_blows_come_one_a_hit_frame() {
+        let mut b = Blows::default();
+        let dual = |b: &mut Blows, frame, due| b.step(Swing::Dual, true, frame, due);
+        assert_eq!(dual(&mut b, false, false), None);
+        assert_eq!(dual(&mut b, true, true), Some(&[0][..]));
+        // The same frame still shown by a graph not updated since.
+        assert_eq!(dual(&mut b, true, false), None);
+        assert_eq!(dual(&mut b, false, false), None);
+        assert_eq!(dual(&mut b, true, false), Some(&[1][..]));
+        // Cut short, the third is what is left.
+        assert_eq!(b.rest(Swing::Dual, true), &[0]);
+        assert_eq!(b.rest(Swing::Dual, true), &[0usize; 0]);
+        // Any other swing lands at once.
+        let mut b = Blows::default();
+        assert_eq!(b.step(Swing::Dual, false, true, true), Some(&[1, 0][..]));
+        assert_eq!(b.step(Swing::Dual, false, false, false), None);
+        assert_eq!(b.step(Swing::Dual, false, true, false), None);
+        assert_eq!(b.rest(Swing::Dual, false), &[0usize; 0]);
+    }
 
     #[test]
     fn each_swing_has_its_event_and_hands() {

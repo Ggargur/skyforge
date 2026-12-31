@@ -155,6 +155,14 @@ power attacks `attackPowerStartInPlace`,
 gives the damage multiplier (2 for a power attack, 1.5 for each weapon of the
 dual power attack), the stamina multiplier and the attack type keyword that
 `IsAttackType` tests. Dual Savagery asks for the dual power attack's.
+The dual power attack is three blows, two by the left hand and one by the
+right (UESP "Skyrim:Combat"; "Skyrim:Weapons" counts the damage so), each a
+power attack's stamina at the `ATKD` multiplier. Its clips raise a `HitFrame`
+after `weaponLeftSwing`, `weaponSwing` and `weaponSwing`, 0.35 and 0.45 s
+apart, and the original raises the same events (seen in a recording of it).
+TODO(unverified): that the third is the left hand's. A dual attack's speed is
+the left weapon's. The plain dual attack's clip has one `HitFrame` and hits
+once with each hand, and the fists' dual power attack is not done.
 A swing sets the graph's `weaponSpeedMult` and `leftWeaponSpeedMult` from
 the actor values that Dual Flurry raises.
 

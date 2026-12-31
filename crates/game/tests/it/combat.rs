@@ -1631,9 +1631,10 @@ fn the_player_dual_wields_and_swings_either_hand_or_both() {
         close(b.raw, 7.0 * 1.1);
     }
     assert_eq!(swing(&mut a, Swing::Left, false).len(), 1);
-    // No race attack data here: a dual power attack doubles each blow.
+    // No race attack data here: a dual power attack doubles each of its
+    // three blows.
     let power = swing(&mut a, Swing::Dual, true);
-    assert_eq!(power.len(), 2);
+    assert_eq!(power.len(), 3);
     close(power[0].raw, 2.0 * 7.0 * 1.1);
     // The shield takes the left sword off, the greatsword both.
     assert_eq!(a.equip(SHIELD), Ok(vec![gear_id(SWORD)]));

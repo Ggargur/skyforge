@@ -2740,7 +2740,7 @@ fn the_player_s_swing_lasts_as_its_clip_does() {
         ((Swing::Right, false), 1),
         ((Swing::Left, false), 1),
         ((Swing::Dual, false), 2),
-        ((Swing::Dual, true), 2),
+        ((Swing::Dual, true), 3),
         ((Swing::Left, true), 1),
     ] {
         let (hits, lasted) = swung(&mut f, hands(1, 1), keys, None, false);
@@ -2765,6 +2765,75 @@ fn the_player_s_swing_lasts_as_its_clip_does() {
     assert_eq!(hits.len(), 1, "two handed bash");
     assert_eq!(hits[0].1.kind, sky_game::combat::BlowKind::Bash);
     assert!((0.15..0.3).contains(&hits[0].0), "{}", hits[0].0);
+}
+
+/// The dual power attack is three blows, left, right, left, each with its
+/// clip's `HitFrame`, at the left weapon's speed; an NPC's too.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_dual_power_attack_is_three_blows() {
+    use sky_game::combat::Swing;
+    use sky_game::player_graph::{Hands, PlayerGraph};
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
+    let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
+    f.driver.set_player_graph(Some(PlayerGraph::new(third)));
+    let me = f.rt.player();
+    // A sword in the right (7 damage), a dagger in the left (4, faster).
+    let ids = outfit(&mut f, &[("IronSword", 1), ("IronDagger", 1)]);
+    sky_game::inventory::equip(&*f.setup.world, &mut f.rt, me, ids[0]).expect("right");
+    sky_game::inventory::equip_left(&*f.setup.world, &mut f.rt, me, ids[1]).expect("left");
+    f.tick();
+    let one_handed = f.rt.actor_value(me, "OneHanded").unwrap();
+    let stamina = f.rt.actor_value(me, "Stamina").unwrap();
+    let keys = (Swing::Dual, true);
+    let (hits, lasted) = swung(&mut f, Hands { right: 1, left: 2 }, keys, None, false);
+    let raw: Vec<f32> = hits.iter().map(|h| h.1.raw).collect();
+    let times: Vec<f32> = hits.iter().map(|h| h.0).collect();
+    eprintln!("dual power: {raw:?} at {times:?}, over at {lasted:.2}");
+    let of = |damage: f32| damage * (1.0 + one_handed / 200.0) * 1.5;
+    let want = [of(4.0), of(7.0), of(4.0)];
+    assert_eq!(raw.len(), 3);
+    assert!(raw.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-3));
+    // The clip's frames, 0.35 and 0.45 s apart, at the dagger's 1.3.
+    assert!((times[1] - times[0] - 0.35 / 1.3).abs() < 0.05, "{times:?}");
+    assert!((times[2] - times[1] - 0.45 / 1.3).abs() < 0.05, "{times:?}");
+    // Three power attacks' stamina at half each (`swung` fills it up).
+    let cost = stamina - f.rt.actor_value(me, "Stamina").unwrap();
+    eprintln!("stamina {cost}");
+    // Weapon weights 9 and 2: (22 + 29 + 22), less what came back.
+    assert!((68.0..73.1).contains(&cost), "{cost}");
+    // The NPC with the same two.
+    let gear = f.driver.combat.gear(me).expect("gear").clone();
+    let mut f = fight(&data);
+    f.driver.remove_actor(f.guard.reference);
+    let bandit = f.bandit.reference;
+    f.player = f.driver.ai.actor(bandit).expect("bandit").feet() - Vec3::X * 70.0;
+    f.driver.combat.set_gear(bandit, gear);
+    let me = f.rt.player();
+    let (mut of_swing, mut counted) = (0, Vec::new());
+    for _ in 0..(120.0 / DT) as usize {
+        f.tick();
+        f.rt.restore_actor_value(me, "Health", 1000.0);
+        f.rt.restore_actor_value(bandit, "Stamina", 1000.0);
+        let phase = f.driver.combat.fighter(bandit).map(|x| x.phase);
+        let blows = f.driver.combat.take_blows();
+        if let Some(Phase::Attacking {
+            power: true,
+            swing: Swing::Dual,
+            ..
+        }) = phase
+        {
+            of_swing += blows.iter().filter(|b| b.attacker == bandit).count();
+        } else if of_swing > 0 {
+            counted.push(std::mem::take(&mut of_swing));
+        }
+    }
+    eprintln!("the bandit's dual power attacks: {counted:?}");
+    assert!(counted.contains(&3), "{counted:?}");
+    assert!(counted.iter().all(|&n| n <= 3), "{counted:?}");
 }
 
 /// Frames until the player's swing is over, `at` seconds in doing `what`:

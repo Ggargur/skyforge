@@ -237,21 +237,22 @@ impl Combat {
         }
     }
 
-    /// The player's swing or bash lands on the thing `id`: each weapon of
-    /// it takes its damage off.
+    /// The player's swing or bash lands on the thing `id`: the weapon in
+    /// each of `hands` takes its damage off (a bash: its own).
     pub(super) fn strike_thing(
         &mut self,
         rt: &mut Runtime,
         id: GlobalFormId,
         (swing, power, bash): (Swing, bool, bool),
+        hands: &[usize],
     ) {
         let player = rt.player();
         let blows = if bash {
             vec![self.bash_raw(rt, player)]
         } else {
             let mult = self.attack_info(rt, player, swing, power).damage_mult;
-            let hands = swing.hands().iter();
             hands
+                .iter()
                 .map(|&hand| self.swing(rt, player, hand, mult))
                 .collect()
         };

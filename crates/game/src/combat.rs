@@ -997,6 +997,8 @@ pub struct Fighter {
     cost: f32,
     /// Attacks its graph refused in a row ([`REFUSALS`]).
     refusals: u8,
+    /// The blows of the swing under way.
+    blows: attacks::Blows,
     /// The foe it fought when it went down, fought again when it gets
     /// up (bleedout clears the combat target).
     resume: Option<GlobalFormId>,
@@ -1116,6 +1118,7 @@ impl Fighter {
             asked: false,
             cost: 0.0,
             refusals: 0,
+            blows: Default::default(),
             resume: None,
         }
     }
@@ -1127,6 +1130,7 @@ impl Fighter {
         self.attack_stop_owed |= self.phase == Phase::Aiming && phase != Phase::Aiming;
         self.phase = phase;
         self.timer = 0.0;
+        self.blows = attacks::Blows::default();
     }
 
     /// Whether it stays staggered: for [`STAGGER_TIME`], and longer while
@@ -3898,7 +3902,7 @@ impl Combat {
             // A swing's clip plays at its weapon's speed: its time too.
             let pace = match self.fighters.get(&id).map(|f| f.phase) {
                 Some(Phase::Attacking { swing, .. }) if anim.is_some() => {
-                    self.swing_speeds(rt, id)[usize::from(swing == Swing::Left)]
+                    self.swing_speeds(rt, id)[swing.speed_of()]
                 }
                 _ => 1.0,
             };
@@ -3926,12 +3930,20 @@ impl Combat {
                         f.timer * pace,
                         anim.map(|_| &raised as &dyn Fn(&str) -> bool),
                     );
-                    if !hit && at_hit {
+                    // Without a graph to count its blows they land as one.
+                    let hands = if anim.is_some() {
+                        let frame = raised("HitFrame");
+                        f.blows.step(swing, power, frame, !hit && at_hit)
+                    } else {
+                        (!hit && at_hit).then(|| swing.blows(power))
+                    };
+                    if let Some(hands) = hands {
                         f.phase = Phase::Attacking {
                             power,
                             hit: true,
                             swing,
                         };
+                        // The same swing goes on: its blows are kept.
                         if let Some(target) = f.target {
                             self.strike(
                                 ai,
@@ -3940,7 +3952,7 @@ impl Combat {
                                 (player_id, player),
                                 id,
                                 target,
-                                (swing, power),
+                                (swing, power, hands),
                             );
                         }
                     }
@@ -4263,7 +4275,7 @@ impl Combat {
         player: (GlobalFormId, Vec3),
         attacker: GlobalFormId,
         target: GlobalFormId,
-        (swing, power): (Swing, bool),
+        (swing, power, hands): (Swing, bool, &[usize]),
     ) -> Option<Blow> {
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
@@ -4279,10 +4291,10 @@ impl Combat {
             return None;
         }
         let blocking = self.blocks(ai, scales, player, target, me.feet);
-        self.hit_with(rt, attacker, target, (swing, power), blocking)
+        self.hit_with(rt, attacker, target, (swing, power, hands), blocking)
     }
 
-    /// Each weapon of the swing hits `target` (the last blow is
+    /// Each of `hands` hits `target` (the last blow is
     /// returned), the attack's type said to the runtime meanwhile (for
     /// the perks that ask `IsAttackType`).
     fn hit_with(
@@ -4290,13 +4302,13 @@ impl Combat {
         rt: &mut Runtime,
         attacker: GlobalFormId,
         target: GlobalFormId,
-        (swing, power): (Swing, bool),
+        (swing, power, hands): (Swing, bool, &[usize]),
         blocking: bool,
     ) -> Option<Blow> {
         let info = self.attack_info(rt, attacker, swing, power);
         rt.set_attack_type(attacker, info.attack_type);
         let mut last = None;
-        for &hand in swing.hands() {
+        for &hand in hands {
             let (raw, source) = self.swing(rt, attacker, hand, info.damage_mult);
             last = Some(self.apply(
                 rt,
@@ -4351,13 +4363,14 @@ impl Combat {
     }
 
     /// The stamina a power attack of `swing` costs: each weapon's
-    /// (perks included), the dual power attack's by its stamina
-    /// multiplier. TODO(unverified): how the engine adds the two.
+    /// (perks included), the dual power attack's three by its stamina
+    /// multiplier each (UESP "Skyrim:Combat": three power attacks, at
+    /// half). TODO(unverified): that all of it is paid at the start.
     fn swing_cost(&mut self, rt: &Runtime, actor: GlobalFormId, swing: Swing) -> f32 {
         let mult = self.attack_info(rt, actor, swing, true).stamina_mult;
         let gear = self.gear.get(&actor);
         let cost: f32 = swing
-            .hands()
+            .blows(true)
             .iter()
             .map(|&h| {
                 let w = gear.and_then(|g| g.hand(h));
@@ -4788,7 +4801,7 @@ impl Combat {
         let armor = self.armor_of(rt, target);
         let difficulty = self.difficulty_mult(player, attacker, target);
         let mut total = 0.0;
-        for &hand in swing.hands() {
+        for &hand in swing.blows(power) {
             let (raw, source) = self.swing(rt, attacker, hand, info.damage_mult);
             let tabs = [source, Some(target)];
             let mut raw = rt.perk_value(attacker, ep::MOD_ATTACK_DAMAGE, raw, tabs);
