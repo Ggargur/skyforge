@@ -1,7 +1,12 @@
 //! The viewer's rules for overlapping saves, loads and door trips
 //! (`sky_game::saves::Flow`).
 
-use sky_game::saves::{Flow, MAX_QUEUED_SAVES, SaveCheck};
+use std::sync::Arc;
+
+use sky_game::player_body::PLAYER_REF;
+use sky_game::saves::{Flow, MAX_QUEUED_SAVES, SaveCheck, apply_world, world_state};
+use sky_physics::{CollisionWorld, LayerMask, ModelSource, RagdollState};
+use sky_save::WorldState;
 
 type F = Flow<&'static str, u32>;
 
@@ -84,4 +89,27 @@ fn the_queue_is_bounded() {
     }
     assert_eq!(got.len(), MAX_QUEUED_SAVES);
     assert_eq!(got.last(), Some(&(MAX_QUEUED_SAVES + 2)), "newest kept");
+}
+
+/// The dead player's body is in no save, and a save that names it gives
+/// it to no later death.
+#[test]
+fn the_players_body_is_neither_saved_nor_restored() {
+    let source: ModelSource = Arc::new(|_: &str| Err("no models".to_string()));
+    let mut w = CollisionWorld::new(source, 1, LayerMask::CHARACTER_DEFAULT);
+    let lies = |key| RagdollState {
+        key,
+        bodies: Vec::new(),
+        asleep: true,
+    };
+    let state = WorldState {
+        ragdolls: vec![lies(u64::from(PLAYER_REF)), lies(5)],
+        ..WorldState::default()
+    };
+    apply_world(state, None, Some(&mut w));
+    let kept: Vec<u64> = w.ragdoll_states().iter().map(|r| r.key).collect();
+    assert_eq!(kept, [5]);
+    w.restore_ragdolls(vec![lies(u64::from(PLAYER_REF)), lies(5)]);
+    let saved = world_state(None, Some(&w)).ragdolls;
+    assert_eq!(saved.iter().map(|r| r.key).collect::<Vec<_>>(), [5]);
 }

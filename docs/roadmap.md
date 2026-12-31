@@ -150,12 +150,13 @@ Done:
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
 - The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
+- The dead player falls as a dead actor does, seen from behind, until the load
 
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
 - Worn weight does not slow anybody, and the player is never staggered (#516)
-- Ranged, magic, dragon and creature killing blows are not filmed, and the dead player has no fall (#642)
+- Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 
 ### Items
 

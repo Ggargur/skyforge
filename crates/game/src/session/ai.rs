@@ -84,6 +84,10 @@ impl AiPerf {
 /// The player's actor base (`Player`, `NPC_`).
 pub(super) const PLAYER_BASE: u32 = crate::player_body::PLAYER_BASE;
 
+/// How long the dead player's fall waits for its body to be drawn
+/// (seconds).
+const FALL_WAIT: f32 = 1.0;
+
 /// The player's body ([`crate::player_body`]): its graph's project
 /// being read, and the gear the body in the scene was made with.
 #[derive(Default)]
@@ -108,6 +112,9 @@ pub(super) struct PlayerBodyView {
     pub(super) view_loading: Option<Receiver<ViewModelAssets>>,
     pub(super) view_tried: bool,
     pub(super) view_shown: Option<Option<crate::combat::Gear>>,
+    /// How long the dead player's body has been awaited, to fall from the
+    /// pose it is drawn in. Back to 0 while it lives or once it fell.
+    fall_wait: f32,
     /// The first person skeleton's camera node at rest (model space).
     pub(super) view_camera: Vec3,
     /// How far the first person eye is off where it stands
@@ -417,7 +424,6 @@ impl<A: AudioOut> Session<A> {
                 None => {}
             }
         }
-        let walking = rig.mode() == Mode::Walk;
         let ride = self.ride_pose(GlobalFormId::new(0, PLAYER_REF));
         // On furniture: on its marker, facing its heading.
         let (feet, yaw) = match self.furniture.seated {
@@ -430,8 +436,12 @@ impl<A: AudioOut> Session<A> {
             let ahead = m.transform_vector3(Vec3::Y);
             (m.w_axis.truncate(), ahead.y.atan2(ahead.x))
         });
+        // Before the graph moves on: what is drawn is how it died.
+        self.fall_dead_player(dt, gear.as_ref(), (feet, yaw), scene);
+        let death_view = self.death_view();
+        let walking = self.rig.mode() == Mode::Walk;
         // Character creation shows the new body standing.
-        if !paused || creating {
+        if (!paused || creating) && self.rig.fallen().is_none() {
             self.animate_player_body(dt, gear.as_ref(), feet, yaw);
         }
         // Only now that the graphs heard the frame: where getting onto
@@ -482,6 +492,7 @@ impl<A: AudioOut> Session<A> {
         // The free camera sees the body too.
         let free = self.play.free_camera.is_some();
         let third = self.view.third_person
+            || death_view
             || self.furniture.busy()
             || creating
             || free
@@ -619,6 +630,68 @@ impl<A: AudioOut> Session<A> {
         } else if self.player_body.view_shown.take().is_some() {
             scene.retain_instances(&mut |k, _| k != VIEW_MODEL_KEY);
         }
+    }
+
+    /// Whether the player is dead and its body its own: not while the
+    /// killmove it dies by still holds it.
+    pub(super) fn death_view(&self) -> bool {
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        self.turn.is_dead()
+            && self.rig.mode() == Mode::Walk
+            && !self
+                .ai
+                .as_ref()
+                .is_some_and(|ai| ai.driver.combat.in_pair(me))
+    }
+
+    /// The dead player falls as a dead actor does, from the pose its body
+    /// is drawn in; alive again (a load), or moved from where it fell, it
+    /// stands, to fall again where it now is once the collision there is
+    /// in. A body not drawn yet (it died in first person) is awaited for
+    /// [`FALL_WAIT`], then falls from the skeleton's rest pose.
+    fn fall_dead_player(
+        &mut self,
+        dt: f32,
+        gear: Option<&Gear>,
+        (feet, yaw): (Vec3, f32),
+        scene: &mut dyn SceneSink,
+    ) {
+        use crate::player_body::{PLAYER_KEY, player_appearance, player_recipe};
+        let feet_now = self.rig.player().feet();
+        let moved = self.rig.fallen().is_some_and(|at| at != feet_now);
+        if !self.turn.is_dead() || moved {
+            self.rig.stand(scene);
+            self.player_body.fall_wait = 0.0;
+        }
+        if !self.death_view() || self.rig.fallen().is_some() {
+            return;
+        }
+        // Just moved, the scene's pose is still of the place left behind;
+        // and no floor holds a body before the collision there is in.
+        if moved || self.rig.is_held() {
+            return;
+        }
+        let pose = scene
+            .has_actor(PLAYER_KEY)
+            .then(|| scene.actor_pose(PLAYER_KEY))
+            .flatten();
+        if pose.is_none() && self.player_body.fall_wait < FALL_WAIT {
+            self.player_body.fall_wait += dt.max(0.0);
+            return;
+        }
+        let Some(a) = player_appearance(
+            &self.world,
+            gear,
+            self.player_body.look,
+            &self.player_body.features,
+        ) else {
+            return;
+        };
+        let skeleton = player_recipe(&a, gear).skeleton;
+        let xf = crate::ai::actor_matrix(feet, yaw, a.height);
+        let at = |name: &str| pose.as_ref().and_then(|p| p.get(name));
+        self.rig.fall(&skeleton, xf, &at);
+        self.player_body.fall_wait = 0.0;
     }
 
     /// Where the player sees from: its eye (`camera`, which the feet are

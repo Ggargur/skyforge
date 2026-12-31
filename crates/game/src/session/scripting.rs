@@ -199,6 +199,8 @@ impl<A: AudioOut> Session<A> {
             .host
             .runtime()
             .is_none_or(|rt| rt.player_controls().activate);
+        // The dead have no crosshair to activate with.
+        let may_activate = may_activate && !self.turn.is_dead();
         if !may_activate {
             self.play.activate = None;
             self.prompt = None;
