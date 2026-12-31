@@ -121,6 +121,24 @@ pub struct Recorder {
     last_name: (String, u32),
 }
 
+/// The user's home folder; empty when it is not known.
+fn home() -> String {
+    std::env::home_dir().map_or_else(String::new, |h| h.to_string_lossy().into_owned())
+}
+
+/// `text` with the home folder as `~`, and so without the user's name.
+/// A Windows path may also be there with its backslashes escaped (`{:?}`)
+/// or as forward slashes.
+fn without_home(text: &str, home: &str) -> String {
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(&home.replace('\\', r"\\"), "~")
+        .replace(home, "~")
+        .replace(&home.replace('\\', "/"), "~")
+}
+
 impl Recorder {
     pub fn new(options: String) -> Recorder {
         Recorder {
@@ -342,15 +360,9 @@ impl Recorder {
         picture: Receiver<sky_save::Screenshot>,
     ) -> std::io::Result<u64> {
         std::fs::create_dir_all(folder)?;
-        let home = std::env::var("HOME").unwrap_or_default();
-        let put = |file: &str, text: &str| {
-            // No path of the home folder, and so no name of the user.
-            let text = match home.len() > 1 {
-                true => text.replace(&home, "~"),
-                false => text.to_owned(),
-            };
-            std::fs::write(folder.join(file), text)
-        };
+        let home = home();
+        let put =
+            |file: &str, text: &str| std::fs::write(folder.join(file), without_home(text, &home));
         put("words.txt", words)?;
         put("options.txt", &self.options)?;
         put("trace.txt", &self.trace())?;
@@ -705,14 +717,32 @@ mod tests {
     }
 
     #[test]
+    fn no_path_of_the_home_folder_stays_in_a_text() {
+        let unix = without_home("at /home/ann/saves", "/home/ann");
+        assert_eq!(unix, "at ~/saves");
+        // As a path prints, as `{:?}` prints it, and with the other slash.
+        let home = r"C:\Users\ann";
+        for said in [
+            r"C:\Users\ann\saves",
+            r"C:\\Users\\ann\\saves",
+            "C:/Users/ann/saves",
+        ] {
+            let text = without_home(said, home);
+            assert!(text.starts_with('~') && !text.contains("ann"), "{text}");
+        }
+        // No home, or the root: nothing to hide.
+        assert_eq!(without_home("a/b", ""), "a/b");
+        assert_eq!(without_home("a/b", "/"), "a/b");
+    }
+
+    #[test]
     fn a_report_is_written_and_old_ones_go_but_the_player_s_stay() {
         let dir = tempfile::tempdir().expect("temp dir");
         let reports = dir.path().join("reports");
         let mut r = Recorder::new("skyforge test".into());
         r.push(frame(0.5, Input::press(KeyCode::KeyW)));
         r.base("view third 0", || b"SAVE".to_vec());
-        let home = std::env::var("HOME").unwrap_or_default();
-        r.event(format!("message {home}/saves is full"));
+        r.event(format!("message {}/saves is full", home()));
         r.push(frame(0.5, Input::release(KeyCode::KeyW)));
         let first = r.report(
             reports.clone(),

@@ -706,9 +706,6 @@ and can name the path.
 TODO(unverified): that the original shows no crosshair then (`hudmenu.swf`
 has no HUD mode for a killmove, so compass, meters and messages stay).
 
-The dead player has no fall or ragdoll of its own: after a killmove on it, it
-stands until the load (#642).
-
 TODO(unverified), since no public source describes the playback: the walk of
 the tree; the frame a shot's model moves in (x right, y ahead, the origin
 68.9 units over the feet) and the rotation its keys also hold, left out; a
@@ -996,10 +993,26 @@ corpse lies as it fell, whatever pose it died in or blow it took.
 ## The player's death
 
 The player is not essential: at 0 health it dies. It can no longer move, act
-or save, the actors fighting it stop, and after `fPlayerDeathReloadTime` (5 s)
-the newest save that can be read loads: damaged
-ones are passed over for older ones. Without one the player stays dead. A dead player cannot activate anything, and a conversation it was
-in ends.
+or save, the actors fighting it stop, and after `fPlayerDeathReloadTime` (5 s;
+CK wiki, "Category:Settings") the newest save that can be read loads: damaged
+ones are passed over for older ones. Without one the player stays dead. A dead
+player cannot activate anything (no prompt, no crosshair), and a conversation
+it was in ends.
+
+Its body falls as any dead actor's does ([Ragdolls](#ragdolls)): from the pose
+it was last drawn in, pushed by the killing blow. A killmove it dies by holds
+it until the pair is over, and it falls from where the body then is. The view
+is third person, about the body, and the arms go (UESP, "Skyrim:First Time
+Players": a third person view of the death, then the latest save). One that
+died in first person waits up to a second for its body to be drawn, and then
+falls from the skeleton's rest pose. While it lies it has no capsule and does
+not move; what moves it (the door it was going through as it died, a script)
+takes the body along, to fall there again once the collision there is in. A
+load stands it up. No save holds its body.
+
+TODO(unverified): that the crosshair goes; where the camera looks from; what
+the original does with no save to load; and the slow motion the same UESP page
+speaks of, whose rate no source gives, is not done (#642).
 
 A load ends the conversation, the player's block and draw, and the
 killmoves playing (the player held as a victim is let go), and removes the

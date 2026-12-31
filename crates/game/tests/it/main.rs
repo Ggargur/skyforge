@@ -51,6 +51,7 @@ mod creatures_real;
 #[cfg(unix)]
 mod ctl;
 mod culling_real;
+mod death_fall_real;
 mod death_real;
 mod destruction_real;
 mod door_swing_real;
