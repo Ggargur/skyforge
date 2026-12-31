@@ -62,7 +62,11 @@ fn items(n: u64) -> Vec<MenuItem> {
             name: format!("Item {i}"),
             count: 1 + (i % 5) as u32,
             kind: kinds[(i % kinds.len() as u64) as usize],
-            equipped: i == 0,
+            equipped: if i == 0 {
+                sky_ui::EquipMark::Voice
+            } else {
+                Default::default()
+            },
             favorite: i % 7 == 0,
             stealing: false,
             in_container: i % 2 == 1,

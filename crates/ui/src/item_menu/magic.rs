@@ -47,7 +47,7 @@ const CARD_EFFECT: f64 = 11.0;
 const CARD_DEFAULT: f64 = 13.0;
 
 /// The slot `AttemptEquip` is given for the left hand.
-const LEFT_SLOT: f64 = 1.0;
+pub(super) const LEFT_SLOT: f64 = 1.0;
 
 /// The category bits.
 pub mod section {
@@ -231,8 +231,9 @@ impl ItemMenu {
     }
 
     /// The left hand's equip (the right mouse button, or the key bound to
-    /// "LeftEquip") of the highlighted entry, in the magic menu and the
-    /// favourites menu.
+    /// "LeftEquip") of the highlighted entry, in the inventory, container,
+    /// magic and favourites menus. The container's movie takes the thing
+    /// instead where the entry is the container's.
     pub fn equip_left(&mut self) {
         if !self.open || self.closing {
             return;
@@ -242,7 +243,7 @@ impl ItemMenu {
                 self.events
                     .push(ItemMenuEvent::FavoriteUse { id, left: true });
             }
-        } else if self.kind == ItemMenuKind::Magic {
+        } else if self.kind != ItemMenuKind::Barter {
             self.menu.invoke(
                 &format!("{ROOT}.AttemptEquip"),
                 &[num(LEFT_SLOT), true.into()],
@@ -280,7 +281,7 @@ impl ItemMenu {
     /// The `ItemSelect` of the highlighted entry: `left` when the movie
     /// was given the left hand's slot.
     pub(super) fn select_magic(&mut self, call: &UiCall) {
-        let left = matches!(call.args.get(1), Some(Value::Number(n)) if *n == LEFT_SLOT);
+        let left = slot_is_left(call);
         if let Some(e) = self.selected().map(|i| &self.magic[i])
             && e.section != MagicSection::Effect
         {

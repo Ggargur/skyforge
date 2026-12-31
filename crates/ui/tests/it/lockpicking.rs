@@ -99,7 +99,7 @@ fn the_container_menu_pickpockets_with_the_chance_and_without_take_all() {
         name: name.into(),
         count: 1,
         kind: ItemKind::Misc,
-        equipped: false,
+        equipped: Default::default(),
         favorite: false,
         stealing: in_container,
         in_container,

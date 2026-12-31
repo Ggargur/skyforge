@@ -228,11 +228,13 @@ impl<A: AudioOut> Session<A> {
                         PointerButton::Middle | PointerButton::Other => None,
                     };
                     let turned = pressed && click.is_some_and(|c| ui.book_click(c));
-                    // The right button is the left hand of the magic and
-                    // favourites menus.
+                    // The right button is the left hand of the item menus
+                    // that equip.
+                    // Not under a book read over one, or the console.
                     let hands = ui
                         .open_item_menu()
-                        .filter(|k| matches!(k, ItemMenuKind::Magic | ItemMenuKind::Favorites));
+                        .filter(|k| !matches!(k, ItemMenuKind::Barter))
+                        .filter(|_| !ui.book_open() && !ui.console_open());
                     if pressed
                         && button == PointerButton::Right
                         && !ui.message_open()
