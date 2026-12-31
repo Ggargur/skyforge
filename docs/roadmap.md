@@ -152,6 +152,7 @@ Done:
 - Worn weight and `SpeedMult` slow everybody; the player is staggered as others are
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
+- People on chairs, beds and leaning get up before they draw, by the quick exit where there is one (#659)
 - The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
 - The dead player falls as a dead actor does, seen from behind, until the load
 
@@ -160,6 +161,7 @@ Open:
 - Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
 - The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
+- From Warmaidens' upper floor a fighter finds no way down to its foe (#659)
 
 ### Items
 
