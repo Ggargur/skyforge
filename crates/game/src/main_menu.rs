@@ -42,6 +42,7 @@ pub fn logo_camera(bounds: &Aabb) -> FlyCamera {
     let mut camera = FlyCamera {
         yaw: std::f32::consts::FRAC_PI_2,
         pitch: 0.0,
+        fov_y: sky_render::COMPOSED_FOV_Y,
         ..FlyCamera::default()
     };
     let distance = bounds.radius().max(1.0) / (camera.fov_y * 0.5).sin() * 1.5;

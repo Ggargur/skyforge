@@ -24,7 +24,8 @@ pub const DEFAULT_WORLD_FOV: f32 = 65.0;
 
 /// The vertical field of view (radians) of the views of ours that were
 /// composed with 65 degrees *vertical*, and keep it whatever the world's
-/// is: the world map, character creation and the lock being picked.
+/// is: the world map, character creation, the main menu's logo and the
+/// lock being picked.
 /// TODO(unverified): the original's own for them.
 pub const COMPOSED_FOV_Y: f32 = 65f32.to_radians();
 

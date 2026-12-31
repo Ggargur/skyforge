@@ -55,3 +55,32 @@ fn the_game_looks_with_the_ini_s_fields_of_view() {
     assert_eq!(view.camera.fov_y, vertical_fov(90.0));
     assert_eq!(view.view_model_fov, vertical_fov(70.0));
 }
+
+/// A load over the running game keeps the ini's view; the free camera
+/// takes it, and a camera of ours that was composed for a wider one keeps
+/// its own.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_ini_s_view_lives_through_a_load_and_leaves_the_composed_views() {
+    let ini = "[Display]\nfDefaultWorldFOV=120\nfDefault1stPersonFOV=70";
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |c| {
+        c.settings.fov = FovSettings::from_ini(ini);
+        c.ui.on = true;
+    }) else {
+        return;
+    };
+    r.wait(5);
+    r.quicksave();
+    r.quickload();
+    let view = r.step(&Default::default());
+    assert_eq!(view.camera.fov_y, vertical_fov(120.0));
+    assert_eq!(view.view_model_fov, vertical_fov(70.0));
+    r.console("tfc");
+    let view = r.step(&Default::default());
+    assert_eq!(view.camera.fov_y, vertical_fov(120.0));
+    r.console("tfc");
+    r.session.ask_race_menu();
+    r.wait(30);
+    let view = r.step(&Default::default());
+    assert_eq!(view.camera.fov_y, sky_render::COMPOSED_FOV_Y);
+}
