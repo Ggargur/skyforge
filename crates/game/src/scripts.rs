@@ -110,9 +110,9 @@ use sky_render::{Instance, PointLight};
 use sky_runtime::{CREATED_PLUGIN, DefaultAction, Placement, Runtime, Teleport};
 use sky_world::{CellSpace, DoorLink, Transform, World, normalize_model_path};
 
-use crate::frame_parts::noted;
 use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
 use crate::bench_use::BenchCall;
+use crate::frame_parts::noted;
 use crate::names::Names;
 use crate::objects::{ObjectGraphs, ObjectModel};
 use crate::pick::{self, CollisionRays, NoCollision, PickRole};

@@ -746,6 +746,9 @@ pub struct Scene {
     /// are kept, as an actor's head's are.
     awaited_heads: HashSet<String>,
     ready_textures: VecDeque<String>,
+    /// The time an update may spend taking models and textures in
+    /// ([`Scene::set_take_time`]).
+    take_time: Option<Duration>,
     /// What each step of the last update took, while asked for
     /// ([`Scene::set_timed`]).
     laps: Option<Vec<Lap>>,
@@ -935,6 +938,7 @@ impl Scene {
             awaited_heads: HashSet::new(),
             ready_textures: VecDeque::new(),
             laps: None,
+            take_time: None,
             lru: Lru::default(),
             budget: DEFAULT_GPU_BUDGET,
             frame: 0,
@@ -2207,6 +2211,15 @@ impl Scene {
         self.moving.len()
     }
 
+    /// How long each [`Scene::update`] may spend taking ready models and
+    /// textures into the GPU; `None` (the default) takes every ready model
+    /// and the textures its byte budget allows. With a time, models get
+    /// half of it, and each update takes one model and one texture at
+    /// least, so what waits always moves on.
+    pub fn set_take_time(&mut self, time: Option<Duration>) {
+        self.take_time = time;
+    }
+
     /// Keeps what each step of [`Scene::update`] takes, or no longer.
     pub fn set_timed(&mut self, on: bool) {
         self.laps = on.then(Vec::new);
@@ -2253,8 +2266,16 @@ impl Scene {
             || self.stats.drawn_pending + self.stats.prefetch_pending > 0;
         self.lap(&mut at, "arrivals", 0);
         let mut uploaded = 0;
-        // Meshes are small: upload all that are ready.
-        while let Some(key) = self.ready_models.pop_front() {
+        // What a time is set for is taken in the order it was asked for,
+        // nearest cells first; the rest waits for the next updates.
+        let taking = self.take_time.map(|t| (Instant::now(), t));
+        let late = |share: u32| taking.is_some_and(|(from, t)| from.elapsed() >= t / share);
+        let mut models_taken = 0;
+        while models_taken == 0 || !late(2) {
+            let Some(key) = self.ready_models.pop_front() else {
+                break;
+            };
+            models_taken += 1;
             if let Some(loaded) = self.models.take(&key) {
                 self.picks.insert(key.clone(), Arc::clone(&loaded.pick));
                 self.make_resident(r, &key, &loaded.model);
@@ -2269,7 +2290,9 @@ impl Scene {
         let models = uploaded;
         let mut spent = 0usize;
         let mut touched = Vec::new();
-        while spent < upload_budget {
+        let mut textures_taken = 0;
+        while spent < upload_budget && (textures_taken == 0 || !late(1)) {
+            textures_taken += 1;
             let Some(key) = self.ready_textures.pop_front() else {
                 break;
             };
