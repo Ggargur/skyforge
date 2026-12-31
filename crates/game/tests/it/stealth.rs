@@ -11,7 +11,8 @@ use sky_esp::testutil::{group, record, sub, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
 use sky_game::combat::{
-    ARREST_EVERY, Blow, BlowKind, CombatConfig, Gear, LOSE_SIGHT_TIME, LOST_AFTER, PLAYER_DAMAGE_SKILL, armor_reduction, weapon_damage,
+    ARREST_EVERY, Blow, BlowKind, CombatConfig, Gear, LOSE_SIGHT_TIME, LOST_AFTER,
+    PLAYER_DAMAGE_SKILL, armor_reduction, weapon_damage,
 };
 use sky_game::crime::{ARREST_WAIT, Law, LawEvent};
 use sky_game::inventory::equip;
@@ -472,7 +473,10 @@ fn a_sneak_attack_multiplies_by_weapon_and_perks() {
     a.run(1.5);
     let b = a.swing().expect("in reach");
     assert_eq!(b.sneak, 15.0);
-    close(b.damage, weapon_damage(4.0, 20.0, false, PLAYER_DAMAGE_SKILL) * 15.0);
+    close(
+        b.damage,
+        weapon_damage(4.0, 20.0, false, PLAYER_DAMAGE_SKILL) * 15.0,
+    );
 
     // Fists: twice. One that has seen the player takes a plain hit.
     let mut a = arena(near, 0.0);

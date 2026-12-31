@@ -224,7 +224,12 @@ fn perk_damage(f: &Fight, attacker: GlobalFormId, target: GlobalFormId) -> f32 {
 /// anybody else's 1 + skill / 50 (UESP "Skyrim:One-handed": +0.5% and +2% a
 /// point).
 fn skill_factor(f: &Fight, attacker: GlobalFormId, skill: f32) -> f32 {
-    1.0 + skill / if attacker == f.rt.player() { 200.0 } else { 50.0 }
+    let points = if attacker == f.rt.player() {
+        200.0
+    } else {
+        50.0
+    };
+    1.0 + skill / points
 }
 
 /// The UESP damage of a hit, worked out here from the records and the
@@ -1712,10 +1717,21 @@ fn a_bandits_skill_and_the_players_sneak_count_by_the_games_settings() {
     f.driver.combat.player_sneak(&f.rt, false);
 
     let skill = f.rt.actor_value(bandit, "OneHanded").expect("skill");
-    let base = f32::from(f.bandit.appearance.weapon.as_ref().expect("armed").info.damage);
+    let base = f32::from(
+        f.bandit
+            .appearance
+            .weapon
+            .as_ref()
+            .expect("armed")
+            .info
+            .damage,
+    );
     let raw = base * (1.0 + skill / 50.0) * perk_damage(&f, bandit, me);
     eprintln!("bandit: One-handed {skill}, weapon {base}");
-    for (difficulty, mult) in Difficulty::ALL.into_iter().zip([0.5, 0.75, 1.0, 1.5, 2.0, 3.0]) {
+    for (difficulty, mult) in Difficulty::ALL
+        .into_iter()
+        .zip([0.5, 0.75, 1.0, 1.5, 2.0, 3.0])
+    {
         f.driver.combat.config.difficulty = difficulty;
         f.driver.combat.take_blows();
         let blow = (0..(120.0 / DT) as usize)
