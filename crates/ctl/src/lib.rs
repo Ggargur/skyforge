@@ -7,6 +7,7 @@
 mod compare;
 #[cfg(unix)]
 mod game;
+mod replay;
 mod report;
 
 use std::io::Write;
@@ -66,6 +67,28 @@ enum Command {
     Start {
         /// The viewer's program [default: the one beside this tool, else
         /// the one in $PATH]
+        #[arg(long)]
+        viewer: Option<PathBuf>,
+        /// Seconds to wait for the player to stand
+        #[arg(long, default_value_t = 300)]
+        wait: u32,
+        /// The viewer's own flags (skyforge-viewer --help)
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        flags: Vec<String>,
+    },
+    /// Starts the game again from a playtest report and plays its input,
+    /// then prints where it left the recorded path.
+    ///
+    /// The viewer's flags that say what game the report was made in are
+    /// taken from it; the data's are not (--data or --instance). The game
+    /// keeps running once the replay is done. Example: skyforge-ctl replay
+    /// reports/2026-01-31_20-15-00 -- --data ~/Skyrim/Data
+    Replay {
+        report: PathBuf,
+        /// Put the player back on the recorded path when he leaves it
+        #[arg(long)]
+        correct: bool,
+        /// The viewer's program, as for `start`
         #[arg(long)]
         viewer: Option<PathBuf>,
         /// Seconds to wait for the player to stand

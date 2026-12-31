@@ -60,6 +60,7 @@ pub mod new_game;
 mod questions;
 mod race_menu;
 mod recording;
+mod replaying;
 mod rides;
 mod saving;
 mod scene_host;

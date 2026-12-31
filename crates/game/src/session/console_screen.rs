@@ -102,7 +102,8 @@ impl<A: AudioOut> Session<A> {
             return;
         };
         for line in console.take_lines() {
-            let reply = self.console(&line);
+            self.note(|_| format!("console {line}"));
+            let reply = self.console_run(&line).unwrap_or_else(|refused| refused);
             eprintln!("console: {line}\n{reply}");
             if let Some(console) = self.ui.as_mut().and_then(UiLayer::console) {
                 console.print(&reply);

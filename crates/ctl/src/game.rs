@@ -1,7 +1,7 @@
 //! The commands that reach a game, over its socket.
 
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -161,6 +161,17 @@ pub(crate) fn run(socket: Option<PathBuf>, command: Command, out: &mut dyn Write
             flags,
         } => return start(&socket, viewer, wait, &flags, out),
         Command::Run { file } => return script(&socket, &file, out),
+        Command::Replay {
+            report,
+            correct,
+            viewer,
+            wait,
+            flags,
+        } => {
+            let flags = crate::replay::viewer_flags(&report, correct, &flags)?;
+            start(&socket, viewer, wait, &flags, out)?;
+            return follow(&socket, out);
+        }
         Command::Ready { wait } => {
             let text = Game::connect(&socket)?.ready(wait)?;
             return Ok(writeln!(out, "{text}")?);
@@ -201,6 +212,31 @@ fn script(socket: &Path, file: &Path, out: &mut dyn Write) -> Result<()> {
         writeln!(out, "{answer}")?;
     }
     Ok(())
+}
+
+/// Prints what the game's log says of its replay, until it is done.
+fn follow(socket: &Path, out: &mut dyn Write) -> Result<()> {
+    let mut log_path = socket.as_os_str().to_owned();
+    log_path.push(".log");
+    let mut log = std::io::BufReader::new(File::open(PathBuf::from(log_path))?);
+    let mut line = Vec::new();
+    loop {
+        // Asked before the log is read: what it wrote as it ended is read.
+        let running = UnixStream::connect(socket).is_ok();
+        // A line still being written is taken up again where it stopped.
+        while log.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
+            let text = String::from_utf8_lossy(&line);
+            if let Some(said) = text.strip_prefix("replay: ") {
+                write!(out, "{said}")?;
+                if said.starts_with("done: ") {
+                    return Ok(());
+                }
+            }
+            line.clear();
+        }
+        ensure!(running, "the game ended before the replay was done");
+        std::thread::sleep(AGAIN);
+    }
 }
 
 /// The viewer built beside this tool, else the one in `$PATH`.
