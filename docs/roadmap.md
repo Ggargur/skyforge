@@ -83,10 +83,11 @@ Done:
 - Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
-- Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to the torture room
+- Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to Gerdur's errand and into her house
 
 Open:
-- On from Alvor's errand to Whiterun; Ralof's side past the torture room and to Riverwood (#288)
+- On from the errand to the Jarl to Whiterun (#288)
+- In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules, story manager events, alias filling (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)

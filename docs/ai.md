@@ -127,7 +127,11 @@ A walk that fails on the way (the navmesh there not loaded) is asked again by
 a travel and an escort: a travel after 2 to 4 seconds, twice as long after each
 failure, up to 8 to 16 (TODO(unverified)). Meanwhile it is still on its way: a
 scene that waits for the package goes on waiting, at most its 60 seconds
-(see [Scenes](dialogue.md#scenes)), and no `OnPackageEnd` goes out. One that stands
+outside a fight (see [Scenes](dialogue.md#scenes)), and no `OnPackageEnd` goes out. A travel
+whose place is near a reference that has moved since, as to one who walks about, sets out for
+where it is now once it stands or its walk ends, without ending there (CK wiki
+[Travel](https://ck.uesp.net/wiki/Travel_(Procedure)): done when the actor gets to the
+location; TODO(unverified): when the original looks again). One that stands
 short of its place (at the door on the way to it) looks again when its actor is
 put elsewhere (a script's `MoveTo`).
 
@@ -135,7 +139,8 @@ put elsewhere (a script's `MoveTo`).
 
 The place is that of the branch the tree runs, not of the main procedure: an
 actor never moved, farther from it than the location's radius and a margin, is
-put there as its cell loads. A patrol whose "Start At Nearest?" input is set
+put there as its cell loads. One that was away from it (it had gone elsewhere
+in this game) is left where it is. A patrol whose "Start At Nearest?" input is set
 has for its place the marker of its chain nearest where the actor was recorded
 (when the first marker is in the actor's own space), so one standing along its
 patrol is left there; the walk itself still starts at the first marker.
@@ -261,7 +266,7 @@ read is not moved by a scene's package either.
 | Procedure | Behaviour |
 |---|---|
 | Sandbox | Wander to random navmesh points in the radius and idle; sometimes use a free marker it is allowed |
-| Travel | Go there |
+| Travel | Go there; after a reference that has moved |
 | Sleep, Sit, Eat, UseIdleMarker | Take a free marker (the furniture the package names, as its place or its target, wherever it stands and whatever its marker; else the nearest within the radius), walk to its entry, take the pose |
 | Follow | Follow the target |
 | Activate | Walk up to the target and activate it, once (below) |
@@ -749,8 +754,8 @@ and plays `IdleExecutionerChop` on him, and his clip cuts off his head.
   Riverwood, where the point nearest the goal would have led him east.
   Without an info map (or a way in it) the walk goes to where the loaded mesh
   comes nearest the goal. After a search that found no way, the actor waits
-  a second before its next (a follower at the end of the mesh would search it
-  every frame). Only a goal in the actor's own space is walked toward this
+  a second before its next for a goal near the failed one (a follower at the
+  end of the mesh would search it every frame). Only a goal in the actor's own space is walked toward this
   way, judged by where the reference is now: an interior's coordinates are no
   place in the worldspace, and one who follows somebody gone indoors stays
   where he is. TODO(unverified): that the original plans long walks this way.
