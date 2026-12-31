@@ -114,8 +114,13 @@ Every running actor senses the player on its own timer
 above zero:
 
 - `fSneakBaseValue` (−15);
-- the detector's perception less the player's Sneak skill, times
-  `fSneakSkillMult`. The player's skill counts only while it sneaks;
+- the detector's perception less the player's Sneak, times
+  `fSneakSkillMult`. The player's Sneak counts only while it sneaks, and as
+  `fPlayerDetectionSneakBase + fPlayerDetectionSneakMult × skill` (10 and
+  0.4 in Skyrim.esm: 50 at skill 100), before the perks. TODO(unverified):
+  the CK wiki's Settings category names the two and no page says how they are
+  used; the sum is read from their names, and the order with the perks is
+  this build's (the Stealth perks add 20 to 40 points after it);
 - **seen**, with a line of sight inside the view cone: the light on the
   player, more when it moves or runs, less outdoors;
 - **heard**, when the player moves: `fSneakEquippedWeightBase` (12) plus

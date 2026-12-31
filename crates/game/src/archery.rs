@@ -55,10 +55,11 @@ pub fn draw_power(held: f32, speed: f32) -> Option<f32> {
     Some(MIN_DRAW_POWER + (1.0 - MIN_DRAW_POWER) * t)
 }
 
-/// Damage of a shot before armor: `(bow + arrow) × (1 + skill / 200)`,
-/// scaled by the draw `power`.
-pub fn shot_damage(bow: f32, arrow: f32, skill: f32, power: f32) -> f32 {
-    (bow + arrow).max(0.0) * (1.0 + skill / 200.0) * power.clamp(0.0, 1.0)
+/// Damage of a shot before armor: `(bow + arrow) ×`
+/// [`crate::combat::skill_damage`] over the shooter's `range`, scaled by
+/// the draw `power`.
+pub fn shot_damage(bow: f32, arrow: f32, skill: f32, power: f32, range: (f32, f32)) -> f32 {
+    (bow + arrow).max(0.0) * crate::combat::skill_damage(skill, range) * power.clamp(0.0, 1.0)
 }
 
 /// How a projectile flies, from its `PROJ` (defaults for what it lacks).
@@ -309,9 +310,12 @@ mod tests {
     #[test]
     fn a_shot_adds_bow_and_arrow_and_scales_with_skill_and_draw() {
         // Hunting bow (7) and iron arrows (8) at Archery 20: 15 × 1.1.
-        assert!((shot_damage(7.0, 8.0, 20.0, 1.0) - 16.5).abs() < 1e-5);
-        assert!((shot_damage(7.0, 8.0, 20.0, 0.5) - 8.25).abs() < 1e-5);
-        assert_eq!(shot_damage(7.0, 8.0, 0.0, 7.0), 15.0, "power caps at 1");
+        let pc = crate::combat::PLAYER_DAMAGE_SKILL;
+        assert!((shot_damage(7.0, 8.0, 20.0, 1.0, pc) - 16.5).abs() < 1e-5);
+        assert!((shot_damage(7.0, 8.0, 20.0, 0.5, pc) - 8.25).abs() < 1e-5);
+        assert_eq!(shot_damage(7.0, 8.0, 0.0, 7.0, pc), 15.0, "power caps at 1");
+        let npc = crate::combat::DAMAGE_SKILL;
+        assert!((shot_damage(7.0, 8.0, 50.0, 1.0, npc) - 30.0).abs() < 1e-5);
     }
 
     fn arrow(velocity: Vec3, flight: Flight) -> Arrow {

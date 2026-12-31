@@ -11,7 +11,7 @@ use sky_esp::testutil::{group, record, sub, zstr};
 use sky_game::ai::{AiDriver, AiFrame};
 use sky_game::boot::GameLog;
 use sky_game::combat::{
-    ARREST_EVERY, Blow, BlowKind, Gear, LOSE_SIGHT_TIME, LOST_AFTER, armor_reduction, weapon_damage,
+    ARREST_EVERY, Blow, BlowKind, CombatConfig, Gear, LOSE_SIGHT_TIME, LOST_AFTER, PLAYER_DAMAGE_SKILL, armor_reduction, weapon_damage,
 };
 use sky_game::crime::{ARREST_WAIT, Law, LawEvent};
 use sky_game::inventory::equip;
@@ -382,6 +382,48 @@ fn an_archer_does_not_shoot_at_a_wall() {
     assert_eq!(shots(true), 0, "a wall in the way: it does not");
 }
 
+#[test]
+fn the_players_sneak_counts_for_less_than_its_skill() {
+    let mut a = arena(Vec3::new(400.0, 0.0, 0.0), 0.0);
+    let p = a.rt.player();
+    a.sneak(0.0);
+    // `fPlayerDetectionSneakBase` 10 + `Mult` 0.4 x Sneak.
+    for (sneak, counts) in [(15.0, 16.0), (100.0, 50.0)] {
+        a.rt.set_actor_value(p, "Sneak", sneak);
+        a.run(0.5);
+        close(a.driver.combat.sneaker().skill, counts);
+    }
+}
+
+#[test]
+fn a_load_order_sets_the_skill_settings_of_damage_and_sneak() {
+    let gmst = |id: u32, edid: &str, v: f32| {
+        let mut b = sub(b"EDID", &zstr(edid));
+        b.extend(sub(b"DATA", &v.to_le_bytes()));
+        record(b"GMST", 0, id, &b)
+    };
+    let mut f = sky_esp::testutil::tes4(1, 8, &[], None);
+    f.extend(group(
+        *b"GMST",
+        0,
+        &[
+            gmst(0x800, "fDamageSkillMin", 2.0),
+            gmst(0x801, "fDamageSkillMax", 5.0),
+            gmst(0x802, "fDamagePCSkillMin", 0.5),
+            gmst(0x803, "fDamagePCSkillMax", f32::NAN),
+            gmst(0x804, "fPlayerDetectionSneakBase", 3.0),
+            gmst(0x805, "fPlayerDetectionSneakMult", 0.5),
+        ]
+        .concat(),
+    ));
+    let world = world_of(vec![("Skyrim.esm", f)]).expect("world");
+    let c = CombatConfig::from_world(&world);
+    assert_eq!(c.damage_range(false), (2.0, 5.0));
+    // What is not a number keeps the default.
+    assert_eq!(c.damage_range(true), (0.5, 1.5));
+    assert_eq!(c.detection.player_sneak, (3.0, 0.5));
+}
+
 // --------------------------------------------------------- sneak attacks
 
 #[test]
@@ -394,7 +436,7 @@ fn a_sneak_attack_multiplies_by_weapon_and_perks() {
     a.sneak(0.0);
     a.run(1.5);
     assert!(!a.detected());
-    let raw = weapon_damage(7.0, 20.0, false);
+    let raw = weapon_damage(7.0, 20.0, false, PLAYER_DAMAGE_SKILL);
     let b = a.swing().expect("in reach");
     assert_eq!(b.sneak, 3.0);
     close(b.raw, raw);
@@ -430,7 +472,7 @@ fn a_sneak_attack_multiplies_by_weapon_and_perks() {
     a.run(1.5);
     let b = a.swing().expect("in reach");
     assert_eq!(b.sneak, 15.0);
-    close(b.damage, weapon_damage(4.0, 20.0, false) * 15.0);
+    close(b.damage, weapon_damage(4.0, 20.0, false, PLAYER_DAMAGE_SKILL) * 15.0);
 
     // Fists: twice. One that has seen the player takes a plain hit.
     let mut a = arena(near, 0.0);
@@ -479,7 +521,7 @@ fn perks_change_the_damage_dealt_and_taken() {
     let mut a = arena(near, PI);
     let p = a.rt.player();
     a.give_and_equip(px::SWORD);
-    let raw = weapon_damage(7.0, 20.0, false);
+    let raw = weapon_damage(7.0, 20.0, false, PLAYER_DAMAGE_SKILL);
     close(a.swing().expect("in reach").raw, raw);
     // Armsman: 20% more with a sword, not with fists.
     a.perk(p, px::ARMSMAN);
@@ -515,7 +557,7 @@ fn perks_change_the_damage_dealt_and_taken() {
     a.rt.set_actor_value(a.npc, "LightArmor", 0.0);
     let fist = a.rt.actor_value(p, "UnarmedDamage").unwrap_or(0.0);
     a.rt.set_actor_value(p, "UnarmedDamage", fist.max(10.0));
-    let fist = weapon_damage(fist.max(10.0), 0.0, false);
+    let fist = weapon_damage(fist.max(10.0), 0.0, false, PLAYER_DAMAGE_SKILL);
     worn(&mut a, px::HEAVY_CUIRASS);
     let plain = a.swing().expect("in reach").damage;
     close(plain, fist * (1.0 - armor_reduction(40.0, 1)));

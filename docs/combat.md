@@ -168,8 +168,9 @@ documented), and a power attack is the dual power attack.
 
 | Quantity | Formula |
 |---|---|
-| Weapon damage | `base × (1 + skill/200)`, ×2 for a power attack |
-| Bow damage | `(bow + arrow) × (1 + Archery/200)`, × the draw |
+| Weapon damage | `base × S`, ×2 for a power attack |
+| Bow damage | `(bow + arrow) × S`, × the draw (`S` over Archery) |
+| `S`, the skill | `min + (max − min) × skill/100`: the player `1 + skill/200` (`fDamagePCSkillMin`/`Max`, 1.0/1.5), everybody else, followers and summons too, `1 + skill/50` (`fDamageSkillMin`/`Max`, 1.0/3.0) |
 | NPC armor rating | `ceil(rating × (1 + 1.5 × skill/100))` a piece |
 | Player armor rating | `ceil(rating × (1 + 0.4 × skill/100))` a piece |
 | Armor reduction | 0.12% per point of rating plus 3% per piece, capped at 80% |
@@ -1069,6 +1070,13 @@ fights the bandit with gear given to it. Every hit matches the formula, worked
 out independently in the test. The actors' own perks count: the bandit's
 `crNerfDamage05` halves its weapon damage, and the guard's
 `CWGuardExtraDamageToPlayer` adds a quarter against the player.
+
+Others' pair is set by no master: it is the engine's default of the CK wiki's
+[Settings](https://ck.uesp.net/wiki/Category:Settings), and the 2% a point of
+[UESP, One-handed](https://en.uesp.net/wiki/Skyrim:One-handed). The bandit of
+Embershard (One-handed 25, iron, `crNerfDamage05`) takes 3, 4.5, 6, 9, 12 and
+18 health a blow from Novice to Legendary off a player without armor; a power
+attack twice that.
 
 | Hit | Raw | Dealt |
 |---|---|---|
