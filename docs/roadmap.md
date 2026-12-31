@@ -84,6 +84,7 @@ Done:
 
 Open:
 - On from the errand to the Jarl to Whiterun (#288)
+- In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules, story manager events, alias filling (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
