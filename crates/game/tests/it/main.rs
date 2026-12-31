@@ -160,6 +160,7 @@ mod script_events_real;
 mod scripted;
 mod scripts;
 mod scripts_real;
+mod seat_fight_real;
 mod sequences_real;
 mod session;
 mod settings;

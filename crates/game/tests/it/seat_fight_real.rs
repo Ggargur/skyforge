@@ -1,0 +1,278 @@
+//! A fight that finds someone on furniture (part of #659): they get up
+//! first, then draw, and go for the foe.
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
+//!     --test it seat_fight_real:: -- --ignored --nocapture
+//! ```
+
+use glam::Vec3;
+use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
+
+use crate::common::Headless;
+use crate::common::real::{Place, start};
+
+/// Uthgerd, who sits by the Bannered Mare's fire in the evening.
+const UTHGERD: GlobalFormId = GlobalFormId(0x0009_1918);
+/// Ulfberth War-Bear, asleep in Warmaidens at night.
+const ULFBERTH: GlobalFormId = GlobalFormId(0x000D_15B0);
+/// Adrianne Avenicci.
+const ADRIANNE: GlobalFormId = GlobalFormId(0x0001_A67C);
+/// Her forge, and the wall beside Warmaidens to lean on.
+const FORGE: GlobalFormId = GlobalFormId(0x000C_430A);
+/// A wall to lean on in the Bee and Barb, and Talen-Jei who works there.
+const WALL: GlobalFormId = GlobalFormId(0x0002_0F18);
+const TALEN_JEI: GlobalFormId = GlobalFormId(0x0001_9DC9);
+/// The Mare's counter.
+const COUNTER: GlobalFormId = GlobalFormId(0x0005_8E17);
+
+/// Frames of a second.
+const SECOND: usize = 60;
+
+fn object(id: GlobalFormId) -> ObjRef {
+    ObjRef::new(sky_runtime::form_handle(id), "ObjectReference")
+}
+
+/// Who holds a weapon out in its own graph.
+fn graph_armed(r: &Headless, who: GlobalFormId) -> bool {
+    r.session
+        .ai()
+        .and_then(|a| a.driver.animator(who))
+        .is_some_and(|a| {
+            a.states()
+                .iter()
+                .any(|s| s == "Weap_Readied_State" || s == "Weap_Equip_State")
+        })
+}
+
+fn posed(r: &Headless, who: GlobalFormId) -> bool {
+    let graph = r.session.ai().and_then(|a| a.driver.animator(who));
+    graph.is_some_and(|a| a.posed())
+}
+
+fn on_furniture(r: &Headless, who: GlobalFormId) -> bool {
+    let graph = r.session.ai().and_then(|a| a.driver.animator(who));
+    graph.is_some_and(|a| a.posed() || a.busy())
+}
+
+fn feet(r: &Headless, who: GlobalFormId) -> Vec3 {
+    let ai = r.session.ai().expect("ai");
+    ai.driver.actor_feet(who).expect("the actor runs")
+}
+
+fn states(r: &Headless, who: GlobalFormId) -> Vec<String> {
+    let graph = r.session.ai().and_then(|a| a.driver.animator(who));
+    graph.map(|a| a.states()).unwrap_or_default()
+}
+
+/// Steps until `who` has held a pose for a while, at most `seconds` of play.
+fn settle(r: &mut Headless, who: GlobalFormId, seconds: usize) {
+    let mut held = 0;
+    for _ in 0..seconds * SECOND {
+        r.wait(1);
+        let still = posed(r, who)
+            && !r
+                .session
+                .ai()
+                .and_then(|a| a.driver.animator(who))
+                .is_some_and(|a| a.busy());
+        held = if still { held + 1 } else { 0 };
+        if held > 6 * SECOND {
+            return;
+        }
+    }
+    panic!(
+        "never on furniture: {:?} {}",
+        states(r, who),
+        r.console(&format!("ai {:x}", who.0))
+    );
+}
+
+fn attack(r: &mut Headless, who: GlobalFormId) {
+    let me = r.session.runtime().expect("runtime").player();
+    let foe = Value::Object(object(me));
+    let it = object(who);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.vm_mut().call_method(it, "StartCombat", vec![foe]);
+}
+
+/// What a fight made of someone who was on furniture, in frames from its
+/// start.
+struct Seen {
+    up: usize,
+    /// How far from where it was posed it stood as it drew.
+    drew_at: f32,
+}
+
+/// Fights `who`, posed, and follows it for `seconds`.
+fn fight(r: &mut Headless, who: GlobalFormId, seconds: usize) -> Seen {
+    let from = feet(r, who);
+    attack(r, who);
+    let (mut up, mut armed, mut moved, mut drew_at) = (None, None, None, 0.0);
+    for frame in 0..seconds * SECOND {
+        r.wait(1);
+        let on = on_furniture(r, who);
+        if !on {
+            up.get_or_insert_with(|| (frame, feet(r, who)));
+        }
+        if graph_armed(r, who) {
+            assert!(
+                !on,
+                "armed on furniture at {frame}: {:?}\n{}",
+                states(r, who),
+                r.console(&format!("ai {:x}", who.0))
+            );
+            if armed.is_none() {
+                armed = Some(frame);
+                drew_at = feet(r, who).truncate().distance(from.truncate());
+            }
+        }
+        // Going for the foe: well off where it got up, or striking.
+        let strikes = states(r, who).iter().any(|s| s == "AttackState");
+        if up.is_some_and(|(_, at)| strikes || feet(r, who).distance(at) > 100.0) {
+            moved.get_or_insert(frame);
+        }
+        if let (Some(up), Some(armed), Some(moved)) = (up, armed, moved) {
+            let up = up.0;
+            eprintln!("up {up}, armed {armed}, went {moved}, drew {drew_at} off");
+            return Seen { up, drew_at };
+        }
+    }
+    panic!(
+        "up {up:?}, armed {armed:?}, moved {moved:?}: {:?}\n{}",
+        states(r, who),
+        r.console(&format!("ai {:x}", who.0))
+    );
+}
+
+fn mare_at_night() -> Option<Headless> {
+    let mut r = start(Place::Cell("WhiterunBanneredMare"), |_| {})?;
+    r.console("set gamehour to 20");
+    r.console("tgm");
+    r.wait(2 * SECOND);
+    Some(r)
+}
+
+/// Seats `who` at `furniture`, as a script's `Activate` does.
+fn seat(r: &mut Headless, who: GlobalFormId, furniture: GlobalFormId) {
+    r.console(&format!("{:08x}.activate {:08x}", furniture.0, who.0));
+    settle(r, who, 90);
+}
+
+fn warmaidens() -> Option<Headless> {
+    let mut r = start(Place::Cell("WhiterunWarmaidens"), |_| {})?;
+    r.console("tgm");
+    r.console("set gamehour to 2");
+    r.wait(2 * SECOND);
+    Some(r)
+}
+
+/// Before Warmaidens in the morning, where Adrianne works.
+fn her_yard() -> Option<Headless> {
+    let mut r = start(Place::Grid("WhiterunWorld", (4, -3)), |_| {})?;
+    r.console("tgm");
+    r.console("set gamehour to 9");
+    r.wait(2 * SECOND);
+    Some(r)
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn someone_in_a_chair_gets_up_before_drawing() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    // The quick exit: up and out in under two seconds, and clear of the
+    // chair (the plain exit takes her as far).
+    let seen = fight(&mut r, UTHGERD, 8);
+    assert!(seen.up < 2 * SECOND, "up after {} frames", seen.up);
+    assert!(seen.drew_at > 40.0, "drew in the chair: {}", seen.drew_at);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn someone_asleep_gets_up_before_drawing() {
+    let Some(mut r) = warmaidens() else { return };
+    settle(&mut r, ULFBERTH, 90);
+    // The player upstairs with him, some way off (from upstairs he finds
+    // no way down to the shop floor, asleep or on his feet).
+    r.console("player.moveto d15b0 0 -150 0");
+    r.wait(SECOND);
+    let seen = fight(&mut r, ULFBERTH, 10);
+    assert!(seen.drew_at > 25.0, "drew in the bed: {}", seen.drew_at);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn someone_at_the_counter_draws_and_goes() {
+    let Some(mut r) = mare_at_night() else { return };
+    seat(&mut r, UTHGERD, COUNTER);
+    fight(&mut r, UTHGERD, 8);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn someone_leaning_on_a_wall_draws_and_goes() {
+    let Some(mut r) = start(Place::Cell("RiftenBeeandBarb"), |_| {}) else {
+        return;
+    };
+    r.console("tgm");
+    seat(&mut r, TALEN_JEI, WALL);
+    fight(&mut r, TALEN_JEI, 8);
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn someone_at_the_forge_draws_and_goes() {
+    let Some(mut r) = her_yard() else { return };
+    seat(&mut r, ADRIANNE, FORGE);
+    fight(&mut r, ADRIANNE, 8);
+}
+
+/// The fight gone while she gets up: she ends off the chair, unarmed or
+/// with the weapon out as her graph says, never stuck.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fight_over_during_the_getting_up_leaves_nobody_stuck() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    attack(&mut r, UTHGERD);
+    r.wait(6);
+    assert!(on_furniture(&r, UTHGERD), "{:?}", states(&r, UTHGERD));
+    let it = object(UTHGERD);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.vm_mut().call_method(it, "StopCombat", Vec::new());
+    for frame in 0..6 * SECOND {
+        r.wait(1);
+        assert!(
+            !graph_armed(&r, UTHGERD),
+            "drew at {frame} with no fight left"
+        );
+    }
+    let at = states(&r, UTHGERD);
+    let graph = r.session.ai().and_then(|a| a.driver.animator(UTHGERD));
+    assert!(!graph.expect("graph").busy(), "held still: {at:?}");
+}
+
+/// One who flees was right: she gets up, runs, and holds no weapon.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_who_flees_gets_up_and_runs() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    r.console("91918.setav confidence 0");
+    let from = feet(&r, UTHGERD);
+    attack(&mut r, UTHGERD);
+    let mut up = None;
+    for frame in 0..8 * SECOND {
+        r.wait(1);
+        assert!(!graph_armed(&r, UTHGERD), "armed at {frame}");
+        if !on_furniture(&r, UTHGERD) {
+            up.get_or_insert(frame);
+            if feet(&r, UTHGERD).distance(from) > 150.0 {
+                return;
+            }
+        }
+    }
+    panic!("up {up:?}: {}", r.console("ai 91918"));
+}

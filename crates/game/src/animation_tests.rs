@@ -577,6 +577,7 @@ fn chosen_furniture_events_replace_the_table() {
     let mut a = Animator::new(p, 0.0);
     let counter = Some((MarkerUse::Sit, Side::Behind, false));
     a.set_pose_events(Some(PoseEvents {
+        quick_exit: None,
         enter: "IdleCounterStart".to_owned(),
         exit: "IdleChairExitStart".to_owned(),
         instant: None,
@@ -604,6 +605,39 @@ fn chosen_furniture_events_replace_the_table() {
         );
     }
     assert_eq!(top(&a), SIT);
+}
+
+/// An exit event nothing takes, with the graph out of the furniture
+/// states (another event took it: here to the drawn weapon's), ends soon,
+/// and the graph is left as it is, not started over unarmed.
+#[test]
+fn an_exit_nothing_takes_ends_once_the_weapon_is_out() {
+    let p = project_built(false, 1.0, |g, _| {
+        let NodeKind::StateMachine(root) = &mut g.nodes[0].kind else {
+            panic!("the root machine");
+        };
+        let mut readied = state(10, 4, vec![]);
+        readied.name = RAISED[0].0.into();
+        root.states.push(readied);
+        root.wildcard.push(on("bashStart", 10));
+    });
+    let mut a = Animator::new(p, 0.0);
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    sit_through_the_enter(&mut a, chair);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert!(a.busy());
+    a.send_event("bashStart");
+    let mut t = 0.0;
+    while a.busy() {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < 2.0, "{:?}", a.states());
+    }
+    assert!(
+        a.states().iter().any(|s| s == RAISED[0].0),
+        "{:?}",
+        a.states()
+    );
 }
 
 /// A pose asked while the actor gets up waits until the graph has faded
@@ -793,6 +827,7 @@ fn an_actor_already_on_the_marker_enters_at_once() {
     // The idle tree's instant event, when it names one.
     let mut a = Animator::new(Arc::clone(&p), 0.0);
     a.set_pose_events(Some(PoseEvents {
+        quick_exit: None,
         enter: "IdleChairFrontEnter".into(),
         exit: "IdleChairFrontExit".into(),
         instant: Some("IdleChairEnterInstant".into()),
@@ -858,6 +893,7 @@ fn a_walking_actor_stands_on_a_marker_its_graph_cannot_take() {
     walk(&mut a, &mut feet, Vec3::X * 8.0, 80.0, 5);
     assert_eq!(top(&a), WALK);
     a.set_pose_events(Some(PoseEvents {
+        quick_exit: None,
         enter: "NoSuchEnter".to_owned(),
         exit: "NoSuchExit".to_owned(),
         instant: None,
@@ -1643,6 +1679,7 @@ fn deaf_pose() -> PoseEvents {
     PoseEvents {
         enter: "GetUpStart".to_owned(),
         exit: "IdleFurnitureExit".to_owned(),
+        quick_exit: None,
         instant: None,
     }
 }

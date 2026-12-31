@@ -133,6 +133,7 @@ fn no_furniture_clip_goes_past_the_root_motion_limit() {
             let mut a = Animator::new(Arc::clone(&project), 0.0);
             a.update(Vec3::X * -100.0, 0.0, 0.0, None, DT);
             a.set_pose_events(Some(PoseEvents {
+                quick_exit: None,
                 enter: enter.clone(),
                 exit: exit.clone(),
                 instant: None,

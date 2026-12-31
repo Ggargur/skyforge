@@ -197,6 +197,10 @@ pub const GRAPH_UP: &str = "IdleChairGetUp";
 /// longest vanilla exit, a bedroll's, raises it after about 8 s); twice
 /// this from the exit asked for. Past it the graph starts over standing.
 pub const EXIT_TIMEOUT: f32 = 12.0;
+/// Seconds an exit event must have been asked for before a graph that
+/// stands, or has its weapon out, is taken not to want it: an enter event
+/// sent just before is taken by then.
+pub const EXIT_UNHEARD: f32 = 0.5;
 /// Takes a graph out of a pose at once, with no exit clip: the way out of
 /// furniture the idle tree has no exit for (the executionee's block).
 pub const DROP_POSE: &str = "IdleForceDefaultState";
@@ -284,6 +288,9 @@ fn on_root_bone(p: &Project, c: &ClipSample) -> f32 {
 pub struct PoseEvents {
     pub enter: String,
     pub exit: String,
+    /// Out in a hurry, when the idle tree has another way for that
+    /// ([`Animator::hurry`]).
+    pub quick_exit: Option<String>,
     /// Into the pose at once, without the enter clip (for an actor that
     /// is already on the marker).
     pub instant: Option<String>,
@@ -387,6 +394,8 @@ struct Exit {
     /// Seconds since the exit was asked for.
     asked: f32,
     done: bool,
+    /// The quick exit: its graph is up before the clip is over.
+    quick: bool,
 }
 
 /// Which way a root motion clip places the actor.
@@ -444,6 +453,8 @@ pub struct Animator {
     pose_events: Option<PoseEvents>,
     /// The events for the next pose taken ([`Animator::set_pose_events`]).
     next_events: Option<PoseEvents>,
+    /// Told to hurry since the last update ([`Animator::hurry`]).
+    hurried: bool,
     /// Feet and yaw at the last update.
     last: Option<(Vec3, f32)>,
     /// Feet and yaw while it last held a pose.
@@ -608,6 +619,7 @@ impl Animator {
             pose: None,
             pose_events: None,
             next_events: None,
+            hurried: false,
             last: None,
             posed_at: None,
             told_clip: None,
@@ -656,6 +668,12 @@ impl Animator {
     /// ([`furniture_events`]). Used once.
     pub fn set_pose_events(&mut self, events: Option<PoseEvents>) {
         self.next_events = events;
+    }
+
+    /// The actor fights or flees: a pose it leaves at the next update it
+    /// leaves by its quick exit. Told again each frame it holds.
+    pub fn hurry(&mut self) {
+        self.hurried = true;
     }
 
     /// The enter and exit events of the pose held.
@@ -1148,6 +1166,7 @@ impl Animator {
         // old one: a state machine still fading out is not entered
         // afresh (the counter's would resume in its exit state).
         let leaving = self.pose.is_none() && (self.exit.is_some() || self.settle.is_some());
+        let hurried = std::mem::take(&mut self.hurried);
         // An enter event no state has taken yet, again.
         if let Some(e) = self.owed_enter {
             self.instance.send(e);
@@ -1156,6 +1175,8 @@ impl Animator {
             // Where it is drawn as it leaves: the marker, or where its
             // enter clip has it so far.
             let held_at = self.placement().or(self.posed_at);
+            let quick = self.pose_events.as_ref().filter(|_| hurried);
+            let quick = quick.and_then(|e| e.quick_exit.clone());
             // An enter never taken left the graph off the furniture:
             // there is nothing to get out of.
             if self.owed_enter.take().is_none()
@@ -1164,6 +1185,8 @@ impl Animator {
                 && let Some(e) = p.event(exit)
                 && self.vars.exit_done.is_some()
             {
+                let quick = quick.as_deref().and_then(|q| p.event(q));
+                let e = quick.unwrap_or(e);
                 if exit == DROP_POSE {
                     // No clip leads out, so nothing would end a wait for one.
                     self.instance.send(e);
@@ -1176,6 +1199,7 @@ impl Animator {
                         elapsed: 0.0,
                         asked: 0.0,
                         done: false,
+                        quick: quick.is_some(),
                     });
                     self.rooted = held_at.map(|anchor| Rooted {
                         kind: Rooting::Exit,
@@ -1443,6 +1467,14 @@ impl Animator {
             self.exit = None;
             self.rooted = None;
         }
+        if self.exit.is_some_and(|e| {
+            e.unsent.is_some() && e.asked > EXIT_UNHEARD && (self.standing() || self.raised_up())
+        }) {
+            // Something else took the graph out of the furniture states
+            // (an equip, a stagger): nothing takes the exit event now.
+            self.exit = None;
+            self.rooted = None;
+        }
         let up = self.exit.is_some() && self.stood_up();
         if let Some(e) = &mut self.exit {
             if e.unsent.is_some_and(|x| self.instance.taken().contains(&x)) {
@@ -1452,12 +1484,25 @@ impl Animator {
                 // The exit-done event was delivered in this update: the
                 // graph is back in its locomotion states, where the exit
                 // clip left it.
+                let quick = e.quick;
                 self.exit = None;
                 self.settle = Some(0.0);
-                if let Some(r) = self.rooted.take()
+                if let Some(mut r) = self.rooted.take()
                     && r.kind == Rooting::Exit
                     && r.clip.is_some()
                 {
+                    // Up before the clip is over (the quick exit), the
+                    // actor would stand inside its seat: it is put where
+                    // the clip ends.
+                    if quick && let Some(m) = r.clip.and_then(|a| p.motion(a)) {
+                        let all = root_motion::total(m);
+                        if all.at.is_finite()
+                            && all.turn.is_finite()
+                            && all.at.length() <= MAX_ROOT_OFFSET
+                        {
+                            r.offset = all;
+                        }
+                    }
                     let at = r.offset.place(r.anchor.0, r.anchor.1);
                     self.landing = Some(at);
                     self.last = Some(at);
@@ -1496,6 +1541,12 @@ impl Animator {
         let raised = self.instance.raised();
         self.vars.graph_up.is_some_and(|e| raised.contains(&e))
             && self.states().iter().any(|s| s == STANDING_STATE)
+    }
+
+    /// Whether the graph is in the states of a drawn weapon or raised
+    /// hands, done fading to them.
+    fn raised_up(&self) -> bool {
+        !self.instance.fading() && self.hands_up().is_some()
     }
 
     /// Whether the graph is in its standing states, done fading to them.
