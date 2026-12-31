@@ -48,7 +48,8 @@
 //!   distance until it is [`ESCORT_SLACK`] inside it.
 //! - Travel: go to the centre, then stand. One that finds no way (the
 //!   navmesh there not loaded) waits [`TRAVEL_RETRY`], longer each time, and asks
-//!   again.
+//!   again. One whose place is a reference that has moved sets out for it
+//!   again once it stands ([`crate::Ai`]).
 //! - Flee: run to the centre when the package has one, else away from the
 //!   target until [`FLEE_SAFE`] from it.
 //! - UseItemAt: go to the target (else the centre) and stand facing it.

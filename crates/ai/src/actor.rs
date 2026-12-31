@@ -2555,6 +2555,9 @@ fn decide(a: &mut AiActor, at: Vec3, status: MoveStatus, t: &mut Tick<'_, '_>) -
 
     // 2. Procedure.
     let fights = a.combat.is_some();
+    if !fights && a.detour.is_none() {
+        look_again(a, at, status, t.host);
+    }
     let order = match a.procedure.as_mut() {
         // An escort judges by where it stands whether it is there: a fight
         // that leads over its place, and on, is not its arrival.
@@ -3071,6 +3074,12 @@ fn walk_ended(
         allow,
         ..
     } = how;
+    // A travel whose place has moved on has not got there: it sets out
+    // again at the next tick.
+    if look_again(a, at, status, t.host) {
+        a.halt();
+        return None;
+    }
     a.procedure.as_mut()?.end_walk(&mut ProcInput {
         actor: a.reference,
         at,
@@ -3092,6 +3101,49 @@ fn walk_ended(
         rng: &mut a.rng,
         dt: 0.0,
     })
+}
+
+/// A travel to a place near a reference that has since gone elsewhere, as
+/// one who walks about does, sets out for where it is now, once it stands
+/// or its walk has ended (the CK wiki's "Travel (Procedure)": done when the
+/// actor gets to the location). Whether it did.
+///
+/// TODO(unverified): when the original looks for the reference again; it
+/// may turn after it on the way.
+fn look_again(a: &mut AiActor, at: Vec3, status: MoveStatus, host: &mut dyn AiHost) -> bool {
+    let actor = a.reference;
+    let Some(p) = &a.procedure else {
+        return false;
+    };
+    let over = p.phase == Phase::Standing || status == MoveStatus::Arrived;
+    if p.kind != ProcedureKind::Travel || !over {
+        return false;
+    }
+    let Some(location) = a.choice.as_ref().and_then(|c| c.location) else {
+        return false;
+    };
+    let reference = match location.place {
+        Location::NearReference(r) => Some(r),
+        Location::NearLinkedReference(kw) => host.linked_reference(actor, kw),
+        _ => None,
+    };
+    let Some(reference) = reference else {
+        return false;
+    };
+    let (Some(was), Some(now)) = (a.centre, host.way_to(actor, reference)) else {
+        return false;
+    };
+    let near = arrival_tolerance(location.radius);
+    if within(was, now, near) || within(at, now, near) {
+        return false;
+    }
+    a.centre = Some(now);
+    a.at_place = is_here(host, actor, reference);
+    a.procedure = Some(Procedure {
+        ordered: p.ordered,
+        ..Procedure::new(ProcedureKind::Travel)
+    });
+    true
 }
 
 /// Whether this walk is a static path's: its package's own walk (no
@@ -3347,15 +3399,15 @@ mod tests {
             let ends = (Vec3::new(50.0, 100.0, 0.0), goal, false);
             let far = (false, &mut rest);
             let r = run_search(&mut search, &nav, ends, far, &cfg, &mut budget, &mut stats);
-            (r.expect("ended"), budget.searches)
+            (r.expect("ended"), stats.path_nodes)
         };
         // West of the mesh: the walk there gains nothing, and rests.
         let west = Vec3::new(-9000.0, 100.0, 0.0);
-        assert!(run(west).0.is_err());
-        assert!(
-            run(west + Vec3::Y * 100.0).0.is_err(),
-            "the same walk rests"
-        );
+        let (first, expanded) = run(west);
+        assert!(first.is_err() && expanded > 0);
+        let (again, expanded) = run(west + Vec3::Y * 100.0);
+        assert!(again.is_err());
+        assert_eq!(expanded, 0, "the same walk rests");
         // East of it the mesh leads some of the way.
         let east = Vec3::new(9000.0, 100.0, 0.0);
         assert!(run(east).0.is_ok(), "another walk is searched");
