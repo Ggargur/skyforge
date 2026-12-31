@@ -41,7 +41,9 @@ fn a_report_of_a_short_stretch_plays_again_to_about_the_same_place() {
     }
 
     // Walk, take the plate, turn, and go out by the door.
-    r.until("the scripts", 60, |s, _| s.runtime().is_some() && s.stands());
+    r.until("the scripts", 60, |s, _| {
+        s.runtime().is_some() && s.stands()
+    });
     r.hold(KeyCode::KeyS, 20);
     r.walk_to(PLATE, 110.0);
     r.face(PLATE);
@@ -84,7 +86,10 @@ fn a_report_of_a_short_stretch_plays_again_to_about_the_same_place() {
 
     // Again: the base loaded, then the input frame by frame.
     let input = read("input.txt");
-    assert!(input.contains("\tL player.setav health 300"), "a console line");
+    assert!(
+        input.contains("\tL player.setav health 300"),
+        "a console line"
+    );
     let replay = |folder: &Path, correct| {
         let mut again = mare(false).expect("the game's files");
         let replay = Replay::open(folder, correct).expect("the report");
@@ -122,7 +127,10 @@ fn a_report_of_a_short_stretch_plays_again_to_about_the_same_place() {
     std::fs::write(folder.join("input.txt"), without).expect("written");
     let (_, out) = replay(&folder, false);
     let left = out.left.expect("left the path");
-    assert!(left.at < 0.0 && left.recorded.distance(left.here) > 32.0, "{left:?}");
+    assert!(
+        left.at < 0.0 && left.recorded.distance(left.here) > 32.0,
+        "{left:?}"
+    );
     assert!(out.end_off > 100.0 && out.corrections == 0, "{out:?}");
     let (back, out) = replay(&folder, true);
     assert!(out.corrections > 0 && out.end_off < 100.0, "{out:?}");

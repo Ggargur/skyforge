@@ -64,7 +64,12 @@ pub(crate) fn viewer_flags(
         .with_context(|| format!("reading {}", options.display()))?;
     let mut out = flags(&options, given);
     out.push("--replay".into());
-    out.push(folder.to_str().context("the folder's name is not text")?.into());
+    out.push(
+        folder
+            .to_str()
+            .context("the folder's name is not text")?
+            .into(),
+    );
     if correct {
         out.push("--replay-correct".into());
     }

@@ -254,10 +254,19 @@ impl Replay {
             && l.waiting
             && !waiting
         {
-            self.carried.0.keys.extend(l.input.keys.iter().filter(|k| !k.pressed));
-            self.carried.0.pointer.extend(l.input.pointer.iter().filter(|p| {
-                matches!(p, Pointer::FocusLost | Pointer::Button { pressed: false, .. })
-            }));
+            self.carried
+                .0
+                .keys
+                .extend(l.input.keys.iter().filter(|k| !k.pressed));
+            self.carried
+                .0
+                .pointer
+                .extend(l.input.pointer.iter().filter(|p| {
+                    matches!(
+                        p,
+                        Pointer::FocusLost | Pointer::Button { pressed: false, .. }
+                    )
+                }));
             self.carried.1.extend(l.console.iter().cloned());
             self.time += f64::from(l.dt);
             self.at += 1;
@@ -318,9 +327,10 @@ impl Replay {
         let turn = (eye.yaw - yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
         let turned = (turn - std::f32::consts::PI).abs();
         self.end_off = off;
-        let jumped = self.last.replace((recorded, eye.position)).is_some_and(|l| {
-            recorded.distance(l.0) > JUMP || eye.position.distance(l.1) > JUMP
-        });
+        let jumped = self
+            .last
+            .replace((recorded, eye.position))
+            .is_some_and(|l| recorded.distance(l.0) > JUMP || eye.position.distance(l.1) > JUMP);
         self.settling = match jumped {
             true => SETTLE,
             false => self.settling.saturating_sub(1),
@@ -391,8 +401,8 @@ mod tests {
 
     #[test]
     fn a_report_s_lines_read_back_and_a_damaged_report_is_refused() {
-        let l = line("0.5\th\t1 2 3 0.5 0\tK 17 1 0 0\tL tgm\tL Report x\tK 68 1 0 0")
-            .expect("a line");
+        let l =
+            line("0.5\th\t1 2 3 0.5 0\tK 17 1 0 0\tL tgm\tL Report x\tK 68 1 0 0").expect("a line");
         assert!(l.hidden && !l.waiting);
         assert_eq!(l.view, [1.0, 2.0, 3.0, 0.5, 0.0]);
         assert_eq!(l.console, ["tgm"]);
@@ -408,7 +418,10 @@ mod tests {
         assert!(refused().contains("base.skysave"));
         put("base.skysave", "");
         put("start.txt", "");
-        put("options.txt", "flags x\nskyforge 1\nlook_sensitivity 0.02\nplugin a b\n");
+        put(
+            "options.txt",
+            "flags x\nskyforge 1\nlook_sensitivity 0.02\nplugin a b\n",
+        );
         put("input.txt", "0.5\t-\t0 0 0 0 0\nnonsense\n");
         assert!(refused().contains("line 2"), "{}", refused());
         put("input.txt", "");

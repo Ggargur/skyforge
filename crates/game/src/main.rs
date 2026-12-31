@@ -69,7 +69,6 @@ use sky_game::audio::vfs_reader;
 use sky_game::boot::GameLog;
 use sky_game::combat::Difficulty;
 use sky_game::console_socket::{ConsoleSocket, write_png};
-use sky_game::replay::Replay;
 use sky_game::controls::{ControlSettings, PointerGrab, typed_char, wants_pointer};
 use sky_game::exterior::{ExteriorSetup, open_worldspace, open_worldspace_from};
 use sky_game::frame_pace::{FramePace, refresh_time};
@@ -78,6 +77,7 @@ use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::load;
 use sky_game::lod::ViewDistances;
 use sky_game::main_menu::{Choice, LOGO, MainMenuScreen, logo_camera};
+use sky_game::replay::Replay;
 use sky_game::scripted::{Script, ScriptedInput};
 use sky_game::session::{
     ActTarget, FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig,
