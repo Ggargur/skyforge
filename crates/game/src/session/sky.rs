@@ -401,6 +401,13 @@ impl<A: AudioOut> Session<A> {
             }
         } else if let Some(camera) = self.head_camera() {
             camera
+        } else if let Some([position, ahead, up]) = self.player_body.pair_view {
+            let mut camera = FlyCamera {
+                position,
+                ..self.camera
+            };
+            camera.aim(ahead, up);
+            camera
         } else if (self.view.third_person || self.furniture.busy() || self.death_view())
             && self.rig.mode() == Mode::Walk
         {

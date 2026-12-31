@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use glam::Vec3;
+use glam::{Mat4, Quat, Vec3};
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_render::{Instance, MoveInput, PointLight};
@@ -117,6 +117,11 @@ pub(super) struct PlayerBodyView {
     fall_wait: f32,
     /// The first person skeleton's camera node at rest (model space).
     pub(super) view_camera: Vec3,
+    /// How that node is turned at rest.
+    view_camera_turn: Quat,
+    /// The eye, the way ahead and up of a killmove seen in first person
+    /// ([`crate::player_body::pair_view`]). Set each frame. Not saved.
+    pub(super) pair_view: Option<[Vec3; 3]>,
     /// How far the first person eye is off where it stands
     /// ([`crate::player_body::eye_drop`]): set each frame from the posed
     /// view model (and, sneaking, last frame's), 0 without one. Not saved.
@@ -134,7 +139,7 @@ type Awaited = (
 
 /// What the view model needs read: the first person project and its
 /// skeleton's camera node at rest.
-type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Vec3)>;
+type ViewModelAssets = Option<(Arc<sky_hkx::graph::Project>, Mat4)>;
 
 /// The sound, spray and blood of each blow that landed: its impact
 /// (`crate::impacts`) from what struck and what was struck, placed at
@@ -394,7 +399,8 @@ impl<A: AudioOut> Session<A> {
                         project.character.behavior,
                         project.character.animations.len()
                     );
-                    body.view_camera = camera;
+                    let (_, turn, at) = camera.to_scale_rotation_translation();
+                    (body.view_camera, body.view_camera_turn) = (at, turn);
                     ai.driver
                         .set_view_graph(Some(PlayerGraph::first_person(project)));
                     body.view_loading = None;
@@ -416,7 +422,7 @@ impl<A: AudioOut> Session<A> {
                             .ok()
                             .and_then(|b| sky_render::skin::Skeleton::from_nif_bytes(&b).ok())
                             .and_then(|s| s.bones.get(crate::player_body::CAMERA_NODE).copied())
-                            .map_or(Vec3::ZERO, |m| m.w_axis.truncate());
+                            .unwrap_or(Mat4::IDENTITY);
                         let _ = tx.send(project.map(|p| (p, camera)));
                     });
                     body.view_loading = Some(rx);
@@ -568,11 +574,10 @@ impl<A: AudioOut> Session<A> {
         let first = arms && !third && walking && ai.driver.view_graph().is_some();
         // The camera node as the clip playing has it (as at rest until the
         // view model is posed).
-        let posed = first
+        let node = first
             .then(|| scene.actor_node(VIEW_MODEL_KEY, crate::player_body::CAMERA_NODE))
-            .flatten()
-            .map(|m| m.w_axis.truncate())
-            .filter(|p| p.is_finite());
+            .flatten();
+        let posed = node.map(|m| m.w_axis.truncate()).filter(|p| p.is_finite());
         let rest = self.player_body.view_camera;
         let before = self.player_body.eye_drop;
         let dt = if paused { 0.0 } else { dt };
@@ -588,14 +593,34 @@ impl<A: AudioOut> Session<A> {
                 0.0
             }
         };
+        let rest_turn = self.player_body.view_camera_turn;
+        let pair = node.filter(|_| self.killcam.in_pair()).and_then(|node| {
+            let look = (yaw, self.camera.pitch);
+            let rest = (rest, rest_turn);
+            crate::player_body::pair_view(self.camera.position, look, rest, node)
+        });
+        self.player_body.pair_view = pair.map(|(_, mut seen)| {
+            // The clip's travel does not carry the eye into a wall.
+            let eye = self.camera.position;
+            if let Some((way, far)) = (seen[0] - eye)
+                .try_normalize()
+                .map(|way| (way, seen[0].distance(eye)))
+                && let Some(hit) = self.rig.world.camera_ray(eye, way, far)
+            {
+                seen[0] = eye + way * (hit - crate::killcam::WALL_GAP).clamp(0.0, far);
+            }
+            seen
+        });
         if first {
             let camera = posed.unwrap_or(rest);
-            let place = crate::player_body::view_model_matrix(
-                self.camera.position + Vec3::Z * self.player_body.eye_drop,
-                yaw,
-                self.camera.pitch,
-                camera,
-            );
+            let place = pair.map(|p| p.0).unwrap_or_else(|| {
+                crate::player_body::view_model_matrix(
+                    self.camera.position + Vec3::Z * self.player_body.eye_drop,
+                    yaw,
+                    self.camera.pitch,
+                    camera,
+                )
+            });
             if self.player_body.view_shown.as_ref() != Some(&gear)
                 || !scene.has_actor(VIEW_MODEL_KEY)
             {

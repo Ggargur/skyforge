@@ -1,10 +1,10 @@
 //! The camera of the player's melee killing blows on the real data.
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use sky_game::adapt::actor_key;
 use sky_game::killcam::{CamPath, TORSO_TARGET};
 use sky_game::player::Act;
-use sky_game::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
+use sky_game::player_body::{CAMERA_NODE, PLAYER_KEY, VIEW_MODEL_KEY};
 use sky_game::session::Input;
 use sky_game::sink::SceneSink;
 use sky_loadorder::GlobalFormId;
@@ -409,4 +409,43 @@ fn a_shot_looks_at_the_posed_torso_with_its_models_angle() {
     r.quicksave();
     let after = r.step(&Input::default());
     assert_eq!(after.camera.fov_y, eye_fov);
+}
+
+/// In first person a pair's view goes and turns as the view model's camera
+/// node does, with no crosshair prompt, and is the eye's again after.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn in_first_person_the_view_follows_the_camera_bone_in_a_pair() {
+    let Some(mut r) = armed(false) else { return };
+    let skeleton = r
+        .session
+        .vfs()
+        .read(sky_world::actors::FIRST_PERSON_SKELETON);
+    let skeleton = sky_render::skin::Skeleton::from_nif_bytes(&skeleton.expect("skeleton"));
+    let rest = skeleton.expect("a skeleton").bones[CAMERA_NODE];
+    // Down 0.3, rolled 0.1, forward 40.
+    let (_, turn, at) = rest.to_scale_rotation_translation();
+    let moved = Mat4::from_rotation_translation(
+        Quat::from_rotation_x(-0.3) * Quat::from_rotation_y(0.1) * turn,
+        at + Vec3::new(0.0, 40.0, -10.0),
+    );
+    let node = (VIEW_MODEL_KEY.to_owned(), CAMERA_NODE.to_owned());
+    r.scene.model_nodes.insert(node, moved);
+    r.console("player.setangle x 0");
+    let before = r.step(&Input::default()).camera;
+    r.console(&format!(
+        "player.killmove {BANDIT} pa_KillMove1HMDecap 1stPFailsafeCam"
+    ));
+    r.step(&Input::default());
+    let view = r.step(&Input::default());
+    assert!(r.session.killcam_shot().is_some());
+    assert_eq!(r.session.crosshair_prompt(), None);
+    let seen = view.camera;
+    let gone = seen.position - r.session.camera().position;
+    assert!((35.0..45.0).contains(&gone.truncate().length()), "{gone}");
+    assert!(seen.pitch < -0.25, "pitch {}", seen.pitch);
+    assert!(seen.roll.abs() > 0.05, "roll {}", seen.roll);
+    r.wait(900);
+    let after = r.step(&Input::default()).camera;
+    assert_eq!((after.roll, after.pitch), (before.roll, before.pitch));
 }

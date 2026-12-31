@@ -90,6 +90,11 @@ impl KillCamera {
         }
     }
 
+    /// Whether the player is in a killmove's pair, filmed or not.
+    pub(super) fn in_pair(&self) -> bool {
+        self.pair.as_ref().is_some_and(|p| !p.moved)
+    }
+
     /// Gives the view back; the pair goes on.
     pub(super) fn drop_view(&mut self) {
         if let Some(p) = &mut self.pair {
