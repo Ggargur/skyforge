@@ -1362,6 +1362,11 @@ pub struct CombatConfig {
     /// stops going on (from the foe itself, a fighter that stops further
     /// off than this would never slow).
     pub slowdown: f32,
+    /// `fWeaponTwoHandedAnimationSpeedMult`: how much faster than its
+    /// `WEAP` speed says a two-handed melee weapon swings
+    /// ([`Combat::swing_speeds`]). No vanilla master sets it; the CK
+    /// wiki's "Category:Settings" lists 1.5.
+    pub two_handed_speed: f32,
 }
 
 /// How hard a killing blow throws the corpse: `fDeathForceDamageMin`/
@@ -1435,6 +1440,7 @@ impl Default for CombatConfig {
             death_force: DeathForce::default(),
             warning_timer: 5.0,
             slowdown: 96.0,
+            two_handed_speed: 1.5,
         }
     }
 }
@@ -1488,6 +1494,7 @@ impl CombatConfig {
                 "fDeathForceRangedForceMax",
                 "fWarningTimer",
                 "fCombatApproachTargetSlowdownDistance",
+                "fWeaponTwoHandedAnimationSpeedMult",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -1537,6 +1544,9 @@ impl CombatConfig {
             },
             warning_timer: or(41, d.warning_timer),
             slowdown: or(42, d.slowdown),
+            two_handed_speed: v[43]
+                .filter(|m| m.is_finite() && *m > 0.0)
+                .unwrap_or(d.two_handed_speed),
         }
     }
 }

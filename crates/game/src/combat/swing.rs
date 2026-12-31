@@ -140,7 +140,11 @@ impl Combat {
 
     /// The `weaponSpeedMult` and `leftWeaponSpeedMult` of `actor`: each
     /// weapon's speed (`WEAP`) times the actor value (the CK wiki
-    /// "Weapon": the speed of its attack animation).
+    /// "Weapon": the speed of its attack animation), and for a two-handed
+    /// sword, axe or hammer times `fWeaponTwoHandedAnimationSpeedMult`
+    /// (UESP "Skyrim:Two-handed": an attack takes 34/45 s over its
+    /// speed, which is the clip's 17/15 s over 1.5). TODO(unverified):
+    /// that bows and crossbows are not sped up by it.
     pub fn swing_speeds(&self, rt: &Runtime, actor: GlobalFormId) -> [f32; 2] {
         let gear = self.gear.get(&actor);
         [
@@ -148,11 +152,14 @@ impl Combat {
             (HAND_LEFT, "leftweaponspeedmult"),
         ]
         .map(|(hand, value)| {
-            let weapon = gear
-                .and_then(|g| g.hand(hand))
+            let held = gear.and_then(|g| g.hand(hand));
+            let mut weapon = held
                 .map(|w| w.info.speed)
                 .filter(|s| s.is_finite() && *s > 0.0)
                 .unwrap_or(1.0);
+            if held.is_some_and(|w| w.info.two_handed() && !w.info.is_ranged()) {
+                weapon *= self.config.two_handed_speed;
+            }
             let value = attacks::speed_mult(rt.actor_value(actor, value).unwrap_or(0.0));
             (weapon * value).clamp(0.1, 10.0)
         })

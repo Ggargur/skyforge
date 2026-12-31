@@ -1649,6 +1649,20 @@ fn the_player_dual_wields_and_swings_either_hand_or_both() {
     assert!(a.driver.combat.gear(player).expect("gear").left.is_none());
 }
 
+#[test]
+fn a_two_handed_weapon_swings_faster_than_its_record_says() {
+    let mut a = arena(Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.give(SWORD, 1);
+    a.give(GREATSWORD, 1);
+    a.equip(SWORD).expect("carried");
+    close(a.driver.combat.swing_speeds(&a.rt, player)[0], 1.0);
+    a.equip(GREATSWORD).expect("carried");
+    close(a.driver.combat.swing_speeds(&a.rt, player)[0], 0.75 * 1.5);
+    a.driver.combat.config.two_handed_speed = 2.0;
+    close(a.driver.combat.swing_speeds(&a.rt, player)[0], 0.75 * 2.0);
+}
+
 /// A killmove tree as vanilla's: under the right attack (and its power
 /// attack), a paired idle for a blow that kills the last enemy.
 pub(crate) fn killmove_tree() -> sky_game::idles::IdleTree {

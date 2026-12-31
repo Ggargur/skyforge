@@ -351,7 +351,11 @@ sends these events, and both limits.
   hit whatever the camera.
 - The clips play at the weapon's speed: `weaponSpeedMult` and
   `leftWeaponSpeedMult` are the `WEAP` speed times the actor value, for NPCs
-  too.
+  too. A greatsword, battleaxe or warhammer's is also times
+  `fWeaponTwoHandedAnimationSpeedMult` (1.5, CK wiki "Category:Settings"), so
+  that hit to hit takes 34/45 s over the speed (13/15 s with one hand; UESP
+  "Skyrim:Two-handed" and "Skyrim:One-handed"). TODO(unverified): that bows and
+  crossbows are not sped up by it.
 - Raising the block or shouting takes the graph out of the attack, so the
   swing ends there, hit or not; a shout ends a bash too.
 - The fists' graph states hear no `attackPowerStartInPlace`: their power attack
