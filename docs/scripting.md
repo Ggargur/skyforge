@@ -26,7 +26,12 @@ is given its items ([Items](items.md#what-a-quest-alias-gives)).
 
 A find matching reference alias "in loaded area" is offered the references
 the host has loaded (193 aliases of 46 quests in the five masters, 17 of 3 in
-Survival Mode), nearest the player first when it asks for the closest. A
+Survival Mode), nearest the player first when it asks for the closest, and in a
+random order when it does not (CK wiki
+[Quest Alias Tab](https://ck.uesp.net/wiki/Quest_Alias_Tab)), so any match may
+be taken. The player is not offered. TODO(unverified): an inference from the
+masters, where no such alias excludes him while aliases that search everywhere
+do, and many would always begin with him as the closest. A
 match condition the alias cannot do without (`IsInList`, `GetIsID`,
 `GetInFaction`, `GetIsRace`, `GetIsVoiceType`) narrows them before any is
 tested (`sky_runtime`'s `alias_area`), so a quest that starts every few

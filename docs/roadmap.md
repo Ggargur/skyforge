@@ -36,9 +36,11 @@ Done:
 - Interior and exterior cells, streaming, grass, terrain, landscape skirts and decals
 - Distant LOD (terrain, objects, water, trees, noise, fades)
 - Trees to `fTreeLoadDistance`, view distances from the game's inis, a cell's LOD kept until its models are in (#602)
+- The world is seen 65 degrees wide at 4:3 as in the original's settings, and the ini's fields of view are honoured
 
 Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
+- The fields of view of the first person arms, the world map and character creation are unverified (#668)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
 - Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes and a scene at rest is looked over for its assets only in turns, so recording the passes is the largest part of the renderer's left; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
@@ -78,6 +80,7 @@ Done:
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
 - Movable statics that animate at a script's word, as the hall that falls in on Helgen's keep (#642)
 - The story manager's change of location, sent for the player (#514)
+- Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to the torture room

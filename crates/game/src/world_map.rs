@@ -108,6 +108,7 @@ impl MapCamera {
             yaw: std::f32::consts::FRAC_PI_2 + self.yaw.to_radians(),
             pitch: (self.pitch - 90.0).to_radians(),
             near: NEAR,
+            fov_y: sky_render::COMPOSED_FOV_Y,
             ..FlyCamera::default()
         };
         let forward = camera.forward();

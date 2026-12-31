@@ -87,6 +87,7 @@ use sky_game::setup::CellSetup;
 use sky_game::sink::{SceneSink, UiTarget};
 use sky_game::sky::{DEFAULT_TIME_SCALE, SkyClock};
 use sky_game::stream::StreamConfig;
+use sky_game::view::FovSettings;
 use sky_game::water::WaterOptions;
 use sky_loadorder::GlobalFormId;
 use sky_render::{
@@ -1935,7 +1936,7 @@ fn session_config(
     data_dir: &std::path::Path,
     save_dir: &std::path::Path,
     ini_text: &Option<String>,
-    view: ViewDistances,
+    (view, fov): (ViewDistances, FovSettings),
     started: Instant,
 ) -> Result<SessionConfig<Engine>> {
     let stream_config = stream_config(args);
@@ -1957,6 +1958,7 @@ fn session_config(
     });
     let mut settings = Settings::load(path, ini_text.as_deref());
     settings.view = view;
+    settings.fov = fov;
     if let Some(d) = args.difficulty {
         settings.force(settings::DIFFICULTY, d.index() as f32);
     }
@@ -2191,7 +2193,10 @@ fn main() -> Result<()> {
             .and_then(|p| std::fs::read_to_string(p).ok()),
     };
     let ini_path = instance_sources.as_ref().and_then(|s| s.ini.clone());
-    let distances = ViewDistances::read(ini_path.as_deref().or(args.ini.as_deref()));
+    let inis = sky_game::lod::read_inis(ini_path.as_deref().or(args.ini.as_deref()));
+    let inis = inis.as_deref().unwrap_or_default();
+    let distances = ViewDistances::from_ini(inis);
+    let fov = FovSettings::from_ini(inis);
     // A smoke run leaves the pointer to the desktop.
     let scripted_run = args.max_frames.is_some() || !args.screenshot_at.is_empty();
     let launch = Launch {
@@ -2206,7 +2211,8 @@ fn main() -> Result<()> {
         config: {
             let args = args.clone();
             Box::new(move |started| {
-                session_config(&args, &data_dir, &save_dir, &ini_text, distances, started)
+                let view = (distances, fov);
+                session_config(&args, &data_dir, &save_dir, &ini_text, view, started)
             })
         },
     };

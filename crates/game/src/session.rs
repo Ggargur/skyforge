@@ -632,6 +632,9 @@ pub struct Session<A: AudioOut> {
     talk: Option<Talk>,
     /// The lines scripts have actors say, until they end.
     scripted: Vec<talk::Scripted>,
+    /// How many of those lines had the player himself as speaker, since the
+    /// session began: the tests over the game's data want none.
+    player_lines: u32,
     /// The actors whose face or head the dialogue moves now.
     face_keys: std::collections::HashSet<String>,
     /// The `fFavorRequest*` settings, read once.
@@ -856,6 +859,7 @@ impl<A: AudioOut> Session<A> {
             position: spawn.position,
             yaw: spawn.yaw,
             speed: camera_speed,
+            fov_y: crate::view::vertical_fov(config.settings.fov.world),
             ..FlyCamera::default()
         };
         if let Some((yaw, pitch)) = config.look {
@@ -1012,6 +1016,7 @@ impl<A: AudioOut> Session<A> {
             talk: None,
             favor_limits: None,
             scripted: Vec::new(),
+            player_lines: 0,
             face_keys: Default::default(),
             items: Default::default(),
             rest: None,

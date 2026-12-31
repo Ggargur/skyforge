@@ -206,19 +206,23 @@ impl ViewDistances {
     /// instance's) and the `SkyrimPrefs.ini` beside it, which goes over
     /// it: the game writes these settings there.
     pub fn read(ini: Option<&Path>) -> ViewDistances {
-        let text = |p: &Path| {
-            let mut bytes = Vec::new();
-            let file = std::fs::File::open(p).ok()?;
-            file.take(MAX_PREFS).read_to_end(&mut bytes).ok()?;
-            Some(String::from_utf8_lossy(&bytes).into_owned())
-        };
-        let Some(ini) = ini else {
-            return ViewDistances::default();
-        };
-        let both = [ini.to_path_buf(), ini.with_file_name("SkyrimPrefs.ini")];
-        let both: Vec<String> = both.iter().filter_map(|p| text(p)).collect();
-        ViewDistances::from_ini(&both.join("\n"))
+        read_inis(ini).map_or_else(ViewDistances::default, |t| ViewDistances::from_ini(&t))
     }
+}
+
+/// The text of the game's `ini` and of the `SkyrimPrefs.ini` beside it,
+/// in that order, as far as they can be read; `None` without an `ini`.
+pub fn read_inis(ini: Option<&Path>) -> Option<String> {
+    let text = |p: &Path| {
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(p).ok()?;
+        file.take(MAX_PREFS).read_to_end(&mut bytes).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let ini = ini?;
+    let both = [ini.to_path_buf(), ini.with_file_name("SkyrimPrefs.ini")];
+    let both: Vec<String> = both.iter().filter_map(|p| text(p)).collect();
+    Some(both.join("\n"))
 }
 
 /// Blocks to start and stop drawing this frame.

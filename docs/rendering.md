@@ -624,6 +624,21 @@ skirt at (16771, -11943) disappears into the tundra grass; the road at
 in cell (3, -2) the pale `RiverbedEdge` decals along the banks end in
 cut edges.
 
+## Field of view
+
+The world is drawn with `fDefaultWorldFOV`, 65 by default (STEP,
+[Guide:Skyrim INI/Display](https://stepmodifications.org/wiki/Guide:Skyrim_INI/Display)),
+taken as degrees across a 4:3 screen: 51.1 high, the frustum of the
+killing blows' camera models (`meshes/cameras/killcam*.nif`). A wider
+screen keeps the height and sees more at the sides (about 81 degrees at
+16:9). TODO(unverified): that the original reads the number and the wider
+screen so. It and `fDefault1stPersonFOV` are read from the `[Display]`
+section of `Skyrim.ini` (`--ini`, or the instance's) and the
+`SkyrimPrefs.ini` beside it. The world map, character creation, the main
+menu's logo and the lock being picked keep the 65 degrees *high* they
+were composed with, whatever the ini says (TODO(unverified): the
+original's).
+
 ## The view model
 
 The first person view model (an actor whose recipe has `view_model`; see
