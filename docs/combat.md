@@ -730,8 +730,8 @@ node does: its travel, pitch and roll. The crosshair and the prompt are gone
 for as long as the pair lasts.
 
 No source says how the engine plays a shot. Of the readings tried against
-every melee shot over every melee paired clip, the model's rotation keys
-taken as the view hold the pair in under one frame in ten, and an origin at
+every melee shot over the melee paired clips, the model node's rotation
+taken as the view holds the pair in under one frame in ten, and an origin at
 the feet puts cameras underground (their models go down to 28 under it);
 the origin's height (68.9, or nearer the head) and the body part looked at
 stay open (#659, TODO(unverified)).

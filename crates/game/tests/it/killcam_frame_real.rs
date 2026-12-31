@@ -1,6 +1,6 @@
 //! What the killmove camera's shots frame, on the real data: every melee
-//! shot over every melee paired clip, the two bodies posed as the clip
-//! has them.
+//! shot over the melee attacks' paired clips, the two bodies posed as the
+//! clip has them.
 //!
 //! The camera is asked without walls, and the blow is taken to land three
 //! quarters into the clip (the graph's `2_KillActor` time is not in the
@@ -19,7 +19,8 @@ use crate::common::real::{Place, start};
 
 const CLIPS: &str = "meshes/actors/character/animations";
 
-/// The melee paired clips of the vanilla project (`patch_1.5/` named).
+/// The melee attacks' paired clips of the vanilla project (`patch_1.5/`
+/// named); the bleed-out and sneak kills are left out.
 const PAIRS: [&str; 36] = [
     "paired_1hmkillmove",
     "paired_1hmkillmove_short_a",

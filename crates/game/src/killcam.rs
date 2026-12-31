@@ -14,9 +14,9 @@
 //! looks at its target's posed torso ([`TORSO_TARGET`]): the flag for
 //! that ([`sky_records::camera::FOLLOWS_TARGET`]) is set in every
 //! `CAMS` of the masters but `1stPCam`, so it is not asked (a mod's shot
-//! without it would turn as its model's rotation keys say). Those keys
-//! are not the view itself: taken so, the melee shots hold the pair in
-//! under one frame in ten.
+//! without it would turn as its model's rotation keys say). The model
+//! node's rotation is not the view itself: taken so, the melee shots hold
+//! the pair in under one frame in ten.
 //!
 //! TODO(unverified), none said by a public source (the CK wiki has no page
 //! on the camera paths' playback): the walk; the frame's origin, taken as
