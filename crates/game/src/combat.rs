@@ -2977,7 +2977,7 @@ impl Combat {
                 self.spells.forget(id);
                 // Its seat or bed is waiting: the weapon goes away first,
                 // or it would get back in with it in hand.
-                let seated = ai.furniture.seat_of(id).is_some();
+                let seated = minds == comer::Act::Nothing && ai.furniture.seat_of(id).is_some();
                 // What it does about one who came near, if anything.
                 let order = match minds {
                     comer::Act::Warn { play } => {
@@ -3015,8 +3015,13 @@ impl Combat {
                     a.send_event(out);
                     fighter.warned = false;
                 }
+                // For its seat, once the graph takes it: not mid-draw.
+                let now = seated
+                    && anim.as_deref().is_none_or(|a| {
+                        a.would_take("Unequip") || a.would_take("combatStanceStop")
+                    });
                 if fighter.drawn
-                    && (fighter.calm > CALM_TIME || seated)
+                    && (fighter.calm > CALM_TIME || now)
                     && fighter.phase == Phase::Ready
                 {
                     fighter.enter(Phase::Sheathing);

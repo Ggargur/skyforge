@@ -229,6 +229,54 @@ fn someone_at_the_forge_draws_and_goes() {
     fight(&mut r, ADRIANNE, 8);
 }
 
+fn stop(r: &mut Headless, who: GlobalFormId) {
+    let it = object(who);
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.vm_mut().call_method(it, "StopCombat", Vec::new());
+}
+
+/// The fight over once her weapon is out: it goes away before she sits
+/// down again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_weapon_is_put_away_before_sitting_down_again() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    fight(&mut r, UTHGERD, 8);
+    stop(&mut r, UTHGERD);
+    for frame in 0..60 * SECOND {
+        r.wait(1);
+        if posed(&r, UTHGERD) {
+            assert!(
+                !graph_armed(&r, UTHGERD),
+                "sat down armed at {frame}: {:?}",
+                states(&r, UTHGERD)
+            );
+            return;
+        }
+    }
+    panic!("never sat again: {}", r.console("ai 91918"));
+}
+
+/// One found while still sitting down gets up too.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_still_sitting_down_gets_up_and_draws() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    stop(&mut r, UTHGERD);
+    r.console(&format!("{:08x}.activate {:08x}", COUNTER.0, UTHGERD.0));
+    for _ in 0..90 * SECOND {
+        r.wait(1);
+        let graph = r.session.ai().and_then(|a| a.driver.animator(UTHGERD));
+        if graph.is_some_and(|a| a.posed() && a.busy()) {
+            fight(&mut r, UTHGERD, 14);
+            return;
+        }
+    }
+    panic!("never getting in: {}", r.console("ai 91918"));
+}
+
 /// The fight gone while she gets up: she ends off the chair, unarmed or
 /// with the weapon out as her graph says, never stuck.
 #[test]
@@ -239,9 +287,7 @@ fn a_fight_over_during_the_getting_up_leaves_nobody_stuck() {
     attack(&mut r, UTHGERD);
     r.wait(6);
     assert!(on_furniture(&r, UTHGERD), "{:?}", states(&r, UTHGERD));
-    let it = object(UTHGERD);
-    let rt = r.session.runtime_mut().expect("runtime");
-    rt.vm_mut().call_method(it, "StopCombat", Vec::new());
+    stop(&mut r, UTHGERD);
     for frame in 0..6 * SECOND {
         r.wait(1);
         assert!(
