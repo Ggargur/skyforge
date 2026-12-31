@@ -2427,8 +2427,7 @@ impl Combat {
             ai,
             animators,
             scales,
-            rt,
-            collision,
+            (rt, collision),
             (player_id, player),
             dt,
         );
@@ -4865,8 +4864,7 @@ impl Combat {
         ai: &mut Ai,
         animators: &mut HashMap<GlobalFormId, Animator>,
         scales: &HashMap<GlobalFormId, f32>,
-        rt: &mut Runtime,
-        collision: Option<&CollisionWorld>,
+        (rt, collision): (&mut Runtime, Option<&CollisionWorld>),
         player: (GlobalFormId, Vec3),
         dt: f32,
     ) {
