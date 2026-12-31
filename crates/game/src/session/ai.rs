@@ -241,6 +241,9 @@ fn blow_effects<A: AudioOut>(
 impl<A: AudioOut> Session<A> {
     pub(super) fn start_ai(&mut self, physics: PhysicsData) {
         self.camera_settings = crate::view::CameraSettings::read(&self.world);
+        if let Some(fov) = self.settings.fov.first_person {
+            self.camera_settings.view_model_fov = fov;
+        }
         if !self.ai_on {
             return;
         }

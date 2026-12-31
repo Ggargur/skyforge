@@ -24,6 +24,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::lod::ViewDistances;
+use crate::view::FovSettings;
 
 pub const FILE_NAME: &str = "preferences.txt";
 /// A larger file is not read.
@@ -169,6 +170,8 @@ pub struct Settings {
     /// How far things are drawn: the ini text's, until the viewer reads
     /// `SkyrimPrefs.ini` too.
     pub view: ViewDistances,
+    /// The fields of view, read as [`Settings::view`] is.
+    pub fov: FovSettings,
     /// The file's lines, with this run's changes.
     file: BTreeMap<String, String>,
     /// Changed and not written: a value, or `None` to forget the key.
@@ -181,6 +184,7 @@ impl Settings {
     pub fn load(path: Option<PathBuf>, ini_text: Option<&str>) -> Settings {
         let mut s = Settings {
             view: ini_text.map_or_else(ViewDistances::default, ViewDistances::from_ini),
+            fov: ini_text.map_or_else(FovSettings::default, FovSettings::from_ini),
             ini: ini_text.map(ini_values).unwrap_or_default(),
             file: path
                 .as_deref()

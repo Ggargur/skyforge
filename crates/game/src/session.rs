@@ -856,6 +856,7 @@ impl<A: AudioOut> Session<A> {
             position: spawn.position,
             yaw: spawn.yaw,
             speed: camera_speed,
+            fov_y: crate::view::vertical_fov(config.settings.fov.world),
             ..FlyCamera::default()
         };
         if let Some((yaw, pitch)) = config.look {

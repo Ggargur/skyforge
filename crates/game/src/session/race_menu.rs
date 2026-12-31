@@ -197,6 +197,8 @@ impl<A: AudioOut> Session<A> {
             position: at + ahead * distance,
             yaw: self.camera.yaw + std::f32::consts::PI,
             pitch: 0.0,
+            // Its distances were chosen for this view.
+            fov_y: sky_render::COMPOSED_FOV_Y,
             ..self.camera
         })
     }
