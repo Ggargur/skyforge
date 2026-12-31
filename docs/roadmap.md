@@ -153,7 +153,8 @@ Done:
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
 - People on chairs, beds and leaning get up before they draw, by the quick exit where there is one (#659)
-- The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
+- The camera paths film the melee killmoves the player does and those done on it, looking at the body with each shot's own angle, and in first person the view follows the camera bone; `killmove` in the console starts one
+- The killmove shots' origin height and the body part they look at are unverified; some face and side shots still cut a head or leave one actor out (#659)
 - The dead player falls as a dead actor does, seen from behind, until the load
 
 Open:

@@ -373,7 +373,7 @@ impl<A: AudioOut> Session<A> {
         state.stealth = stealth;
         // TODO(unverified): that the original shows no crosshair over the
         // body.
-        state.filmed = self.killcam.takes_view() || self.turn.is_dead();
+        state.filmed = self.killcam.takes_view() || self.killcam.in_pair() || self.turn.is_dead();
         ui.update(Duration::from_secs_f32(dt), &state);
         let sounds = ui.take_hud_sounds();
         if let Some(audio) = self.audio.as_mut() {
