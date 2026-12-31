@@ -22,7 +22,8 @@ end of this page.
 | E on an item | Pick it up ("Iron Sword added" on the HUD) |
 | E on a container or a body | Open the container menu |
 | I | Open or close the inventory menu |
-| E (in a menu) | Equip, take off, drink or eat; take or store in a container |
+| E (in a menu) | Equip, take off, drink or eat; take or store in a container. A one-handed weapon goes to the right hand |
+| Right button (inventory, the player's side of a container) | A one-handed weapon to the left hand, or out of it; anything else as E does. On the container's side the movie takes the thing |
 | R (in a menu) | Drop (inventory), take all (container; the menu closes) |
 | F (in a menu) | Mark or unmark a [favourite](ui.md#favourites-menu) |
 | Tab, Escape, I | Close the menu |
@@ -327,6 +328,11 @@ Using an item:
 
 - weapons, apparel and ammunition are equipped or taken off, by the slot
   rules of [Combat](combat.md);
+- a one-handed weapon goes to the hand asked for, by the favourites menu's
+  rules: the right one by E or the left button, the left one by the right
+  button. Its row is marked L, R or both. A torch is not held yet, and the
+  marks of a follower's own things stay plain (TODO(unverified): what the
+  original shows);
 - `EquipItem` on a potion or food from a script drinks or eats it;
 - potions and food are drunk or eaten: their effects go on the player;
 - a poison goes on the weapon in hand;

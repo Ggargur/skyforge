@@ -155,6 +155,14 @@ power attacks `attackPowerStartInPlace`,
 gives the damage multiplier (2 for a power attack, 1.5 for each weapon of the
 dual power attack), the stamina multiplier and the attack type keyword that
 `IsAttackType` tests. Dual Savagery asks for the dual power attack's.
+The dual power attack is three blows, two by the left hand and one by the
+right (UESP "Skyrim:Combat"; "Skyrim:Weapons" counts the damage so), each a
+power attack's stamina at the `ATKD` multiplier. Its clips raise a `HitFrame`
+after `weaponLeftSwing`, `weaponSwing` and `weaponSwing`, 0.35 and 0.45 s
+apart, and the original raises the same events (seen in a recording of it).
+TODO(unverified): that the third is the left hand's. A dual attack's speed is
+the left weapon's. The plain dual attack's clip has one `HitFrame` and hits
+once with each hand, and the fists' dual power attack is not done.
 A swing sets the graph's `weaponSpeedMult` and `leftWeaponSpeedMult` from
 the actor values that Dual Flurry raises.
 
@@ -395,7 +403,11 @@ sends these events, and both limits.
   hit whatever the camera.
 - The clips play at the weapon's speed: `weaponSpeedMult` and
   `leftWeaponSpeedMult` are the `WEAP` speed times the actor value, for NPCs
-  too.
+  too. A greatsword, battleaxe or warhammer's is also times
+  `fWeaponTwoHandedAnimationSpeedMult` (1.5, CK wiki "Category:Settings"), so
+  that hit to hit takes 34/45 s over the speed (13/15 s with one hand; UESP
+  "Skyrim:Two-handed" and "Skyrim:One-handed"). TODO(unverified): that bows and
+  crossbows are not sped up by it.
 - Raising the block or shouting takes the graph out of the attack, so the
   swing ends there, hit or not; a shout ends a bash too.
 - The fists' graph states hear no `attackPowerStartInPlace`: their power attack
@@ -728,7 +740,9 @@ The melee killmoves the player does, and those done on it, are filmed as
 the camera paths say (`CPTH`, `CAMS`; `crates/game/src/killcam.rs`). The paths are a tree with conditions,
 walked as the idle tree is; the first node with shots wins. A path's shots
 play in turn: the camera stands where the shot's model (`Cameras\*.nif`)
-moves it, in the frame of the actor the shot names, looks at its target, is
+moves it, in the frame of the actor the shot names, with the angle of the
+model's camera, looks at its target's posed torso (the body part data's
+"VATS Target", `NPC Spine2`), is
 stopped by what stands still (where that would bring it within 60 units of
 what it looks at, it looks from higher instead), and the game runs at the
 shot's global time multiplier. The player's body is drawn in every filmed
@@ -736,6 +750,17 @@ frame (the camera waits for its models in first person) and there is no
 crosshair or prompt; the view is given back after the last shot, or once the
 pair is over and the shot has had its shortest time. When the player is the
 victim, the shots' attacker is the killer, and they go on past the death.
+
+Seen in first person, a pair moves the view as the view model's camera
+node does: its travel, pitch and roll. The crosshair and the prompt are gone
+for as long as the pair lasts.
+
+No source says how the engine plays a shot. Of the readings tried against
+every melee shot over the melee paired clips, the model node's rotation
+taken as the view holds the pair in under one frame in ten, and an origin at
+the feet puts cameras underground (their models go down to 28 under it);
+the origin's height (68.9, or nearer the head) and the body part looked at
+stay open (#659, TODO(unverified)).
 
 The conditions answered: `GetPairedAnimation`, `IsPC1stPerson`,
 `GetRandomPercent`, `GetIsRace`, `HasKeyword`, `GetGraphVariableInt`,

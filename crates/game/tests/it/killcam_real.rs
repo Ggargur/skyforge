@@ -1,9 +1,9 @@
 //! The camera of the player's melee killing blows on the real data.
 
-use glam::Vec3;
-use sky_game::killcam::CamPath;
+use glam::{Mat4, Quat, Vec3};
+use sky_game::killcam::{CamPath, TORSO_TARGET};
 use sky_game::player::Act;
-use sky_game::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
+use sky_game::player_body::{CAMERA_NODE, PLAYER_KEY, VIEW_MODEL_KEY};
 use sky_game::session::Input;
 use sky_game::sink::SceneSink;
 use sky_loadorder::GlobalFormId;
@@ -381,4 +381,116 @@ fn a_named_path_goes_with_a_pair_broken_at_once() {
     r.wait(60);
     strike_down(&mut r);
     assert_ne!(r.session.killcam_shot(), Some("F10aHeadOnCamR01"));
+}
+
+/// A shot looks at its target's torso where the scene has it posed, with
+/// the angle of its model's camera.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_shot_looks_at_the_posed_torso_with_its_models_angle() {
+    let Some(mut r) = armed(true) else { return };
+    let eye_fov = r.session.camera().fov_y;
+    let off = |camera: &sky_render::FlyCamera, at: Vec3| {
+        let ahead = (at - camera.position).normalize();
+        camera.forward().angle_between(ahead).to_degrees()
+    };
+    // The face camera looks at the killer, the player.
+    let torso = r.feet() + Vec3::new(40.0, 30.0, 150.0);
+    let node = (PLAYER_KEY.to_owned(), TORSO_TARGET.to_owned());
+    r.scene.nodes.insert(node, Mat4::from_translation(torso));
+    r.console(&format!(
+        "killmove {BANDIT} pa_KillMove1HMDecap PlayerFaceBackL"
+    ));
+    let view = r.step(&Input::default());
+    assert_eq!(r.session.killcam_shot(), Some("S04aPlayerFaceCamL"));
+    assert!((view.camera.fov_y.to_degrees() - 20.4).abs() < 0.2);
+    // The first frame, before the pair is drawn: over where it stands, as
+    // high as the torso was.
+    let first = off(&view.camera, r.feet() + Vec3::Z * 150.0);
+    assert!(first < 1.0, "first looks {first} degrees off");
+    let view = r.step(&Input::default());
+    let next = off(&view.camera, torso);
+    assert!(next < 1.0, "looks {next} degrees off the torso");
+    // And the view's own angle comes back with the view.
+    r.quicksave();
+    let after = r.step(&Input::default());
+    assert_eq!(after.camera.fov_y, eye_fov);
+}
+
+/// In first person a pair's view goes and turns as the view model's camera
+/// node does, and is the eye's again after.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn in_first_person_the_view_follows_the_camera_bone_in_a_pair() {
+    let Some(mut r) = armed(false) else { return };
+    let skeleton = r
+        .session
+        .vfs()
+        .read(sky_world::actors::FIRST_PERSON_SKELETON);
+    let skeleton = sky_render::skin::Skeleton::from_nif_bytes(&skeleton.expect("skeleton"));
+    let rest = skeleton.expect("a skeleton").bones[CAMERA_NODE];
+    // Down 0.3, rolled 0.1, forward 40.
+    let (_, turn, at) = rest.to_scale_rotation_translation();
+    let moved = Mat4::from_rotation_translation(
+        Quat::from_rotation_x(-0.3) * Quat::from_rotation_y(0.1) * turn,
+        at + Vec3::new(0.0, 40.0, -10.0),
+    );
+    let node = (VIEW_MODEL_KEY.to_owned(), CAMERA_NODE.to_owned());
+    r.scene.model_nodes.insert(node.clone(), moved);
+    r.console("player.setangle x 0");
+    r.wait(1);
+    r.console(&format!(
+        "player.killmove {BANDIT} pa_KillMove1HMDecap 1stPFailsafeCam"
+    ));
+    r.step(&Input::default());
+    let view = r.step(&Input::default());
+    assert!(r.session.killcam_shot().is_some());
+    let seen = view.camera;
+    let gone = seen.position - r.session.camera().position;
+    assert!((35.0..45.0).contains(&gone.truncate().length()), "{gone}");
+    assert!(seen.pitch < -0.25, "pitch {}", seen.pitch);
+    assert!(seen.roll.abs() > 0.05, "roll {}", seen.roll);
+    // The mine's roof is nearer than the clip would take the eye.
+    let up = Mat4::from_rotation_translation(turn, at + Vec3::Z * 190.0);
+    r.scene.model_nodes.insert(node, up);
+    let raised = r.step(&Input::default()).camera.position.z;
+    let raised = raised - r.session.camera().position.z;
+    assert!((1.0..180.0).contains(&raised), "raised {raised}");
+    // A load over the pair gives the view back at once (the node at rest
+    // again, so nothing is left of the eye's own drop).
+    r.quicksave();
+    r.scene.model_nodes.clear();
+    r.quickload();
+    let loaded = r.step(&Input::default()).camera;
+    assert_eq!(
+        (loaded.roll, loaded.position),
+        (0.0, r.session.camera().position)
+    );
+}
+
+/// What the crosshair is on is not offered during a pair: here a bandit
+/// that has not seen the player yet.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_pair_takes_the_crosshairs_prompt_away() {
+    let Some(mut r) = start(Place::Cell("EmbershardMine01"), |c| c.third_person = true) else {
+        return;
+    };
+    r.step(&Input::act(Act::Meet));
+    for _ in 0..60 {
+        if r.session.crosshair_prompt().is_some() {
+            break;
+        }
+        r.step(&Input::default());
+    }
+    assert_eq!(r.session.crosshair_prompt(), Some("Talk Bandit"));
+    r.console(&format!(
+        "player.killmove {BANDIT} pa_KillMove1HMDecap 1stPFailsafeCam"
+    ));
+    r.step(&Input::default());
+    for _ in 0..20 {
+        r.step(&Input::default());
+        assert_eq!(r.session.killcam_shot(), Some("1stPCam"));
+        assert_eq!(r.session.crosshair_prompt(), None);
+    }
 }
