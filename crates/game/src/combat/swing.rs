@@ -21,7 +21,7 @@
 //! the camera. TODO(unverified): which graph the engine listens to in
 //! first person (its `attackStop` comes some 0.2 s later than the body's)
 //! and that nothing chains out of a power attack. The dual power attack
-//! hits once a `HitFrame`, three times ([`attacks::Swing::blows`]).
+//! hits once a `HitFrame`, three times.
 //!
 //! A swing is not saved: a load drops it, and a save made in the middle
 //! loads with the stamina paid and no hit to come.
@@ -438,7 +438,7 @@ impl Combat {
                 let frame = raised("HitFrame");
                 s.blows.step(s.swing, s.power, frame, !s.hit && at_hit)
             }
-            None => (at_hit && !s.hit).then(|| s.swing.blows(s.power)),
+            None => (at_hit && !s.hit).then(|| s.blows.rest(s.swing, s.power)),
         };
         if let Some(hands) = hands {
             self.player_blow(ai, scales, rt, at, collision, hands);
