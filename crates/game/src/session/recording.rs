@@ -240,6 +240,7 @@ impl<A: AudioOut> Session<A> {
         save.info.play_seconds = played;
         r.recorder
             .base(&view, move || sky_save::write(&save, world.load_order()));
+        crate::frame_parts::note("base save", started.elapsed(), 0);
         eprintln!(
             "recorder: base save, {:.2?} on the frame",
             started.elapsed()

@@ -31,8 +31,8 @@ pub const COMMANDS: &[(&[&str], &str, &str)] = &[
     ),
     (
         &["frames"],
-        "[n]",
-        "what the last frames cost, by part, and the frame rate",
+        "[n|parts [on|off]]",
+        "what the last frames cost, by part; parts: the slow ones",
     ),
     (
         &["tgm", "togglegodmode"],

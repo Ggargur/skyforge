@@ -38,6 +38,7 @@ use sky_render::{Aabb, BonePose, CloseUp, Instance, LeafPose, NodePoses, Playing
 use sky_vfs::Vfs;
 use sky_world::World;
 
+use crate::frame_parts;
 pub use crate::movement_types::{RaceMovement, RaceSpeeds, StateSpeeds};
 use crate::sink::{SceneSink, matrix_bits};
 
@@ -390,14 +391,16 @@ impl SceneSink for PhysicsSink<'_> {
 
     fn add_instances(&mut self, instances: Vec<Instance>) {
         if let Some(w) = self.world.as_deref_mut() {
-            for i in instances.iter().filter(|i| i.actor.is_none()) {
-                let model = collides_as(&i.model);
-                if i.still {
-                    w.add_static_instance(model, i.transform);
-                } else {
-                    w.add_instance(model, i.transform);
+            frame_parts::noted("collision", instances.len(), || {
+                for i in instances.iter().filter(|i| i.actor.is_none()) {
+                    let model = collides_as(&i.model);
+                    if i.still {
+                        w.add_static_instance(model, i.transform);
+                    } else {
+                        w.add_instance(model, i.transform);
+                    }
                 }
-            }
+            });
         }
         self.scene.add_instances(instances);
     }

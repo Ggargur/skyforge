@@ -570,6 +570,9 @@ const HIDDEN_TICK: Duration = Duration::from_millis(16);
 
 /// Texture bytes uploaded per frame at most (keeps frames smooth while streaming).
 const UPLOAD_BUDGET: usize = 64 << 20;
+/// The frame thread's time for taking models and textures in, while the
+/// player sees the world (ours): what does not fit comes in the next frames.
+const TAKE_TIME: Duration = Duration::from_millis(3);
 
 /// `c` darkened by fade level `level`.
 fn faded_color(c: wgpu::Color, level: f32) -> wgpu::Color {
@@ -1129,7 +1132,8 @@ impl App {
         if let Some(gfx) = self.gfx.as_mut()
             && let Some(frame) = gfx.held.take()
         {
-            frame_parts::time(Part::Display, || present(gfx, frame));
+            // Its time is counted with the wait since the last frame.
+            present(gfx, frame);
             if self.pace.ahead() {
                 self.ahead = Ahead::Next;
             }
@@ -1576,7 +1580,14 @@ impl App {
         scene.set_animation_time(view.anim_time);
         let update = Instant::now();
         scene.take_pose_time();
+        // Under a fade to black or a loading screen there is no frame to
+        // hitch, and the wait is what counts.
+        scene.set_take_time((view.fade < 1.0).then_some(TAKE_TIME));
+        scene.set_timed(frame_parts::watching());
         scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
+        for &(name, took, count) in scene.laps() {
+            frame_parts::note(name, took, count);
+        }
         let posing = scene.take_pose_time();
         frame_parts::add(Part::Animation, posing);
         frame_parts::add(Part::Upload, update.elapsed().saturating_sub(posing));
