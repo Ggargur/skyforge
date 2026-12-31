@@ -606,7 +606,21 @@ to `NPC`: 48 to 130 units in front of the attacker in the vanilla files,
 facing it for most, facing away for the sneak and backstab ones. Each actor's
 graph plays its own side: the renderer binds the clip's tracks to the
 skeleton by name, the `2_` tracks for the victim and the others for the
-attacker, the roots left out.
+attacker, the roots left out. A side is the graph's: the victim keeps the
+`2_` tracks once dead and past the killmove, for as long as its graph plays
+the pair, and neither actor is moved by its AI until no clip of the pair
+plays (the killer's clip ends up to a second after the death).
+
+The victim is placed once, where the clip's first frame puts it from the
+killer. When the killer stands on the landscape (within 8 units of it), the
+victim is set on the landscape under its place (looked for within 35 units
+of the killer's height): the pair's clips are made for flat ground, and on a
+14 degree hill the victim stood some 20 units in the ground or over it
+(measured here). Indoors, for a killer on a stair, a rock or a floor, and
+where something fixed (a walkway, a porch) lies more than 8 units over the
+land at the victim's place, it keeps the height the clip gives. TODO(unverified): what the original does on
+uneven ground; the offsets are not scaled with the actors, and no source
+says whether the original scales them.
 
 Most paired events are global wildcards of the behavior graphs: a plain send
 leaves all but one human event and the dragon's untaken, whatever the actor

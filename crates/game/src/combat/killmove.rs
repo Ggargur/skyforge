@@ -37,7 +37,8 @@
 //!
 //! A killmove lines the victim up where the paired animation puts it
 //! ([`Pairing`]: the paired file's `2_` root relative to the killer's,
-//! see `sky_hkx::paired`), holds both, sends the event to both graphs
+//! see `sky_hkx::paired`), on the landscape there for a killer standing
+//! on it ([`LAND_REACH`]), holds both, sends the event to both graphs
 //! (each plays its own side of the pair: the renderer poses the victim
 //! by the `2_` tracks), beheads the victim when its clip says
 //! (`2_Decapitate`) and kills it when it says (`2_KillActor`, else as the
@@ -81,6 +82,16 @@ pub const HUMAN_PROJECT: &str = "meshes/actors/character/defaultmale.hkx";
 /// How far in front of the attacker the victim stands without a paired
 /// clip ([`Pairing::fallback`]; a guess).
 pub const PAIRED_DISTANCE: f32 = 70.0;
+/// How far above or below the killer's feet the landscape under the
+/// victim's place is looked for, to set the victim on it: the height the
+/// vanilla trees allow between the two (`GetTargetHeight`, the module
+/// docs). TODO(unverified): what the original does on a slope.
+pub const LAND_REACH: f32 = 35.0;
+/// A killer this near the landscape stands on it (a choice). Off it, on a
+/// floor, a stair or a rock, the victim keeps the height the pair gives:
+/// what lies under its place may be furniture. So it does where something
+/// fixed (a walkway, a porch) lies more than this over the land.
+pub const ON_LAND: f32 = 8.0;
 /// Seconds a killmove lasts before the victim dies without a paired
 /// clip (a guess).
 pub const KILLMOVE_TIME: f32 = 2.5;

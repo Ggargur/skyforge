@@ -1634,6 +1634,22 @@ impl CollisionWorld {
         }
     }
 
+    /// Height (game units) of the landscape under or over `at`, within
+    /// `reach` of its height; `None` where there is none (indoors).
+    pub fn terrain_height(&self, at: Vec3, reach: f32) -> Option<f32> {
+        let land = |h: ColliderHandle, _: &Collider| {
+            let mut cells = self.terrain.values();
+            cells.any(|t| t.handle == Some(h))
+        };
+        let from = at + Vec3::Z * reach;
+        let ray = Ray::new(havok_point(from), Vector::new(0.0, 0.0, -1.0));
+        let queries = self
+            .physics
+            .query_pipeline_with_filter(QueryFilter::default().predicate(&land));
+        let (_, toi) = queries.cast_ray(&ray, to_havok(2.0 * reach), true)?;
+        Some(from.z - to_game(toi))
+    }
+
     /// Inserts a fixed shape (Havok units, placed at `at` in game units);
     /// for tests and for bodies built by the caller.
     pub fn insert_shape(&mut self, shape: SharedShape, at: Vec3) -> ColliderHandle {
