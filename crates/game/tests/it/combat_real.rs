@@ -2561,6 +2561,14 @@ fn npc_hit_time(data: &Path, gear: sky_game::combat::Gear) -> f32 {
     panic!("the bandit never hit");
 }
 
+/// The bandit is restrained: it takes blows and deals none.
+fn hold_back(f: &mut Fight) {
+    let bandit = f.bandit.reference;
+    f.rt.edit_controls(|c| {
+        c.restrained.insert(bandit);
+    });
+}
+
 /// Every melee weapon type, hammered: from hit to hit it takes what UESP
 /// says, 13/15 s over its speed with one hand ("Skyrim:One-handed") and
 /// 34/45 s with two ("Skyrim:Two-handed"). The hit is timed by the body's
@@ -2579,6 +2587,9 @@ fn every_melee_weapon_type_swings_at_its_speed() {
     f.driver.set_player_graph(Some(PlayerGraph::new(third)));
     f.driver
         .set_view_graph(Some(PlayerGraph::first_person(first)));
+    // It only stands there: a blow of its own would stagger the player
+    // out of a swing and cut a period short.
+    hold_back(&mut f);
     let me = f.rt.player();
     let mut wrong = Vec::new();
     for (item, right, one_attack) in [
@@ -2784,6 +2795,9 @@ fn the_dual_power_attack_is_three_blows() {
     let source = sky_game::animation::vfs_projects(Arc::clone(&f.setup.vfs));
     let third = source("meshes/actors/character/defaultmale.hkx").expect("body");
     f.driver.set_player_graph(Some(PlayerGraph::new(third)));
+    // It only stands there: a blow of its own would stagger the player
+    // out of a swing and cut a period short.
+    hold_back(&mut f);
     let me = f.rt.player();
     // A sword in the right (7 damage), a dagger in the left (4, faster).
     let ids = outfit(&mut f, &[("IronSword", 1), ("IronDagger", 1)]);
