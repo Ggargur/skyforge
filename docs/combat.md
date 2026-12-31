@@ -670,7 +670,9 @@ The melee killmoves the player does, and those done on it, are filmed as
 the camera paths say (`CPTH`, `CAMS`; `crates/game/src/killcam.rs`). The paths are a tree with conditions,
 walked as the idle tree is; the first node with shots wins. A path's shots
 play in turn: the camera stands where the shot's model (`Cameras\*.nif`)
-moves it, in the frame of the actor the shot names, looks at its target, is
+moves it, in the frame of the actor the shot names, with the angle of the
+model's camera, looks at its target's posed torso (the body part data's
+"VATS Target", `NPC Spine2`), is
 stopped by what stands still (where that would bring it within 60 units of
 what it looks at, it looks from higher instead), and the game runs at the
 shot's global time multiplier. The player's body is drawn in every filmed
@@ -678,6 +680,17 @@ frame (the camera waits for its models in first person) and there is no
 crosshair or prompt; the view is given back after the last shot, or once the
 pair is over and the shot has had its shortest time. When the player is the
 victim, the shots' attacker is the killer, and they go on past the death.
+
+Seen in first person, a pair moves the view as the view model's camera
+node does: its travel, pitch and roll. The crosshair and the prompt are gone
+for as long as the pair lasts.
+
+No source says how the engine plays a shot. Of the readings tried against
+every melee shot over every melee paired clip, the model's rotation keys
+taken as the view hold the pair in under one frame in ten, and an origin at
+the feet puts cameras underground (their models go down to 28 under it);
+the origin's height (68.9, or nearer the head) and the body part looked at
+stay open (#659, TODO(unverified)).
 
 The conditions answered: `GetPairedAnimation`, `IsPC1stPerson`,
 `GetRandomPercent`, `GetIsRace`, `HasKeyword`, `GetGraphVariableInt`,

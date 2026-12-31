@@ -401,7 +401,9 @@ impl<A: AudioOut> Session<A> {
             }
         } else if let Some(camera) = self.head_camera() {
             camera
-        } else if let Some([position, ahead, up]) = self.player_body.pair_view {
+        } else if let Some([position, ahead, up]) =
+            (self.player_body.pair_view).filter(|_| self.killcam.in_pair())
+        {
             let mut camera = FlyCamera {
                 position,
                 ..self.camera

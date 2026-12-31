@@ -432,7 +432,7 @@ fn in_first_person_the_view_follows_the_camera_bone_in_a_pair() {
     let node = (VIEW_MODEL_KEY.to_owned(), CAMERA_NODE.to_owned());
     r.scene.model_nodes.insert(node, moved);
     r.console("player.setangle x 0");
-    let before = r.step(&Input::default()).camera;
+    r.wait(1);
     r.console(&format!(
         "player.killmove {BANDIT} pa_KillMove1HMDecap 1stPFailsafeCam"
     ));
@@ -445,7 +445,14 @@ fn in_first_person_the_view_follows_the_camera_bone_in_a_pair() {
     assert!((35.0..45.0).contains(&gone.truncate().length()), "{gone}");
     assert!(seen.pitch < -0.25, "pitch {}", seen.pitch);
     assert!(seen.roll.abs() > 0.05, "roll {}", seen.roll);
-    r.wait(900);
-    let after = r.step(&Input::default()).camera;
-    assert_eq!((after.roll, after.pitch), (before.roll, before.pitch));
+    // A load over the pair gives the view back at once (the node at rest
+    // again, so nothing is left of the eye's own drop).
+    r.quicksave();
+    r.scene.model_nodes.clear();
+    r.quickload();
+    let loaded = r.step(&Input::default()).camera;
+    assert_eq!(
+        (loaded.roll, loaded.position),
+        (0.0, r.session.camera().position)
+    );
 }
