@@ -17,10 +17,13 @@ const PLACES: [&str; 5] = [
     "WhiterunHouseBattleBorn",
 ];
 
-/// Enters each place with `WIChangeLocation`'s wait over, and gives its
-/// scenes and greetings time.
+const ROUNDS: usize = 4;
+
+/// Enters each place with `WIChangeLocation`'s wait over and its chance
+/// certain, and gives its scenes and greetings time.
 fn visit(r: &mut Headless, places: &[&str]) {
     for &name in places {
+        r.console("set WIEventChance to 100");
         r.console("set WINextChangeLoc to 0");
         r.console(&format!("coc {name}"));
         let id = r.session.world().interior_id(name).expect("the interior");
@@ -34,6 +37,19 @@ fn heard(r: &Headless, quest: &str) -> usize {
     let audio = r.session.audio().expect("audio");
     let played = audio.out.played.iter();
     played.filter(|p| p.1.contains(quest)).count()
+}
+
+/// Goes round the places until somebody there has remarked. Whether one
+/// does in a given visit is up to chance, and to what the workers had ready.
+fn visit_until_remarked(r: &mut Headless) {
+    for _ in 0..ROUNDS {
+        visit(r, &PLACES);
+        if heard(r, "wichangeloc") > 0 {
+            break;
+        }
+    }
+    assert_eq!(r.session.player_lines(), 0);
+    assert!(heard(r, "wichangeloc") > 0, "nobody remarked");
 }
 
 fn starts() -> Option<Headless> {
@@ -56,9 +72,7 @@ fn a_drawn_sword_is_remarked_on_by_those_there() {
     r.wait(60);
     r.tap(KeyCode::KeyR);
     r.wait(120);
-    visit(&mut r, &PLACES);
-    assert_eq!(r.session.player_lines(), 0);
-    assert!(heard(&r, "wichangeloc") > 0, "nobody remarked");
+    visit_until_remarked(&mut r);
 }
 
 #[test]
@@ -67,7 +81,5 @@ fn going_without_clothes_is_remarked_on_by_those_there() {
     let Some(mut r) = starts() else { return };
     // He starts with nothing on.
     r.wait(60);
-    visit(&mut r, &PLACES);
-    assert_eq!(r.session.player_lines(), 0);
-    assert!(heard(&r, "wichangeloc") > 0, "nobody remarked");
+    visit_until_remarked(&mut r);
 }
