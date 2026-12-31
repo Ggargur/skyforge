@@ -197,8 +197,8 @@ pub const GRAPH_UP: &str = "IdleChairGetUp";
 /// longest vanilla exit, a bedroll's, raises it after about 8 s); twice
 /// this from the exit asked for. Past it the graph starts over standing.
 pub const EXIT_TIMEOUT: f32 = 12.0;
-/// Seconds an exit event must have been asked for before a graph that
-/// stands, or has its weapon out, is taken not to want it: an enter event
+/// Seconds an exit must have been asked for before a graph that stands,
+/// or has its weapon out, is taken not to be doing it: an enter event
 /// sent just before is taken by then.
 pub const EXIT_UNHEARD: f32 = 0.5;
 /// Takes a graph out of a pose at once, with no exit clip: the way out of
@@ -1467,14 +1467,10 @@ impl Animator {
             self.exit = None;
             self.rooted = None;
         }
-        if self.exit.is_some_and(|e| {
-            e.unsent.is_some() && e.asked > EXIT_UNHEARD && (self.standing() || self.raised_up())
-        }) {
-            // Something else took the graph out of the furniture states
-            // (an equip, a stagger): nothing takes the exit event now.
-            self.exit = None;
-            self.rooted = None;
-        }
+        // Standing, or with the weapon out, with no word of being up:
+        // something else took the graph out of the furniture states (an
+        // equip, a stagger), and none will come.
+        let left = self.exit.is_some() && (self.standing() || self.raised_up());
         let up = self.exit.is_some() && self.stood_up();
         if let Some(e) = &mut self.exit {
             if e.unsent.is_some_and(|x| self.instance.taken().contains(&x)) {
@@ -1517,6 +1513,10 @@ impl Animator {
                 }
                 let done = self.vars.exit_done;
                 e.done = up || done.is_some_and(|d| self.instance.raised().contains(&d));
+                if !e.done && left && e.asked > EXIT_UNHEARD {
+                    self.exit = None;
+                    self.rooted = None;
+                }
             }
         }
         if let Some(t) = &mut self.settle {

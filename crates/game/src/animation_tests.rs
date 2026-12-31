@@ -640,6 +640,32 @@ fn an_exit_nothing_takes_ends_once_the_weapon_is_out() {
     );
 }
 
+/// The same when the exit was taken and then cut off.
+#[test]
+fn an_exit_cut_off_ends_once_the_weapon_is_out() {
+    let p = project_built(true, 1.0, |g, _| {
+        let NodeKind::StateMachine(root) = &mut g.nodes[0].kind else {
+            panic!("the root machine");
+        };
+        let mut readied = state(10, 4, vec![]);
+        readied.name = RAISED[0].0.into();
+        root.states.push(readied);
+        root.wildcard.push(on("bashStart", 10));
+    });
+    let mut a = Animator::new(p, 0.0);
+    let chair = Some((MarkerUse::Sit, Side::Front, false));
+    sit_through_the_enter(&mut a, chair);
+    a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+    assert_eq!(top(&a), EXIT);
+    a.send_event("bashStart");
+    let mut t = 0.0;
+    while a.busy() {
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        t += DT;
+        assert!(t < 2.0, "{:?}", a.states());
+    }
+}
+
 /// A pose asked while the actor gets up waits until the graph has faded
 /// out of the furniture states: a state machine still fading out is not
 /// entered afresh, so the real counter machine, entered again then,

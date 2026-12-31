@@ -322,3 +322,22 @@ fn one_who_flees_gets_up_and_runs() {
     }
     panic!("up {up:?}: {}", r.console("ai 91918"));
 }
+
+/// A stagger takes the graph out of the chair's states, exit under way:
+/// the wait for that exit ends and the draw follows.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_staggered_while_getting_up_still_draws_soon() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    attack(&mut r, UTHGERD);
+    r.wait(3);
+    r.console("91918.stagger");
+    for _ in 0..6 * SECOND {
+        r.wait(1);
+        if graph_armed(&r, UTHGERD) {
+            return;
+        }
+    }
+    panic!("not armed: {}", r.console("ai 91918"));
+}

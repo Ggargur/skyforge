@@ -297,9 +297,9 @@ An NPC's swing follows the player's rules (#305):
   creatures leave their furniture so too (ours keep the plain exit). The
   human graph is up before the chair's quick clip is over, so the actor is
   put where the clip ends, not inside the chair.
-- An exit event nothing takes, once the graph stands or has its weapon or
-  hands up (0.5 s after it was asked for), ends there: the graph is not
-  started over.
+- An exit that will not end (its event taken by nothing, or cut off by a
+  stagger) ends once the graph stands or has its weapon or hands up, 0.5 s
+  after it was asked for: the graph is not started over.
 - A fight that ends with the weapon out puts it away at once when the
   actor's seat or bed is waiting, and it walks back only then (other actors
   keep it out for a while).
