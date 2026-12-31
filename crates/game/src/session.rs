@@ -423,6 +423,8 @@ struct FirstFrame {
 
 /// Saving and loading (see [`crate::saves`]).
 struct Saves {
+    /// Saves swapped in so far.
+    pub(super) applied: u32,
     dir: PathBuf,
     autosave: bool,
     /// A save being written on a worker.
@@ -1006,6 +1008,7 @@ impl<A: AudioOut> Session<A> {
                 reshow: None,
                 shutters: Vec::new(),
                 played: 0.0,
+                applied: 0,
                 settled: u32::MAX,
                 after_death: None,
                 death_older: None,

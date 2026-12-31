@@ -118,7 +118,8 @@ pub struct Outcome {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum State {
     Load,
-    Loading,
+    /// With the saves swapped in before the base.
+    Loading(u32),
     Play,
     Done,
 }
@@ -225,12 +226,16 @@ impl Replay {
         match self.state {
             State::Load => {
                 s.load_when_ready(self.base.clone());
-                self.state = State::Loading;
+                self.state = State::Loading(s.saves_applied());
                 return Step::idle();
             }
-            State::Loading => {
+            State::Loading(before) => {
                 if !s.replay_ready() {
                     self.wait(s);
+                    return Step::idle();
+                }
+                if s.saves_applied() == before {
+                    self.fail("the base save could not be loaded".into());
                     return Step::idle();
                 }
                 s.replay_settings(&self.settings);
@@ -291,10 +296,14 @@ impl Replay {
                 true => "the loading screen",
                 false => "the base save",
             };
-            self.failed = Some(format!("{what} was waited for too long"));
-            eprintln!("replay: {what} was waited for too long");
-            self.finish();
+            self.fail(format!("{what} was waited for too long"));
         }
+    }
+
+    fn fail(&mut self, why: String) {
+        eprintln!("replay: failed: {why}");
+        self.failed = Some(why);
+        self.state = State::Done;
     }
 
     /// Holds the frame just stepped against the recorded one.

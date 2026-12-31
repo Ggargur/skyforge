@@ -227,6 +227,9 @@ fn follow(socket: &Path, out: &mut dyn Write) -> Result<()> {
         while log.read_until(b'\n', &mut line)? > 0 && line.ends_with(b"\n") {
             let text = String::from_utf8_lossy(&line);
             if let Some(said) = text.strip_prefix("replay: ") {
+                if let Some(why) = said.strip_prefix("failed: ") {
+                    bail!("the replay failed: {}", why.trim_end());
+                }
                 write!(out, "{said}")?;
                 if said.starts_with("done: ") {
                     return Ok(());

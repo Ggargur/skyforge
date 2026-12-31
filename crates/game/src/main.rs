@@ -2118,6 +2118,8 @@ fn main() -> Result<()> {
         .is_some()
         .then(|| std::env::temp_dir().join(format!("skyforge-replay-{}", std::process::id())));
     if let Some(dir) = &replay_dir {
+        // New: not one somebody else left there.
+        std::fs::create_dir(dir).with_context(|| format!("making {}", dir.display()))?;
         args.save_dir = Some(dir.join("saves"));
         args.preferences = Some(dir.join("preferences.txt"));
         args.no_record = true;

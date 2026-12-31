@@ -16,6 +16,11 @@ impl<A: AudioOut> Session<A> {
         !self.menu_load_pending() && !self.waiting() && !self.rig.is_held()
     }
 
+    /// Saves swapped in so far: a load that failed leaves it.
+    pub(crate) fn saves_applied(&self) -> u32 {
+        self.saves.applied
+    }
+
     /// `start.txt` of a report. A line it does not know is passed over.
     pub(crate) fn replay_start(&mut self, start: &str) {
         for line in start.lines() {

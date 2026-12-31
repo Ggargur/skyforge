@@ -269,9 +269,9 @@ console's `report` writes a folder in `reports`, beside the saves' folder:
 | File | Holds |
 |---|---|
 | `base.skysave` | the save the input starts from; absent if none could be taken |
-| `start.txt` | what that save leaves out: view, walk and sneak toggles, cursor, the keys down |
-| `input.txt` | a line a frame: time step, `h` hidden or `w` waiting for a load, the view after it, what was done (`recorder::decode`) |
-| `trace.txt` | by seconds before the report: place a second, cell, menus, stages set, activations, blows, messages, saves, and the slowest frames with their parts |
+| `start.txt` | what that save leaves out: view, walk and sneak toggles, cursor, `tgm`, `tcl` and `tfc` when on, the keys and buttons the game held |
+| `input.txt` | a line a frame: time step, `h` hidden or `w` waiting for a load, the view after it, what was done (`recorder::decode`), and `L` with each console line run from outside the keys (the socket, a test) |
+| `trace.txt` | by seconds before the report: place a second, cell, menus, stages set, activations, blows, messages, saves, console lines, and the slowest frames with their parts |
 | `options.txt` | the viewer's flags (of a path the file's name only), version, settings, plugins |
 | `words.txt`, `picture.png` | the player's words; the screen at that moment |
 
@@ -281,15 +281,43 @@ second, the slowest frames, stages and activations. It needs no game.
 A base save is the snapshot any save takes, so it holds its frame: 30 to
 110 ms measured (the whole cost of the recorder; a frame without one takes
 microseconds). So after the first, one that is due waits until the player has
-done nothing for a second or has just arrived in a cell, at most five minutes
+done nothing for a second or has just arrived in another cell or worldspace
+(a grid cell crossed outside is no arrival), at most five minutes
 after the last. None is taken while a menu, a talk, a load or a trip is under
 way, or while saving is forbidden. The first of a run or after a load is taken
 as soon as it can be.
 
-Playing one again is not a command yet (#657). `tests/it/recorder_real.rs`
-does it for a short stretch: load the base, hold what `start.txt` says is
-down, feed each line's input and time step, and line up the frames spent
-waiting for a load.
+### Playing one again
+
+```sh
+skyforge-ctl replay reports/2026-01-31_20-15-00 -- --data "$SKYRIM_DATA"
+```
+
+starts the viewer with `--replay <folder>` and the flags of `options.txt` that
+say what game it was (cell or worldspace, not the data's paths, gifts or
+acts; a flag given after `--` takes a recorded one's place, and `--plugins`,
+`--ini` or `--instance` are to be given again). The viewer loads
+`base.skysave`, puts back the settings of `options.txt` and `start.txt`, and
+feeds `input.txt` with its time steps; the player's own keys do nothing until
+it is done. Its saves and settings go to a folder of the system's temporary
+directory, removed as it ends, and nothing is recorded. The command prints
+each console line run, the first place where the eye is more than 64 units or
+0.1 rad from the recorded one (our own marks), and `done:`; the game keeps
+running (`skyforge-ctl stop`). `--correct` (`--replay-correct`) puts the
+player back on the recorded path every time he leaves it. The 30 frames after
+a door, trip or load in either run are not compared.
+
+A replay is not exact: dice, loader threads and the frames the load takes
+differ, and the world's other actors may be elsewhere. A correction moves the
+player where he is: if the replay did not go through a door, it does not put
+him in the other cell. What a menu has open is not in the base (none is taken
+under one), and the console window's history starts empty.
+
+A test calls the same, so that a bug's report can be its test:
+`sky_game::replay::Replay::open(folder, correct)?.run(&mut session, &mut scene)`
+answers how many frames it played and where it left the path
+(`tests/it/recorder_real.rs`). The session is to be booted in the report's
+cell, and with menus on if the input uses them.
 
 ## Conventions
 

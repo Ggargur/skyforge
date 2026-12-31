@@ -3,6 +3,7 @@
 
 use sky_game::controls::scan_code;
 use sky_game::recorder::REPORT_KEY;
+use sky_game::replay::Replay;
 use sky_game::session::Input;
 use sky_game::sink::NoRender;
 use winit::keyboard::KeyCode;
@@ -69,4 +70,16 @@ fn a_later_base_tells_the_keys_the_game_holds_and_the_switches_on() {
     let w = scan_code(KeyCode::KeyW).expect("a scan code");
     assert!(start.contains(&format!("\nheld K {w}\n")), "{start}");
     assert!(start.contains("\ntgm\n"), "{start}");
+    // The same on another run of the game (where it ends is not held: the
+    // fixture has no floor, and the player falls).
+    let replayed = |folder: &std::path::Path| {
+        let mut again = boot_from(0, |_| {});
+        let replay = Replay::open(folder, false).expect("the report");
+        replay.run(&mut again.session, &mut again.scene)
+    };
+    let out = replayed(&folder).expect("played");
+    assert!(out.frames > 100, "{out:?}");
+    std::fs::write(folder.join("base.skysave"), "not a save").expect("written");
+    let refused = replayed(&folder).expect_err("no base");
+    assert!(refused.contains("could not be loaded"), "{refused}");
 }
