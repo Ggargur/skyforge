@@ -40,6 +40,12 @@ skyforge-viewer --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
   `--grids-to-load 5` is the original's `uGridsToLoad`.
 - The next ring in the direction of travel is prefetched.
 - Cells unload with hysteresis.
+- Intake is spread over frames (ours). Once the cells next to the camera's are
+  in, one finished cell is taken a frame. While the player sees the world, the
+  scene gets 3 ms a frame to upload ready models and textures, in the order
+  they were asked for, one of each at least; under a fade or a loading screen
+  there is no limit. A model may so appear some frames after its cell; its
+  collision does not wait for the upload.
 
 Landscape is drawn from `LAND`: heights, normals, vertex colours, and the base
 and alpha texture layers per quadrant through `LTEX` → `TXST`. Quadrants

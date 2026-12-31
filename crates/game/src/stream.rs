@@ -13,6 +13,9 @@
 //!   does not reload anything.
 //! * Loads closest to the camera go first; at most a few are in flight, the
 //!   rest are re-planned every frame as the camera moves.
+//! * Once the cells next to the camera's are in, one finished cell is handed
+//!   over a call (ours), so that a row of cells crossed into does not come
+//!   in one frame; until then all that have finished are.
 //! * [`CellStreamer::update`] only polls a channel and queues jobs: it never
 //!   waits on a load.
 
@@ -238,10 +241,15 @@ impl<T: Send + 'static> CellStreamer<T> {
         self.last_pos = Some(pos);
 
         let mut loaded = Vec::new();
+        // What the player can soon stand on is never held back.
+        let near_in = self.resident_within(pos, 1);
         while let Ok((g, t)) = self.done.try_recv() {
             self.in_flight.remove(&g);
             self.loaded.insert(g);
             loaded.push((g, t));
+            if near_in {
+                break;
+            }
         }
         let p = plan(&self.cfg, pos, self.velocity, &self.loaded, &self.in_flight);
         for g in &p.unload {
@@ -265,8 +273,12 @@ impl<T: Send + 'static> CellStreamer<T> {
 
     /// Whether every cell of the (2k+1)² grid around `pos` is loaded.
     pub fn grid_resident(&self, pos: Vec2) -> bool {
+        self.resident_within(pos, self.cfg.radius)
+    }
+
+    /// Whether every cell within `k` of the one holding `pos` is loaded.
+    fn resident_within(&self, pos: Vec2, k: i32) -> bool {
         let c = grid_of(pos);
-        let k = self.cfg.radius;
         (-k..=k).all(|dy| (-k..=k).all(|dx| self.loaded.contains(&(c.0 + dx, c.1 + dy))))
     }
 
@@ -479,6 +491,46 @@ mod tests {
         let far = at(100.0 * 4096.0, 2048.0);
         let ev = s.update(far, 0.016);
         assert_eq!(ev.unloaded.len(), 25);
+    }
+
+    /// Finished cells away from the camera come in one a call; those next
+    /// to it all at once.
+    #[test]
+    fn far_cells_are_handed_over_one_a_call() {
+        let (done, finished) = channel::<()>();
+        let done = Mutex::new(done);
+        let cfg = StreamConfig {
+            max_in_flight: 64,
+            ..StreamConfig::default()
+        };
+        let mut s = CellStreamer::new(cfg, 1, move |_, _| {
+            let _ = done.lock().map(|d| d.send(()));
+        });
+        let pos = at(2048.0, 2048.0);
+        // Waits until `n` loads have finished, a moment more for the last
+        // to reach the channel.
+        let wait = |n: usize| {
+            for _ in 0..n {
+                finished.recv().expect("a load");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        s.update(pos, 0.016);
+        wait(25);
+        assert_eq!(s.update(pos, 0.016).loaded.len(), 25, "nothing near yet");
+        // Two cells east: its neighbours are in, the new column is not.
+        let east = at(2048.0 + CELL_SIZE, 2048.0);
+        s.update(east, 0.0);
+        wait(5);
+        for left in (0..5).rev() {
+            assert_eq!(s.update(east, 0.0).loaded.len(), 1);
+            assert_eq!(s.in_flight(), left);
+        }
+        // Far off: the cells round the camera are not in, so all are.
+        let far = at(100.0 * CELL_SIZE, 2048.0);
+        s.update(far, 0.0);
+        wait(25);
+        assert_eq!(s.update(far, 0.0).loaded.len(), 25);
     }
 
     /// Dropping the streamer does not load the cells still queued.

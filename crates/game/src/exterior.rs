@@ -31,6 +31,7 @@ use sky_world::grass::{GrassCell, GrassSettings};
 use sky_world::{LandTexture, Landscape, World};
 
 use crate::adapt::{self, CellRef};
+use crate::frame_parts;
 use crate::load;
 use crate::scripts::{CellKey, ScriptHost};
 use crate::sink::SceneSink;
@@ -651,19 +652,21 @@ impl ExteriorStream {
     }
 
     fn show(scene: &mut dyn SceneSink, host: Option<&mut ScriptHost>, g: Grid, c: &LoadedCell) {
-        if let Some(t) = &c.terrain {
-            scene.add_terrain(terrain_key(g), t.clone());
-        }
-        if let Some(w) = &c.water {
-            scene.add_water(terrain_key(g), w.clone());
-        }
-        if let Some(grass) = &c.grass {
-            scene.add_grass(terrain_key(g), grass.clone());
-        }
-        match host {
+        frame_parts::noted("cell land", 1, || {
+            if let Some(t) = &c.terrain {
+                scene.add_terrain(terrain_key(g), t.clone());
+            }
+            if let Some(w) = &c.water {
+                scene.add_water(terrain_key(g), w.clone());
+            }
+            if let Some(grass) = &c.grass {
+                scene.add_grass(terrain_key(g), grass.clone());
+            }
+        });
+        frame_parts::noted("cell refs", c.refs.len(), || match host {
             Some(h) => h.cell_loaded_in(CellKey::Grid(g), c.cell, c.refs.clone()),
             None => scene.add_instances(c.instances.clone()),
-        }
+        });
     }
 
     /// Applies finished loads and unloads to `scene` for a camera at
@@ -699,7 +702,9 @@ impl ExteriorStream {
         let StreamEvents { loaded, unloaded } = self.streamer.update(camera.truncate(), dt);
         let changed = !loaded.is_empty() || !unloaded.is_empty();
         for g in unloaded {
-            self.hide(scene, host.as_deref_mut(), g, true);
+            frame_parts::noted("cells out", 1, || {
+                self.hide(scene, host.as_deref_mut(), g, true)
+            });
             self.failed.remove(&g);
         }
         for (_, (g, cell)) in loaded {
