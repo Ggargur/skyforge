@@ -655,7 +655,10 @@ mod tests {
 
     #[test]
     fn the_lock_is_seen_from_where_the_game_stands_it() {
-        let cam = sky_render::FlyCamera::default();
+        let cam = sky_render::FlyCamera {
+            fov_y: sky_render::COMPOSED_FOV_Y,
+            ..Default::default()
+        };
         let f = cam.forward();
         let seen = VIEW_CLOSE_UP.camera(&cam);
         let clip = |c: &sky_render::FlyCamera, p| c.view_projection(1.6).project_point3(p);

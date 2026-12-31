@@ -3,7 +3,7 @@
 `skyforge-launcher` manages instances, profiles and mods, and starts
 Skyforge on them. Mod handling follows Mod Organizer 2; instances follow
 Prism Launcher. No code from either is used (see
-[clean-room policy](clean-room.md)); behaviour comes from their public
+[source policy](clean-room.md)); behaviour comes from their public
 documentation.
 
 Mods are never copied or linked into the game's `Data` folder. Skyforge owns

@@ -14,7 +14,7 @@ use super::{FrameView, Session};
 use crate::adapt::EYE_HEIGHT;
 use crate::audio::AudioOut;
 use crate::doors::faded;
-use crate::physics::Mode;
+use crate::physics::{Mode, PLAYER_BODY};
 use crate::sink::{RenderSink, SceneSink};
 use crate::sky::{Sky, SkyAssets, SkyData, open_sky, read_sky_assets};
 use crate::travel::SpaceKey;
@@ -351,6 +351,7 @@ impl<A: AudioOut> Session<A> {
             view_model_fov: crate::view::vertical_fov(self.camera_settings.view_model_fov),
             constellation: self.sky_menu.clone(),
             shutters: Vec::new(),
+            report_picture: None,
         }
     }
 
@@ -400,13 +401,20 @@ impl<A: AudioOut> Session<A> {
             }
         } else if let Some(camera) = self.head_camera() {
             camera
-        } else if (self.view.third_person || self.furniture.busy()) && self.rig.mode() == Mode::Walk
+        } else if (self.view.third_person || self.furniture.busy() || self.death_view())
+            && self.rig.mode() == Mode::Walk
         {
             let rig = &self.rig;
             let wall = |from: Vec3, dir: Vec3, max: f32| rig.world.camera_ray(from, dir, max);
+            // The dead: about the body, where it lies, the pivot half the
+            // living one's height over its hips so that it is seen from
+            // above. TODO(unverified): no public source gives the framing.
+            let lies = (self.rig.fallen())
+                .and_then(|_| self.rig.corpse_at(GlobalFormId(PLAYER_BODY)))
+                .map(|hips| hips - Vec3::Z * (crate::view::PIVOT_HEIGHT / 2.0));
             crate::view::third_person_camera(
                 &self.camera,
-                self.camera.position - Vec3::Z * EYE_HEIGHT,
+                lies.unwrap_or(self.camera.position - Vec3::Z * EYE_HEIGHT),
                 &self.camera_settings,
                 self.view.zoom,
                 self.turn.drawn(),

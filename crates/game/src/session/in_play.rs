@@ -118,6 +118,8 @@ impl<A: AudioOut> Session<A> {
         self.heads.clear(scene);
         self.trap_contacts.clear();
         self.killcam.forget();
+        // The dead player's body gets up with the game it lay in.
+        self.rig.stand(scene);
         // Its message boxes: one left up would hold the loaded world still.
         if let Some(ui) = self.ui.as_mut() {
             ui.clear_messages();
@@ -177,6 +179,7 @@ impl<A: AudioOut> Session<A> {
         // The walk of a follower's favour is a detour of its actor in
         // the AI, which the load drops with every actor (`LiveAi::loaded`):
         // nothing of `play.favor_run` is given back here.
+        self.restart_recording();
         self.forget_game_in_play();
     }
 
@@ -187,6 +190,8 @@ impl<A: AudioOut> Session<A> {
         let Session {
             // Done here.
             play,
+            // Begun anew by `leave_game`.
+            recording: _,
             // Forgotten above.
             killcam: _,
             travel,

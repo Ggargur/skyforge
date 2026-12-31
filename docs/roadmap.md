@@ -36,9 +36,11 @@ Done:
 - Interior and exterior cells, streaming, grass, terrain, landscape skirts and decals
 - Distant LOD (terrain, objects, water, trees, noise, fades)
 - Trees to `fTreeLoadDistance`, view distances from the game's inis, a cell's LOD kept until its models are in (#602)
+- The world is seen 65 degrees wide at 4:3 as in the original's settings, and the ini's fields of view are honoured
 
 Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
+- The fields of view of the first person arms, the world map and character creation are unverified (#668)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
 - Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes and a scene at rest is looked over for its assets only in turns, so recording the passes is the largest part of the renderer's left; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
@@ -149,12 +151,13 @@ Done:
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - A fight on sight asks for a free line to the enemy
 - The camera paths film the melee killmoves the player does and those done on it; `killmove` in the console starts one
+- The dead player falls as a dead actor does, seen from behind, until the load
 
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
 - The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
-- Ranged, magic, dragon and creature killing blows are not filmed, and the dead player has no fall (#642)
+- Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 
 ### Items
 
@@ -237,6 +240,7 @@ Done:
 - Console commands that change the game: additem, equipitem, addspell, setstage, coc, player.moveto, setav, kill, resurrect, unlock, fw
 - Console commands for driving a session: set (hour, time scale, days, globals), player.setangle, lookat, activate, ai
 - Console commands for playtests: tgm and tcl for the player, near, frames (the last frames' cost and rate), slowdisk
+- Playtest recorder: the last minutes of play kept, F10 or `report` writes them with a picture, `skyforge-ctl report` reads them
 - Console: a free camera for pictures (tfc, cam) and a killing blow dealt as the fight's (strike)
 - Console socket (`--console-socket`): a program runs console lines, holds keys and mouse buttons, takes pictures and ends the game
 - The console in the game (the ~ key): the game's own movie, typed lines run, history, over play, menus and loading
@@ -245,6 +249,7 @@ Done:
 
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
+- Playtest recorder: playing a report again, and keeping it after a crash (#657)
 - Menu pause leftovers (#322); CLIK keys (#177); controls (#297)
 - Console: tai, hud and cull, and the rest of the original's commands; clicking a reference to select it; goals to play toward, replays and rebuilding in place for `skyforge-ctl` (#607)
 

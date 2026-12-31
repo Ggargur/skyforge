@@ -1,13 +1,14 @@
-# Skyforge — clean-room reimplementation of the Skyrim SE engine
+# Skyforge — independent reimplementation of the Skyrim SE engine
 
 [![CI](https://github.com/Ggargur/skyforge/actions/workflows/ci.yml/badge.svg)](https://github.com/Ggargur/skyforge/actions/workflows/ci.yml)
 
 An open-source Rust engine that runs Skyrim Special Edition using the game data
 you own, in the spirit of OpenMW. It is **not** a decompilation: no Bethesda
-code is copied, and the game's executable is not disassembled. Behaviour is
-rebuilt from publicly documented file formats (UESP, xEdit, nif.xml), from the
-game's data files and from observing the original game. See
-[the clean-room policy](docs/clean-room.md).
+code is copied, and the project does not disassemble the game's executable.
+Behaviour is rebuilt from publicly documented file formats (UESP, xEdit,
+nif.xml), from the game's data files, from observing the original game and from
+facts that modders have published about the engine. See
+[the source policy](docs/clean-room.md).
 
 Skyforge ships no game data. You need a legal copy of Skyrim Special Edition.
 
@@ -74,7 +75,7 @@ every flag and every key.
 | [Optimiser](docs/optimiser.md) | The offline texture optimiser |
 | [Launcher](docs/launcher.md) | Instances, profiles, mods and conflicts with `skyforge-launcher` (a window, or commands); starting the game on an instance and watching its log |
 | [Testing](docs/testing.md) | Test conventions, real-data tests, CI |
-| [Clean-room policy](docs/clean-room.md) | What sources are allowed and why |
+| [Source policy](docs/clean-room.md) | What sources are allowed and why |
 | [Roadmap](docs/roadmap.md) | What is done, what is in progress, what is next |
 
 To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).

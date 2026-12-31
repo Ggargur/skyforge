@@ -163,6 +163,7 @@ impl<A: AudioOut> Session<A> {
         if let Some(rt) = self.runtime_mut() {
             rt.set_god(god);
         }
+        self.report_key(input);
         // Under the loading screen nothing is done; what is let go is.
         if self.loading.up {
             // The console opens over the loading screen too.

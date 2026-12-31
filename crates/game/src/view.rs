@@ -28,8 +28,11 @@
 //! The view model (the first person arms and what they hold) is drawn
 //! with its own field of view, `fDefault1stPersonFOV` (the game's
 //! `Skyrim.ini` setting; 80 by default), in its own depth range so it
-//! never goes into a wall. The game gives its fields of view as the
-//! horizontal angle of a 4:3 screen ([`vertical_fov`]).
+//! never goes into a wall. The world is drawn with `fDefaultWorldFOV`
+//! (65 by default, [`sky_render::DEFAULT_WORLD_FOV`]). Both are read from
+//! the `[Display]` section of the player's `Skyrim.ini` and
+//! `SkyrimPrefs.ini` ([`FovSettings`]). The fields of view are taken as
+//! the horizontal angle of a 4:3 screen ([`vertical_fov`]).
 //!
 //! Unverified: the settings' defaults when the load order sets none (the
 //! community's `Skyrim.ini` defaults); the pivot height; which way each
@@ -37,7 +40,7 @@
 //! the 4:3 reading of the field of view.
 
 use glam::Vec3;
-use sky_render::FlyCamera;
+use sky_render::{DEFAULT_WORLD_FOV, FlyCamera};
 use sky_runtime::actor_bodies::CameraShake;
 use sky_world::World;
 
@@ -130,11 +133,42 @@ impl CameraSettings {
     }
 }
 
-/// The vertical field of view (radians) of a game field of view
-/// `degrees` (horizontal, at 4:3).
-pub fn vertical_fov(degrees: f32) -> f32 {
-    let h = degrees.to_radians() * 0.5;
-    2.0 * (h.tan() * 0.75).atan()
+pub use sky_render::vertical_fov;
+
+/// The fields of view the player's `ini` sets (`[Display]`, degrees,
+/// horizontal at 4:3), which the game's own settings do not hold.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FovSettings {
+    /// `fDefaultWorldFOV`.
+    pub world: f32,
+    /// `fDefault1stPersonFOV`; `None` when the ini gives none.
+    pub first_person: Option<f32>,
+}
+
+impl Default for FovSettings {
+    fn default() -> Self {
+        FovSettings {
+            world: DEFAULT_WORLD_FOV,
+            first_person: None,
+        }
+    }
+}
+
+impl FovSettings {
+    /// The values `text` sets (a later line goes over an earlier one, so
+    /// `SkyrimPrefs.ini` goes after `Skyrim.ini`); what is not a finite
+    /// number is as if absent, the rest kept within 20 to 150 (ours).
+    pub fn from_ini(text: &str) -> FovSettings {
+        let values = crate::settings::ini_values(text);
+        let read = |key: &str| {
+            let v = values.get(key).and_then(|v| v.parse::<f32>().ok());
+            v.filter(|v| v.is_finite()).map(|v| v.clamp(20.0, 150.0))
+        };
+        FovSettings {
+            world: read("display/fdefaultworldfov").unwrap_or(DEFAULT_WORLD_FOV),
+            first_person: read("display/fdefault1stpersonfov"),
+        }
+    }
 }
 
 /// A zoom given from outside (a command line option): clamped to
@@ -375,6 +409,31 @@ mod tests {
         assert_eq!(s.distance(0.5), 100.0);
         // 90 horizontal at 4:3 is about 73.7 vertical.
         assert!((vertical_fov(90.0).to_degrees() - 73.74).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_ini_s_fields_of_view_are_honoured() {
+        assert_eq!(FovSettings::from_ini(""), FovSettings::default());
+        // `SkyrimPrefs.ini`'s text follows `Skyrim.ini`'s.
+        let f = FovSettings::from_ini(
+            "[Display]\nfDefaultWorldFOV=90\nfDefault1stPersonFOV=70\n\
+             [Display]\nfDefaultWorldFOV = 75 ; wide\n",
+        );
+        assert_eq!((f.world, f.first_person), (75.0, Some(70.0)));
+        let outside = FovSettings::from_ini("[Camera]\nfDefaultWorldFOV=90\n");
+        assert_eq!(outside, FovSettings::default());
+        for bad in ["", "nan", "inf", "-inf", "wide"] {
+            let text = format!("[Display]\nfDefaultWorldFOV={bad}\nfDefault1stPersonFOV={bad}");
+            assert_eq!(
+                FovSettings::from_ini(&text),
+                FovSettings::default(),
+                "{bad}"
+            );
+        }
+        for (given, kept) in [("0", 20.0), ("-90", 20.0), ("1e30", 150.0)] {
+            let text = format!("[Display]\nfDefaultWorldFOV={given}");
+            assert_eq!(FovSettings::from_ini(&text).world, kept, "{given}");
+        }
     }
 
     #[test]

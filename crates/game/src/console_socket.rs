@@ -463,6 +463,7 @@ mod unix {
             "f1" => K::F1,
             "f5" => K::F5,
             "f9" => K::F9,
+            "f10" => K::F10,
             "tilde" | "`" => K::Backquote,
             "backspace" => K::Backspace,
             "pageup" => K::PageUp,

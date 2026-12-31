@@ -1273,6 +1273,11 @@ impl Runtime {
         lock(&self.shared).set_stage(quest, stage)
     }
 
+    /// The quest stages set since the last call, oldest first.
+    pub fn take_stages_set(&mut self) -> Vec<(GlobalFormId, u16)> {
+        std::mem::take(&mut lock(&self.shared).stages_set)
+    }
+
     /// The record index the runtime reads.
     pub fn world(&self) -> Arc<World<'static>> {
         lock(&self.shared).world.clone()

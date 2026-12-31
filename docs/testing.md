@@ -154,7 +154,7 @@ Pull requests that could change frame cost report these numbers.
 The game's console window gives it what a player types; a program reaches it
 by the socket below.
 Names and arguments are the original's (UESP "Skyrim:Console"; CK wiki "Category:Console Commands"),
-`state`, `near`, `frames`, `slowdisk`, `lookat`, `ai`, `cam`, `strike` and `killmove` are ours. Forms are hex ids through the load order (leading zeros
+`state`, `near`, `frames`, `report`, `slowdisk`, `lookat`, `ai`, `cam`, `strike` and `killmove` are ours. Forms are hex ids through the load order (leading zeros
 optional) or editor ids; a reference is `player.command`,
 `<id>.command`, or the one `prid` picked (forgotten on load). `help` lists
 the commands.
@@ -164,6 +164,7 @@ the commands.
 | `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, the free camera while it is out, and the shot filming a killmove |
 | `near [radius] [kind]` | ours: the references of the loaded cells within `radius` (1000) of the player's feet, nearest first: id, editor id (else the base's), the base's record type (`npc`, `cont`, `door`, ... is the `kind` asked for), distance, on or off (disabled, or gone by its critical stage), 3D loaded or not. 20 lines and how many more (the game's window shows 8 at a time: PageUp) |
 | `frames [n]` | ours: the frame rate over the last `n` frames (at most 300, the default) and the median and worst milliseconds of each part (docs/getting-started.md, "Where a frame goes"), in any build. Frames drawn under the console, where the world stands still, are not counted. Seven lines, which fit the console's window |
+| `report [words]` | ours: writes a [playtest report](#playtest-reports) with the words and answers with its name |
 | `tgm` | the original's god mode (UESP "Skyrim:Console"), the player's: blows, falls, drowning and harmful effects take no health, magicka or stamina from him, casting and stamina acts cost nothing and need nothing left, he is never over-encumbered, arrows are not used up and the voice needs no recovery. A script's `DamageActorValue` on health and `kill` still work; an enchantment's charge is still spent and a lasting drain (a disease's, a vampire's in the sun) still lowers its value while it is on him. Again to end it; a load ends it |
 | `tcl` | the original's (UESP "Skyrim:Console"; CK wiki "ToggleCollision"), the player's only: through walls and floors, no gravity, the movement keys going where he looks, at the speeds he walks and runs. He stays in the world: seen, and in triggers. Again to end it: he stands and falls from where he is (inside a wall or under the ground he may stick or fall for good: `tcl` again). Not saved; a load ends it |
 | `slowdisk <seconds>` | ours: each load of an exterior cell from now on waits a random time up to that (to 60; 0 ends it) on its loader thread, as on a slow disk. Kept over loads; interiors are not held back. A worldspace left behind waits for its loads under way, so the game may halt that long then |
@@ -255,6 +256,40 @@ request moves yet. A hold counts on under a loading screen,
 while the game has let its keys go: after a door, wait for `ready` and hold
 again. A request is at most 4160 bytes. A game
 killed by a signal leaves the socket's file, and the next run replaces it.
+
+## Playtest reports
+
+The viewer records play (`sky_game::recorder`, issue #657) unless
+`--no-record`: each frame's `Input`, time step and view, a line for what
+happened, and a base save about every two minutes, held in memory (at most
+64 MiB). Kept are the last base at least three minutes old and everything
+after it. A load, a new game and the main menu begin again. F10 or the
+console's `report` writes a folder in `reports`, beside the saves' folder:
+
+| File | Holds |
+|---|---|
+| `base.skysave` | the save the input starts from; absent if none could be taken |
+| `start.txt` | what that save leaves out: view, walk and sneak toggles, cursor, the keys down |
+| `input.txt` | a line a frame: time step, `h` hidden or `w` waiting for a load, the view after it, what was done (`recorder::decode`) |
+| `trace.txt` | by seconds before the report: place a second, cell, menus, stages set, activations, blows, messages, saves, and the slowest frames with their parts |
+| `options.txt` | the viewer's flags (of a path the file's name only), version, settings, plugins |
+| `words.txt`, `picture.png` | the player's words; the screen at that moment |
+
+`skyforge-ctl report <folder>` prints it: words, place, the last minute by the
+second, the slowest frames, stages and activations. It needs no game.
+
+A base save is the snapshot any save takes, so it holds its frame: 30 to
+110 ms measured (the whole cost of the recorder; a frame without one takes
+microseconds). So after the first, one that is due waits until the player has
+done nothing for a second or has just arrived in a cell, at most five minutes
+after the last. None is taken while a menu, a talk, a load or a trip is under
+way, or while saving is forbidden. The first of a run or after a load is taken
+as soon as it can be.
+
+Playing one again is not a command yet (#657). `tests/it/recorder_real.rs`
+does it for a short stretch: load the base, hold what `start.txt` says is
+down, feed each line's input and time step, and line up the frames spent
+waiting for a load.
 
 ## Conventions
 
