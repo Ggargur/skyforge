@@ -146,7 +146,11 @@ mod tests {
 
     /// From the origin looking along +X, 65 degrees high, square.
     fn view() -> Frustum {
-        Frustum::of(FlyCamera::default().view_projection(1.0))
+        let camera = FlyCamera {
+            fov_y: 65f32.to_radians(),
+            ..FlyCamera::default()
+        };
+        Frustum::of(camera.view_projection(1.0))
     }
 
     #[test]
