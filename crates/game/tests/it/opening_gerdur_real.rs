@@ -8,6 +8,7 @@
 use sky_game::audio::fake::FakeAudio;
 use sky_game::session::SessionConfig;
 use sky_loadorder::GlobalFormId;
+use sky_runtime::CREATED_PLUGIN;
 use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
@@ -21,6 +22,12 @@ const MAIN_QUEST: GlobalFormId = GlobalFormId(0x0004_E50D);
 const RALOF: GlobalFormId = GlobalFormId(0x0002_BF9E);
 const GERDUR: GlobalFormId = GlobalFormId(0x0001_3489);
 const HOUSE: GlobalFormId = GlobalFormId(0x0001_33C7);
+/// The people of Gerdur's scene (`RalofRef`, `GerdurREF`, `HodREF`,
+/// `FrodnarREF`), as the console takes them.
+const RALOF_ID: &str = "0002bf9e";
+const GERDUR_ID: &str = "00013489";
+const HOD_ID: &str = "0001348a";
+const FRODNAR_ID: &str = "0001348b";
 /// The house's door in Riverwood.
 const DOOR: &str = "00013423";
 /// Two wolves of the hills that come after the player as far as Riverwood.
@@ -36,22 +43,36 @@ fn inside(r: &Headless, who: GlobalFormId) -> bool {
     rt.parent_cell(who) == Some(HOUSE)
 }
 
-/// A frame after him. The game's boxes (Survival Mode) are answered. A wolf
-/// at the player's heels holds Gerdur's greeting off until it is dead
-/// (`docs/ai.md`): the player's fight is not what this plays, so it dies by
-/// the console.
+/// Kills `who` by the console, which writes a made reference `FFxxxxxx`.
+pub(crate) fn kill(r: &mut Headless, who: GlobalFormId) {
+    let id = match who.plugin_index() == CREATED_PLUGIN {
+        true => 0xFF00_0000 | u64::from(who.local_id()),
+        false => who.0,
+    };
+    let answer = r.console(&format!("{id:08x}.kill"));
+    assert!(answer.starts_with("killed "), "{id:08x}: {answer}");
+}
+
+/// A frame after him. The game's boxes (Survival Mode) are answered. Whoever
+/// fights the player near him, one of the two wolves or one made from a
+/// levelled list met on the road, holds Gerdur's greeting off until he is
+/// dead (`docs/ai.md`): the player's fight is not what this plays, so the
+/// attacker dies by the console. A placed villager who fought him would stay
+/// and fail the test.
 fn follow(r: &mut Headless, follower: &mut Follower) {
     if r.session.ui_mut().is_some_and(|u| u.message_open()) {
         r.wait(30);
         r.tap(KeyCode::Enter);
         r.wait(30);
     }
-    let me = r.session.runtime().expect("scripts").player();
-    for wolf in WOLVES {
-        let rt = r.session.runtime().expect("scripts");
-        let after_him = !rt.is_dead(wolf) && rt.combat_target(wolf) == Some(me);
-        if after_him && position(r, wolf).distance(position(r, me)) < 500.0 {
-            r.console(&format!("{:08x}.kill", wolf.0));
+    let rt = r.session.runtime().expect("scripts");
+    let me = rt.player();
+    let mut after_him = rt.attackers_of(me);
+    after_him.retain(|a| WOLVES.contains(a) || a.plugin_index() == CREATED_PLUGIN);
+    after_him.retain(|a| !rt.is_dead(*a));
+    for foe in after_him {
+        if position(r, foe).distance(position(r, me)) < 500.0 {
+            kill(r, foe);
         }
     }
     follower.frame(r);
@@ -72,11 +93,17 @@ fn follow_until(
     }
     let me = r.session.runtime().expect("scripts").player();
     let quest = r.session.runtime().and_then(|rt| rt.quest(QUEST));
+    let stages = quest.map(|q| q.stages_done);
+    // The scene's people and what each does (`ai`).
+    let people: Vec<String> = [RALOF_ID, GERDUR_ID, HOD_ID, FRODNAR_ID]
+        .iter()
+        .map(|id| r.console(&format!("ai {id}")))
+        .collect();
     panic!(
-        "never {what}: him {} me {} stages {:?}",
+        "never {what}: him {} me {} stages {stages:?}\n{}",
         position(r, RALOF),
         position(r, me),
-        quest.map(|q| q.stages_done)
+        people.join("\n")
     );
 }
 

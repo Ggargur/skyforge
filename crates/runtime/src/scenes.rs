@@ -66,7 +66,10 @@
 //!   the guide escort the player; TODO(unverified): the original's rule).
 //!   It holds the end phase back until the actor has
 //!   arrived ([`crate::Runtime::scene_package_arrived`]), at most
-//!   [`PACKAGE_WAIT`] seconds. TODO(unverified): the original's rule for a
+//!   [`PACKAGE_WAIT`] seconds, the time the actor fights not counted (a
+//!   scene a fight neither pauses nor ends goes on, but Helgen's guide is
+//!   to pull the bridge's lever after it, not to be given up on).
+//!   TODO(unverified): the original's rule for a
 //!   package being done. One whose actor dies or is disabled meanwhile
 //!   counts as complete (CK wiki "Scenes Tab", "Edit Actor Flags"), and
 //!   so does one its conditions refused, which is never run
@@ -175,7 +178,7 @@ const PAUSES: u32 = BEHAVIOUR_COMBAT_PAUSE | BEHAVIOUR_DIALOGUE_PAUSE;
 /// The longest a timer can last, seconds.
 const MAX_TIMER: f32 = 3600.0;
 /// Seconds a package action holds its end phase for an actor that has not
-/// arrived.
+/// arrived, fights not counted.
 pub const PACKAGE_WAIT: f32 = 60.0;
 /// Seconds a dialogue action waits for its line before it gives up (the
 /// host reports lines over; this is for one it lost).
@@ -650,7 +653,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
     }
     if p.after.is_some() {
         // What runs on from earlier phases keeps its time.
-        run_actions(p, dt);
+        run_actions(def, p, stage, dt);
         return out;
     }
     let mut dt = dt;
@@ -674,7 +677,7 @@ pub(crate) fn step(def: &SceneDef, p: &mut Playing, dt: f32, stage: &mut dyn Sta
             out.extend(ph.on_start.iter().cloned().map(Effect::Fragment));
         }
         begin_actions(def, p, stage, &mut out, false);
-        run_actions(p, dt);
+        run_actions(def, p, stage, dt);
         complete_gone(def, p, stage);
         // The time passed once: a phase that begins in the same step
         // gets none of it.
@@ -825,8 +828,8 @@ fn begin_actions(
 }
 
 /// Time passes for the timers, and for the lines and packages waited for.
-fn run_actions(p: &mut Playing, dt: f32) {
-    for a in p.acts.iter_mut() {
+fn run_actions(def: &SceneDef, p: &mut Playing, stage: &mut dyn Stage, dt: f32) {
+    for (a, d) in p.acts.iter_mut().zip(&def.actions) {
         match a {
             Act::Timer(left) => {
                 *left -= dt;
@@ -842,7 +845,10 @@ fn run_actions(p: &mut Playing, dt: f32) {
             }
             Act::Loop(left) => *left = (*left - dt).max(0.0),
             Act::Package { held, ready } if !*ready => {
-                *held += dt;
+                // One who fights cannot get there: the wait does not run.
+                if stage.doing(d.alias) & BEHAVIOUR_COMBAT_END == 0 {
+                    *held += dt;
+                }
                 // The host tells the arrival ([`Playing::arrived`]).
                 *ready = *held >= PACKAGE_WAIT;
             }
@@ -2336,6 +2342,27 @@ mod tests {
         };
         let mut p = Playing::new(&def);
         run(&def, &mut p, 0.0, &mut f);
+        run(&def, &mut p, PACKAGE_WAIT - 1.0, &mut f);
+        assert_eq!(p.phase, 0);
+        let out = run(&def, &mut p, 2.0, &mut f);
+        assert_eq!(out.last(), Some(&Effect::Ended));
+    }
+
+    #[test]
+    fn a_fight_does_not_use_up_the_wait_for_a_package() {
+        let def = scene(1, vec![action(ActionKind::Package(gid(9)), 3, 0, 0)]);
+        let mut f = Fake {
+            actors: vec![(3, gid(4))],
+            doing: vec![(3, BEHAVIOUR_COMBAT_PAUSE | BEHAVIOUR_COMBAT_END)],
+            ..Default::default()
+        };
+        let mut p = Playing::new(&def);
+        run(&def, &mut p, 0.0, &mut f);
+        // The scene itself goes on: the actor lets a fight neither pause
+        // nor end it.
+        run(&def, &mut p, PACKAGE_WAIT + 1.0, &mut f);
+        assert_eq!(p.phase, 0);
+        f.doing.clear();
         run(&def, &mut p, PACKAGE_WAIT - 1.0, &mut f);
         assert_eq!(p.phase, 0);
         let out = run(&def, &mut p, 2.0, &mut f);

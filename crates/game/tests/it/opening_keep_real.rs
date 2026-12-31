@@ -475,12 +475,31 @@ const WAITS: [(u16, u64); 12] = [
     (800, 0x0010_41EE),
 ];
 
+/// Frames of one `follow_to` after which a fight of the guide's is taken not
+/// to end: those seen to end took up to about 14,500.
+const LONG_FIGHT: usize = 18_000;
+
+/// The player of this test does not fight, and without him the guide may lose
+/// to the archers by the water, get up and lose again without end (#288).
+/// Past [`LONG_FIGHT`] the one he fights dies by the console.
+fn end_a_long_fight(r: &mut Headless, guide: GlobalFormId, frames: usize) {
+    if frames < LONG_FIGHT {
+        return;
+    }
+    let rt = r.session.runtime().expect("scripts");
+    if let Some(foe) = rt.combat_target(guide).filter(|f| !rt.is_dead(*f)) {
+        opening_gerdur_real::kill(r, foe);
+    }
+}
+
 /// Follows the guide until `stage` is done. When he has stood for a while,
 /// the player walks on into the nearest trigger still to be set, as one who
 /// waits to be led on would. The fights are the others'.
 fn follow_to(r: &mut Headless, side: Side, follower: &mut Follower, stage: u16) {
     let guide = alias(r, side.guide());
     let (mut was, mut stood, mut frames) = (position(r, guide), 0, 0);
+    // The trigger it is walking to while he stands, and the stage it sets.
+    let mut bound = None;
     while !done(&r.session, stage) {
         let (here, lead) = (position(r, player(r)), position(r, guide));
         assert!(
@@ -499,22 +518,27 @@ fn follow_to(r: &mut Headless, side: Side, follower: &mut Follower, stage: u16) 
             };
             was = lead;
         }
+        end_a_long_fight(r, guide, frames);
         frames += open_the_store_room(r, follower);
+        // The way to a trigger may lead round, farther from him and from it:
+        // once begun it is walked for as long as he stands.
+        bound = bound.filter(|(sets, _)| stood > 3 && !done(&r.session, *sets));
         // A trigger passed by need not be done: the nearest, not the first.
         let off = |p: Vec3| p.truncate().distance(here.truncate());
         let trigger = WAITS
             .iter()
             .filter(|(sets, _)| *sets <= stage && !done(&r.session, *sets))
-            .map(|(_, id)| position(r, GlobalFormId(*id)))
-            .filter(|p| off(*p) < 1800.0)
-            .min_by(|a, b| off(*a).total_cmp(&off(*b)));
-        match trigger {
+            .map(|(sets, id)| (*sets, position(r, GlobalFormId(*id))))
+            .filter(|(_, p)| off(*p) < 1800.0)
+            .min_by(|a, b| off(a.1).total_cmp(&off(b.1)));
+        if bound.is_none() && stood > 3 && here.distance(lead) < 900.0 {
+            bound = trigger;
+        }
+        match bound {
             // At the guide's height: a trigger's own is the middle of its
             // box, which may be nearer to the floor above.
-            Some(p) if stood > 3 && here.distance(lead) < 900.0 => {
-                follower.go_to(r, p.truncate().extend(lead.z));
-            }
-            _ => follower.frame(r),
+            Some((_, p)) => follower.go_to(r, p.truncate().extend(lead.z)),
+            None => follower.frame(r),
         }
         frames += 1;
     }

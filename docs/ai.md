@@ -127,7 +127,11 @@ A walk that fails on the way (the navmesh there not loaded) is asked again by
 a travel and an escort: a travel after 2 to 4 seconds, twice as long after each
 failure, up to 8 to 16 (TODO(unverified)). Meanwhile it is still on its way: a
 scene that waits for the package goes on waiting, at most its 60 seconds
-(see [Scenes](dialogue.md#scenes)), and no `OnPackageEnd` goes out. One that stands
+outside a fight (see [Scenes](dialogue.md#scenes)), and no `OnPackageEnd` goes out. A travel
+whose place is near a reference that has moved since, as to one who walks about, sets out for
+where it is now once it stands or its walk ends, without ending there (CK wiki
+[Travel](https://ck.uesp.net/wiki/Travel_(Procedure)): done when the actor gets to the
+location; TODO(unverified): when the original looks again). One that stands
 short of its place (at the door on the way to it) looks again when its actor is
 put elsewhere (a script's `MoveTo`).
 
@@ -262,7 +266,7 @@ read is not moved by a scene's package either.
 | Procedure | Behaviour |
 |---|---|
 | Sandbox | Wander to random navmesh points in the radius and idle; sometimes use a free marker it is allowed |
-| Travel | Go there |
+| Travel | Go there; after a reference that has moved |
 | Sleep, Sit, Eat, UseIdleMarker | Take a free marker (the furniture the package names, as its place or its target, wherever it stands and whatever its marker; else the nearest within the radius), walk to its entry, take the pose |
 | Follow | Follow the target |
 | Activate | Walk up to the target and activate it, once (below) |
