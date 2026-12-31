@@ -7,8 +7,8 @@
 //! the only references that can pass, from what a reference's record says
 //! and nothing changes: its base (`GetIsID`, `IsInList`), its location ref
 //! types (`HasRefType`), its editor location (`GetIsEditorLocAlias`).
-//! `GetGlobalValue` asks nothing of the candidate: when it fails, none
-//! passes. The list is only shortened and keeps its FormID order, so the
+//! `GetGlobalValue` asks nothing of the candidate, whatever it compares
+//! with: when a lone one fails, none passes. The list is only shortened and keeps its FormID order, so the
 //! candidate taken is the one the full list gives; the conditions still run
 //! on each. A list with `GetRandomPercent` is left whole: every candidate
 //! tried draws a number.
@@ -81,6 +81,16 @@ impl State {
         if self.lookups.scan_all || conditions.iter().any(|c| c.function == GET_RANDOM_PERCENT) {
             return None;
         }
+        let player = self.player;
+        for (i, c) in conditions.iter().enumerate() {
+            let alone = !c.or && (i == 0 || !conditions[i - 1].or);
+            if alone
+                && c.function == GET_GLOBAL_VALUE
+                && !self.evaluate(quest, std::slice::from_ref(c), Some(player), None)
+            {
+                return Some(Vec::new());
+            }
+        }
         let mut best: Option<Vec<GlobalFormId>> = None;
         for c in required(conditions) {
             let found = match (c.function, &c.params[0]) {
@@ -94,13 +104,6 @@ impl State {
                 }
                 (GET_IS_EDITOR_LOC_ALIAS, &Param::Alias(a) | &Param::Number(a)) => {
                     self.refs_within_alias(quest, a)
-                }
-                (GET_GLOBAL_VALUE, _) => {
-                    let player = self.player;
-                    if self.evaluate(quest, std::slice::from_ref(c), Some(player), None) {
-                        continue;
-                    }
-                    Vec::new()
                 }
                 _ => continue,
             };
