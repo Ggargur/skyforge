@@ -210,6 +210,16 @@ impl Cover {
         cover
     }
 
+    /// The cover for a swing that can pay for a power attack or not
+    /// (`affords`, a point of stamina): without, one with normal attacks
+    /// swings no power attack, not even at what only that covers.
+    pub fn affording(mut self, affords: bool) -> Cover {
+        if !affords && self.has[0] {
+            (self.has[1], self.covers[1]) = (false, false);
+        }
+        self
+    }
+
     /// Whether it has no attack at all.
     pub fn none(self) -> bool {
         !self.has[0] && !self.has[1]
@@ -234,6 +244,29 @@ impl Cover {
             power
         }
     }
+}
+
+/// The worn weight that slows the most, and by how much of the speed.
+const WEIGHT_MAX: f32 = 115.0;
+const WEIGHT_SLOW: f32 = 0.15;
+
+/// The share of its movement type's speed one moves at with the
+/// `SpeedMult` actor value `speed_mult` (percent) and `weight` of weapons
+/// and gear equipped: 3/23 % slower a unit, 15 % at 115 and above (UESP
+/// "Skyrim:Transport", which speaks of the player). TODO(unverified):
+/// that the two multiply.
+pub fn move_mult(speed_mult: f32, weight: f32) -> f32 {
+    let speed = if speed_mult.is_finite() {
+        (speed_mult / 100.0).max(0.0)
+    } else {
+        1.0
+    };
+    let weight = if weight.is_nan() {
+        0.0
+    } else {
+        weight.clamp(0.0, WEIGHT_MAX)
+    };
+    speed * (1.0 - WEIGHT_SLOW * weight / WEIGHT_MAX)
 }
 
 /// How much of an attack's `push` (the root motion of one update) is
@@ -446,6 +479,28 @@ mod tests {
         let power = Cover::of(&giant[2..], |_| true, 2.0);
         assert!(power.starts(false) && !power.none());
         assert!(Cover::of(&giant, |_| false, 0.0).none());
+        // Without stamina a power attack is no way out: not at what only
+        // it covers, unless there is nothing else.
+        let off = Cover::of(&giant, |_| true, 100f32.to_radians());
+        assert!(off.starts(true) && !off.affording(false).starts(true));
+        let ahead = Cover::of(&giant[..2], |_| true, 0.0).affording(false);
+        assert!(ahead.starts(true) && !ahead.kind(false));
+        let only = Cover::of(&giant[2..], |_| true, 2.0);
+        assert_eq!(only.affording(false), only);
+    }
+
+    #[test]
+    fn worn_weight_and_speed_mult_slow() {
+        assert_eq!(move_mult(100.0, 0.0), 1.0);
+        assert!((move_mult(100.0, 46.0) - (1.0 - 46.0 * 3.0 / 23.0 / 100.0)).abs() < 1e-6);
+        assert!((move_mult(100.0, 115.0) - 0.85).abs() < 1e-6);
+        assert_eq!(move_mult(100.0, f32::INFINITY), move_mult(100.0, 115.0));
+        assert!((move_mult(50.0, 115.0) - 0.425).abs() < 1e-6);
+        for odd in [f32::NAN, -10.0] {
+            assert_eq!(move_mult(100.0, odd), 1.0);
+        }
+        assert_eq!(move_mult(f32::NAN, 0.0), 1.0);
+        assert_eq!(move_mult(-50.0, 0.0), 0.0);
     }
 
     #[test]

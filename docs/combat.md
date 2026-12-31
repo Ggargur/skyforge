@@ -204,6 +204,11 @@ alike is TODO(unverified). So are the 0.5 s an emptied bar waits at least
 (`fDamagedStaminaRegenDelay`, read from its name), which damage the block's
 cost is taken from (here the attack's, after perks and the sneak multiplier,
 before armor and block) and that a block still holds with no stamina left.
+Against them, case 1 of the same page: an action that costs exactly what is
+left starts no pause there, and one waits 0.5 s here. Not used, and its role
+not known: `fOutOfBreathStaminaRegenDelay` (3.0, CK wiki "Category:Settings").
+A creature without a point of stamina swings no power attack, unless it has no
+other attack.
 A blocked spell costs nothing. Somebody fighting the player puts its health,
 stamina and magicka on their combat rates.
 
@@ -212,7 +217,8 @@ swimming or over-encumbered, and needs a point to start. Worn weight is the
 armor and the weapons equipped, after the perks on each armor piece's weight
 (Conditioning, Unhindered). The Steed Stone's is not applied yet: it comes
 from its effect's perk, which is not given (#516). Once out of stamina the
-sprint ends and the key is pressed anew (TODO(unverified)). Nobody else
+sprint ends and the key is pressed anew (TODO(unverified)). A sprint that
+gets nowhere (held against a wall) costs nothing (TODO(unverified)). Nobody else
 sprints here, and the player rides no horse of its own.
 
 A raised guard slows the run (UESP "Skyrim:Block") to the graph's blocking
@@ -228,6 +234,25 @@ and Shield Charge's knocking down of what is run into, are not looked at here.
 
 With the game's records 100 stamina lasts 14.3 s in the starting clothes,
 7.5 s in iron (weight 46) and 5.5 s in daedric (81).
+
+## Speed: worn weight and `SpeedMult`
+
+Weapons and gear equipped slow a walk, a run and a sprint by 3/23 % a unit
+of weight, 15 % at 115 and above (UESP "Skyrim:Transport"), after the armor
+weight perks. `SpeedMult` scales the same speeds: a percentage, its base the
+`NPC_`'s `ACBS` speed multiplier (xEdit), lowered by the frost and poison
+slows. The two multiply (`sky_game::combat::attacks::move_mult`).
+
+The page speaks of the player: that everybody else is slowed alike is
+TODO(unverified), as are the multiplying and that swimming slows too. Every
+weapon the gear holds counts, a bow an actor carries with its sword drawn too
+(TODO(unverified)). The graph is asked for the slowed speed, so a human's
+walk and run clips follow it. A creature whose clips have their own speed
+keeps the pace within a quarter of the slowed gait, and may slide when slowed
+further (frost). The game changes the player's speed only when its carried
+weight does (CK wiki "Actor Value"), and an NPC's only then or when it draws or
+sheathes a weapon (UESP "Skyrim:Slow", as a bug); here both change at once. Flight, fast
+travel's time and the turn rates are not scaled.
 
 ## Swings
 
@@ -306,6 +331,25 @@ attacker's capsule would meet its foe's: the character controller would
 otherwise slide round the foe and leave the attacker behind it (a giant's
 power attack moves 327 units). TODO(unverified): what stops a lunge in the
 original.
+
+#### The player staggered
+
+A power attack, a bash, a stagger effect or `KnockAreaEffect`, a shout's push,
+a trap that staggers and an explosion that knocks down stagger the player too
+(`sky_game::combat::stagger`): its own graphs, in first person and third, get
+`staggerStart` (with `staggerMagnitude` when an effect says how strong) and end
+it on `staggerStop`, about 1.25 s later with the vanilla graph. The equip
+cleared `bAttached` and `currentDefaultState`, so both are told again with the
+stagger: without them the graph takes no attack afterwards. Meanwhile its
+swing, draw, block, casts and shout end, and it can neither fight, sprint nor
+jump; it still walks (UESP "Skyrim:Combat", "Staggering", which wants that
+verified). On furniture, on a ride or swimming it is not staggered, as that
+would take its graph out of the pose for good (TODO(unverified)). A load ends a stagger: it is not saved.
+The console's `stagger` does it by hand.
+
+TODO(unverified): the player follows the others' rule, so a power attack
+staggers through a block, and armor's weight counts for nothing. UESP
+"Skyrim:Block" says blocking reduces staggering, with no rule given.
 
 #### After a stagger
 

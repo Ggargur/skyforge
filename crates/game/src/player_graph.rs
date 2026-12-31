@@ -181,6 +181,11 @@ pub enum PlayerAct {
     CastFire {
         right: bool,
     },
+    /// Staggered, `magnitude` strong when an effect says (else the graph
+    /// keeps its own).
+    Stagger {
+        magnitude: Option<f32>,
+    },
 }
 
 /// What the graph is told.
@@ -411,6 +416,11 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
         }
         // Told by the graph itself, once it is ready for it ([`cast`]).
         PlayerAct::CastFire { .. } => Vec::new(),
+        // It ends in the stance these name: the equip cleared them.
+        PlayerAct::Stagger { magnitude } => (drawn_state(stance.drawn).into_iter())
+            .chain(magnitude.map(|m| Cmd::Var("staggerMagnitude", m)))
+            .chain([Cmd::Event("staggerStart")])
+            .collect(),
     }
 }
 
