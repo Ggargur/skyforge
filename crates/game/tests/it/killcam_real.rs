@@ -1,7 +1,6 @@
 //! The camera of the player's melee killing blows on the real data.
 
 use glam::{Mat4, Quat, Vec3};
-use sky_game::adapt::actor_key;
 use sky_game::killcam::{CamPath, TORSO_TARGET};
 use sky_game::player::Act;
 use sky_game::player_body::{CAMERA_NODE, PLAYER_KEY, VIEW_MODEL_KEY};
@@ -392,14 +391,14 @@ fn a_shot_looks_at_the_posed_torso_with_its_models_angle() {
     let Some(mut r) = armed(true) else { return };
     let eye_fov = r.session.camera().fov_y;
     r.console(&format!(
-        "killmove {BANDIT} pa_KillMove1HMDecap KillCamSlowFrontSideCloseUpA"
+        "killmove {BANDIT} pa_KillMove1HMDecap PlayerFaceBackL"
     ));
     let view = r.step(&Input::default());
-    assert_eq!(r.session.killcam_shot(), Some("KillCam_FrontSideCloseUpA"));
-    assert!((view.camera.fov_y.to_degrees() - 51.1).abs() < 0.2);
-    let id = GlobalFormId::new(0, u32::from_str_radix(BANDIT, 16).expect("hex"));
+    assert_eq!(r.session.killcam_shot(), Some("S04aPlayerFaceCamL"));
+    assert!((view.camera.fov_y.to_degrees() - 20.4).abs() < 0.2);
+    // The face camera looks at the killer, the player.
     let torso = r.feet() + Vec3::new(40.0, 30.0, 150.0);
-    let node = (actor_key(id), TORSO_TARGET.to_owned());
+    let node = (PLAYER_KEY.to_owned(), TORSO_TARGET.to_owned());
     r.scene.nodes.insert(node, Mat4::from_translation(torso));
     let view = r.step(&Input::default());
     let ahead = (torso - view.camera.position).normalize();
