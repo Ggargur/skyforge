@@ -689,6 +689,13 @@ impl Animator {
                 .is_some_and(|r| r.kind == Rooting::Enter && r.clip.is_some() && !r.over)
     }
 
+    /// Whether nothing else is to move the actor: it is [`Animator::busy`],
+    /// or its graph plays a side of a paired animation, which goes on
+    /// past the killmove that started it.
+    pub fn holds_still(&self) -> bool {
+        self.busy() || self.pair.is_some()
+    }
+
     /// Starts the get-up from a ragdoll: the graph goes into its ragdoll
     /// state and from there into the clip that stands the actor up
     /// ([`GET_UP_RAGDOLL`], [`GET_UP_START`]), held (see

@@ -2452,7 +2452,14 @@ impl Combat {
             });
             rt.set_held(id, hands);
         }
-        self.advance_killmoves(ai, animators, scales, rt, (player_id, player), dt);
+        self.advance_killmoves(
+            ai,
+            animators,
+            scales,
+            (rt, collision),
+            (player_id, player),
+            dt,
+        );
         self.advance_player_stagger(dt);
         self.aim_summons(ai, scales, rt, (player_id, player));
         // Who fought whom last frame, for those who help.
@@ -4907,7 +4914,7 @@ impl Combat {
         ai: &mut Ai,
         animators: &mut HashMap<GlobalFormId, Animator>,
         scales: &HashMap<GlobalFormId, f32>,
-        rt: &mut Runtime,
+        (rt, collision): (&mut Runtime, Option<&CollisionWorld>),
         player: (GlobalFormId, Vec3),
         dt: f32,
     ) {
@@ -4917,6 +4924,24 @@ impl Combat {
         }
         let mut done = Vec::new();
         let mut held = None;
+        // Where the pair puts the victim of a killer at `feet`, set on
+        // the landscape when the killer stands on it and nothing else is
+        // to stand on there.
+        let place = |feet: Vec3, yaw, k: &killmove::Killmove| {
+            let (at, face) = killmove::align(feet, yaw, &k.pairing);
+            let land = |p: Vec3| collision?.terrain_height(p, killmove::LAND_REACH);
+            let on_land = land(feet).is_some_and(|z| (z - feet.z).abs() <= killmove::ON_LAND);
+            let spot = at.with_z(feet.z);
+            let bare = |z: &f32| {
+                let from = spot + Vec3::Z * killmove::LAND_REACH;
+                let top =
+                    collision.and_then(|c| c.fixed_ground_below(from, 2.0 * killmove::LAND_REACH));
+                top.is_none_or(|top| top - z <= killmove::ON_LAND)
+            };
+            let ground = land(spot).filter(|z| on_land && bare(z));
+            let at = ground.map_or(at, |z| at.with_z(z + k.pairing.offset.z));
+            (at, face)
+        };
         for (i, k) in self.killmoves.iter_mut().enumerate() {
             k.timer += dt;
             let killer = if k.attacker == player.0 {
@@ -4955,7 +4980,7 @@ impl Combat {
                 && let Some((feet, yaw)) = killer
             {
                 k.aligned = true;
-                let (at, face) = killmove::align(feet, yaw, &k.pairing);
+                let (at, face) = place(feet, yaw, k);
                 if k.victim == player.0 {
                     held = Some((at, face));
                 } else {
@@ -4975,7 +5000,7 @@ impl Combat {
             } else if k.victim == player.0
                 && let Some((feet, yaw)) = killer
             {
-                held = Some(killmove::align(feet, yaw, &k.pairing));
+                held = Some(place(feet, yaw, k));
             }
             if k.decapitation
                 && !k.beheaded
