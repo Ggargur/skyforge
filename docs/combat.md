@@ -615,8 +615,9 @@ killer. When the killer stands on the landscape (within 8 units of it), the
 victim is set on the landscape under its place (looked for within 35 units
 of the killer's height): the pair's clips are made for flat ground, and on a
 14 degree hill the victim stood some 20 units in the ground or over it
-(measured here). Indoors, and for a killer on a stair, a rock or a floor, it
-keeps the height the clip gives. TODO(unverified): what the original does on
+(measured here). Indoors, for a killer on a stair, a rock or a floor, and
+where something fixed (a walkway, a porch) lies more than 8 units over the
+land at the victim's place, it keeps the height the clip gives. TODO(unverified): what the original does on
 uneven ground; the offsets are not scaled with the actors, and no source
 says whether the original scales them.
 

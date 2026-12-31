@@ -540,6 +540,43 @@ fn on_a_slope_both_stand_on_the_ground() {
     }
 }
 
+/// A killer on the land beside a walkway in Riverwood, its victim on the
+/// walkway, some 20 units over the land: the victim is not set on the
+/// land under it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_victim_on_a_walkway_is_not_set_on_the_land_under_it() {
+    const EMBRY: GlobalFormId = GlobalFormId(0x0003_550C);
+    let Some(mut r) = start(Place::Grid("Tamriel", (5, -12)), |c| c.third_person = true) else {
+        return;
+    };
+    r.wait(300);
+    let land = Vec3::new(21208.0, -45384.0, -148.4);
+    let walkway = Vec3::new(21250.4, -45426.4, -146.2);
+    let o = walkway - feet(&r, EMBRY).expect("Embry");
+    r.console(&format!(
+        "player.moveto 3550c {} {} {}",
+        o.x,
+        o.y,
+        o.z + 10.0
+    ));
+    r.wait(60);
+    let ai = &mut r.session.ai_mut().expect("actors").driver.ai;
+    ai.teleport(EMBRY, land);
+    r.wait(3);
+    r.console("3550c.killmove player pa_KillMove1HMRepeatStabDown");
+    r.wait(30);
+    assert_eq!(paired(&r), Some(ME));
+    let (killer, at) = (feet(&r, EMBRY).expect("there"), r.feet());
+    let collision = r.session.collision();
+    let below = |p: Vec3| collision.terrain_height(p, 35.0).expect("land");
+    assert!((killer.z - below(killer)).abs() < 8.0, "on the land");
+    let top = collision.fixed_ground_below(at + Vec3::Z * 40.0, 200.0);
+    let top = top.expect("the walkway");
+    assert!(top - below(at) > 15.0, "the land is well under it");
+    assert!((at.z - top).abs() < 3.0, "{} off the walkway", at.z - top);
+}
+
 /// The hold lasts as long as a clip of the pair and no longer: after the
 /// kill, after a pair that breaks and after a load over one.
 #[test]

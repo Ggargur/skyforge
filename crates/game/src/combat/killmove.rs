@@ -89,7 +89,8 @@ pub const PAIRED_DISTANCE: f32 = 70.0;
 pub const LAND_REACH: f32 = 35.0;
 /// A killer this near the landscape stands on it (a choice). Off it, on a
 /// floor, a stair or a rock, the victim keeps the height the pair gives:
-/// what lies under its place may be furniture.
+/// what lies under its place may be furniture. So it does where something
+/// fixed (a walkway, a porch) lies more than this over the land.
 pub const ON_LAND: f32 = 8.0;
 /// Seconds a killmove lasts before the victim dies without a paired
 /// clip (a guess).
