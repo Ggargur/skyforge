@@ -131,6 +131,11 @@ enum Command {
         #[arg(allow_hyphen_values = true)]
         dy: String,
     },
+    /// Puts the mouse's cursor at a point of the window, in pixels: where
+    /// `keys 1 lmb` then clicks in a menu.
+    ///
+    /// Example: skyforge-ctl cursor 300 240
+    Cursor { x: u32, y: u32 },
     /// Saves the next frame the window shows as a PNG, where no file is.
     ///
     /// Example: skyforge-ctl look before.png
@@ -155,7 +160,7 @@ enum Command {
     /// Runs a file of requests, one a line, and stops at the first refused.
     ///
     /// A line is `console <line>`, `keys <frames> <key>...`, `wait <frames>`,
-    /// `turn <dx> <dy>`, `look <file.png>`, `ready`, `state` or `stop`; blank
+    /// `turn <dx> <dy>`, `cursor <x> <y>`, `look <file.png>`, `ready`, `state` or `stop`; blank
     /// lines and lines starting with # are passed over. `ready` waits, as
     /// the command does. Example: skyforge-ctl run bug.txt
     Run {

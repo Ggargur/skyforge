@@ -54,6 +54,8 @@ mod unix {
     const MAX_FRAMES: u32 = 3600;
     const MAX_KEYS: usize = 8;
     const MAX_TURN: f32 = 100_000.0;
+    /// The farthest a `cursor` request puts the pointer.
+    const MAX_PIXEL: f64 = 16_384.0;
     /// A client that reads nothing for this long is dropped.
     const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
     /// A window that shows nothing presents no frame to look at.
@@ -319,7 +321,17 @@ mod unix {
                         Ok("turned".into())
                     }
                 },
-                _ => Err("a request is ready, console, keys, wait, turn, look or stop".into()),
+                "cursor" => match (session, parse_cursor(&words)) {
+                    (None, _) => Err(no_game()),
+                    (_, Err(e)) => Err(e),
+                    (Some(_), Ok((x, y))) => {
+                        input.pointer.push(Pointer::Cursor { x, y });
+                        Ok("moved".into())
+                    }
+                },
+                _ => Err(
+                    "a request is ready, console, keys, wait, turn, cursor, look or stop".into(),
+                ),
             };
             reply.send(answer);
         }
@@ -426,6 +438,19 @@ mod unix {
             _ => None,
         }
         .ok_or(format!("turn DX DY, each to {MAX_TURN}"))
+    }
+
+    fn parse_cursor(words: &[&str]) -> Result<(f64, f64), String> {
+        let number = |w: &str| {
+            w.parse::<f64>()
+                .ok()
+                .filter(|v| (0.0..=MAX_PIXEL).contains(v))
+        };
+        match words {
+            [x, y] => number(x).zip(number(y)),
+            _ => None,
+        }
+        .ok_or(format!("cursor X Y, window pixels up to {MAX_PIXEL}"))
     }
 
     fn key_code(name: &str) -> Option<KeyCode> {

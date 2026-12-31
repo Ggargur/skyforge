@@ -31,7 +31,7 @@ use sky_loadorder::GlobalFormId;
 use sky_records::magic::MGEF_HIDE_IN_UI;
 use sky_runtime::Runtime;
 use sky_runtime::inventory::Inventory;
-use sky_ui::{ItemCard, ItemKind, MenuItem, PlayerInfo};
+use sky_ui::{EquipMark, ItemCard, ItemKind, MenuItem, PlayerInfo};
 use sky_world::World;
 use sky_world::items::{ItemInfo, ItemType};
 
@@ -198,6 +198,16 @@ pub(crate) fn armor_skill(armor_type: Option<u32>) -> &'static str {
     }
 }
 
+/// The plain mark of a thing worn; the player's weapons get their hand's
+/// ([`crate::favorites::item_mark`]).
+pub(crate) fn mark_worn(worn: bool) -> EquipMark {
+    if worn {
+        EquipMark::Voice
+    } else {
+        EquipMark::None
+    }
+}
+
 /// The menu's line of `count` of `form`, carried by the player or held
 /// by the container.
 fn menu_item(
@@ -215,7 +225,7 @@ fn menu_item(
         name: item.name.clone(),
         count,
         kind: ui_kind(i.kind),
-        equipped: !in_container && inv.equipped.contains(&form),
+        equipped: mark_worn(!in_container && inv.equipped.contains(&form)),
         favorite,
         stealing: in_container && stealing,
         in_container,
@@ -339,7 +349,8 @@ pub(crate) fn describe_items(
             ItemKind::Scroll => item.card.description = text(form, Some(form)),
             ItemKind::Weapon | ItemKind::Apparel | ItemKind::Ammo => {
                 let weapon = item.kind == ItemKind::Weapon;
-                item.card.poisoned = weapon && item.equipped && !item.in_container && poisoned;
+                item.card.poisoned =
+                    weapon && item.equipped != EquipMark::None && !item.in_container && poisoned;
                 let Some(info) = catalog.get(world, names, form) else {
                     continue;
                 };
@@ -534,7 +545,7 @@ mod tests {
         // the gold is in the bar.
         assert_eq!(names, ["IronArrow", "IronSword", "Potion"]);
         let sword = &mine[1];
-        assert!(sword.equipped && !sword.in_container);
+        assert!(sword.equipped != EquipMark::None && !sword.in_container);
         assert_eq!(sword.kind, ItemKind::Weapon);
         assert_eq!(sword.card.damage, Some(7.0));
         assert_eq!(sword.id, iid(SWORD).0);
@@ -543,7 +554,7 @@ mod tests {
         assert!(
             theirs
                 .iter()
-                .all(|m| m.in_container && m.stealing && !m.equipped)
+                .all(|m| m.in_container && m.stealing && m.equipped == EquipMark::None)
         );
         // 9 + 3 * 0.5 + 9 (the claw weighs too) + 0 + 0.
         let w = carried_weight(&mut cat, &world, None, &inv);

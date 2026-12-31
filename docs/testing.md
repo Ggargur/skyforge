@@ -219,6 +219,7 @@ console's words.
 | `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`, and the mouse buttons `lmb` and `rmb`. Answers once they are up |
 | `wait <frames>` | answers after that many frames of the game (1 to 3600), with no key held |
 | `turn <dx> <dy>` | a mouse motion, in counts: how far it turns the eye is the player's sensitivity |
+| `cursor <x> <y>` | the mouse's cursor at that pixel of the window: a `lmb` or `rmb` hold then clicks there in a menu |
 | `look <path>` | the next presented frame, as a PNG at a full path where no file is. A hidden window presents none, and the request gives up |
 | `stop` | ends the game, as closing the window does (no save of its own) |
 
@@ -251,8 +252,8 @@ The keys named are physical ones, pressed as the player's are: what they do
 follows the bindings, and they reach whatever has the input, a menu too
 (`tilde` opens the console, where letters, digits and `space` type as on a US
 layout). `lmb` and `rmb`
-go the window's own way, so in a menu they click where its cursor is, which no
-request moves yet. A hold counts on under a loading screen,
+go the window's own way, so in a menu they click where its cursor is
+(`cursor`). A hold counts on under a loading screen,
 while the game has let its keys go: after a door, wait for `ready` and hold
 again. A request is at most 4160 bytes. A game
 killed by a signal leaves the socket's file, and the next run replaces it.

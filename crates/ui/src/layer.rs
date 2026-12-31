@@ -3017,7 +3017,7 @@ mod tests {
             name: "Iron Sword".into(),
             count: 1,
             kind: ItemKind::Weapon,
-            equipped: false,
+            equipped: Default::default(),
             favorite: false,
             stealing: false,
             in_container: true,

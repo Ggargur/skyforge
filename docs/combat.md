@@ -155,6 +155,14 @@ power attacks `attackPowerStartInPlace`,
 gives the damage multiplier (2 for a power attack, 1.5 for each weapon of the
 dual power attack), the stamina multiplier and the attack type keyword that
 `IsAttackType` tests. Dual Savagery asks for the dual power attack's.
+The dual power attack is three blows, two by the left hand and one by the
+right (UESP "Skyrim:Combat"; "Skyrim:Weapons" counts the damage so), each a
+power attack's stamina at the `ATKD` multiplier. Its clips raise a `HitFrame`
+after `weaponLeftSwing`, `weaponSwing` and `weaponSwing`, 0.35 and 0.45 s
+apart, and the original raises the same events (seen in a recording of it).
+TODO(unverified): that the third is the left hand's. A dual attack's speed is
+the left weapon's. The plain dual attack's clip has one `HitFrame` and hits
+once with each hand, and the fists' dual power attack is not done.
 A swing sets the graph's `weaponSpeedMult` and `leftWeaponSpeedMult` from
 the actor values that Dual Flurry raises.
 
@@ -395,7 +403,11 @@ sends these events, and both limits.
   hit whatever the camera.
 - The clips play at the weapon's speed: `weaponSpeedMult` and
   `leftWeaponSpeedMult` are the `WEAP` speed times the actor value, for NPCs
-  too.
+  too. A greatsword, battleaxe or warhammer's is also times
+  `fWeaponTwoHandedAnimationSpeedMult` (1.5, CK wiki "Category:Settings"), so
+  that hit to hit takes 34/45 s over the speed (13/15 s with one hand; UESP
+  "Skyrim:Two-handed" and "Skyrim:One-handed"). TODO(unverified): that bows and
+  crossbows are not sped up by it.
 - Raising the block or shouting takes the graph out of the attack, so the
   swing ends there, hit or not; a shout ends a bash too.
 - The fists' graph states hear no `attackPowerStartInPlace`: their power attack
