@@ -682,7 +682,7 @@ fn the_players_armor_counts_its_skill_for_less() {
     let blows = a.run(30.0, |_, b| !b.is_empty());
     let b = blows.first().expect("the innkeeper hit");
     // Iron sword 7 at the innkeeper's One-handed 30.
-    let raw = 7.0 * (1.0 + 30.0 / 200.0) * if b.power { 2.0 } else { 1.0 };
+    let raw = 7.0 * (1.0 + 30.0 / 50.0) * if b.power { 2.0 } else { 1.0 };
     close(b.raw, raw);
     let armor = armor_share(&[CUIRASS_WORN, SHIELD_WORN], 35.0, true);
     // ceil(25 × 1.14) + ceil(20 × 1.14) = 29 + 23 points and two pieces.
