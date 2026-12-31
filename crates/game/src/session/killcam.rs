@@ -188,6 +188,15 @@ impl<A: AudioOut> Session<A> {
             return self.killcam.forget();
         };
         let me = rt.player();
+        // The torso of `who` as it was last drawn.
+        let drawn = |who: GlobalFormId| {
+            let key = match who == me {
+                true => PLAYER_KEY.to_owned(),
+                false => actor_key(who),
+            };
+            let posed = scene.actor_node_world(&key, TORSO_TARGET);
+            posed.map(|m| m.w_axis.truncate()).filter(|p| p.is_finite())
+        };
         let moves = ai.driver.combat.killmoves();
         let running = (moves.iter().find(|k| k.attacker == me))
             .or_else(|| moves.iter().find(|k| k.victim == me));
@@ -242,13 +251,17 @@ impl<A: AudioOut> Session<A> {
                 }
                 .and_then(Playback::new)
             });
+            // Not drawn in the pair yet: over where each now stands, as high
+            // as it was, so the first frame looks where the next ones do.
+            let torsos = [(k.attacker, killer_at.0), (k.victim, victim_at.0)]
+                .map(|(who, feet)| drawn(who).map(|p| feet.with_z(p.z)));
             self.killcam.pair = Some(Pair {
                 killer: k.attacker,
                 victim: k.victim,
                 on_me: k.victim == me,
                 killer_at,
                 victim_at,
-                torsos: [None; 2],
+                torsos,
                 clip: k.clip.as_ref().map(|c| c.0),
                 space: here,
                 kill_at: k.pairing.kill_at,
@@ -268,13 +281,7 @@ impl<A: AudioOut> Session<A> {
         // The bodies as they were last drawn; one not posed this frame
         // keeps its place.
         for (torso, who) in pair.torsos.iter_mut().zip([pair.killer, pair.victim]) {
-            let key = match who == me {
-                true => PLAYER_KEY.to_owned(),
-                false => actor_key(who),
-            };
-            let posed = scene.actor_node_world(&key, TORSO_TARGET);
-            let posed = posed.map(|m| m.w_axis.truncate());
-            *torso = posed.filter(|p| p.is_finite()).or(*torso);
+            *torso = drawn(who).or(*torso);
         }
         match running {
             Some(k) => pair.timer = k.timer,
