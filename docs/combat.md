@@ -343,8 +343,8 @@ cleared `bAttached` and `currentDefaultState`, so both are told again with the
 stagger: without them the graph takes no attack afterwards. Meanwhile its
 swing, draw, block, casts and shout end, and it can neither fight, sprint nor
 jump; it still walks (UESP "Skyrim:Combat", "Staggering", which wants that
-verified). On furniture or a ride it is not staggered, as that would take it
-out of the pose (TODO(unverified)). A load ends a stagger: it is not saved.
+verified). On furniture, on a ride or swimming it is not staggered, as that
+would take its graph out of the pose for good (TODO(unverified)). A load ends a stagger: it is not saved.
 The console's `stagger` does it by hand.
 
 TODO(unverified): the player follows the others' rule, so a power attack

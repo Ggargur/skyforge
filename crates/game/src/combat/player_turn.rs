@@ -369,7 +369,10 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
     }
     let mut eye = f.eye;
     let can_act = !out.paralyzed && !f.turn.is_dead();
-    if can_act && !f.turn.seated {
+    // `staggerStart` takes the graph out of its swimming too, and nothing
+    // takes it back before the next swim. TODO(unverified): what the
+    // original does with a blow on a swimmer.
+    if can_act && !f.turn.seated && !f.turn.swimming {
         for told in f.driver.combat.take_player_stagger() {
             f.driver.player_act(told);
         }

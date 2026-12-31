@@ -2326,9 +2326,10 @@ fn a_blow_that_staggers_and_paralyses_lowers_the_block() {
     assert!(!a.driver.combat.player.blocking && !a.driver.combat.player_staggered());
 }
 
-/// Furniture or a ride has the body: its graph is told of no stagger.
+/// Furniture, a ride or the water has the body: its graph is told of no
+/// stagger, which would take it out of that pose. A block still comes down.
 #[test]
-fn a_seated_player_is_not_staggered() {
+fn a_seated_or_swimming_player_is_not_staggered() {
     let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
     let player = a.rt.player();
     a.tick();
@@ -2341,6 +2342,20 @@ fn a_seated_player_is_not_staggered() {
         assert_eq!(a.driver.combat.player_staggered(), !seated);
         let told = a.driver.told.take().expect("told");
         assert_eq!(told.is_empty(), seated, "{told:?}");
+    }
+    // Into the water while it reels, and struck there.
+    turn.set_swimming(true);
+    for struck in [false, true] {
+        a.driver.combat.player.blocking = struck;
+        if struck {
+            a.driver.combat.stagger_actor(player);
+        }
+        a.driver.told = Some(Vec::new());
+        acts(&mut a, &mut turn, Vec::new());
+        assert!(!a.driver.combat.player_staggered(), "{struck}");
+        let told = a.driver.told.take().expect("told");
+        let block = struck.then(|| "Block(false)".to_owned());
+        assert_eq!(told, Vec::from_iter(block));
     }
 }
 
