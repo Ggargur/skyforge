@@ -676,6 +676,7 @@ fn one_on_its_way_is_not_moved_when_its_cell_loads() {
     std::thread::sleep(Duration::from_millis(500));
     g.hour = 5.9;
     g.frame();
+    assert_eq!(g.ai.pending(), 0, "the inn's read was not applied");
     // She goes on through the door she is at, and walks from there.
     assert_ne!(g.position(), Some(BED), "moved to her bed");
 }

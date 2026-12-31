@@ -2788,6 +2788,33 @@ fn a_travel_ends_beyond_the_door_and_not_at_it() {
     );
 }
 
+/// A travel to one who walks about goes on to where he is now: it neither
+/// ends nor stays where he stood when the package began.
+#[test]
+fn a_travel_goes_after_a_reference_that_has_moved() {
+    let nav = floor_nav();
+    let then = Vec3::new(400.0, 600.0, 0.0);
+    let end = |events: &[AiEvent]| {
+        let ended = |e: &&AiEvent| matches!(e, AiEvent::End { .. });
+        events.iter().filter(ended).count()
+    };
+    let mut host = bar_host();
+    let mut ai = walker(travel_to(BAR));
+    let mut events = noon_events(&mut ai, &nav, &mut host, 60);
+    // Moved while he is on his way.
+    host.refs.insert(gid(BAR), then);
+    events.extend(noon_events(&mut ai, &nav, &mut host, 3000));
+    assert!(ai.actors()[0].feet().distance(then) < 100.0);
+    assert_eq!(ai.actors()[0].activity(), Some(Activity::Standing));
+    assert_eq!(end(&events), 1, "{events:?}");
+    // And after it has arrived: he sets out again, and ends only once.
+    let now = Vec3::new(2400.0, 400.0, 0.0);
+    host.refs.insert(gid(BAR), now);
+    let events = noon_events(&mut ai, &nav, &mut host, 3000);
+    assert!(ai.actors()[0].feet().distance(now) < 100.0);
+    assert_eq!(end(&events), 0, "{events:?}");
+}
+
 #[test]
 fn a_fight_on_the_way_does_not_end_a_travel() {
     use sky_ai::Order;
