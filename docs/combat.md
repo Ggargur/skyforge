@@ -299,10 +299,11 @@ An NPC's swing follows the player's rules (#305):
   put where the clip ends, not inside the chair.
 - An exit that will not end (its event taken by nothing, or cut off by a
   stagger) ends once the graph stands or has its weapon or hands up, 0.5 s
-  after it was asked for: the graph is not started over.
+  after it was asked for: the graph is not started over. TODO(unverified):
+  the time, and what the original does with such an exit.
 - A fight that ends with the weapon out puts it away at once when the
   actor's seat or bed is waiting, and it walks back only then (other actors
-  keep it out for a while).
+  keep it out for a while). TODO(unverified): that the original does so.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
   inhaling takes no attack. One that goes gets its exhale, and the graphs end
   it themselves ([Magic](magic.md#shouts) has the events of each graph). One
