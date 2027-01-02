@@ -288,6 +288,10 @@ pub(crate) struct Dialogue {
     /// The shouter and shout whose words are being chosen
     /// (`GetEquippedShout`).
     pub(crate) shouting: Option<(GlobalFormId, GlobalFormId)>,
+    /// The corpse each request for a line about one speaks of.
+    pub(crate) body_requests: BTreeMap<u32, GlobalFormId>,
+    /// The target of the line being chosen, when it is not the player.
+    pub(crate) about: Option<GlobalFormId>,
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
@@ -403,6 +407,8 @@ impl Dialogue {
             crime_victim: _,
             shout_requests: _,
             shouting: _,
+            body_requests: _,
+            about: _,
             // The host's, asked again from what runs.
             opening: _,
             conversation: _,
@@ -444,6 +450,8 @@ impl Dialogue {
         self.crime_victim = None;
         self.shout_requests.clear();
         self.shouting = None;
+        self.body_requests.clear();
+        self.about = None;
         self.speakers.clear();
     }
 
@@ -468,6 +476,7 @@ impl Dialogue {
             self.say_speakers.remove(&id);
             self.say_targets.remove(&id);
             self.victim_requests.remove(&id);
+            self.body_requests.remove(&id);
         }
     }
 
@@ -1016,7 +1025,7 @@ impl State {
     ) -> bool {
         let who = Subjects {
             subject: Some(speaker),
-            target: Some(self.player),
+            target: Some(self.dialogue.about.unwrap_or(self.player)),
         };
         self.evaluate_strict(quest, conditions, who, vm)
     }
@@ -1949,6 +1958,7 @@ impl crate::Runtime {
                     .shout_requests
                     .remove(&r.id)
                     .map(|shout| (r.speaker, shout));
+                st.dialogue.about = st.dialogue.body_requests.remove(&r.id);
                 let mut lines = match st.valid_info(r.topic, r.speaker, Some(&self.vm)) {
                     Some(i) => st.say_info(r.topic, i, r.speaker, Some(&self.vm)),
                     None => Vec::new(),
@@ -1968,6 +1978,7 @@ impl crate::Runtime {
             }
             st.dialogue.crime_victim = None;
             st.dialogue.shouting = None;
+            st.dialogue.about = None;
             // A scripted line does not change the player's list.
             st.dialogue.links = links;
             st.dialogue.walk_away = walk_away;

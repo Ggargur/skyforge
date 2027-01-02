@@ -741,6 +741,18 @@ impl Queries for StateQueries<'_> {
     fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
         self.st.offers_services_now(actor)
     }
+    // It fights it, or its aggression against how it regards it makes it
+    // attack on sight. TODO(unverified): the wiki also says "can detect
+    // the target", which is not asked.
+    fn should_attack(&mut self, actor: GlobalFormId, target: GlobalFormId) -> Option<bool> {
+        if self.st.combat_target(actor) == Some(target) {
+            return Some(true);
+        }
+        let aggression = self.st.av_get(actor, "aggression").unwrap_or(0.0);
+        let calmed = self.st.magic_flags(actor).calmed;
+        let regard = self.st.regard(actor, target);
+        Some(!calmed && crate::regard::attacks_on_sight(aggression, regard))
+    }
     // The CK wiki's "IsActorAVictim" is true of the current crime victim,
     // one actor at a time. TODO(unverified): when a victim stops being the
     // current one; every actor the player attacked first counts here.

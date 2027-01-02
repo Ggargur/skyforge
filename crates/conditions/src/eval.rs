@@ -545,6 +545,11 @@ pub trait Queries {
     fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
         None
     }
+    /// `GetShouldAttack`: `actor` wants to attack `target` (CK wiki
+    /// "GetShouldAttack"). None: unknown.
+    fn should_attack(&mut self, actor: GlobalFormId, target: GlobalFormId) -> Option<bool> {
+        None
+    }
     /// `IsActorAVictim`. None: unknown.
     fn is_victim(&mut self, actor: GlobalFormId) -> Option<bool> {
         None
@@ -1423,6 +1428,10 @@ fn function(
         },
         // `IsSmallBump`: only the masters' bump remarks ask it, and the
         // host's bumps are all walk-ins (CK wiki "IsSmallBump").
+        66 => match (on, reference(p1, q)) {
+            (Some(s), Some(t)) => b(q.should_attack(s, t)?),
+            _ => 0.0,
+        },
         274 => b(on.is_some()),
         314 => match on {
             Some(s) => b(q.is_victim(s)?),

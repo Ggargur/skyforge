@@ -89,3 +89,29 @@ fn a_blade_swung_near_is_remarked_on_once() {
         .count();
     assert_eq!(voices, 1, "{played:?}");
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_body_is_seen_once_and_looked_into() {
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    r.wait(120);
+    let actors: Vec<_> = {
+        let ai = r.session.ai().expect("ai");
+        ai.driver.ai.actors().iter().map(|a| a.reference).collect()
+    };
+    let dead = actors[0];
+    r.console(&format!("{:08x}.kill", dead.0));
+    r.until("somebody sees it", 60, |s, _| {
+        let ai = &s.ai().expect("ai").driver.ai;
+        actors.iter().any(|&a| a != dead && ai.on_detour(a))
+    });
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.unfound_bodies().is_empty(), "found once");
+    // A load starts over: nobody is left looking.
+    r.quicksave();
+    r.quickload();
+    let ai = &r.session.ai().expect("ai").driver.ai;
+    assert!(actors.iter().all(|&a| !ai.on_detour(a)));
+}

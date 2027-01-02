@@ -968,6 +968,7 @@ mod tests {
             target,
             face_target: true,
             in_head: false,
+            shout: false,
             dying: false,
             cuts: None,
         };

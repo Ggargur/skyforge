@@ -258,6 +258,9 @@ pub(crate) struct Ambient {
     /// The actors listed last, for what the player does between looks
     /// ([`crate::remarks`]).
     pub(crate) near: Vec<Nearby>,
+    /// The bodies nobody has found, with their killers
+    /// ([`crate::bodies`]).
+    pub(crate) bodies: Vec<(GlobalFormId, Option<GlobalFormId>)>,
     /// The pauses of the barks of events ([`crate::barks`]).
     pub(crate) barks: crate::barks::Barks,
 }
@@ -280,6 +283,7 @@ impl Ambient {
         self.overrides.clear();
         self.package_flags.clear();
         self.near.clear();
+        self.bodies.clear();
         self.barks.clear();
     }
 

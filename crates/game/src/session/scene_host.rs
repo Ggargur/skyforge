@@ -167,6 +167,14 @@ impl<A: AudioOut> Session<A> {
             })
             .collect();
         rt.ambient_update(elapsed, &list);
+        super::bodies::update(
+            &mut self.searches,
+            rt,
+            &mut ai.driver,
+            &list,
+            elapsed,
+            &self.rig.world,
+        );
         // A drawn bow that points at one of them.
         if ai.driver.combat.player_drawing() {
             let forward = self.camera.forward();

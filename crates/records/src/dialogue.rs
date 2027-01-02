@@ -105,6 +105,8 @@ pub const SUBTYPE_BUMP: [u8; 4] = *b"ACAC";
 pub const SUBTYPE_DRAWN_BOW: [u8; 4] = *b"PIRN";
 pub const SUBTYPE_SWING: [u8; 4] = *b"SWMW";
 pub const SUBTYPE_SHOOT_BOW: [u8; 4] = *b"FIWE";
+/// About a corpse seen ([`SUBTYPE_PLAYER_SHOUT`]'s page).
+pub const SUBTYPE_NOTICE_CORPSE: [u8; 4] = *b"NOTI";
 /// Shared infos: responses other topics reuse through `INFO` `DNAM`.
 pub const SUBTYPE_SHARED_INFO: [u8; 4] = *b"IDAT";
 
