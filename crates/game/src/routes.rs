@@ -171,9 +171,7 @@ impl SpaceGraph {
     /// The spaces one door from `space`.
     fn neighbours(&self, space: SpaceKey) -> impl Iterator<Item = SpaceKey> + '_ {
         let of = self.index.get(&space).map(|&i| &self.next[i as usize]);
-        of.into_iter()
-            .flatten()
-            .map(|&i| self.spaces[i as usize])
+        of.into_iter().flatten().map(|&i| self.spaces[i as usize])
     }
 
     /// The ways out of `space`: its own doors, and the partners of the

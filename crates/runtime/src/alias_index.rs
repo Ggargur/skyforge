@@ -20,8 +20,8 @@ use sky_conditions::{Cond, Param};
 use sky_loadorder::GlobalFormId;
 
 use crate::alias_area::required;
-use sky_records::quest::AliasKind;
 use crate::state::State;
+use sky_records::quest::AliasKind;
 
 const GET_IS_ID: u16 = 72;
 const GET_GLOBAL_VALUE: u16 = 74;
@@ -99,9 +99,12 @@ impl State {
                     let list = self.form_list(f).unwrap_or_default();
                     self.refs_of_forms(&list)
                 }
-                (HAS_REF_TYPE, &Param::Form(Some(t))) => {
-                    self.ref_index().ref_type.get(&t).cloned().unwrap_or_default()
-                }
+                (HAS_REF_TYPE, &Param::Form(Some(t))) => self
+                    .ref_index()
+                    .ref_type
+                    .get(&t)
+                    .cloned()
+                    .unwrap_or_default(),
                 (GET_IS_EDITOR_LOC_ALIAS, &Param::Alias(a) | &Param::Number(a)) => {
                     self.refs_within_alias(quest, a)
                 }

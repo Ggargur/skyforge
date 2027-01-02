@@ -94,7 +94,10 @@ fn the_index_gives_what_every_reference_gives() {
         a.0.iter().map(Vec::len).sum::<usize>(),
         a.1.len()
     );
-    assert!(a.0.iter().any(|s| !s.is_empty()), "no event started a quest");
+    assert!(
+        a.0.iter().any(|s| !s.is_empty()),
+        "no event started a quest"
+    );
     assert_eq!(a.0, b.0, "the quests the events started");
     assert_eq!(a.1, b.1, "what the aliases took");
     assert_eq!(indexed.refused_quests(), whole.refused_quests());

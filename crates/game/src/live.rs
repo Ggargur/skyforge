@@ -179,8 +179,8 @@ use crate::ai::{
 };
 use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
-use crate::furniture::{MarkerSource, cell_furniture, vfs_markers};
 use crate::frame_parts::noted;
+use crate::furniture::{MarkerSource, cell_furniture, vfs_markers};
 use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::routes::{Leg, SpaceGraph, explore};
 use crate::scripts::{CellKey, ScriptHost};
@@ -1634,7 +1634,9 @@ impl LiveAi {
                 self.follow_scenes(world, host.as_deref_mut());
             });
             self.ask_sent();
-            noted("ai ways", 0, || self.refresh_ways(world, host.as_deref(), here));
+            noted("ai ways", 0, || {
+                self.refresh_ways(world, host.as_deref(), here)
+            });
             for (cell, read) in std::mem::take(&mut self.held) {
                 noted("ai cell", 1, || {
                     self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
@@ -1678,7 +1680,9 @@ impl LiveAi {
                     self.recheck(host.as_deref());
                 });
             }
-            noted("ai dress", 0, || self.dress_actors(world, host.as_deref_mut()));
+            noted("ai dress", 0, || {
+                self.dress_actors(world, host.as_deref_mut())
+            });
             let runtime = host.as_deref_mut().and_then(ScriptHost::runtime_mut);
             let (_, tick) = noted("ai tick", 0, || {
                 self.driver.tick(AiFrame {
