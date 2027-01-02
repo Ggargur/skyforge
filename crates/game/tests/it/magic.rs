@@ -3523,3 +3523,29 @@ fn scripts_hear_an_npcs_casts_and_a_shout() {
         [("player".to_owned(), shouted.spell.local_id())]
     );
 }
+
+/// UESP "Skyrim:Crime": a strong enough Calm stops the guards from
+/// attacking one who resists arrest.
+#[test]
+fn a_calmed_guard_leaves_one_who_resists_arrest_alone() {
+    let mut a = arena(|_| Gear::default(), Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    let faction = GlobalFormId::new(2, px::CRIME_FACTION);
+    a.rt.set_crime_faction(a.npc, Some(faction));
+    assert!(a.rt.add_to_faction(a.npc, GlobalFormId::new(2, px::GUARD_FACTION)));
+    assert!(a.rt.mod_crime_gold(faction, 40, true));
+    a.rt.resist_arrest(a.npc);
+    let target = |a: &Arena| a.driver.combat.fighter(a.npc).and_then(|f| f.target);
+    a.run(3.0, |_, _| false);
+    assert_eq!(target(&a), Some(player));
+    let calm = a.rt.magic_item(id(mx::CALM)).expect("calm");
+    a.rt.apply_magic(Cast {
+        item: &calm,
+        target: a.npc,
+        caster: Some(player),
+        seconds: None,
+        splash: false,
+    });
+    a.run(2.0, |_, _| false);
+    assert_eq!(target(&a), None);
+}

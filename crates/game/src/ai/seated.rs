@@ -83,6 +83,13 @@ impl AiDriver {
         self.sits(actor, furniture, sat, busy, dt);
     }
 
+    /// Whether one other than `player` is on a marker of `furniture`,
+    /// getting on it, on it or getting off.
+    pub fn used_by_another(&self, furniture: GlobalFormId, player: u32) -> bool {
+        let player = GlobalFormId::new(0, player);
+        (self.sitting.iter()).any(|(&who, s)| who != player && s.furniture == furniture)
+    }
+
     /// The player's part of watching the seats: the furniture a
     /// package sat it on (none otherwise), `dt` seconds after the last
     /// look.

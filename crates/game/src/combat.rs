@@ -2932,7 +2932,11 @@ impl Combat {
                         .flatten()
                 });
                 match law.and_then(|f| wanted.iter().find(|w| w.0 == f)) {
-                    Some(&(_, true)) => fighter.target = Some(player_id),
+                    // A calm guard leaves off though the arrest is
+                    // resisted (UESP "Skyrim:Crime": a strong enough
+                    // Calm stops the guards from attacking).
+                    Some(&(_, true)) if !spellbound.calmed => fighter.target = Some(player_id),
+                    Some(&(_, true)) => {}
                     Some(&(faction, false)) => {
                         fighter.target = None;
                         arresting = Some(faction);
