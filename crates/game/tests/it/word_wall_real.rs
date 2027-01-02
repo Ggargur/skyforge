@@ -46,9 +46,9 @@ fn a_word_wall_teaches_its_word_and_the_shout_can_be_used() {
     r.wait(60);
     let heard = &r.session.audio().expect("audio").out.played;
     assert!(
-        heard
-            .iter()
-            .any(|(_, path)| path.to_ascii_lowercase().contains("mus_special_wordofpower")),
+        heard.iter().any(|(_, path)| path
+            .to_ascii_lowercase()
+            .contains("mus_special_wordofpower")),
         "the music of a learnt word: {heard:?}"
     );
 

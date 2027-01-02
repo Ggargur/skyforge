@@ -1780,9 +1780,16 @@ fn a_higher_ducking_type_plays_at_once_over_combat_music() {
     let combat = m.out.voice("music/combat/combat_a.wav").expect("combat");
     m.music.add(gid(WORD));
     m.run(2, Some(EXPLORE), Some(COMBAT));
-    assert_eq!(m.music.current(), Some(gid(WORD)), "no wait for a cue point");
+    assert_eq!(
+        m.music.current(),
+        Some(gid(WORD)),
+        "no wait for a cue point"
+    );
     assert!(m.out.is_active(combat) && m.out.is_active(explore));
-    let sting = m.out.voice("music/special/discovery.wav").expect("the word's");
+    let sting = m
+        .out
+        .voice("music/special/discovery.wav")
+        .expect("the word's");
     m.out.finish(sting);
     m.run(2, Some(EXPLORE), Some(COMBAT));
     assert_eq!(m.music.current(), Some(gid(COMBAT)));

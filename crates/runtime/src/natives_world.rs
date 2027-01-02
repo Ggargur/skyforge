@@ -5,8 +5,8 @@
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 
-use crate::forms::EventKind;
 use crate::SoundRequest;
+use crate::forms::EventKind;
 use crate::natives::{
     Native, boolean, float, form_arg, int, this_form, this_quest, this_ref, this_script,
 };

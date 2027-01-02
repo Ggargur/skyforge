@@ -324,7 +324,8 @@ impl State {
     pub(crate) fn word_music(&self) -> Option<GlobalFormId> {
         let all = self.world.ids_with_signature(*b"MUSC");
         all.into_iter().find(|&id| {
-            self.world.edid_of(id)
+            self.world
+                .edid_of(id)
                 .is_some_and(|e| e.eq_ignore_ascii_case("MUSSpecialWordOfPower"))
         })
     }
