@@ -325,6 +325,9 @@ impl State {
         }
         if t.placing {
             let moved = self.transfer(player, t.victim, t.form, t.count);
+            if moved > 0 {
+                self.story_moved(player, t.victim, t.form, false);
+            }
             let poison = self
                 .item_info(t.form)
                 .is_some_and(|i| i.kind == sky_world::items::ItemType::Poison);
@@ -347,6 +350,7 @@ impl State {
         }
         let moved = self.transfer_stolen(t.victim, player, t.form, t.count);
         if moved > 0 {
+            self.story_moved(t.victim, player, t.form, true);
             // TODO(unverified): whether a pocket counts each take or once.
             self.increment_stat("Pockets Picked", 1);
             self.increment_stat("Items Pickpocketed", count_stat(moved));

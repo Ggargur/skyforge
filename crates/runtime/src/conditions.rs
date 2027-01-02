@@ -1390,6 +1390,14 @@ impl State {
                     (AliasKind::Reference, b'R') | (AliasKind::Location, b'L')
                 );
                 let m = ev.member(member).filter(|_| fits)?;
+                // The one a kill event names dead is the victim, and the
+                // masters' victim aliases mostly lack "allow dead"
+                // (`WIKill02`, `MGSuspensionQuest`).
+                if event == crate::story_events::EVENT_KILL && member == *b"R1" {
+                    let mut victim = a.clone();
+                    victim.flags |= ALIAS_ALLOW_DEAD;
+                    return self.pick(quest, &victim, &[m]);
+                }
                 self.pick(quest, a, &[m])
             }
         }

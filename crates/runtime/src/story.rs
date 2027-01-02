@@ -23,6 +23,8 @@
 //! two numbers (`V1`, `V2`). Every kind has an `SMEN` node, the root of a
 //! tree of `SMBN` branches and `SMQN` quest nodes.
 //!
+//! What the player does is told by [`crate::story_events`].
+//!
 //! - A node is processed when its conditions pass (run on the player;
 //!   `GetEventData` and "run on event data" read the event). A branch or
 //!   event node processes its children top to bottom, or in random order
@@ -46,8 +48,8 @@
 //! (the masters hold 576 for the town scene quests the CK shows as 24);
 //! they are divided by 24 and compared with the game clock in hours.
 //!
-//! TODO(unverified): the `O1` event member (42 `SCEN` and 5 `QUST`
-//! conditions of the masters read it; it is neither stored nor read);
+//! TODO(unverified): the `O1` event member of events other than `CRFT`
+//! (42 `SCEN` and 5 `QUST` conditions of the masters read it);
 //! `XNAM` is the maximum of running quests when it is not 0 (the flag that
 //! turns it on is not known); //!
 //! # Actor dialogue
@@ -148,7 +150,9 @@ impl StoryEvent {
             b"L1" => self.locations[0],
             b"L2" => self.locations[1],
             b"K1" => self.keyword,
+            // `O1`, the object made, is `CRFT`'s only form.
             b"F1" => self.form,
+            b"O1" if self.kind == *b"CRFT" => self.form,
             _ => None,
         }
     }
@@ -319,6 +323,8 @@ pub(crate) struct Story {
     /// the first look.
     pub social_timer: Option<f32>,
     social: Option<Social>,
+    /// Killed by `KillSilent` and not yet told: they send no `KILL`.
+    pub silent: BTreeSet<GlobalFormId>,
 }
 
 impl Story {
@@ -326,6 +332,7 @@ impl Story {
     pub fn clear_session(&mut self) {
         self.current = None;
         self.social_timer = None;
+        self.silent.clear();
     }
 }
 
@@ -401,6 +408,8 @@ impl State {
         // them all by now, a loaded one has not. The index reads each.
         self.ref_index();
         self.warm_actor_factions();
+        // A kill's event reads the rank between the two.
+        self.ensure_relationships();
     }
 
     pub(crate) fn social_settings(&mut self) -> Social {
@@ -421,6 +430,11 @@ impl State {
             .or_else(|| self.story.events.get(&quest))
     }
 
+    /// Whether a node wants events of `kind`.
+    pub(crate) fn story_wants(&mut self, kind: [u8; 4]) -> bool {
+        self.story_tree().events.contains_key(&kind)
+    }
+
     /// Sends `event` to the story manager. Returns the quests it
     /// started (their scripts run on the next update).
     pub fn send_story_event(&mut self, event: StoryEvent) -> Vec<GlobalFormId> {
@@ -430,9 +444,9 @@ impl State {
         };
         let mut started = Vec::new();
         let mut budget = MAX_NODES;
-        self.story.current = Some(event);
+        let outer = self.story.current.replace(event);
         self.story_node(&tree, root, 0, &mut budget, &mut started);
-        self.story.current = None;
+        self.story.current = outer;
         started
     }
 

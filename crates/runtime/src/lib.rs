@@ -500,6 +500,7 @@ pub mod speech;
 mod state;
 pub mod stats;
 pub mod story;
+pub mod story_events;
 mod summary;
 pub mod survival;
 pub mod teammates;

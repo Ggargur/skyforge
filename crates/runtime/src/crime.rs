@@ -518,6 +518,9 @@ pub(crate) struct CrimeData {
     /// the game reports their murder with its witnesses
     /// ([`State::take_murders`]).
     murders: Vec<GlobalFormId>,
+    /// Victims of reported murders whose death the story manager has not
+    /// heard of yet (it does in the same frame).
+    reported_murders: Vec<GlobalFormId>,
     /// The sentence the player serves.
     pub(crate) sentence: Option<Sentence>,
     /// The interior the jail's marker leads to while the player has not
@@ -576,6 +579,7 @@ impl CrimeData {
             // Dealt with within the frame.
             events: _,
             murders: _,
+            reported_murders: _,
             // The game says them again every frame.
             sneaking: _,
             blocking: _,
@@ -620,6 +624,7 @@ impl State {
         c.assaulted.clear();
         c.events.clear();
         c.murders.clear();
+        c.reported_murders.clear();
         c.sentence = None;
         c.jail_destination = None;
         c.sneaking.clear();
@@ -1064,6 +1069,14 @@ impl State {
         std::mem::take(&mut self.crime.murders)
     }
 
+    /// Whether `actor`'s murder was reported, forgetting it.
+    pub(crate) fn take_reported_murder(&mut self, actor: GlobalFormId) -> bool {
+        let list = &mut self.crime.reported_murders;
+        let had = list.contains(&actor);
+        list.retain(|v| *v != actor);
+        had
+    }
+
     /// An actor died by `killer` (before [`State::witness_died`]).
     pub(crate) fn note_murder(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) {
         if killer == Some(self.player)
@@ -1133,6 +1146,11 @@ impl State {
         let gold = gold?;
         if !self.mod_crime_gold(faction, gold as i32, kind.violent()) {
             return None;
+        }
+        if let (CrimeKind::Murder, Some(v)) = (kind, victim)
+            && self.crime.reported_murders.len() < MAX_CRIME_EVENTS
+        {
+            self.crime.reported_murders.push(v);
         }
         // TODO(unverified): the original may also count a crime no one
         // saw, or one that costs nothing.
@@ -1242,6 +1260,7 @@ impl State {
         let bounty = self.crime_gold(faction);
         self.clear_bounty(faction);
         self.increment_stat("Times Jailed", 1);
+        self.story_jailed(faction, marker, bounty.total());
         // One sentence at a time: arrested again in the cell, the new
         // one is served at once.
         if self.crime.sentence.is_some() {
@@ -1477,6 +1496,7 @@ impl State {
             faction: s.faction,
             gold,
         });
+        self.story_escaped(s.faction);
         true
     }
 
@@ -1691,7 +1711,12 @@ impl State {
     /// The game says which guard asks for the player's arrest (none once
     /// it is over).
     pub fn set_arresting(&mut self, guard: Option<GlobalFormId>) {
-        self.crime.arresting = guard;
+        let was = std::mem::replace(&mut self.crime.arresting, guard);
+        if let Some(g) = guard
+            && was != guard
+        {
+            self.story_arrest(g);
+        }
     }
 
     /// The guard that asks for the player's arrest.

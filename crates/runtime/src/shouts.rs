@@ -310,6 +310,7 @@ impl State {
             && self.shouts.known.insert(word);
         if new {
             self.increment_stat("Words Of Power Learned", 1);
+            self.story_word(word);
         }
         new
     }

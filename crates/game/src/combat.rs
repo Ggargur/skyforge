@@ -5683,6 +5683,7 @@ impl Combat {
             let witnesses = self.witnesses(rt);
             if !begun {
                 rt.note_assaulted(victim);
+                rt.story_assault(victim);
                 self.report_assault(rt, victim, &witnesses);
             } else if self.unreported.contains(&victim) {
                 self.report_assault(rt, victim, &witnesses);

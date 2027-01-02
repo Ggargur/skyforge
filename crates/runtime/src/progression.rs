@@ -522,6 +522,9 @@ impl State {
         // Each level has trainings of its own.
         self.training.trained = 0;
         self.increment_stat(crate::stats::LEVEL_INCREASES, 1);
+        self.tell(crate::story_events::EVENT_LEVEL, |_, e| {
+            e.values[0] = level.into();
+        });
         true
     }
 
@@ -561,6 +564,9 @@ impl State {
         let ups = i32::try_from(to.saturating_sub(from)).unwrap_or(i32::MAX);
         self.increment_stat(crate::stats::SKILL_INCREASES, ups);
         let after = self.level_meter();
+        self.tell(crate::story_events::EVENT_SKILL, |_, e| {
+            e.values[0] = crate::conditions::actor_value_index(skill).unwrap_or(-1);
+        });
         self.push_skill_up(SkillUp {
             skill: skill.to_string(),
             level: to,
