@@ -506,8 +506,8 @@ A rune spell is one whose `PROJ` is a lobber with an alternate trigger and a
 proximity (in the masters: nine rune projectiles, 150 units, and no other).
 It lies where the aim meets what never moves, a floor or a wall, within its
 `SPIT` range in feet (20: UESP "Skyrim:Fire Rune"); with no surface there
-the player casts and pays nothing. Its circle is the `PROJ`'s model, turned
-to the surface. One rune a caster: a new one replaces it.
+the player casts and pays nothing. It is drawn as the `PROJ`'s model and, on
+the surface, the decal of its texture set (`DecalRuneFire`, 169 units). One rune a caster: a new one replaces it.
 
 It goes off as the `PROJ`'s `EXPL` (radius 320 units) when an enemy comes
 within the proximity, or when a spell flies into it. Those the explosion

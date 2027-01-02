@@ -462,6 +462,8 @@ pub struct ProjectileInfo {
     pub explodes: bool,
     /// How near a target must be for an alternate trigger (0: none).
     pub proximity: f32,
+    /// The `TXST` of its mark on the surface (a rune's circle).
+    pub decal: Option<GlobalFormId>,
 }
 
 impl ProjectileInfo {
@@ -2267,6 +2269,7 @@ impl World<'_> {
                         explosion: resolve(d.explosion),
                         explodes: d.flags & sky_records::ranged::PROJ_EXPLOSION != 0,
                         proximity: d.proximity,
+                        decal: resolve(d.decal),
                     })
                 }
                 b"CSTY" => Form::CombatStyle(decode::<sky_records::Csty>(body)?.style()),

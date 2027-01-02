@@ -134,6 +134,9 @@ pub struct ProjectileData {
     /// With the alternate trigger: how near a target must be for the
     /// explosion (offset 28; CK wiki "Projectile"). 0 without it.
     pub proximity: f32,
+    /// The `TXST` of the mark it lays under it (offset 84; a rune's
+    /// circle).
+    pub decal: FormRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -175,6 +178,7 @@ impl<'a> RecordView<'a> for Proj<'a> {
                     };
                     let (light, muzzle_light) = (form_at(16), form_at(20));
                     let (explosion, sound) = (form_at(36), form_at(40));
+                    let decal = form_at(84);
                     let cone_spread = d
                         .get(68..72)
                         .map_or(0.0, |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
@@ -214,6 +218,7 @@ impl<'a> RecordView<'a> for Proj<'a> {
                         sound,
                         cone_spread,
                         proximity,
+                        decal,
                     });
                 }
                 _ => return Ok(false),

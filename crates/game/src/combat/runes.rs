@@ -56,6 +56,10 @@ pub struct Lying {
     /// Turns the model's up to the surface's normal.
     pub turn: Quat,
     pub model: Option<String>,
+    /// The normal of the surface it lies on.
+    pub normal: Vec3,
+    /// The `TXST` of its circle.
+    pub circle: Option<GlobalFormId>,
 }
 
 /// What its records give, read at the first step (a loaded rune names only
@@ -65,6 +69,7 @@ struct Def {
     item: Arc<MagicItem>,
     explosion: GlobalFormId,
     model: Option<String>,
+    circle: Option<GlobalFormId>,
     proximity: f32,
     radius: f32,
 }
@@ -116,6 +121,7 @@ fn def_of(rt: &Runtime, item: &Arc<MagicItem>) -> Option<Def> {
         item: Arc::clone(item),
         explosion: proj.explosion?,
         model: proj.model.clone(),
+        circle: proj.decal,
         proximity: proj.proximity,
         radius,
     })
@@ -187,6 +193,8 @@ impl Combat {
                 at: Vec3::from(r.state.at),
                 turn: Quat::from_rotation_arc(Vec3::Z, normal),
                 model: r.def.as_ref()?.model.clone(),
+                normal,
+                circle: r.def.as_ref()?.circle,
             })
         })
     }
