@@ -135,9 +135,13 @@ first time it is completed (UESP "Companions": a radiant quest done twice
 Before it starts a quest, the story manager asks the node's conditions on it
 and the quest's own "Story Manager Conditions" (xEdit's name for those after
 `NEXT`). `ClearSkiesQuest`, whose node has none, would otherwise take every
-script event, over and over. TODO(unverified): those that read a quest's
-script variable (`GetVMQuestVariable`) are left out: the story manager does
-not reach the VM.
+script event, over and over.
+
+A condition on a quest's script variable (`GetVMQuestVariable`) stands in
+story nodes, perks, spells and enchantments too, which are asked from the
+state alone. The variables they name are read from the data once, and their
+values copied out of the VM before and after each script run
+(`script_values.rs`); such a condition sees a change one update late at most.
 
 `Quest.Start()`, a `SetStage` that starts its quest and a
 `SendStoryEventAndWait` that starts one return once the quest's scripts and
