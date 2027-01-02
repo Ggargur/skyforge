@@ -877,6 +877,14 @@ impl Gear {
         self.shield()
     }
 
+    /// Whether the left hand is free for a torch beside what it holds
+    /// (`ranged`: its bow): no shield, second weapon or weapon of both,
+    /// and no staff, which readies both hands for magic.
+    pub fn left_free(&self, ranged: bool) -> bool {
+        let hands = self.graph_hands(ranged);
+        hands.left == 0 && !crate::player_graph::readies_magic(hands)
+    }
+
     /// Whether it has a bow or crossbow and ammunition that fits it.
     pub fn can_shoot(&self) -> bool {
         match (&self.ranged, &self.ammo) {
@@ -2116,6 +2124,33 @@ impl Combat {
             .collect();
         out.sort_unstable();
         out
+    }
+
+    /// Whether `actor`'s weapons are out, and whether its left hand is
+    /// free for a torch.
+    pub fn torch_hand(&self, actor: GlobalFormId) -> (bool, bool) {
+        if self.spells.acting.hands_up(actor) {
+            return (false, false);
+        }
+        match self.fighters.get(&actor) {
+            Some(f) if f.phase != Phase::Calm => {
+                let gear = self.gear.get(&actor);
+                (f.drawn, gear.is_none_or(|g| g.left_free(f.ranged)))
+            }
+            _ => (false, true),
+        }
+    }
+
+    /// What `actor`'s left hand goes back to once it holds no torch.
+    pub fn left_hand(&self, actor: GlobalFormId) -> u8 {
+        let Some(gear) = self.gear.get(&actor) else {
+            return 0;
+        };
+        match self.fighters.get(&actor) {
+            Some(f) if f.phase != Phase::Calm => gear.graph_hands(f.ranged).left,
+            _ if gear.shield().is_some() => crate::player_graph::HAND_SHIELD,
+            _ => 0,
+        }
     }
 
     /// Actors fighting now.
@@ -6138,6 +6173,16 @@ mod tests {
         let h = shield.graph_hands(false);
         assert_eq!((h.right, h.left), (4, crate::player_graph::HAND_SHIELD));
         assert_eq!(Gear::default().graph_hands(false).right, 0);
+        // A torch goes beside a sword or fists, not beside the others.
+        let staff = Gear {
+            weapon: Some(w(8)),
+            ..Default::default()
+        };
+        assert!(sword.left_free(false) && Gear::default().left_free(false));
+        for taken in [&dagger_pair, &shield, &staff] {
+            assert!(!taken.left_free(false));
+        }
+        assert!(!crossbow.left_free(true));
     }
 
     #[test]

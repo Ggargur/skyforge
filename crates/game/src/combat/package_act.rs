@@ -124,6 +124,12 @@ pub(super) enum Step {
 }
 
 impl Acting {
+    /// Whether `actor` has its hands up to cast by order.
+    pub(super) fn hands_up(&self, actor: GlobalFormId) -> bool {
+        let u = self.under.get(&actor);
+        u.is_some_and(|u| u.drew && matches!(u.act.deed, Deed::Cast(_)))
+    }
+
     /// Who casts by order, what, whether with both hands and where to.
     pub(super) fn casts(
         &self,

@@ -378,8 +378,31 @@ the record's time (240 seconds for `Torch01`), starting over when equipped
 again (UESP "Skyrim:Torch"); burnt out, there is one fewer. The seconds
 burned are saved (`TRCH`). TODO(unverified): that a torch is put away with
 the weapons, that the seconds run only while it is in hand, that the next
-one of the stack stays in the hand, and any expiry message. Others do not
-hold torches yet.
+one of the stack stays in the hand, and any expiry message.
+
+Others take a torch out on their own, looked at every 5 seconds
+(`fTorchEvaluationTimer`, CK wiki "Category:Settings"): outdoors in the
+climate's full dark, whoever's race may hold one (`RACE` `VNAM` bit 11) and
+who carries a light that can be carried; one a script or the console equips
+is held at any hour. It is in the left hand with the weapons away too (the
+behaviors' `torchEquip`), not on furniture, not in a fight with a shield, a
+second weapon, a staff, a bow or a weapon of both hands, and not while a
+package has it cast with its hands up. One that casts in a fight keeps it:
+its hands do not show the spell yet (#329). It does not burn down (UESP
+"Skyrim:Followers"). The nearest 24 are shown; their lights stand in the
+frame's 16 with the placed ones, the nearest first, and are heard within
+2000 units. Their inventory and what they wear are left alone:
+`GetEquippedItemType(0)` answers 11, `IsTorchOut` 1 and `IsShieldOut` 0, and
+nothing of it is saved. TODO(unverified): none indoors, where the original
+asks the light level (`fTorchLightLevelInterior`, 40), which is not measured
+here; what `fTorchLightLevelMorning` and `...Night` count; that a shield on
+the arm does not hold a torch back outside a fight.
+
+The player's `TorchBashPerk` puts `TorchBashFireSpell` on whom a bash hits
+while the torch is out. Such a bash also meets what has no solid collision
+from the chest ahead and down to the floor, with the torch as the source of
+its `OnHit`, so oil pools catch (UESP "Skyrim:Torch"; `TrapGasOnHit` lists
+`Torch01`).
 
 ## Scripts
 
@@ -749,8 +772,7 @@ skipped).
   ([Crafting](crafting.md)).
 - Book follow-ups: pictures in the middle of a wrapped paragraph and
   centred ones, the book texts Ruffle's HTML parser drops (#276).
-- Scrolls from the menu; torches in others' hands and the torch's bash and
-  fire (#516).
+- Scrolls from the menu; others' torches indoors in the dark (#516).
 - A picked-up reference goes back into the world only when that single
   item is dropped. When its items leave another way (moved to a container,
   removed by a script, eaten, dropped as part of a stack) the reference
