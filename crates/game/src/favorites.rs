@@ -85,6 +85,9 @@ pub(crate) fn item_mark(
     if !inv.equipped.contains(&form) {
         return EquipMark::None;
     }
+    if kind == ItemType::Light {
+        return EquipMark::Left;
+    }
     if kind != ItemType::Weapon {
         return EquipMark::Voice;
     }

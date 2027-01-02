@@ -386,6 +386,10 @@ impl<D: ActorRecords + ?Sized> ActorRecords for MadeRecords<'_, D> {
         self.made_form(id, self.second.get(&id).copied().unwrap_or(0))
     }
 
+    fn carried_light(&self, id: GlobalFormId) -> bool {
+        self.db.carried_light(id)
+    }
+
     fn exists(&self, path: &str) -> bool {
         self.db.exists(path)
     }

@@ -16,8 +16,8 @@
 //! [`sky_runtime::alchemy`]); a book is read ([`crate::books`]: the game
 //! opens the book menu on [`ItemsView::take_book_requests`]); a scroll
 //! goes to the right hand, to be read like a spell. The magic menu is
-//! the same kind of menu over [`crate::magic_menu`]'s lists. TODO: torches (no
-//! hand for them in the equip rules) are not used yet.
+//! the same kind of menu over [`crate::magic_menu`]'s lists. A torch is
+//! equipped to the left hand or taken out of it.
 //!
 //! Potions and items made at play are listed by the names crafting
 //! gives them, and an improved item with its quality and bonus
@@ -72,7 +72,7 @@ use sky_loadorder::GlobalFormId;
 use sky_render::AlternateTextures;
 use sky_runtime::barter::Vendor;
 use sky_runtime::books::ReadFrom;
-use sky_runtime::magic::{Cast, MagicKind};
+use sky_runtime::magic::{Cast, HAND_LEFT, MagicKind};
 use sky_runtime::{DefaultAction, Runtime};
 use sky_ui::{
     BarterInfo, EquipMark, ItemKind, ItemMenuEvent, ItemMenuKind, MagicEntry, MenuItem, PlayerInfo,
@@ -942,11 +942,16 @@ impl ItemsView {
     ) {
         let catalog = &mut self.catalog;
         describe_items(catalog, cx.rt, cx.world, cx.names, other, items);
-        // The player's weapons are marked by the hand they are in.
+        // The player's weapons and torch are marked by the hand they are in.
+        let torch = cx.rt.equipped_item_type(cx.rt.player(), HAND_LEFT) == 11;
+        let held = cx.rt.hands_of(cx.rt.player())[HAND_LEFT];
         for i in items.iter_mut().filter(|i| !i.in_container) {
-            if i.kind == ItemKind::Weapon && i.equipped != EquipMark::None {
-                let form = GlobalFormId(i.id);
+            let form = GlobalFormId(i.id);
+            if i.equipped == EquipMark::None {
+            } else if i.kind == ItemKind::Weapon {
                 i.equipped = favorites::item_mark(cx.world, cx.rt, form, ItemType::Weapon);
+            } else if torch && held == Some(form) {
+                i.equipped = EquipMark::Left;
             }
         }
     }
@@ -1420,7 +1425,7 @@ impl ItemsView {
             return;
         }
         match item.info.kind {
-            ItemType::Weapon | ItemType::Armor | ItemType::Ammo => {
+            ItemType::Weapon | ItemType::Armor | ItemType::Ammo | ItemType::Light => {
                 if cx.rt.inventory(me).equipped.contains(&form) {
                     crate::inventory::unequip(cx.rt, me, form);
                 } else {
@@ -1474,7 +1479,6 @@ impl ItemsView {
                 from: ReadFrom::Inventory,
             }),
             ItemType::Scroll => hold_scroll(cx.world, cx.rt, form),
-            // TODO: torches (see the module docs).
             _ => eprintln!("use {:08x}: not yet", form.0),
         }
     }

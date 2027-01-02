@@ -337,6 +337,22 @@ impl State {
         })
     }
 
+    /// The music type played as a word is learnt, `MUSSpecialWordOfPower`:
+    /// the masters' only music for it, which no record names, so the
+    /// engine takes it by its editor id. The choir of the original's "Word
+    /// Learned" sound is music ([UESP, Word Wall][wall]).
+    /// TODO(unverified): that `TeachWord` is what starts it.
+    ///
+    /// [wall]: https://en.uesp.net/wiki/Skyrim:Word_Wall
+    pub(crate) fn word_music(&self) -> Option<GlobalFormId> {
+        let all = self.world.ids_with_signature(*b"MUSC");
+        all.into_iter().find(|&id| {
+            self.world
+                .edid_of(id)
+                .is_some_and(|e| e.eq_ignore_ascii_case("MUSSpecialWordOfPower"))
+        })
+    }
+
     /// `Game.UnlockWord`: the player learns the word too.
     pub fn unlock_word(&mut self, word: GlobalFormId) -> bool {
         self.teach_word(word);

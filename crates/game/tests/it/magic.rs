@@ -3342,6 +3342,7 @@ fn a_package_s_combat_style_weighs_an_npc_s_magic() {
         allow: Default::default(),
         tree: None,
         ignore_combat: false,
+        weapon_drawn: false,
         combat_style: Some(GlobalFormId::new(3, 0x0a11)),
         default_list: false,
         greet: None,
