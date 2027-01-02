@@ -3558,7 +3558,9 @@ impl AiDriver {
         let Some(s) = self.combat.player_swinging() else {
             return;
         };
-        let act = if s.bash {
+        let act = if s.bash && s.power {
+            PlayerAct::PowerBash
+        } else if s.bash {
             PlayerAct::Bash
         } else if let Some(event) = s.sprint {
             PlayerAct::SprintAttack(event)

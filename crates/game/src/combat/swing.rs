@@ -73,6 +73,12 @@ pub(super) fn marks(bash: bool, timer: f32, raised: Option<&dyn Fn(&str) -> bool
     }
 }
 
+/// `PowerBashPerk` (Skyrim.esm).
+const POWER_BASH_PERK: u32 = 0x05_8f67;
+/// A power bash does three times a bash's damage (UESP "Skyrim:Block";
+/// the races' `ATKD` give `bashPowerStart` 1.5 and `bashStart` 0.5).
+const POWER_BASH_MULT: f32 = 3.0;
+
 /// The player's swing under way.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerSwing {
@@ -194,8 +200,9 @@ impl Combat {
     /// `yaw` from `feet` (the left only with a weapon in it or as the
     /// fist beside a spell, both only with a weapon in each hand, else the
     /// right). Holding its block, it
-    /// bashes. Without stamina a power attack is a normal one, and a bash
-    /// nothing.
+    /// bashes, and a power bash with the key held and `PowerBashPerk`
+    /// (the `PowerBash` idle asks for it, of the player alone). Without
+    /// stamina a power attack is a normal one, and a bash nothing.
     #[allow(clippy::too_many_arguments)]
     pub fn player_press(
         &mut self,
@@ -250,12 +257,17 @@ impl Combat {
         let player = rt.player();
         // In god mode nothing is spent, so nothing is needed.
         let able = rt.god() || rt.actor_value(player, "stamina").unwrap_or(0.0) >= 1.0;
-        let power = power && !bash && able;
+        let power =
+            power && able && (!bash || rt.has_perk(player, GlobalFormId::new(0, POWER_BASH_PERK)));
         let full = if bash {
             if !able {
                 return Press::Ignored;
             }
-            self.config.bash.stamina
+            if power {
+                self.config.bash.power_stamina
+            } else {
+                self.config.bash.stamina
+            }
         } else if power {
             self.swing_cost(rt, player, swing)
         } else {
@@ -409,8 +421,14 @@ impl Combat {
             return None;
         };
         if bash {
-            let (raw, source) = self.bash_raw(rt, player);
-            return Some(self.apply(
+            let (mut raw, source) = self.bash_raw(rt, player);
+            if power {
+                raw *= POWER_BASH_MULT;
+                let list = self.race_attack_list(rt, player);
+                let info = super::attacks::attack_info(&list, "bashPowerStart", true);
+                rt.set_attack_type(player, info.attack_type);
+            }
+            let blow = self.apply(
                 rt,
                 Strike {
                     attacker: player,
@@ -418,12 +436,14 @@ impl Combat {
                     source,
                     hand: sky_runtime::magic::HAND_RIGHT,
                     raw,
-                    power: false,
+                    power,
                     blocking: false,
                     kind: BlowKind::Bash,
                     quiet: false,
                 },
-            ));
+            );
+            rt.set_attack_type(player, None);
+            return Some(blow);
         }
         let blocking = self.blocks(ai, scales, (player, feet), target, feet);
         // The sprint may have ended since the press; its attack's perks
