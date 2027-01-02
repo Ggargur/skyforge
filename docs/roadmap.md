@@ -95,7 +95,7 @@ Open:
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules, alias filling (#516)
-- Story events not sent yet (bodies found, hellos), and the hitch of a kill's first quest starts (#516, #602)
+- Story events not sent yet (bodies found, hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)
