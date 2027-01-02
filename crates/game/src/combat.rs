@@ -5112,10 +5112,11 @@ impl Combat {
                     collision.and_then(|c| c.fixed_ground_below(from, 2.0 * killmove::LAND_REACH));
                 top.is_none_or(|top| top - z <= killmove::ON_LAND)
             };
-            // The walkable floor under `p`: none where only its rim is near.
+            // The walkable floor at `p`: its mesh stops short of the edges
+            // of a stair, so one just off it counts.
             let floor = |p: Vec3| {
                 let (_, on) = nav.locate(p)?;
-                (on.truncate().distance(p.truncate()) < 1.0).then_some(on.z)
+                (on.truncate().distance(p.truncate()) <= killmove::BESIDE).then_some(on.z)
             };
             let near = |a: f32, b: f32| (a - b).abs() <= killmove::ON_FLOOR;
             let stair = || {

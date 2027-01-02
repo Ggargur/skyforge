@@ -99,6 +99,9 @@ pub const ON_LAND: f32 = 8.0;
 /// stair's navmesh runs that far off its steps (17 units on Warmaidens').
 /// TODO(unverified): what the original does there, and both figures.
 pub const ON_FLOOR: f32 = 24.0;
+/// A place this near a navmesh's edge is on its floor: about an actor's
+/// radius, which the meshes keep from edges.
+pub const BESIDE: f32 = 22.0;
 /// Floors this near in height are level: the victim keeps the pair's.
 pub const LEVEL: f32 = 10.0;
 /// Seconds a killmove lasts before the victim dies without a paired
