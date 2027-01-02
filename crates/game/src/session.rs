@@ -71,6 +71,7 @@ mod setup;
 mod sky;
 mod sleeping;
 mod talk;
+mod torch;
 mod traps;
 pub use talk::TALK_RANGE;
 mod travelling;
@@ -1311,6 +1312,7 @@ impl<A: AudioOut> Session<A> {
         frame_parts::time(Part::Animation, || {
             self.update_player_body((dt, real), paused, scene)
         });
+        self.update_torch(world_dt, scene);
         self.draw_splash(world_dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for

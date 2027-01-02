@@ -444,6 +444,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         wrecks,
         causes,
         earlier_runs,
+        torch,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -594,6 +595,9 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     list("teammates", teammates, &b.teammates, &mut o);
     if *harvested != b.harvested {
         o.push("harvested".into());
+    }
+    if torch.to_bits() != b.torch.to_bits() {
+        o.push("torch".into());
     }
     if breath.to_bits() != b.breath.to_bits() {
         o.push("breath".into());

@@ -16,6 +16,10 @@
 //!   hands and the left hand's weapon.
 //! - Armor takes off whatever else covers one of its biped slots.
 //! - Ammunition takes the place of the ammunition equipped.
+//! - A torch (a `LIGH` that can be carried) goes in the left hand: it
+//!   takes the place of the shield, of the left hand's weapon or spell and
+//!   of a weapon held in both hands (its light and burning down are the
+//!   session's, `session/torch.rs`).
 //!
 //! The equipped forms are saved with the game, and the gear is worked out
 //! from them again after a load ([`gear_of`]).
@@ -23,8 +27,7 @@
 //! Which hand holds a weapon is kept with the inventory
 //! ([`Inventory::hands`]).
 //!
-//! Not done: torches in the left hand (spells are the magic module's),
-//! enchantments and what armor adds beyond its rating.
+//! Not done: enchantments and what armor adds beyond its rating.
 
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
@@ -64,17 +67,19 @@ enum Slot {
     /// Armor on these biped slots.
     Armor(u32),
     Ammo,
+    Torch,
 }
 
 fn slot_of(db: &impl ActorRecords, form: GlobalFormId) -> Option<Slot> {
-    match db.form(form)? {
-        Form::Weapon(w) => Some(Slot::Weapon {
+    match db.form(form) {
+        Some(Form::Weapon(w)) => Some(Slot::Weapon {
             both_hands: w.two_handed(),
         }),
-        Form::Armor(a) => Some(Slot::Armor(a.slots)),
-        Form::Ammo(_) => Some(Slot::Ammo),
+        Some(Form::Armor(a)) => Some(Slot::Armor(a.slots)),
+        Some(Form::Ammo(_)) => Some(Slot::Ammo),
         _ => None,
     }
+    .or_else(|| db.carried_light(form).then_some(Slot::Torch))
 }
 
 /// The equipped forms that equipping `form` takes off (see the module
@@ -102,7 +107,10 @@ pub fn displaced(
         let clash = match (new, old) {
             // The left hand's weapon stays beside a one-handed one.
             (Slot::Weapon { both_hands }, Slot::Weapon { .. }) => both_hands || !left_only,
-            (Slot::Ammo, Slot::Ammo) => true,
+            (Slot::Ammo, Slot::Ammo) | (Slot::Torch, Slot::Torch) => true,
+            (Slot::Weapon { both_hands }, Slot::Torch) => both_hands,
+            (Slot::Torch, Slot::Weapon { both_hands }) => both_hands || left_only,
+            (Slot::Torch, Slot::Armor(s)) | (Slot::Armor(s), Slot::Torch) => s & SHIELD_SLOT != 0,
             (Slot::Armor(a), Slot::Armor(b)) => a & b != 0,
             (Slot::Armor(s), Slot::Weapon { .. }) if inv.hands[HAND_LEFT] == Some(other) => {
                 s & SHIELD_SLOT != 0
@@ -119,7 +127,7 @@ pub fn displaced(
 }
 
 /// Equips `form` on `holder` from its inventory (a weapon in the right
-/// hand); returns what that took off.
+/// hand, a torch in the left); returns what that took off.
 pub fn equip(
     db: &impl ActorRecords,
     rt: &mut Runtime,
@@ -128,21 +136,36 @@ pub fn equip(
 ) -> Result<Vec<GlobalFormId>, EquipError> {
     let inv = rt.inventory(holder);
     let mut off = displaced(db, &inv, form)?;
-    let weapon = matches!(slot_of(db, form), Some(Slot::Weapon { .. }));
+    let new = slot_of(db, form);
+    let weapon = matches!(new, Some(Slot::Weapon { .. }));
+    let torch = new == Some(Slot::Torch);
+    // Others do not hold one yet (#516): one would cost them the shield and
+    // show nothing for it.
+    if torch && holder != rt.player() {
+        return Err(EquipError::NotEquippable);
+    }
     if weapon && inv.hands[HAND_LEFT] == Some(form) && inv.items.get(&form) < Some(&2) {
         // The one there is moves to the right hand.
         rt.set_hand(holder, HAND_LEFT, None);
     }
-    let shield = matches!(slot_of(db, form), Some(Slot::Armor(s)) if s & SHIELD_SLOT != 0);
+    let shield = matches!(new, Some(Slot::Armor(s)) if s & SHIELD_SLOT != 0);
     for &o in &off {
-        if shield && inv.hands[HAND_LEFT] == Some(o) {
+        if shield && inv.hands[HAND_LEFT] == Some(o) && slot_of(db, o) != Some(Slot::Torch) {
             // Out of the left hand only.
             rt.set_hand(holder, HAND_LEFT, None);
         } else {
             take_off(rt, holder, o);
         }
     }
-    let on = if weapon {
+    let on = if torch {
+        clear_spell_hand(rt, holder, HAND_LEFT);
+        keep_right_hand(db, rt, holder, form);
+        // Put on anew, it burns its whole time (UESP "Skyrim:Torch").
+        if !inv.equipped.contains(&form) {
+            rt.rest_torch();
+        }
+        rt.set_hand(holder, HAND_LEFT, Some(form))
+    } else if weapon {
         rt.set_hand(holder, HAND_RIGHT, Some(form))
     } else {
         rt.set_equipped(holder, form, true)
@@ -242,6 +265,7 @@ pub fn equip_left(
                 both_hands || (other == form && count < 2)
             }
             Some(Slot::Weapon { .. }) => other != form,
+            Some(Slot::Torch) => true,
             _ => false,
         };
         if clash {
@@ -251,28 +275,44 @@ pub fn equip_left(
     for &o in &off {
         take_off(rt, holder, o);
     }
-    // An older inventory's weapon in no hand is the right hand's.
-    let right = rt
-        .inventory(holder)
-        .equipped
-        .iter()
-        .copied()
-        .find(|&f| f != form && matches!(slot_of(db, f), Some(Slot::Weapon { .. })));
-    if let Some(r) = right.filter(|_| rt.inventory(holder).hands[HAND_RIGHT].is_none()) {
-        rt.set_hand(holder, HAND_RIGHT, Some(r));
-    }
+    keep_right_hand(db, rt, holder, form);
     if !rt.set_hand(holder, HAND_LEFT, Some(form)) {
         return Err(EquipError::NotCarried);
     }
     Ok(off)
 }
 
-/// Takes out of `holder`'s `hand` the weapon or shield there (a weapon
+/// An older inventory's weapon in no hand is the right hand's, before
+/// `left` goes in the other.
+fn keep_right_hand(
+    db: &impl ActorRecords,
+    rt: &mut Runtime,
+    holder: GlobalFormId,
+    left: GlobalFormId,
+) {
+    let inv = rt.inventory(holder);
+    let right = inv
+        .equipped
+        .iter()
+        .copied()
+        .find(|&f| f != left && matches!(slot_of(db, f), Some(Slot::Weapon { .. })));
+    if let Some(r) = right.filter(|_| inv.hands[HAND_RIGHT].is_none()) {
+        rt.set_hand(holder, HAND_RIGHT, Some(r));
+    }
+}
+
+/// Takes out of `holder`'s `hand` the weapon, shield or torch there (a weapon
 /// held in both hands leaves both), for a spell to go in; a spell held in
 /// both hands leaves both.
 pub fn free_hand(db: &impl ActorRecords, rt: &mut Runtime, holder: GlobalFormId, hand: usize) {
     clear_spell_hand(rt, holder, hand);
-    let gear = gear_of(db, &rt.inventory(holder));
+    let inv = rt.inventory(holder);
+    // No gear: a torch is taken out by what it is.
+    let held = inv.hands[HAND_LEFT].filter(|&f| slot_of(db, f) == Some(Slot::Torch));
+    if let Some(torch) = held.filter(|_| hand == HAND_LEFT) {
+        take_off(rt, holder, torch);
+    }
+    let gear = gear_of(db, &inv);
     free_hand_of(rt, holder, hand, &gear);
 }
 
@@ -466,6 +506,10 @@ mod tests {
         fn form(&self, id: GlobalFormId) -> Option<Form> {
             self.0.get(&id).cloned()
         }
+
+        fn carried_light(&self, id: GlobalFormId) -> bool {
+            id == TORCH
+        }
     }
 
     const SWORD: GlobalFormId = GlobalFormId(1);
@@ -480,6 +524,7 @@ mod tests {
     const BOLTS: GlobalFormId = GlobalFormId(10);
     const GOLD: GlobalFormId = GlobalFormId(11);
     const PROJ: GlobalFormId = GlobalFormId(12);
+    const TORCH: GlobalFormId = GlobalFormId(13);
 
     fn db() -> Db {
         let weapon = |animation_type, damage| {
@@ -545,6 +590,23 @@ mod tests {
             hands: [None; 2],
             quest: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_torch_takes_the_left_hands_place() {
+        let db = db();
+        let mut inv = carrying(&[SWORD, SHIELD, CUIRASS]);
+        inv.items.insert(TORCH, 1);
+        assert_eq!(displaced(&db, &inv, TORCH), Ok(vec![SHIELD]));
+        let mut inv = carrying(&[GREATSWORD]);
+        inv.items.insert(TORCH, 1);
+        assert_eq!(displaced(&db, &inv, TORCH), Ok(vec![GREATSWORD]));
+        // And gives it up to a shield, a bow and nothing one-handed.
+        inv.equipped = [TORCH].into();
+        inv.hands = [Some(TORCH), None];
+        assert_eq!(displaced(&db, &inv, SHIELD), Ok(vec![TORCH]));
+        assert_eq!(displaced(&db, &inv, BOW), Ok(vec![TORCH]));
+        assert_eq!(displaced(&db, &inv, SWORD), Ok(vec![]));
     }
 
     #[test]

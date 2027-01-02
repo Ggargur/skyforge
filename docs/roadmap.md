@@ -181,11 +181,12 @@ Done:
 - Barter and vendor lists, lockpicking, pickpocketing, books, item charge and improvement
 - Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
 - Harvesting plants, nests, egg sacs and coin purses, with its look, theft and regrowth
+- The player holds a torch: flame, light, sound, and it burns down
 - Scripts give, take and count the very item a reference names
 
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
-- Torches, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
+- Torches in others' hands, the torch bash and setting alight, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
 - Scripts on an item's base for copies that never lay in the world (#516)
 
 ### Magic

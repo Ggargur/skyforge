@@ -499,6 +499,12 @@ pub trait ActorRecords {
     /// type, or undecodable.
     fn form(&self, id: GlobalFormId) -> Option<Form>;
 
+    /// Whether `id` is a light that can be held (a torch: a `LIGH` with
+    /// "Can be carried").
+    fn carried_light(&self, _id: GlobalFormId) -> bool {
+        false
+    }
+
     /// The leveled item list `id` with its entries' counts; without a way
     /// to know them, one of each.
     fn leveled_items(&self, id: GlobalFormId) -> Option<LeveledItems> {
@@ -2291,6 +2297,11 @@ fn decode<'a, V: RecordView<'a>>(body: &'a RecordBody<'_>) -> Option<V> {
 impl ActorRecords for World<'_> {
     fn form(&self, id: GlobalFormId) -> Option<Form> {
         self.reduce(id)
+    }
+
+    fn carried_light(&self, id: GlobalFormId) -> bool {
+        self.item_info(id)
+            .is_some_and(|i| i.kind == crate::items::ItemType::Light)
     }
 
     fn leveled_items(&self, id: GlobalFormId) -> Option<LeveledItems> {

@@ -88,6 +88,7 @@ pub use cast::CastPose;
 pub const HAND_STAFF: u8 = 8;
 pub const HAND_MAGIC: u8 = 9;
 pub const HAND_SHIELD: u8 = 10;
+pub const HAND_TORCH: u8 = 11;
 /// Seconds in the air before a fall without a jump counts (a step down a
 /// stair is not a fall).
 pub const AIRBORNE_LAND: f32 = 0.25;
@@ -131,6 +132,17 @@ struct Landing {
 pub struct Hands {
     pub right: u8,
     pub left: u8,
+}
+
+impl Hands {
+    /// With a torch in the left hand (hand type 11), where nothing in the
+    /// right takes both.
+    pub fn with_torch(mut self, torch: bool) -> Hands {
+        if torch && !crate::player_body::takes_both_hands(self.right) {
+            self.left = HAND_TORCH;
+        }
+        self
+    }
 }
 
 /// The player as the host sees it this frame.

@@ -759,6 +759,7 @@ impl<A: AudioOut> Session<A> {
             ai.player_casting(h).is_some()
                 || rt.is_some_and(|rt| rt.equipped_spell(me, h).is_some())
         });
+        let torch = rt.is_some_and(|rt| rt.equipped_item_type(rt.player(), HAND_LEFT) == 11);
         let frame = PlayerFrame {
             feet,
             yaw,
@@ -774,7 +775,7 @@ impl<A: AudioOut> Session<A> {
             sprinting: self.play.sprinting,
             swimming,
             sneaking: self.sneaking,
-            drawn: self.turn.drawn().then(|| hands(gear, ranged, spells)),
+            drawn: (self.turn.drawn()).then(|| hands(gear, ranged, spells).with_torch(torch)),
             pose: self.furniture.seated.map(|s| s.pose),
             // The driver's: it holds the fight.
             casting: Default::default(),
@@ -827,7 +828,7 @@ impl<A: AudioOut> Session<A> {
             forward,
             matches!(here, SpaceKey::Exterior(_)),
             (days.fract() * 24.0) as f32,
-            self.torch,
+            self.torch || self.play.torch.light.is_some(),
         );
         if let Some(r) = self.act_target.fly
             && self.act_target.fight
