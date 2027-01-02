@@ -2405,6 +2405,9 @@ impl ScriptHost {
                 action: DefaultAction::Busy,
             });
         }
+        if by == rt.player() {
+            rt.break_invisibility(by);
+        }
         let a = rt.activate(target, Some(by));
         self.stats.activations += 1;
         Some(Activation {
@@ -2646,6 +2649,7 @@ impl ScriptHost {
     pub fn walk_into(&mut self, door: GlobalFormId) -> Option<DefaultAction> {
         let rt = self.runtime.as_mut()?;
         let player = rt.player();
+        rt.break_invisibility(player);
         let action = rt.activate(door, Some(player)).action;
         self.stats.activations += 1;
         Some(action)

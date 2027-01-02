@@ -216,7 +216,7 @@ impl LiveAi {
         let id = a.spec.reference;
         if self.known.contains_key(&id)
             || self.driver.ai.actor(id).is_some()
-            || self.driver.combat.summoner(id).is_some()
+            || self.driver.combat.made_summon(id)
         {
             return false;
         }

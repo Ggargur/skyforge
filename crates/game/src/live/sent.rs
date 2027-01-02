@@ -88,7 +88,7 @@ impl LiveAi {
         self.sent.followed.insert(actor);
         if !self.known.contains_key(&actor)
             && self.driver.ai.actor(actor).is_none()
-            && self.driver.combat.summoner(actor).is_none()
+            && !self.driver.combat.made_summon(actor)
             && self.sent.reading.insert(actor)
         {
             self.sent.wanted.push(actor);

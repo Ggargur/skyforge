@@ -1078,10 +1078,11 @@ fn get_no_bleedout_recovery(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(st.no_bleedout_recovery(id)))
 }
 
-/// Nothing commands actors yet: false.
+/// `Actor.IsCommandedActor`.
 fn is_commanded_actor(st: &mut State, c: &NativeCall<'_>) -> Res {
-    this_actor(st, c)?;
-    Ok(Value::Bool(false))
+    let id = this_actor(st, c)?;
+    // The raised; summons are the game's, not the runtime's.
+    Ok(Value::Bool(st.magic.raised.contains_key(&id)))
 }
 
 /// Damages the value; health at 0 kills (or downs) the actor.
