@@ -527,7 +527,8 @@ Disarming Bash at a power bash, half the time by its effect's condition)
 takes the drawn weapon (`session/disarm.rs`): it falls into the world, a
 dual-wielding player's other one goes back to the inventory, a bound or quest one
 stays (UESP "Skyrim:Disarm"; TODO(unverified): the quest one). An NPC takes
-its next weapon or fights with its fists, and picks the fallen one up if it
+its next weapon or fights with its fists (its graph puts the old stance away
+and draws again when the hand's type changes), and picks the fallen one up if it
 still stands beside it after `fCombatAcquireWeaponDisarmedTime`; it does not
 walk back for it.
 

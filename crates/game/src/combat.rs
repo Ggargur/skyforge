@@ -988,6 +988,8 @@ pub struct Fighter {
     wants_ranged: bool,
     /// Putting one weapon away to draw the other.
     swapping: bool,
+    /// The right hand's type its graph was last told with a weapon drawn.
+    told_hand: Option<u8>,
     /// Seconds it holds its draw before loosing.
     hold: f32,
     /// Its graph has yet to start the draw: how often it was asked. The
@@ -1145,6 +1147,7 @@ impl Fighter {
             spell_hands: None,
             wants_ranged: false,
             swapping: false,
+            told_hand: None,
             hold: 0.0,
             nocking: None,
             sense_in: look_in,
@@ -3510,6 +3513,7 @@ impl Combat {
                         .map(|g| g.graph_hands(fighter.ranged))
                         .unwrap_or_default();
                     cast_graph::ready_hands(a, was, hands);
+                    fighter.told_hand = Some(hands.right);
                     self.weapon_changes
                         .push((id, Some(u8::from(fighter.ranged))));
                 }
@@ -3518,8 +3522,12 @@ impl Combat {
                 // Nothing to swing, shoot or bash at from the air.
                 continue;
             }
-            // The other weapon: this one goes away first.
-            if fighter.drawn && fighter.wants_ranged != fighter.ranged {
+            // The other weapon, or what it has in hand is of another type
+            // than its graph plays (disarmed): this one goes away first.
+            let other = fighter.told_hand.is_some_and(|told| {
+                gear.is_none_or(|g| g.graph_hands(fighter.ranged).right != told)
+            });
+            if fighter.drawn && (other || fighter.wants_ranged != fighter.ranged) {
                 fighter.swapping = true;
                 fighter.enter(Phase::Sheathing);
                 match anim {
@@ -4138,6 +4146,7 @@ impl Combat {
                 crate::player_graph::hold_weapon(a, Some(hands));
                 a.send_event("WeapEquip");
                 fighter.asked = true;
+                fighter.told_hand = Some(hands.right);
             }
             None => {
                 fighter.drawn = true;

@@ -114,7 +114,7 @@ fn count(r: &Headless, who: GlobalFormId, form: u32) -> u32 {
 const SWORD: u32 = 0x0001_2eb7;
 
 /// The drawn weapon falls into the world, the player's and an NPC's; a
-/// sheathed one stays.
+/// sheathed one stays. An NPC with no other raises its fists.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_disarm_takes_the_drawn_weapon() {
@@ -140,11 +140,22 @@ fn a_disarm_takes_the_drawn_weapon() {
         combat.fighter(placed)?.drawn.then_some(gear)
     };
     r.until("a drawn foe", 30, |s, _| drawn(s).is_some());
+    // Its graph takes no `Unequip` while the weapon still comes out.
+    r.wait(60);
     let (id, weapon) = (placed, drawn(&r.session).expect("its weapon"));
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.fill_inventory(id);
+    for (form, n) in rt.inventory(id).items.into_iter().collect::<Vec<_>>() {
+        if form != weapon {
+            rt.remove_item(id, form, n);
+        }
+    }
     disarm(&mut r, id);
     let ai = r.session.ai().expect("ai");
     let held = ai.driver.combat.gear(id).and_then(|g| g.weapon.as_ref());
     assert_ne!(held.map(|w| w.form), Some(weapon), "still in hand");
+    let right = |s: &Session<_>| s.ai()?.driver.animator(id)?.variable("iRightHandType");
+    r.until("its fists", 30, |s, _| right(s) == Some(0.0));
 }
 
 /// Block Runner sets the graph's boolean, and with it the raised guard
