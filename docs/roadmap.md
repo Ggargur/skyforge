@@ -232,10 +232,10 @@ Open:
 ### Audio
 
 Done:
-- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus, doors, containers, fires and other placed loops, weapons drawn, sheathed and swung, the sounds animations name
+- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus, doors, containers, fires and other placed loops, weapons drawn, sheathed and swung, the sounds animations name, items picked up, put down, worn, eaten and read, activators, load doors others go through
 
 Open:
-- Speaker matrices, HRTF, sound conditions (#163); world sounds still unheard: picking up, eating, equipping, what #639 left of doors and containers (#516)
+- Speaker matrices, HRTF, sound conditions (#163); world sounds still unheard: ingredients eaten, buying and selling, containers others open, loops of things scripts place or move (#516)
 
 ### Menus and HUD
 
