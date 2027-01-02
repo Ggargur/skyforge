@@ -468,3 +468,33 @@ fn the_hand_beside_a_spell_strikes_in_both_views() {
         run(&mut r, 2.0);
     }
 }
+
+/// One press of the cast button reads one scroll of a concentration spell,
+/// however long it is held (#696, entry 13).
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn holding_a_concentration_scroll_does_not_eat_the_stack() {
+    use crate::common::real::{Place, start};
+    const DETECT_LIFE_SCROLL: sky_loadorder::GlobalFormId =
+        sky_loadorder::GlobalFormId(0x0010_19AE);
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(120);
+    let rt = r.session.runtime_mut().expect("a runtime");
+    let me = rt.player();
+    rt.add_item(me, DETECT_LIFE_SCROLL, 3);
+    assert!(rt.equip_spell(me, sky_runtime::magic::HAND_RIGHT, Some(DETECT_LIFE_SCROLL)));
+    r.wait(30);
+    let cast = |r: &mut crate::common::Headless, act| {
+        r.step(&sky_game::session::Input {
+            acts: vec![act],
+            ..Default::default()
+        });
+        r.wait(60);
+    };
+    cast(&mut r, sky_game::player::Act::Cast);
+    cast(&mut r, sky_game::player::Act::Release);
+    let rt = r.session.runtime_mut().expect("a runtime");
+    assert_eq!(rt.item_count(me, DETECT_LIFE_SCROLL), 2);
+}

@@ -2200,6 +2200,12 @@ impl AiDriver {
     /// ([`crate::combat::Combat::take_player_paired`]).
     pub fn play_player_pair(&mut self, event: &str) {
         let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        // One on a seat or at a bench is off it first: the pair has him
+        // at its own place, and the graphs start afresh to play it.
+        if self.ai.furniture.seat_of(me).is_some() {
+            self.player_leave_seat(me);
+            self.player_leave_furniture();
+        }
         let file = (self.combat.killmoves().iter())
             .find(|k| k.victim == me)
             .map(|k| k.clip.as_ref().map(|c| c.1.clone()));

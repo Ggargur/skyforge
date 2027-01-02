@@ -36,6 +36,11 @@ under 1e-9 relative error on the sampled files.
   |---|---|
   | Device (cpal) | Default |
   | Null | `--no-audio`, no `audio-device` feature, or the device fails to open |
+
+A device lost while running (unplugged, the sound server gone) is mixed for
+without output and the default one is opened again, once a second until it
+works. An underrun and the other errors that leave the stream running are
+passed over.
   | Manual | Tests |
 
 ## What plays in the viewer

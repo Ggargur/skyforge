@@ -886,3 +886,95 @@ fn swims_in_the_lake_and_the_river_and_climbs_out() {
         assert!(stuck.len() < 2, "{name}: no way out going {stuck:?}");
     }
 }
+
+/// The places of the bones each ragdoll was last drawn in.
+#[derive(Default)]
+struct Drawn(Vec<Vec3>);
+
+impl SceneSink for Drawn {
+    fn add_instances(&mut self, _: Vec<sky_render::Instance>) {}
+    fn retain_instances(&mut self, _: &mut dyn FnMut(&str, &glam::Mat4) -> bool) {}
+    fn add_terrain(&mut self, _: u64, _: sky_render::terrain::TerrainMesh) {}
+    fn remove_terrain(&mut self, _: u64) {}
+    fn add_water(&mut self, _: u64, _: sky_render::WaterPlane) {}
+    fn remove_water(&mut self, _: u64) {}
+    fn model_bounds(&self, _: &str) -> Option<sky_render::Aabb> {
+        None
+    }
+    fn ray_hit(&self, _: &str, _: &glam::Mat4, _: Vec3, _: Vec3) -> Option<f32> {
+        None
+    }
+    fn surface_hit(&self, _: &str, _: &glam::Mat4, _: Vec3, _: Vec3) -> Option<(f32, Vec3)> {
+        None
+    }
+    fn has_triangles(&self, _: &str) -> bool {
+        false
+    }
+    fn set_prefetch(&mut self, _: Vec<String>, _: Vec<String>) {}
+    fn prefetch_pending(&self) -> usize {
+        0
+    }
+    fn set_actor_recipe(&mut self, _: &str, _: &Arc<sky_render::ActorRecipe>) {}
+    fn set_ragdoll(&mut self, _: &str, bones: Option<sky_render::BonePose>) {
+        if let Some(pose) = bones {
+            self.0 = pose.bones.iter().map(|b| b.w_axis.truncate()).collect();
+        }
+    }
+}
+
+/// A load that puts a resting body back where the save had it draws it
+/// there (#696, entry 2).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_draws_the_corpse_where_the_save_has_it() {
+    const CORPSE: u64 = 7;
+    const SKELETON: &str = "meshes/actors/character/character assets/skeleton.nif";
+    let Some(data) = data_dir() else { return };
+    let vfs = sky_vfs::Vfs::builder()
+        .archives([
+            data.join("Skyrim - Meshes0.bsa"),
+            data.join("Skyrim - Meshes1.bsa"),
+        ])
+        .build()
+        .expect("vfs");
+    let source = vfs_source(Arc::new(vfs));
+    let mut world = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+    let floor = glam::Mat4::from_translation(Vec3::new(0.0, 0.0, -10.0));
+    world.add_static_reference(1, "primitive:box:2000,2000,10:1", floor);
+    assert!(world.settle(Duration::from_secs(10)), "floor");
+    let mut rig = Rig::new(world, PlayerConfig::default(), Vec3::new(1000.0, 0.0, 0.0));
+    let at = glam::Mat4::IDENTITY;
+    let bodies = rig
+        .world
+        .add_actor_ragdoll(CORPSE, SKELETON, at, &|_| None, Vec3::ZERO);
+    assert!(bodies > 0, "no ragdoll from the skeleton");
+    let mut drawn = Drawn::default();
+    let settle = |rig: &mut Rig, drawn: &mut Drawn| {
+        for i in 0..3000 {
+            rig.world.step();
+            rig.sync(drawn);
+            if i > 30 && rig.world.ragdoll_asleep(CORPSE) {
+                // Well past it: asleep to the solver, not only slow.
+                for _ in 0..900 {
+                    rig.world.step();
+                    rig.sync(drawn);
+                }
+                return;
+            }
+        }
+        panic!("the body never came to rest");
+    };
+    settle(&mut rig, &mut drawn);
+    let before = drawn.0[0];
+    let saved = rig.world.ragdoll_states();
+    rig.world.push_ragdoll(CORPSE, Vec3::X * 600.0);
+    rig.world.step();
+    rig.sync(&mut drawn);
+    settle(&mut rig, &mut drawn);
+    assert!(drawn.0[0].distance(before) > 20.0, "the push moved it");
+    rig.world.restore_ragdolls(saved);
+    rig.world.step();
+    rig.sync(&mut drawn);
+    let off = drawn.0[0].distance(before);
+    assert!(off < 2.0, "drawn {off} units from where the save has it");
+}

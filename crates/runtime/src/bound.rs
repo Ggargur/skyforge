@@ -88,6 +88,20 @@ impl State {
         };
         let both = matches!(w.animation_type, 5..=7 | 9);
         let left = !both && self.bound_left(actor, source, dual);
+        // A bound weapon in a hand this one takes ends first: what it
+        // took comes back, and that is what this one remembers.
+        let old: Vec<u32> = (self.magic.bound.iter())
+            .filter(|o| o.actor == actor)
+            .filter(|o| {
+                [HAND_LEFT, HAND_RIGHT]
+                    .into_iter()
+                    .any(|h| o.takes(h) && (both || left == (h == HAND_LEFT)))
+            })
+            .map(|o| o.effect)
+            .collect();
+        if !old.is_empty() {
+            self.dispel_where(actor, |e| old.contains(&e.id));
+        }
         self.fill_inventory(actor);
         if self.give_quietly(actor, weapon, 1, 0) == 0 {
             return;

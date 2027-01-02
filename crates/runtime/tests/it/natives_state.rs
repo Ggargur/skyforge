@@ -195,6 +195,8 @@ fn form_lists_start_from_lnam_and_grow() {
     let list = || obj(FLST, "FormList");
     assert_eq!(int(call(&mut rt, list(), "GetSize", vec![])), 2);
     call(&mut rt, list(), "AddForm", vec![val(OTHER_SPELL, "Form")]);
+    // What it holds is not added twice.
+    call(&mut rt, list(), "AddForm", vec![val(OTHER_SPELL, "Form")]);
     call(&mut rt, list(), "AddForm", vec![Value::None]);
     call(&mut rt, list(), "AddForm", vec![val(0x7777, "Form")]);
     assert_eq!(int(call(&mut rt, list(), "GetSize", vec![])), 3);

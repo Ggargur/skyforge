@@ -1168,7 +1168,8 @@ impl Runtime {
         }
 
         // The host says again where the player is and who flies: what the
-        // game left behind knew must not make a change of location.
+        // game left behind knew must not make a change of location (the
+        // save's own cell of the player goes in below).
         st.player_cell = None;
         st.player_unplaced = false;
         st.in_flight.clear();
@@ -1204,6 +1205,11 @@ impl Runtime {
         }
         // The dead flags were written past `set_dead`.
         st.lookups.dead = None;
+        // Where the save last had the player: an arrival's autosave is
+        // taken before the runtime hears of the new cell, and the host's
+        // first word after the load is then that change of location.
+        let player = st.player;
+        st.player_cell = (snap.refs.iter().find(|r| r.id == player)).and_then(|r| r.cell);
 
         for &(id, v) in &snap.globals {
             if !st.set_global(id, v) {
@@ -1401,7 +1407,13 @@ impl Runtime {
         st.forms.form_lists = snap
             .form_lists
             .iter()
-            .map(|(k, v)| (*k, Some(v.clone())))
+            .map(|(k, v)| {
+                // Copies a save of an earlier build holds go (no vanilla
+                // list's record has one).
+                let mut seen = HashSet::new();
+                let v = v.iter().copied().filter(|f| seen.insert(*f)).collect();
+                (*k, Some(v))
+            })
             .collect();
         st.forms.leveled = snap.leveled.iter().cloned().collect();
         st.forms.keyword_data = snap

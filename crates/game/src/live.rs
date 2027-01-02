@@ -1606,6 +1606,20 @@ impl LiveAi {
         self.driver.combat.start(actor, target);
     }
 
+    /// The player left for another space: those run here that fight it
+    /// let it go now, not at their next tick, which comes after the
+    /// arrival's autosave (a load of that one never runs them again, and
+    /// its combat music would play on). Teammates come along.
+    pub fn leave_the_fight_behind(&self, rt: &mut Runtime) {
+        let me = rt.player();
+        for a in self.driver.ai.actors() {
+            let id = a.reference;
+            if rt.combat_target(id) == Some(me) && !rt.is_player_teammate(id) {
+                rt.set_combat_target(id, None);
+            }
+        }
+    }
+
     /// A save loaded: the fights, arrows and the player's stance of the
     /// game left behind go.
     pub fn forget_fights(&mut self) {

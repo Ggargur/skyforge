@@ -237,7 +237,7 @@ impl<A: AudioOut> Session<A> {
                 return Err("the camera films the player's killmoves alone".into());
             }
         }
-        if (by == me || target == me) && self.furniture.busy() {
+        if by == me && self.furniture.busy() {
             return Err("the player is on furniture".into());
         }
         let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {

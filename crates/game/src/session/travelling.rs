@@ -75,6 +75,10 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         self.leave_sky();
+        let rt = self.scripts.as_mut().and_then(|s| s.host.runtime_mut());
+        if let (Some(ai), Some(rt)) = (self.ai.as_ref(), rt) {
+            ai.leave_the_fight_behind(rt);
+        }
         match a.space {
             SpaceKey::Interior(_) => {
                 self.lighting = a.lighting.unwrap_or_default();

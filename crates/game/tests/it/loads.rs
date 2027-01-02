@@ -151,3 +151,36 @@ fn nothing_asked_of_the_old_game_reaches_the_loaded_one() {
     let now = r.session.camera().position;
     assert_eq!(now.truncate(), was.truncate(), "the player walks on");
 }
+
+/// One fled through a door: the arrival's autosave does not have the
+/// enemy left behind still fighting the player (#696, entry 4).
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn an_arrivals_autosave_leaves_the_fight_behind() {
+    use crate::common::real::{Place, start};
+    const HULDA: sky_loadorder::GlobalFormId = sky_loadorder::GlobalFormId(0x0001_A66E);
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |c| {
+        c.saves.autosave = true;
+    }) else {
+        return;
+    };
+    r.wait(120);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    assert!(rt.set_combat_target(HULDA, Some(me)));
+    r.wait(5);
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert_eq!(rt.attackers_of(me), [HULDA], "she fights him");
+    let inn = r.session.space();
+    r.session.use_nearest_door();
+    r.until("outside", 120, |s, _| s.space() != inn && s.stands());
+    let path = r.dir.path().join("autosave.skysave");
+    r.until("the autosave", 60, |_, _| path.exists());
+    let bytes = std::fs::read(&path).expect("save");
+    let order = r.session.world().load_order().clone();
+    let (save, _) = sky_save::read(&bytes, &order).expect("decodes");
+    let left: Vec<_> = (save.runtime.combat_targets.iter())
+        .filter(|&&(_, t)| t == me)
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
