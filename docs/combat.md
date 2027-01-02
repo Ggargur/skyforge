@@ -246,8 +246,7 @@ stamina and magicka on their combat rates.
 The player sprints forward only (UESP "Skyrim:Transport"), not sneaking,
 swimming or over-encumbered, and needs a point to start. Worn weight is the
 armor and the weapons equipped, after the perks on each armor piece's weight
-(Conditioning, Unhindered). The Steed Stone's is not applied yet: it comes
-from its effect's perk, which is not given (#516). Once out of stamina the
+(Conditioning, Unhindered, the Steed Stone's). Once out of stamina the
 sprint ends and the key is pressed anew (TODO(unverified)). A sprint that
 gets nowhere (held against a wall) costs nothing (TODO(unverified)). Nobody else
 sprints here, and the player rides no horse of its own.

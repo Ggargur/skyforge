@@ -592,6 +592,13 @@ impl State {
             return 0;
         };
         let gained = use_xp(&learn, base_xp);
+        // The Lover Stone's 15% (`doomLoverPerk`, "Mod Skill Use").
+        let gained = self.perk_value(
+            actor,
+            sky_records::perk::entry_point::MOD_SKILL_USE,
+            gained,
+            [None, None],
+        );
         if !gained.is_finite() || gained <= 0.0 {
             return 0;
         }

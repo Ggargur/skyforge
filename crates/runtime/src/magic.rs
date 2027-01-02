@@ -280,6 +280,9 @@ pub struct EffectDef {
     pub enchant_art: Option<GlobalFormId>,
     /// The `IPDS` of where it lands.
     pub impact_data: Option<GlobalFormId>,
+    /// `DATA` perk: the actor has it while the effect is on it (the
+    /// standing stones' perks; xEdit "Perk to Apply").
+    pub perk: Option<GlobalFormId>,
     /// What a dual cast shows in its place ([`DualCast`]).
     pub dual: Option<DualCast>,
     /// The scale its projectile and explosion are drawn at (1 but in a
@@ -1210,6 +1213,7 @@ impl State {
                 enchant_shader: res(d.enchant_shader),
                 enchant_art: res(d.enchant_art),
                 impact_data: res(d.impact_data),
+                perk: res(d.perk),
                 dual: res(d.dual_casting_art).and_then(|dual| {
                     // The `DUAL` is a record of its own.
                     let r = world.with_record(dual, |i, b| {
@@ -2761,6 +2765,9 @@ impl State {
             self.magic.to_start.push(e.id);
         }
         list.push(e);
+        if def.perk.is_some() {
+            self.perks.clear_index();
+        }
         true
     }
 
@@ -2773,6 +2780,9 @@ impl State {
         self.raise_ended(e.id);
         self.magic.unseen.remove(&e.id);
         self.unbind_weapon(e.id);
+        if (self.magic_effect(e.effect)).is_some_and(|d| d.perk.is_some()) {
+            self.perks.clear_index();
+        }
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
             o.ended = Some(now);

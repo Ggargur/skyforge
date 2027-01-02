@@ -293,8 +293,24 @@ impl State {
 
     /// `HasPerk`: the base's perks or one added since.
     pub fn has_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
+        self.has_own_perk(actor, perk) || self.effect_perks(actor).contains(&perk)
+    }
+
+    /// Whether the actor was given `perk` (not merely an effect's).
+    fn has_own_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
         self.peek_state(actor)
             .is_some_and(|a| a.perks.contains(&perk))
+    }
+
+    /// The perks the effects on `actor` lend it while they last
+    /// (`MGEF` `DATA` perk).
+    fn effect_perks(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
+        let effects: Vec<GlobalFormId> =
+            self.active_effects(actor).iter().map(|e| e.effect).collect();
+        effects
+            .into_iter()
+            .filter_map(|e| self.magic_effect(e)?.perk)
+            .collect()
     }
 
     /// `AddPerk`: a perk is kept once. False when `perk` is not a perk or
@@ -334,7 +350,7 @@ impl State {
     /// `RemovePerk`: true when the actor had it. The ability it gave
     /// goes with it.
     pub fn remove_perk(&mut self, actor: GlobalFormId, perk: GlobalFormId) -> bool {
-        if !self.has_perk(actor, perk) {
+        if !self.has_own_perk(actor, perk) {
             return false;
         }
         let had = match self.actor_state(actor) {
@@ -368,16 +384,26 @@ impl State {
 
     /// The actor's perks: its base's, then those added, in order.
     pub fn actor_perks(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        self.peek_state(actor)
+        let mut out = self
+            .peek_state(actor)
             .map(|a| a.perks.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for p in self.effect_perks(actor) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
 
     /// The abilities the perks of `actor` give, for an actor whose
     /// abilities are applied for the first time.
     pub(crate) fn perk_abilities(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         let mut out = Vec::new();
-        for p in self.actor_perks(actor) {
+        // Its own perks alone: an ability of an effect's perk would
+        // outlast the effect (the marriage meal's, #516).
+        let own = self.peek_state(actor).map(|a| a.perks.clone());
+        for p in own.unwrap_or_default() {
             if let Some(def) = self.perk(p) {
                 for e in &def.effects {
                     if let PerkEffectDef::Ability(s) = *e

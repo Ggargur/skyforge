@@ -4804,7 +4804,7 @@ impl Combat {
 
     /// What `actor` carries on its body and in its hands weighs, after
     /// its perks on each armor piece ("Mod Armor Weight": Conditioning,
-    /// Unhindered). The Steed Stone's perk is not given yet (#516).
+    /// Unhindered, the Steed Stone's).
     pub fn worn_weight(&self, rt: &Runtime, actor: GlobalFormId) -> f32 {
         use sky_records::perk::entry_point::MOD_ARMOR_WEIGHT;
         let Some(gear) = self.gear.get(&actor) else {

@@ -189,6 +189,7 @@ mod spell_art_real;
 mod spell_ready_real;
 mod stamina_real;
 mod stealth;
+mod stones_real;
 mod story_events_real;
 mod stuck_real;
 mod survival_text_real;
