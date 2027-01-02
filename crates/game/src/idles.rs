@@ -293,6 +293,29 @@ impl IdleTree {
         Some((pick(2)?, pick(4)?))
     }
 
+    /// The way out `ActionActivate` picks for one in a hurry
+    /// (`IsExitingInteractionQuick`), when the tree has one other than
+    /// the plain exit. TODO(unverified): that a fight or a flight is what
+    /// the original calls a hurry.
+    pub fn quick_exit(&self, behavior: &str, ask: &FurnitureAsk) -> Option<String> {
+        let root = self.action("ActionActivate")?;
+        let who = Subjects {
+            subject: Some(ask.actor),
+            target: Some(ask.furniture),
+        };
+        let pick = |hurried: bool| {
+            let mut q = FurnitureQueries {
+                ask,
+                sitting: 4,
+                quick: hurried,
+            };
+            self.pick(root, behavior, who, &mut q)
+                .map(|n| n.event.clone())
+        };
+        let quick = pick(true)?;
+        (Some(&quick) != pick(false).as_ref()).then_some(quick)
+    }
+
     /// The enter event alone, for furniture whose tree has no way out
     /// (the victim's on the executioner's block).
     pub fn enter_event(&self, behavior: &str, ask: &FurnitureAsk) -> Option<String> {

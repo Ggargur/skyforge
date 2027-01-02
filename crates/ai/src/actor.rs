@@ -3116,7 +3116,9 @@ fn look_again(a: &mut AiActor, at: Vec3, status: MoveStatus, host: &mut dyn AiHo
         return false;
     };
     let over = p.phase == Phase::Standing || status == MoveStatus::Arrived;
-    if p.kind != ProcedureKind::Travel || !over {
+    // A walk to furniture it was told to use is left alone: starting
+    // over there would drop the order and keep the claim.
+    if p.kind != ProcedureKind::Travel || !over || p.seat().is_some() {
         return false;
     }
     let Some(location) = a.choice.as_ref().and_then(|c| c.location) else {

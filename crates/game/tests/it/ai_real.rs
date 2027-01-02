@@ -461,6 +461,10 @@ fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
         }
         let mut driver_last = None;
         let mut last_report = None;
+        // Those in a fight go where it takes them, whatever the sides
+        // (Athis and Njada in Jorrvaskr): they count in neither half.
+        let mut fought = std::collections::BTreeSet::new();
+        let mut halves = Vec::new();
         for (k, first_side_only) in [(0, true), (1, false)] {
             let mut c = read();
             if first_side_only {
@@ -490,8 +494,10 @@ fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
                 24.0,
                 240.0,
             );
-            actors[k].0 += r.wanted.len();
-            actors[k].1 += r.wanted.intersection(&r.reached).count();
+            for b in driver.combat.take_blows() {
+                fought.extend([b.attacker, b.target]);
+            }
+            halves.push((k, r.wanted.clone(), r.reached.clone()));
             line += &format!(
                 "; {} actors, {}/{} reached furniture {}",
                 driver.ai.actors().len(),
@@ -501,6 +507,16 @@ fn whiterun_interiors_reach_their_furniture_from_a_side_they_can_walk_to() {
             );
             driver_last = Some(driver);
             last_report = Some(r);
+        }
+        for (k, wanted, reached) in halves {
+            actors[k].0 += wanted.difference(&fought).count();
+            actors[k].1 += wanted
+                .intersection(&reached)
+                .filter(|a| !fought.contains(a))
+                .count();
+        }
+        if !fought.is_empty() {
+            line += &format!("; not counted, they fought: {fought:?}");
         }
         eprintln!("{line}");
         for a in driver_last.iter().flat_map(|d| d.ai.actors()) {

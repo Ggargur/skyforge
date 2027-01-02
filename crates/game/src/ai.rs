@@ -1726,11 +1726,19 @@ fn pose_events(
     let instant = tree
         .instant_event(&behavior, ask)
         .filter(|e| project.event(e).is_some());
+    // People only: a creature's waking from its furniture (a draugr out
+    // of its coffin) is its show. TODO(unverified): whether the original
+    // hurries those too.
+    let quick_exit = tree
+        .quick_exit(&behavior, ask)
+        .filter(|_| behavior.starts_with("actors/character/"))
+        .filter(|e| project.event(e).is_some());
     // A graph without the event cannot play it.
     (project.event(&enter).is_some() && project.event(&exit).is_some()).then_some(
         crate::animation::PoseEvents {
             enter,
             exit,
+            quick_exit,
             instant,
         },
     )

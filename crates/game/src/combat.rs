@@ -2996,6 +2996,9 @@ impl Combat {
                 }
                 self.spells.cancel(id);
                 self.spells.forget(id);
+                // Its seat or bed is waiting: the weapon goes away first,
+                // or it would get back in with it in hand.
+                let seated = minds == comer::Act::Nothing && ai.furniture.seat_of(id).is_some();
                 // What it does about one who came near, if anything.
                 let order = match minds {
                     comer::Act::Warn { play } => {
@@ -3009,10 +3012,21 @@ impl Combat {
                         Some(Order::Face(to.y.atan2(to.x)))
                     }
                     comer::Act::Flee => {
+                        if let Some(a) = anim.as_deref_mut() {
+                            a.hurry();
+                        }
                         let way = fighter.comer.way(ai.combat_stopped(id), dt);
                         Some(flight(me.feet, player, way))
                     }
-                    comer::Act::Nothing | comer::Act::Attack => None,
+                    comer::Act::Nothing | comer::Act::Attack => {
+                        // Also while it comes out or the clip that puts it
+                        // away ends: the graph would not sit down.
+                        let waits = seated
+                            && (fighter.drawn
+                                || matches!(fighter.phase, Phase::Drawing | Phase::Sheathing)
+                                || anim.as_deref().is_some_and(|a| a.sheathing()));
+                        waits.then_some(Order::Stand)
+                    }
                 };
                 if order.is_some() || ai.combat(id).is_some() {
                     ai.set_combat(id, order);
@@ -3027,7 +3041,15 @@ impl Combat {
                     a.send_event(out);
                     fighter.warned = false;
                 }
-                if fighter.drawn && fighter.calm > CALM_TIME && fighter.phase == Phase::Ready {
+                // For its seat, once the graph takes it: not mid-draw.
+                let now = seated
+                    && anim.as_deref().is_none_or(|a| {
+                        a.would_take("Unequip") || a.would_take("combatStanceStop")
+                    });
+                if fighter.drawn
+                    && (fighter.calm > CALM_TIME || now)
+                    && fighter.phase == Phase::Ready
+                {
                     fighter.enter(Phase::Sheathing);
                     fighter.struck_by_player = false;
                     if let Some(a) = anim {
@@ -3056,6 +3078,9 @@ impl Combat {
                     fighter.enter(Phase::Fleeing);
                     rt.flee_bark(id);
                 }
+                if let Some(a) = anim.as_deref_mut() {
+                    a.hurry();
+                }
                 ai.set_combat(id, Some(flight(me.feet, foe.feet, 0.0)));
                 continue;
             }
@@ -3083,6 +3108,16 @@ impl Combat {
                     continue;
                 }
                 Phase::Calm | Phase::Sheathing => {
+                    // On furniture, or getting off it: up first. A seated
+                    // graph takes the equip and then never takes the exit
+                    // (Face makes the AI leave the marker).
+                    if let Some(a) = anim.as_deref_mut()
+                        && (a.posed() || a.busy())
+                    {
+                        a.hurry();
+                        ai.set_combat(id, Some(Order::Face(facing)));
+                        continue;
+                    }
                     if fighter.phase == Phase::Calm {
                         fighter.ranged = fighter.wants_ranged;
                     }
@@ -3117,7 +3152,7 @@ impl Combat {
                     continue;
                 }
                 Phase::Drawing => {
-                    // Getting up (from a ragdoll or a seat), a graph
+                    // Getting up (from a ragdoll), a graph
                     // takes no equip: it is asked again until it does,
                     // and the draw's time waits for it.
                     if fighter.asked
