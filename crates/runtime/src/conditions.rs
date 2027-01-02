@@ -1504,8 +1504,7 @@ impl State {
         let origin = self.reference(self.player).map(|r| r.position);
         let mut best: Option<(f32, GlobalFormId)> = None;
         let mut order = std::borrow::Cow::Borrowed(candidates);
-        if matches!(a.fill, AliasFill::FindMatching { .. })
-            && a.flags & ALIAS_MATCHING_CLOSEST == 0
+        if matches!(a.fill, AliasFill::FindMatching { .. }) && a.flags & ALIAS_MATCHING_CLOSEST == 0
         {
             // Drawn even with nothing to order, so that the fills that
             // follow draw the same whoever narrowed this one.
