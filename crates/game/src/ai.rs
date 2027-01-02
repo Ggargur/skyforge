@@ -2748,6 +2748,7 @@ impl AiDriver {
                 (collision.as_deref(), &self.nav),
                 f.dt,
             );
+            self.combat.tell_casts(&mut self.animators, f.dt);
             self.combat.package_acts(
                 &mut self.ai,
                 &self.scales,
@@ -2799,6 +2800,7 @@ impl AiDriver {
             collision.as_deref_mut(),
         );
         self.animate(f.dt, f.player, runtime.as_deref());
+        self.combat.hear_casts(&mut self.animators);
         if let Some(rt) = runtime.as_deref_mut() {
             self.sync_animation_events(rt);
         }

@@ -94,25 +94,25 @@ enum Hand {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct CastHands {
+pub(crate) struct CastHands {
     hands: [Hand; 2],
     /// The spell of the hand went: its pose's end is a release.
     fired: [bool; 2],
 }
 
 impl CastHands {
-    pub(super) fn fire(&mut self, hand: usize) {
+    pub(crate) fn fire(&mut self, hand: usize) {
         self.fired[hand] = true;
     }
 
     /// Whether no hand has anything under way.
-    pub(super) fn idle(&self) -> bool {
+    pub(crate) fn idle(&self) -> bool {
         self.hands.iter().all(|h| matches!(h, Hand::Idle))
     }
 
     /// Tells the graph what the hands cast (`casting`: left, right) before
     /// its update. True when the last cast ended and `CastStop` is due.
-    pub(super) fn tell(
+    pub(crate) fn tell(
         &mut self,
         casting: [Option<CastPose>; 2],
         a: &mut Animator,
@@ -222,7 +222,7 @@ impl CastHands {
     }
 
     /// What the graph's update took and raised. True as [`CastHands::tell`].
-    pub(super) fn heard(&mut self, a: &Animator) -> Option<[bool; 2]> {
+    pub(crate) fn heard(&mut self, a: &Animator) -> Option<[bool; 2]> {
         let mut ended = [false; 2];
         for (i, names) in NAMES.iter().enumerate() {
             match &mut self.hands[i] {
@@ -266,7 +266,7 @@ impl CastHands {
 
     /// The casts of `ended` are over. True when no hand casts any more;
     /// else each is brought back to its ready state.
-    pub(super) fn end(&mut self, ended: [bool; 2], a: &mut Animator) -> bool {
+    pub(crate) fn end(&mut self, ended: [bool; 2], a: &mut Animator) -> bool {
         let mut any = false;
         for (i, _) in ended.iter().enumerate().filter(|(_, e)| **e) {
             self.hands[i] = Hand::Idle;
