@@ -2,9 +2,9 @@
 //! SKYRIM_DATA.
 
 use sky_game::audio::fake::FakeAudio;
-use sky_game::session::Session;
+use sky_game::session::{Input, Pointer, PointerButton, Session};
 use sky_loadorder::GlobalFormId;
-use sky_runtime::magic::HAND_LEFT;
+use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use winit::keyboard::KeyCode;
 
 use crate::common::real::{Place, start};
@@ -47,6 +47,22 @@ fn a_torch_is_held_lit_burns_down_and_is_saved() {
     assert_eq!(light.radius, 512.0);
     let playing = clips(&r.session);
     assert!(playing.iter().any(|c| c.contains("/tor_")), "{playing:?}");
+    // The left button blocks with the torch and nothing in the right hand.
+    let button = |pressed| Input {
+        pointer: vec![Pointer::Button {
+            button: PointerButton::Right,
+            pressed,
+        }],
+        ..Input::default()
+    };
+    let rt = r.session.runtime().expect("runtime");
+    assert_eq!(rt.equipped_item_type(rt.player(), HAND_RIGHT), 0);
+    r.step(&button(true));
+    r.wait(5);
+    assert!(r.session.player_blocks());
+    r.step(&button(false));
+    r.wait(5);
+    assert!(!r.session.player_blocks());
     let rt = r.session.runtime_mut().expect("runtime");
     assert!(rt.torch_burned() > 0.0);
     rt.burn_torch(100.0, 240.0);

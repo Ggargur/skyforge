@@ -4686,13 +4686,17 @@ impl Combat {
         }
     }
 
-    /// The player raises (or lowers) its block: with a shield or a melee
-    /// weapon, never with a bow in hand or bare fists. Returns whether it
-    /// blocks now.
+    /// The player raises (or lowers) its block: with a shield, a melee
+    /// weapon or a torch (UESP "Skyrim:Torch": one bashes, which takes a
+    /// raised block), never with a bow in hand or bare fists. Returns
+    /// whether it blocks now.
     pub fn player_block(&mut self, rt: &Runtime, on: bool) -> bool {
         let player = rt.player();
         let can = self.gear.get(&player).is_some_and(|g| {
-            g.ranged.is_none() && (g.weapon.is_some() || g.raised_shield(false).is_some())
+            g.ranged.is_none()
+                && (g.weapon.is_some()
+                    || g.raised_shield(false).is_some()
+                    || rt.equipped_item_type(player, HAND_LEFT) == 11)
         });
         self.player.blocking = on && can && !rt.is_dead(player) && !self.in_killmove(player);
         self.player.blocking
