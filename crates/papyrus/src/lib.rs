@@ -35,9 +35,9 @@
 //!   Array (shared reference, 1..=128 elements from `new`).
 //! - Names of scripts, functions, properties, variables and states are
 //!   case-insensitive.
-//! - Function lookup: for each class from the instance's own up through its
-//!   parents, the current state's function, then the empty state's.
-//!   `Parent.F()` starts at the parent of the calling function's class.
+//! - Function lookup: the current state's function, the instance's own class
+//!   first and then its parents; after all of them the empty state's, in the
+//!   same order (CK wiki "States (Papyrus)"). `Parent.F()` starts at the parent of the calling function's class.
 //! - Variables are private per class; properties are found through parents.
 //! - A script instance runs one stack at a time: a stack that enters an
 //!   instance takes its lock and keeps it until it moves to another
@@ -74,9 +74,6 @@
 //!   length 0 and `Find` gives -1.
 //! - `RFind` with a negative or past-the-end start searches from the last
 //!   element; `Find` clamps a negative start to 0.
-//! - Function lookup order is per class, child first: the current state,
-//!   then the empty state, then the parent (so a child's empty-state
-//!   function hides a parent's state function).
 //! - Lock scope: a stack holds one instance lock at a time, taken when it
 //!   runs code in that instance and kept until it runs code in another
 //!   instance, waits in a latent native or ends. Returning into a global

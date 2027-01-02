@@ -333,7 +333,7 @@ pub struct RuntimeSnapshot {
     /// What objects were left in ([`crate::object_state`]), by id.
     pub object_states: Vec<(GlobalFormId, crate::object_state::MachineStates)>,
     /// References `Delete` was called on that something still holds
-    /// ([`crate::deleting`]), by id.
+    /// (`deleting.rs`), by id.
     pub deleting: Vec<GlobalFormId>,
     /// What `SetScale` gave references made in game, by id.
     pub scales: Vec<(GlobalFormId, f32)>,
