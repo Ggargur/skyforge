@@ -868,7 +868,8 @@ actors are different: they are hurt and only do not die. Its own effects
 
 One ethereal (Become Ethereal) takes no damage either: blows pass as through
 a ghost, hostile spells and poison do nothing, and no killmove picks it (UESP "Skyrim:Become Ethereal").
-Not built: that the ethereal cannot attack, and that interacting ends it.
+A swing, a shot, a hostile spell or an activation of the player's ends it
+(same page); walking through an automatic door and Shield Charge do not.
 
 Alduin's ability holds him invulnerable while `IsAllowedToFly` is true:
 `SetAllowFlying` says so, and no effect on the Dragonrend actor value is
