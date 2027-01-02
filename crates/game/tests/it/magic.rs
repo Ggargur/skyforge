@@ -45,6 +45,12 @@ const STAFF: u32 = 0x802;
 /// far as its effect's projectile reaches.
 const BLAST: u32 = 0x1900;
 const BLAST_RANGE: f32 = mx::FLAME_RANGE;
+const ETHEREAL_EFFECT: u32 = 0x1b14;
+const ETHEREAL: u32 = 0x1b15;
+const TRAP_EFFECT: u32 = 0x1b10;
+const TRAP_ENCHANTMENT: u32 = 0x1b11;
+const TRAP_SWORD: u32 = 0x1b12;
+const GEM: u32 = 0x1b13;
 
 /// A form of `Magic.esp`, the second plugin.
 fn id(local: u32) -> GlobalFormId {
@@ -89,8 +95,74 @@ fn plugin() -> Vec<u8> {
                 Some((mx::FIRE_ENCHANTMENT, 35)),
             ),
             weap(STAFF, "Staff", 8, 0, Some((mx::STAFF_ENCHANTMENT, 50))),
+            weap(TRAP_SWORD, "TrapSword", 1, 7, Some((TRAP_ENCHANTMENT, 35))),
         ]
         .concat(),
+    ));
+    // Become Ethereal: on oneself.
+    f.extend(group(
+        *b"MGEF",
+        0,
+        &mx::mgef(&mx::Effect {
+            id: ETHEREAL_EFFECT,
+            edid: "Ethereal",
+            archetype: 41,
+            resist: -1,
+            skill: -1,
+            casting: 1,
+            delivery: 0,
+            ..mx::Effect::default()
+        }),
+    ));
+    f.extend(group(
+        *b"SPEL",
+        0,
+        &mx::spel(
+            ETHEREAL,
+            "BecomeEthereal",
+            mx::Spit {
+                casting: 1,
+                ..Default::default()
+            },
+            &[mx::effect(ETHEREAL_EFFECT, 0.0, 0, 8, &[])],
+        ),
+    ));
+    // A Soul Trap enchantment and a gem for what it takes.
+    f.extend(group(
+        *b"MGEF",
+        0,
+        &mx::mgef(&mx::Effect {
+            id: TRAP_EFFECT,
+            edid: "SoulTrapContact",
+            archetype: 23,
+            resist: -1,
+            skill: -1,
+            casting: 1,
+            delivery: 1,
+            ..mx::Effect::default()
+        }),
+    ));
+    f.extend(group(
+        *b"ENCH",
+        0,
+        &mx::ench(
+            TRAP_ENCHANTMENT,
+            "EnchSoulTrap",
+            5,
+            (1, 1),
+            6,
+            &[mx::effect(TRAP_EFFECT, 0.0, 0, 10, &[])],
+        ),
+    ));
+    f.extend(group(
+        *b"SLGM",
+        0,
+        &record(
+            b"SLGM",
+            0,
+            GEM,
+            &[sub(b"EDID", &zstr("Gem")), sub(b"SLCP", &[5])].concat(),
+        ),
     ));
     f.extend(group(
         *b"SPEL",
@@ -934,6 +1006,44 @@ fn a_kill_by_the_enchantment_of_one_blow_is_murder_alone() {
     assert!(a.rt.is_dead(a.npc));
     a.run(1.0, |_, _| false);
     assert_eq!(a.rt.crime_gold(faction).violent, 1000);
+}
+
+#[test]
+fn one_ethereal_takes_no_swing_and_no_hostile_spell() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    a.tick();
+    let cast = |a: &mut Arena, spell: u32| {
+        let item = a.rt.magic_item(id(spell)).expect("a spell");
+        a.rt.apply_magic(Cast {
+            item: &item,
+            target: a.npc,
+            caster: None,
+            seconds: None,
+            splash: false,
+        });
+    };
+    cast(&mut a, ETHEREAL);
+    let health = a.rt.actor_value(a.npc, "Health").expect("health");
+    cast(&mut a, BLAST);
+    let swing = a.driver.player_attack(&mut a.rt, a.player, 0.0, false);
+    assert!(swing.is_none_or(|b| b.damage == 0.0));
+    a.tick();
+    assert_eq!(a.rt.actor_value(a.npc, "Health"), Some(health));
+}
+
+#[test]
+fn a_soul_trap_weapon_traps_by_its_own_killing_blow() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.give_and_equip(TRAP_SWORD);
+    a.rt.add_item(player, id(GEM), 1);
+    a.rt.set_actor_value(a.npc, "Health", 2.0);
+    a.driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    assert!(a.rt.is_dead(a.npc));
+    assert_eq!(a.rt.tempered(player, id(GEM)).len(), 1);
 }
 
 #[test]

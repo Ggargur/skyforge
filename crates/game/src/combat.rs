@@ -5577,6 +5577,15 @@ impl Combat {
         let damage = (raw * sneak * (1.0 - armor) + bonus)
             * (1.0 - block)
             * self.difficulty_mult(player, s.attacker, s.target);
+        // The player's crime is one for the blow and all it carries, judged
+        // by how it left the victim: until then its magic charges nothing.
+        let crime = s.attacker == player && s.target != player;
+        if matches!(s.kind, BlowKind::Melee | BlowKind::Shot)
+            && (rt.actor_value(s.target, "health")).is_some_and(|h| h > 0.0 && damage >= h)
+        {
+            self.striking = crime.then_some(s.target);
+            self.trap_before_death(rt, s.attacker, s.target, s.source, s.hand);
+        }
         let outcome = rt.hit(Hit {
             target: s.target,
             attacker: Some(s.attacker),
@@ -5648,9 +5657,6 @@ impl Combat {
             rt.notify(format!("Sneak attack for {sneak:.1}X damage"));
         }
         self.skill_experience(rt, &s, raw, block, sneak, outcome);
-        // The player's crime is one for the blow and all it carries, judged
-        // by how it left the victim: until then its magic charges nothing.
-        let crime = s.attacker == player && s.target != player;
         self.striking = crime.then_some(s.target);
         // What the weapon carries: its enchantment, a poison, and the
         // spells the attacker's perks put on a hit.
