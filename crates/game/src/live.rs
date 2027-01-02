@@ -2832,7 +2832,12 @@ impl LiveAi {
                 // in has no entry in the host: it visits too. So does a
                 // visitor that stopped (disabled) and may run again, or
                 // one a load left in the host.
-                (w.out || self.visiting.contains(id) || !h.is_listed(**id) || h.is_visitor(**id))
+                // A body is shown where it lies, whatever lists it.
+                (w.out
+                    || self.visiting.contains(id)
+                    || !h.is_listed(**id)
+                    || h.is_visitor(**id)
+                    || h.runtime().is_some_and(|rt| rt.is_dead(**id)))
                     && self.driver.ai.actor(**id).is_none()
                     && !self.trips.contains_key(id)
             })
