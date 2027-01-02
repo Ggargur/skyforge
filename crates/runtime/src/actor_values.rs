@@ -845,10 +845,8 @@ impl State {
 
     /// A melee hit: `OnHit` to the target's scripts, then the damage.
     pub fn hit(&mut self, h: Hit) -> HitOutcome {
-        // A blow goes through a ghost: no `OnHit`.
-        if self.reference(h.target).is_some_and(|r| r.dead)
-            || self.is_ghost(h.target).unwrap_or(false)
-        {
+        // A blow goes through a ghost or one ethereal: no `OnHit`.
+        if self.reference(h.target).is_some_and(|r| r.dead) || self.is_untouchable(h.target) {
             return HitOutcome::Ignored;
         }
         self.commands.push_back(Command::Hit {

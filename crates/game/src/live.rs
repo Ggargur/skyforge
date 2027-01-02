@@ -2844,8 +2844,14 @@ impl LiveAi {
             })
             .filter_map(|(&id, w)| {
                 let mut w = *w;
+                // A body lies where the runtime has it: a script may have
+                // moved it since, to another space too.
+                if let Some(rt) = h.runtime().filter(|rt| rt.is_dead(id)) {
+                    if let Some((space, p)) = space_now(world, rt, id).zip(rt.placement(id)) {
+                        (w.space, w.at, w.yaw) = (space, Vec3::from(p.position), yaw_of(p.angle));
+                    }
                 // A visitor goes on from where it got to.
-                if self.visiting.contains(&id)
+                } else if self.visiting.contains(&id)
                     && let Some(p) = h.runtime().and_then(|rt| rt.placement(id))
                 {
                     (w.at, w.yaw) = (Vec3::from(p.position), yaw_of(p.angle));
@@ -2855,7 +2861,7 @@ impl LiveAi {
             })
             .collect();
         let mut started = 0;
-        for (id, mut w, mut cell, mut key) in visits {
+        for (id, w, cell, key) in visits {
             // A body is shown where it lies, with nothing to run.
             let body = h
                 .runtime()
@@ -2864,14 +2870,6 @@ impl LiveAi {
                 if h.is_visitor(id) {
                     continue;
                 }
-                let lies = h.runtime().and_then(|rt| rt.placement(id));
-                if let Some(p) = lies {
-                    (w.at, w.yaw) = (Vec3::from(p.position), yaw_of(p.angle));
-                }
-                let Some(shown) = self.shown_cell(world, &w) else {
-                    continue;
-                };
-                (cell, key) = shown;
             } else if h.runtime().is_some_and(|rt| still(rt, id)) {
                 continue;
             }
@@ -2918,7 +2916,7 @@ impl LiveAi {
             if body {
                 self.unseen.remove(&id);
                 if let Some(a) = self.away.get_mut(&id) {
-                    (a.at, a.yaw, a.cell) = (w.at, w.yaw, Some(cell));
+                    (a.space, a.at, a.yaw, a.cell) = (w.space, w.at, w.yaw, Some(cell));
                 }
                 continue;
             }

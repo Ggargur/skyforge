@@ -867,7 +867,7 @@ actors are different: they are hurt and only do not die. Its own effects
 (a ghost's abilities) stay on a ghost.
 
 One ethereal (Become Ethereal) takes no damage either: blows pass as through
-a ghost, hostile spells and poison do nothing (UESP "Skyrim:Become Ethereal").
+a ghost, hostile spells and poison do nothing, and no killmove picks it (UESP "Skyrim:Become Ethereal").
 Not built: that the ethereal cannot attack, and that interacting ends it.
 
 Alduin's ability holds him invulnerable while `IsAllowedToFly` is true:

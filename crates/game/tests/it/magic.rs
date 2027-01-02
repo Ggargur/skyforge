@@ -1022,11 +1022,16 @@ fn one_ethereal_takes_no_swing_and_no_hostile_spell() {
             splash: false,
         });
     };
+    a.give_and_equip(TRAP_SWORD);
+    (a.driver).set_idles(Arc::new(crate::combat::killmove_tree()));
+    // Any blow would kill, and a killmove with it.
+    a.rt.set_actor_value(a.npc, "Health", 2.0);
     cast(&mut a, ETHEREAL);
     let health = a.rt.actor_value(a.npc, "Health").expect("health");
     cast(&mut a, BLAST);
     let swing = a.driver.player_attack(&mut a.rt, a.player, 0.0, false);
-    assert!(swing.is_none_or(|b| b.damage == 0.0));
+    assert!(swing.is_none(), "it goes through");
+    assert!(a.driver.combat.killmoves().is_empty());
     a.tick();
     assert_eq!(a.rt.actor_value(a.npc, "Health"), Some(health));
 }

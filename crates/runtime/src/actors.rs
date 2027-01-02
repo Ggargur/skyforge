@@ -667,9 +667,13 @@ impl State {
     /// (Become Ethereal: UESP "Skyrim:Become Ethereal", no damage taken,
     /// poison included).
     pub(crate) fn unharmed(&mut self, actor: GlobalFormId) -> bool {
-        self.is_ghost(actor).unwrap_or(false)
-            || self.is_invulnerable(actor)
-            || self.magic_flags(actor).ethereal
+        self.is_untouchable(actor) || self.is_invulnerable(actor)
+    }
+
+    /// Whether blows, arrows and harmful magic go through `actor`, with no
+    /// hit told and no stagger: a ghost, or one ethereal.
+    pub fn is_untouchable(&mut self, actor: GlobalFormId) -> bool {
+        self.is_ghost(actor).unwrap_or(false) || self.magic_flags(actor).ethereal
     }
 
     /// Whether an actor bleeds: its base's own record lacks the `ACBS`
