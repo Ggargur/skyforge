@@ -98,6 +98,7 @@ Done:
 
 Open:
 - `MQ201`'s embassy rooms, dossiers, prisoner and way out are not played; Ustengrav before the tomb is not walked in one run (#288)
+- The Greybeards leave High Hrothgar's courtyard only after a minute, unseen: the navmesh does not reach the load door they head for (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules: deferred kill, `SetRace` for actors, line of sight in conditions (#516)
