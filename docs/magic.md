@@ -693,7 +693,11 @@ its left hand only. Creatures have events of their own (`Spell_FireForget_*`,
 `MLh_SpellFireForget*`), read from their graphs; a fight's `weapEquip` comes
 first. A stagger, a death or paralysis ends the cast (`CastStop`,
 `InterruptCast`). A graph that never fires is waited for 1.5 s past the
-charge. Staff casts are not animated: they go on the clock.
+charge. A staff holder's graph keeps hand type 8, by which its casting
+states pick the staff's clips (`StfMagicRight_*`, `magicbehavior.hkx`), and
+casts a spell of its own with the left hand beside the staff, never both at
+once. Back to a weapon after a cast, it swings only once the graph takes an
+attack again.
 
 What it casts goes by the spell's records, and its combat style (`CSTY`):
 

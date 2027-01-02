@@ -1236,11 +1236,19 @@ impl Fighter {
         self.recovery = None;
         if equipping {
             // No attack until the weapon is out again.
-            r.equipping = true;
-            self.recovery = Some(r);
-            self.enter(Phase::Drawing);
-            self.asked = false;
+            self.wait_for_equip();
         }
+    }
+
+    /// An equip under way: no attack until the graph takes one again
+    /// ([`Fighter::recover`]).
+    fn wait_for_equip(&mut self) {
+        self.recovery = Some(Recovery {
+            equipping: true,
+            ..Recovery::default()
+        });
+        self.enter(Phase::Drawing);
+        self.asked = false;
     }
 
     /// A swing or bash starts, `cost` stamina paid for it; `played`: its
@@ -3475,16 +3483,26 @@ impl Combat {
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
                 }
-                // It swings or shoots now: the weapon is back in hand.
-                if let Some(was) = fighter.spell_hands.take()
+                // It swings or shoots now: the weapon is back in hand. A
+                // staff that cast stays as it is.
+                let hands = gear
+                    .map(|g| g.graph_hands(fighter.ranged))
+                    .unwrap_or_default();
+                if let Some(was) = fighter.spell_hands
+                    && was != hands
                     && let Some(a) = anim.as_deref_mut()
                 {
-                    let hands = gear
-                        .map(|g| g.graph_hands(fighter.ranged))
-                        .unwrap_or_default();
+                    fighter.spell_hands = None;
                     cast_graph::ready_hands(a, was, hands);
                     self.weapon_changes
                         .push((id, Some(u8::from(fighter.ranged))));
+                    // The graph takes no attack while the weapon comes
+                    // back: one sent now would be lost.
+                    if !crate::player_graph::readies_magic(hands) {
+                        fighter.wait_for_equip();
+                        ai.set_combat(id, Some(Order::Face(facing)));
+                        continue;
+                    }
                 }
             }
             if airborne {
