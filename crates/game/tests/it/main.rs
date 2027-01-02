@@ -204,4 +204,3 @@ mod word_wall_real;
 mod world_blows_real;
 mod world_map;
 mod wound_real;
-mod probe_tmp;

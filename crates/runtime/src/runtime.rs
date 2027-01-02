@@ -1178,6 +1178,16 @@ impl Runtime {
         self.run(u64::MAX, Some((start, budget)))
     }
 
+    /// [`Vm::time_natives`].
+    pub fn time_natives(&mut self, over: Option<Duration>) {
+        self.vm.time_natives(over);
+    }
+
+    /// [`Vm::take_slow_natives`].
+    pub fn take_slow_natives(&mut self) -> Vec<(String, Duration)> {
+        self.vm.take_slow_natives()
+    }
+
     /// Run scripts for up to `max_ops` instructions (deterministic).
     pub fn run_ops(&mut self, max_ops: u64) -> UpdateStats {
         self.run(max_ops, None)

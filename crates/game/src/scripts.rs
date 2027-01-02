@@ -161,6 +161,9 @@ pub struct HostConfig {
     pub activate_reach: f32,
 }
 
+/// A native call this long is logged while `frames parts` is on.
+const SLOW_NATIVE: Duration = Duration::from_millis(3);
+
 impl Default for HostConfig {
     fn default() -> Self {
         HostConfig {
@@ -1911,7 +1914,12 @@ impl ScriptHost {
             noted("script clock", 0, || self.sync_runtime(input));
             report.refs_processed = noted("script cell work", 0, || self.run_jobs());
             if let Some(rt) = self.runtime.as_mut() {
+                rt.time_natives(crate::frame_parts::watching().then_some(SLOW_NATIVE));
                 report.ops = noted("script VM", 0, || rt.update(self.cfg.vm_budget).ops);
+                for (name, took) in rt.take_slow_natives() {
+                    eprintln!("slow native {name} {:.1} ms", took.as_secs_f32() * 1e3);
+                    crate::frame_parts::note("slow natives", took, 1);
+                }
             }
             noted("script changes", 0, || self.apply_changes());
         }
