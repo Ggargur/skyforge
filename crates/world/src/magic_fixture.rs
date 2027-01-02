@@ -437,14 +437,19 @@ pub fn magic_groups(script: Option<&[u8]>) -> Vec<u8> {
             AV_HEALTH,
             AV_RESTORATION,
         )),
-        mgef(&plain(
-            ARMOR_EFFECT,
-            "Armor",
-            RECOVER,
-            34,
-            AV_DAMAGE_RESIST,
-            AV_ALTERATION,
-        )),
+        // Armor spells share a keyword (`MagicArmorSpell`), so they do
+        // not stack.
+        mgef(&Effect {
+            associated: KEYWORD,
+            ..plain(
+                ARMOR_EFFECT,
+                "Armor",
+                RECOVER,
+                34,
+                AV_DAMAGE_RESIST,
+                AV_ALTERATION,
+            )
+        }),
         mgef(&plain(
             RESIST_FROST_EFFECT,
             "ResistFrost",

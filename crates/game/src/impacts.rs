@@ -151,6 +151,18 @@ pub struct Decal {
     pub data: DecalData,
 }
 
+/// The decal a texture set (`TXST` with a `DODT`) is drawn as.
+pub(crate) fn texture_decal(world: &World<'_>, set: GlobalFormId) -> Option<Decal> {
+    read(world, set, |_, body, localized, _| {
+        let t = Txst::decode(body, localized).ok()?;
+        Some(Decal {
+            diffuse: t.textures[0].as_deref()?.to_owned(),
+            normal: t.textures[1].as_deref().map(str::to_owned),
+            data: t.decal?,
+        })
+    })
+}
+
 /// An impact (`IPCT`), read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Impact {

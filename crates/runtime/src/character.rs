@@ -445,6 +445,7 @@ impl State {
         self.actor_state(player);
         self.actor_values(player);
         self.character.look = Some(look);
+        self.dialogue.forget_speaker(player);
         // The layers' indices are the race's and sex's own: the new ones
         // start at theirs (TODO(unverified): what the original keeps).
         self.character.features.tints.clear();

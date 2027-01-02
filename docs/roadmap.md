@@ -102,7 +102,7 @@ Open:
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules: deferred kill, `SetRace` for actors, line of sight in conditions (#516)
 - Feeding and eating bodies play no animation, and no body counts as eaten (#516)
-- Story events not sent yet (bodies found, hellos) (#516)
+- Story events not sent yet (hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)
@@ -178,6 +178,7 @@ Done:
 - Weapon skill adds far more to others' blows and arrows than to the player's, and the player's Sneak counts as 10 + 0.4 x skill, by the game's settings
 - A fight on sight asks for a free line to the enemy
 - The player's critical hits by the weapon and the perks; maces ignore armor, axes cause bleeding, bash perks cast their spell
+- A race's attacks put their spells on whoever they hit: diseases and poisons; the power bash
 - People on chairs, beds and leaning get up before they draw, by the quick exit where there is one (#659)
 - A fighter finds the way between floors whose navmeshes only touch (#659)
 - A walk waits for navmesh still being read, as after a load (#459)
@@ -189,8 +190,8 @@ Done:
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); detection rules (#131, #493)
-- The sprinting power attack (Critical Charge) and the power bash (Disarming Bash) (#516)
-- The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
+- The sprinting power attack (Critical Charge); Disarming Bash's disarm (#516)
+- The stamina bar's blink, Block Runner, and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 - A killmove's victim placed beside a narrow stair still keeps the killer's height (#659)
 
@@ -220,10 +221,13 @@ Done:
 - Banishing and commanding summoned creatures
 - The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
 - NPCs' and creatures' casts are played by their graphs; casters choose wards, conjurations, cloaks, healing and range by records and style
+- Diseases are caught once, resisted and cured; the standing stones' perks, armor spells and Spell Absorption count
+- Runes laid by the player and by NPCs: set off by enemies and spells, one a caster, saved
 
 Open:
 - Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
-- Magic menu follow-ups (#313); runes and the other hazards (#516)
+- Magic menu follow-ups (#313); runes placed in dungeons, Spawn Hazard and Slow Time (#516, #129)
+- The Ritual Stone's power, and `IsHostileToActor` in perks and effects (#516)
 - NPCs' staff casts' animation (#516), ritual spells' animation, explosions scripts place around their caster (#602)
 
 ### Progression
@@ -246,11 +250,13 @@ Done:
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
 - Which line is said: reset hours and Say Once for each speaker, blocking lines as hellos, exclusive branches
 - Talking activators are talked to; objects and markers speak in scenes
+- Shout words spoken; remarks on shouts, bumps, drawn bows, swings and shots; fresh bodies found and searched
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
 - A blocking line that saying would use up, or whose script may close its choices, is not called out as a hello (#516)
 - `Say` on an object as another actor; hellos of talking activators (#516)
+- Remarks on things knocked about, held or stolen from; noises made; bodies dead before a load are not found (#516)
 
 ### Survival Mode
 

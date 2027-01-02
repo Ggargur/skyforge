@@ -521,6 +521,12 @@ pub trait Queries {
     fn crafting(&mut self) -> Option<Crafting> {
         None
     }
+    /// The skill (its actor value) that learns from a use while the "Mod
+    /// Skill Use" perk entry point is asked (`EPMagic_IsAdvanceSkill`):
+    /// None outside one (the function is then unknown).
+    fn advancing_skill(&mut self) -> Option<i32> {
+        None
+    }
     /// Whether `form` (an effect or an item) has `keyword`, for the
     /// crafting functions.
     fn form_has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
@@ -543,6 +549,11 @@ pub trait Queries {
     /// `GetOffersServicesNow`: whether the actor trades and serves at
     /// this hour and place. None: unknown.
     fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// `GetShouldAttack`: `actor` wants to attack `target` (CK wiki
+    /// "GetShouldAttack"). None: unknown.
+    fn should_attack(&mut self, actor: GlobalFormId, target: GlobalFormId) -> Option<bool> {
         None
     }
     /// `IsActorAVictim`. None: unknown.
@@ -655,15 +666,15 @@ impl Subjects {
 
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
-    1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72,
-    73, 74, 75, 77, 80, 84, 101, 102, 103, 109, 116, 117, 125, 127, 130, 131, 132, 136, 145, 149,
-    152, 159, 161, 181, 182, 185, 214, 223, 226, 249, 250, 255, 258, 259, 263, 264, 266, 277, 286,
-    288, 289, 300, 310, 313, 314, 353, 354, 359, 360, 362, 365, 372, 375, 376, 391, 402, 403, 407,
-    426, 430, 432, 448, 453, 454, 459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518, 543, 550,
-    555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 601, 605, 606,
-    610, 612, 613, 614, 616, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 651, 654, 655, 659,
-    660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715, 720, 721, 722, 724,
-    726, 730, 734,
+    1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 66, 67, 69, 70, 71,
+    72, 73, 74, 75, 77, 80, 84, 101, 102, 103, 109, 116, 117, 125, 127, 130, 131, 132, 136, 145,
+    149, 152, 159, 161, 181, 182, 185, 214, 223, 226, 249, 250, 255, 258, 259, 263, 264, 266, 274,
+    277, 286, 288, 289, 300, 310, 313, 314, 353, 354, 359, 360, 362, 365, 372, 375, 376, 391, 402,
+    403, 407, 426, 430, 432, 448, 453, 454, 459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518,
+    543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 601,
+    605, 606, 610, 612, 613, 614, 616, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 651, 654,
+    655, 659, 660, 674, 675, 678, 681, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715, 720,
+    721, 722, 724, 726, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -1107,6 +1118,7 @@ fn function(
         696 => b(on
             .and_then(|s| q.spell_skill(s))
             .is_some_and(|skill| skill == number(p1))),
+        681 => b(q.advancing_skill()? == number(p1)),
         // The crafting entry points' own functions, on what is being
         // crafted (unknown outside one).
         500 => match q.crafting()? {
@@ -1424,6 +1436,13 @@ fn function(
             Some(s) => b(q.offers_services_now(s)?),
             None => 0.0,
         },
+        66 => match (on, reference(p1, q)) {
+            (Some(s), Some(t)) => b(q.should_attack(s, t)?),
+            _ => 0.0,
+        },
+        // `IsSmallBump`: only the masters' bump remarks ask it, and the
+        // host's bumps are all walk-ins (CK wiki "IsSmallBump").
+        274 => b(on.is_some()),
         314 => match on {
             Some(s) => b(q.is_victim(s)?),
             None => 0.0,

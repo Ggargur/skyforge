@@ -279,7 +279,7 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 | Archetype | What it does |
 |---|---|
 | Value Modifier, Dual Value Modifier | With the "recover" flag: changes the actor value while it lasts (fortify, resist, weakness). Without: deals or restores the magnitude once, or every second of its duration |
-| Peak Value Modifier | Like a recovering modifier, but only the largest on a value counts (Oakflesh under Stoneflesh) |
+| Peak Value Modifier | Like a recovering modifier, but of those of one keyword on a value only the largest counts (Oakflesh under Stoneflesh); the others add up (CK wiki "Magic Effect") |
 | Absorb | Damage that the caster receives |
 | Paralysis | The actor stands still and does nothing. A paralysed player cannot move, attack or cast |
 | Calm | The actor stops fighting |
@@ -313,6 +313,24 @@ its `MGEF` names (fire, frost, shock, poison, magic), and for the elements
 again by `1 − MagicResist / 100`. The player's resistances count for at most
 `fPlayerMaxResistance` (85). A negative resistance is a weakness and raises
 the effect. Difficulty scales spell damage like weapon damage.
+
+### Spell absorption
+
+`AbsorbChance` (the Atronach Stone, Dragonskin, the Atronach perk) is the
+chance that a hostile or detrimental item from someone else does nothing, a
+disease or a poison too; a spell absorbed gives its base cost in magicka
+(UESP "Skyrim:Spell Absorption").
+
+### Diseases and poisons
+
+A race's attack may carry a spell (`RACE` `ATKD`; CK wiki "Race"), put on
+whoever the attack hits: a wolf's Rockjoint, a frostbite spider's poison, a
+dragon's tail. The chance to catch a disease is the record's own
+(`GetRandomPercent` on its `MGEF`; CK wiki "Creating a Disease Spell"), and
+`DiseaseResist` is the chance of not catching it at all (UESP "Skyrim:Resist
+Disease"). One already had is not caught again, and its conditions are not
+asked again. The player is told (`sContractedDisease`). The Cure Disease and
+Cure Poison archetypes end every disease or poison on their target.
 
 ## Shouts
 
@@ -499,6 +517,30 @@ How it runs:
 `TODO(unverified)`: the original picks the get-up clip by the pose it lies
 in (the pose matcher); the front clip (`MT_GetUpFromFront`) and the back
 clip blend here.
+
+## Runes
+
+A rune spell is one whose `PROJ` is a lobber with an alternate trigger and a
+proximity (in the masters: nine rune projectiles, 150 units, and no other).
+It lies where the aim meets what never moves, a floor or a wall, within its
+`SPIT` range in feet (20: UESP "Skyrim:Fire Rune"); with no surface there
+the player casts and pays nothing. It is drawn as the `PROJ`'s model and, on
+the surface, the decal of its texture set (`DecalRuneFire`, 169 units). One rune a caster: a new one replaces it.
+
+It goes off as the `PROJ`'s `EXPL` (radius 320 units) when an enemy comes
+within the proximity, or when a spell flies into it. Those the explosion
+reaches also get the spell's effects, its caster excepted
+(TODO(unverified)). The caster's summons and, for the player's, its
+followers do not set it off (UESP "Skyrim:Rune (effect)"). An enemy is one that fights the caster or is
+fought by it, and for the player also one that attacks it on sight
+(TODO(unverified): the original's test).
+
+An NPC that knows a rune counts it among its hostile spells and lays it at
+its foe's feet.
+
+Runes are saved (section `RUNE`) and left behind by a load door
+(TODO(unverified)). Not done: the runes placed in dungeons (`PGRE`), the
+Rune Master and Light Foot perks, and shouts setting them off.
 
 ## Wards
 

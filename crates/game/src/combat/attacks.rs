@@ -216,6 +216,8 @@ pub struct AttackInfo {
     pub damage_mult: f32,
     pub stamina_mult: f32,
     pub attack_type: Option<sky_loadorder::GlobalFormId>,
+    /// The spell it puts on whoever it hits (a disease, a poison).
+    pub spell: Option<sky_loadorder::GlobalFormId>,
 }
 
 /// The data of the attack that `event` starts, among a race's
@@ -230,11 +232,13 @@ pub fn attack_info(attacks: &[RaceAttack], event: &str, power: bool) -> AttackIn
                 1.0
             },
             attack_type: a.attack_type,
+            spell: a.spell,
         },
         None => AttackInfo {
             damage_mult: if power { 2.0 } else { 1.0 },
             stamina_mult: 1.0,
             attack_type: None,
+            spell: None,
         },
     }
 }

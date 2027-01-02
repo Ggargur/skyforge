@@ -238,6 +238,47 @@ fn plugin() -> Vec<u8> {
         0,
         &record(b"EQUP", 0, BOTH_HANDS, &sub(b"EDID", &zstr("BothHands"))),
     ));
+    // A rune: a lobber waiting for someone within 150 units, going off
+    // as [`BOOM`].
+    let mut proj = vec![0u8; 92];
+    proj[0..2].copy_from_slice(&6u16.to_le_bytes());
+    proj[2..4].copy_from_slice(&2u16.to_le_bytes());
+    proj[28..32].copy_from_slice(&150.0f32.to_le_bytes());
+    proj[36..40].copy_from_slice(&BOOM.to_le_bytes());
+    proj[72..76].copy_from_slice(&50.0f32.to_le_bytes());
+    let proj = [sub(b"EDID", &zstr("RuneProj")), sub(b"DATA", &proj)].concat();
+    f.extend(group(*b"PROJ", 0, &record(b"PROJ", 0, RUNE_PROJ, &proj)));
+    f.extend(group(
+        *b"MGEF",
+        0,
+        &mx::mgef(&mx::Effect {
+            id: RUNE_EFFECT,
+            edid: "RuneFFLocation",
+            flags: 0x5,
+            actor_value: 24,
+            resist: -1,
+            skill: -1,
+            projectile: RUNE_PROJ,
+            casting: 1,
+            delivery: 4,
+            ..mx::Effect::default()
+        }),
+    ));
+    f.extend(group(
+        *b"SPEL",
+        0,
+        &mx::spel(
+            RUNE,
+            "Rune",
+            mx::Spit {
+                casting: 1,
+                delivery: 4,
+                range: 20.0,
+                ..Default::default()
+            },
+            &[mx::effect(RUNE_EFFECT, 50.0, 0, 0, &[])],
+        ),
+    ));
     // A master spell (both hands, aimed) and a lesser power (on self).
     f.extend(group(
         *b"SPEL",
@@ -284,6 +325,9 @@ fn plugin() -> Vec<u8> {
     f
 }
 
+const RUNE_PROJ: u32 = 0x1b20;
+const RUNE_EFFECT: u32 = 0x1b21;
+const RUNE: u32 = 0x1b22;
 const BOOM: u32 = 0x1a00;
 const BOOM_THROUGH: u32 = 0x1a01;
 const BOOM_WIDE: u32 = 0x1a02;
@@ -3685,4 +3729,87 @@ fn a_calmed_guard_leaves_one_who_resists_arrest_alone() {
     });
     a.run(2.0, |_, _| false);
     assert_eq!(target(&a), None);
+}
+
+/// A rune lies on the floor the player looks at, one at a time, and goes
+/// off for an enemy that comes near or a spell that flies into it, not for
+/// one who means no harm.
+#[test]
+fn a_rune_waits_for_an_enemy_or_a_shot() {
+    let laid = Vec3::new(200.0, 0.0, 0.0);
+    let down = laid - Vec3::Z * 90.0;
+    for (hostile, shot) in [(false, false), (true, false), (false, true)] {
+        let mut a = arena(bare, laid);
+        a.collision = Some(flat());
+        a.tick();
+        let player = a.rt.player();
+        a.spell(HAND_RIGHT, RUNE);
+        let cast = |a: &mut Arena, dir| {
+            let c = &mut a.driver.combat;
+            c.player_cast(&a.rt, HAND_RIGHT).expect("cast");
+            a.run(1.0, |_, _| false);
+            let from = a.player + Vec3::Z * 90.0;
+            a.driver.player_cast_release(
+                &mut a.rt,
+                a.collision.as_ref(),
+                a.player,
+                from,
+                dir,
+                HAND_RIGHT,
+            )
+        };
+        // Nothing within the range: nothing cast, nothing paid.
+        assert_eq!(cast(&mut a, Vec3::Z), Err(NoCast::NoSurface));
+        close(a.av(player, "Magicka"), 200.0);
+        if hostile {
+            a.rt.set_actor_value(a.npc, "Aggression", 3.0);
+        }
+        // The one far off is replaced by the one at the NPC's feet.
+        cast(&mut a, Vec3::new(-200.0, 0.0, -90.0)).expect("goes");
+        cast(&mut a, down).expect("goes");
+        if shot {
+            let states = a.driver.combat.rune_states();
+            assert_eq!(states.len(), 1);
+            assert!(Vec3::from(states[0].at).distance(laid) < 1.0);
+        }
+        a.run(0.5, |_, _| false);
+        if shot {
+            assert_eq!(a.driver.combat.rune_states().len(), 1);
+            a.spell(HAND_RIGHT, mx::FIREBOLT);
+            cast(&mut a, down).expect("goes");
+            a.run(0.5, |_, _| false);
+        }
+        let went = hostile || shot;
+        assert_eq!(a.driver.combat.rune_states().is_empty(), went, "{hostile}");
+        assert_eq!(a.av(a.npc, "Health") < 500.0, went, "{hostile} {shot}");
+        assert_eq!(a.av(player, "Health"), 10_000.0);
+    }
+}
+
+/// An NPC that knows a rune lays it at its foe's feet.
+#[test]
+fn an_npc_lays_a_rune_at_its_foes_feet() {
+    let mut a = arena(bare, Vec3::new(300.0, 0.0, 0.0));
+    a.collision = Some(flat());
+    a.rt.add_spell(a.npc, id(RUNE));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    let player = a.rt.player();
+    a.run(8.0, |a, _| a.av(a.rt.player(), "Health") < 10_000.0);
+    assert!(a.av(player, "Health") < 10_000.0);
+    assert_eq!(a.av(a.npc, "Health"), 500.0);
+}
+
+/// A floor at 0.
+fn flat() -> CollisionWorld {
+    let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: not found")));
+    let mut w = CollisionWorld::new(source, 1, sky_physics::LayerMask::CHARACTER_DEFAULT);
+    w.add_terrain(
+        1,
+        glam::Vec2::new(-2048.0, -2048.0),
+        vec![0.0; 33 * 33],
+        [false; 4],
+    );
+    assert!(w.settle(std::time::Duration::from_secs(5)));
+    w
 }

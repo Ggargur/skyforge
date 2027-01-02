@@ -255,6 +255,12 @@ pub(crate) struct Ambient {
     /// `PKDT` interrupt flags by package (record data; None for one that
     /// cannot be read).
     package_flags: BTreeMap<GlobalFormId, Option<u16>>,
+    /// The actors listed last, for what the player does between looks
+    /// ([`crate::remarks`]).
+    pub(crate) near: Vec<Nearby>,
+    /// The bodies nobody has found, with their killers
+    /// ([`crate::bodies`]).
+    pub(crate) bodies: Vec<(GlobalFormId, Option<GlobalFormId>)>,
     /// The pauses of the barks of events ([`crate::barks`]).
     pub(crate) barks: crate::barks::Barks,
 }
@@ -276,6 +282,8 @@ impl Ambient {
         self.speaking.clear();
         self.overrides.clear();
         self.package_flags.clear();
+        self.near.clear();
+        self.bodies.clear();
         self.barks.clear();
     }
 
@@ -453,13 +461,20 @@ impl State {
         if self.dialogue.with.is_some() {
             return;
         }
+        let now = &nearby[..nearby.len().min(MAX_ACTORS)];
+        let bumped = crate::remarks::bumped(&self.ambient.near, now);
+        self.ambient.near = now.to_vec();
+        if let Some(actor) = bumped {
+            self.remark_on(crate::remarks::Deed::Bump(actor));
+        }
         self.social_update(dt, nearby);
         for n in nearby.iter().take(MAX_ACTORS) {
             if !n.distance.is_finite() || self.is_dead(n.actor) == Some(true) {
                 continue;
             }
             let room = self.ambient.speaking.len() < MAX_LINES
-                && !self.ambient.speaking.contains(&n.actor);
+                && !self.ambient.speaking.contains(&n.actor)
+                && !self.dialogue.speaks_a_shout(n.actor);
             let mut own = match self.ambient.actors.remove(&n.actor) {
                 Some(o) => o,
                 None => {

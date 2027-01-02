@@ -32,7 +32,9 @@
 //!   `base × (min + Block / 100 × (max − min))`, where `base` is half the
 //!   shield's armor rating or the weapon's damage, and `min`..`max` is
 //!   0.05..0.25 for NPCs and 0.1..0.25 for the player ([`BashSettings`]).
-//!   Power bashes need a perk and are not done.
+//!   With `PowerBashPerk` and the key held, the player's is a power bash:
+//!   three times the damage for `fStaminaPowerBashBase` (55). NPCs make
+//!   none.
 //! - A power attack costs `40 + 2 × weight` stamina; without stamina it is
 //!   a normal attack.
 //! - Difficulty ([`Difficulty`], Adept by default) multiplies the health
@@ -179,6 +181,8 @@ pub mod console_strike;
 mod critical;
 mod hull;
 pub use blast::WentOff;
+mod runes;
+pub use runes::Lying;
 pub mod detection;
 pub mod hazards;
 pub mod killmove;
@@ -414,6 +418,12 @@ pub fn worn_reduction_of(armor: &[WornArmor], light: f32, heavy: f32, player: bo
 /// What worn armor takes off when skill at 100 adds `factor` times a
 /// piece's rating ([`armor_rating`]).
 pub fn worn_reduction_with(armor: &[WornArmor], light: f32, heavy: f32, factor: f32) -> f32 {
+    let (rating, pieces) = worn_rating(armor, light, heavy, factor);
+    armor_reduction(rating, pieces)
+}
+
+/// The rating of the worn armor and how many pieces have one.
+fn worn_rating(armor: &[WornArmor], light: f32, heavy: f32, factor: f32) -> (f32, usize) {
     let mut rating = 0.0;
     let mut pieces = 0;
     for a in armor {
@@ -424,7 +434,7 @@ pub fn worn_reduction_with(armor: &[WornArmor], light: f32, heavy: f32, factor: 
         rating += armor_rating(a.rating, skill, factor);
         pieces += 1;
     }
-    armor_reduction(rating, pieces)
+    (rating, pieces)
 }
 
 /// The game settings of a weapon block (`GMST`; the vanilla values by
@@ -492,6 +502,8 @@ pub fn shield_block(s: &BlockSettings, rating: f32, block_skill: f32, power: boo
 pub struct BashSettings {
     /// `fStaminaBashBase`: what a bash costs.
     pub stamina: f32,
+    /// `fStaminaPowerBashBase`: what a power bash costs (55).
+    pub power_stamina: f32,
     /// `fCombatBashReach`, in units.
     pub reach: f32,
     /// `fShieldBashMin`..`fShieldBashMax`: an NPC's shield bash.
@@ -508,6 +520,7 @@ impl Default for BashSettings {
     fn default() -> Self {
         BashSettings {
             stamina: 35.0,
+            power_stamina: 55.0,
             reach: 141.0,
             shield: (0.05, 0.25),
             shield_pc: (0.1, 0.25),
@@ -1558,6 +1571,7 @@ impl CombatConfig {
                 "fDamageSkillMax",
                 "fDamagePCSkillMin",
                 "fDamagePCSkillMax",
+                "fStaminaPowerBashBase",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -1581,6 +1595,7 @@ impl CombatConfig {
             },
             bash: BashSettings {
                 stamina: or(8, d.bash.stamina),
+                power_stamina: or(48, d.bash.power_stamina),
                 reach: v[9].filter(|r| *r > 0.0).unwrap_or(d.bash.reach),
                 shield: pair(10, d.bash.shield),
                 shield_pc: pair(12, d.bash.shield_pc),
@@ -1820,6 +1835,8 @@ pub struct Combat {
     spells: magic::Spells,
     /// What stays on the ground ([`hazards`]).
     hazards: hazards::Hazards,
+    /// The runes laid ([`runes`]).
+    runes: runes::Runes,
     /// The spells on things that break now ([`objects`]).
     on_things: objects::OnThings,
     pub player: PlayerFight,
@@ -1901,6 +1918,7 @@ impl Combat {
             arrows: Arrows::default(),
             spells: Default::default(),
             hazards: Default::default(),
+            runes: Default::default(),
             on_things: Default::default(),
             player: PlayerFight::default(),
             stealth: Stealth::default(),
@@ -2406,6 +2424,7 @@ impl Combat {
         // What was about to go off stays where it was.
         self.spells.blasts.clear();
         self.hazards.clear();
+        self.runes.clear();
         self.on_things.clear();
     }
 
@@ -4267,6 +4286,7 @@ impl Combat {
         }
         self.magic(ai, scales, rt, (player_id, player), collision, dt);
         self.fly(ai, scales, rt, (player_id, player), collision, dt);
+        self.rune_step(ai, rt, (player_id, player));
         self.explosions(ai, scales, rt, (player_id, player), collision);
         self.hazard_step(ai, rt, (player_id, player), collision, dt);
         self.on_things.pass(dt);
@@ -4345,6 +4365,7 @@ impl Combat {
             spare: None,
             flown: a.trap.is_none(),
             draw: true,
+            carries: None,
         });
     }
 
@@ -4599,6 +4620,10 @@ impl Combat {
     ) -> Option<Blow> {
         let info = self.attack_info(rt, attacker, swing, power);
         rt.set_attack_type(attacker, info.attack_type);
+        // The attack's own spell (`ATKD`; CK wiki "Race": "applied to the
+        // target hit by that attack"). TODO(unverified): on a blocked hit
+        // too, and an area one on the one hit alone.
+        let spell = info.spell.and_then(|s| rt.magic_item(s));
         let mut last = None;
         for &hand in hands {
             let (raw, source) = self.swing(rt, attacker, hand, info.damage_mult);
@@ -4618,6 +4643,13 @@ impl Combat {
             ));
             if rt.is_dead(target) {
                 break;
+            }
+            if let Some(item) = &spell
+                && last
+                    .as_ref()
+                    .is_some_and(|b| b.outcome != HitOutcome::Ignored)
+            {
+                self.touch(rt, attacker, target, item, None, false);
             }
         }
         rt.set_attack_type(attacker, None);
@@ -4795,7 +4827,7 @@ impl Combat {
 
     /// What `actor` carries on its body and in its hands weighs, after
     /// its perks on each armor piece ("Mod Armor Weight": Conditioning,
-    /// Unhindered). The Steed Stone's perk is not given yet (#516).
+    /// Unhindered, the Steed Stone's).
     pub fn worn_weight(&self, rt: &Runtime, actor: GlobalFormId) -> f32 {
         use sky_records::perk::entry_point::MOD_ARMOR_WEIGHT;
         let Some(gear) = self.gear.get(&actor) else {
@@ -5133,8 +5165,8 @@ impl Combat {
 
     /// The share of a hit `target`'s worn armor takes off.
     fn armor_of(&self, rt: &Runtime, target: GlobalFormId) -> f32 {
-        match self.gear.get(&target) {
-            Some(g) => worn_reduction_with(
+        let (rating, pieces) = self.gear.get(&target).map_or((0.0, 0), |g| {
+            worn_rating(
                 &perked_armor(rt, target, &g.armor),
                 rt.actor_value(target, "lightarmor").unwrap_or(0.0),
                 rt.actor_value(target, "heavyarmor").unwrap_or(0.0),
@@ -5143,9 +5175,9 @@ impl Combat {
                 } else {
                     self.config.armor_skill.0
                 },
-            ),
-            None => 0.0,
-        }
+            )
+        });
+        armor_reduction(rating + damage_resist(rt, target), pieces)
     }
 
     /// The player lets go of its draw, its block and what it casts (a
@@ -5502,6 +5534,11 @@ impl Combat {
         Ok(())
     }
 
+    /// Whether the player has a bow drawn or is drawing it.
+    pub fn player_drawing(&self) -> bool {
+        self.player.draw.is_some()
+    }
+
     /// The player looses from `from` along `dir`: one arrow leaves its
     /// inventory and flies with the power of the draw. A bow loosed
     /// before the arrow is nocked, or a crossbow before it is loaded
@@ -5556,6 +5593,7 @@ impl Combat {
         rt.end_ethereal(player);
         let left = rt.item_count(player, ammo.form);
         let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
+        rt.remark_on_player(sky_runtime::remarks::Deed::Shoot);
         Ok(Shot {
             power,
             raw,
@@ -6206,6 +6244,14 @@ fn perked_armor(rt: &Runtime, wearer: GlobalFormId, armor: &[WornArmor]) -> Vec<
             a
         })
         .collect()
+}
+
+/// The armor points of spells, abilities and stones (`DamageResist`:
+/// Oakflesh, the Lord Stone; UESP "Skyrim:Armor": they add to the
+/// rating).
+pub(crate) fn damage_resist(rt: &Runtime, actor: GlobalFormId) -> f32 {
+    let r = rt.actor_value(actor, "damageresist").unwrap_or(0.0);
+    if r.is_finite() { r.max(0.0) } else { 0.0 }
 }
 
 /// Reach of `actor`'s weapon (or fists) in units, at its scale.

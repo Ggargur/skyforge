@@ -82,7 +82,7 @@ pub fn refuses_give(
     let weight = catalog
         .get(world, names, form)
         .map_or(0.0, |i| i.info.weight);
-    let carried = carried_weight(catalog, world, names, &rt.inventory(actor));
+    let carried = carried_weight(catalog, world, names, rt, actor);
     // A save from before the race's was read has none: the player's.
     let max = rt
         .actor_value(actor, "carryweight")

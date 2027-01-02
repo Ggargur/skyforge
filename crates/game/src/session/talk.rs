@@ -508,7 +508,7 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// How many lines said outside the dialogue menu had the player as
-    /// speaker.
+    /// speaker, its own shouts' words aside.
     pub fn player_lines(&self) -> u32 {
         self.player_lines
     }
@@ -534,6 +534,24 @@ impl<A: AudioOut> Session<A> {
             let names = self.names.as_ref();
             let speaker = lines[0].speaker;
             let lines = dialogue::spoken(rt, names, lines);
+            if stage.shout {
+                // The words of one shout follow each other; one mouth:
+                // they cut whatever else the shouter says.
+                let sounding = self
+                    .scripted
+                    .iter_mut()
+                    .find(|s| s.speaker == speaker && s.stage.shout);
+                if let Some(s) = sounding {
+                    s.conversation.append(lines);
+                    rt.say_finished(id);
+                    continue;
+                }
+                self.cut_scripted(|s| s.speaker == speaker);
+            }
+            let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
+                return;
+            };
+            let names = self.names.as_ref();
             if self.scripted.len() >= MAX_SCRIPTED {
                 for l in &lines {
                     rt.dialogue_line_ended(&l.line);
@@ -546,14 +564,9 @@ impl<A: AudioOut> Session<A> {
                 _ => None,
             }
             .unwrap_or_default();
-            self.scripted.push(Scripted::new(
-                id,
-                speaker,
-                name,
-                lines,
-                stage,
-                self.line_pause,
-            ));
+            let pause = if stage.shout { 0.0 } else { self.line_pause };
+            self.scripted
+                .push(Scripted::new(id, speaker, name, lines, stage, pause));
         }
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
@@ -599,7 +612,7 @@ impl<A: AudioOut> Session<A> {
                         ..
                     } => {
                         eprintln!("say {:08x}: {text:?}", s.speaker.local_id());
-                        self.player_lines += u32::from(s.speaker == me);
+                        self.player_lines += u32::from(s.speaker == me && !s.stage.shout);
                         s.show(&text, forced, output);
                         s.voice = match (self.audio.as_mut(), &voice, mouth) {
                             (Some(audio), Some(v), Some(at)) => {
@@ -962,6 +975,7 @@ mod tests {
             target,
             face_target: true,
             in_head: false,
+            shout: false,
             dying: false,
             cuts: None,
         };
