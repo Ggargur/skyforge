@@ -375,6 +375,11 @@ pub struct WeaponInfo {
     pub flags: u16,
     /// `CRDT` critical damage.
     pub crit_damage: u16,
+    /// `CRDT` "% Mult": what the weapon multiplies the critical chance by.
+    pub crit_mult: f32,
+    /// `CRDT` effect (`SPEL`), and whether it is only for one killed.
+    pub crit_effect: Option<GlobalFormId>,
+    pub crit_on_death: bool,
     /// `DNAM` range, in units: how near and how far the AI uses a ranged
     /// weapon.
     pub range_min: f32,
@@ -2209,6 +2214,9 @@ impl World<'_> {
                         stagger: st.stagger,
                         flags: st.flags,
                         crit_damage: w.crit.map_or(0, |c| c.damage),
+                        crit_mult: w.crit.map_or(0.0, |c| c.percent_mult),
+                        crit_effect: w.crit.and_then(|c| resolve(c.effect)),
+                        crit_on_death: w.crit.is_some_and(|c| c.flags & 1 != 0),
                         range_min: st.range_min,
                         range_max: st.range_max,
                         enchantment: w.enchantment.and_then(resolve),

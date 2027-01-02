@@ -2359,6 +2359,11 @@ impl Runtime {
         lock(&self.shared).perk_value(owner, entry_point, value, tabs)
     }
 
+    /// A number in `0..1` from the game's generator (a critical hit's roll).
+    pub fn random_fraction(&self) -> f32 {
+        lock(&self.shared).random_fraction()
+    }
+
     /// The spells `owner`'s perks apply at an entry point ("Apply Combat
     /// Hit Spell"...).
     pub fn perk_spells(

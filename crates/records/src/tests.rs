@@ -81,8 +81,9 @@ fn weap_core_fields_and_unknown_kept() {
     crdt.extend([0, 0]);
     crdt.extend(f(1.5));
     crdt.extend([1, 0, 0, 0]);
+    crdt.extend(1u32.to_le_bytes()); // padding with data
     crdt.extend(0x77u32.to_le_bytes());
-    crdt.extend([0u8; 8]);
+    crdt.extend([0u8; 4]);
     let bytes = rec(
         b"WEAP",
         0x12EB7,

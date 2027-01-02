@@ -276,6 +276,11 @@ pub trait Queries {
         let _ = actor;
         false
     }
+    /// `IsUndead`. None: not an actor, or unknown.
+    fn is_undead(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let _ = actor;
+        None
+    }
     /// `IsInFavorState`.
     fn is_in_favor_state(&mut self, actor: GlobalFormId) -> bool {
         let _ = actor;
@@ -1129,6 +1134,7 @@ fn function(
             None => 0.0,
         },
         453 => on_ref(q, &|q, s| b(q.is_player_teammate(s))),
+        715 => b(q.is_undead(on?)?),
         503 => match on {
             Some(s) => b(q.allows_world_interactions(s)?),
             None => 0.0,

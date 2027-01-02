@@ -515,6 +515,8 @@ pub struct Session<A: AudioOut> {
     sneaking: bool,
     /// `sSneakHidden` and `sSneakDetected`, once the string tables are in.
     stealth_words: Option<[Arc<str>; 2]>,
+    /// `sCriticalStrike`, once the string tables are in.
+    critical_words: Option<Arc<str>>,
     /// First or third person (F, the mouse wheel), and the zoom
     /// ([`crate::view`]).
     view: crate::view::View,
@@ -922,6 +924,7 @@ impl<A: AudioOut> Session<A> {
             torch: false,
             sneaking: false,
             stealth_words: None,
+            critical_words: None,
             view: crate::view::View {
                 third_person: config.third_person,
                 zoom: crate::view::clamp_zoom(config.camera_zoom),
