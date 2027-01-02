@@ -493,19 +493,26 @@ impl<A: AudioOut> Session<A> {
             return;
         }
         // A beast has no character menus or maps (UESP "Skyrim:Lycanthropy",
-        // https://en.uesp.net/wiki/Skyrim:Lycanthropy). TODO(unverified):
-        // Dawnguard's character key opens the werewolf perk tree instead.
+        // https://en.uesp.net/wiki/Skyrim:Lycanthropy, and "Skyrim:Vampire
+        // Lord"). The vampire lord keeps its favorites, where its powers
+        // and "Revert Form" are; the werewolf has none. TODO(unverified):
+        // Dawnguard's character key opens the beast's perk tree instead.
         let menu = matches!(
             action,
             KeyAction::Inventory
-                | KeyAction::Magic
-                | KeyAction::Favorites
-                | KeyAction::Hotkey(_)
                 | KeyAction::Skills
                 | KeyAction::Map
                 | KeyAction::Tween
         );
-        if menu && self.runtime().is_some_and(|rt| rt.beast_form()) {
+        let magic = matches!(
+            action,
+            KeyAction::Magic | KeyAction::Favorites | KeyAction::Hotkey(_)
+        );
+        if (menu || magic)
+            && self
+                .runtime()
+                .is_some_and(|rt| rt.beast_form() && (menu || rt.hands_only()))
+        {
             return;
         }
         match action {

@@ -820,7 +820,8 @@ nothing on it.
 `sky_runtime::race_switch`): the body, its behaviour graph, the race's
 spells and starting values change, the character's own race comes back with
 the way back, and what was worn is put on again. `Game.SetBeastForm` takes
-away the character menus and the map. The werewolf's claws are its graph's
+away the character menus and the map (the vampire lord keeps magic and
+favorites, by its race's equipment flags). The werewolf's claws are its graph's
 `AttackStartRight` and `AttackStartLeft`, taken with `IsAttacking` set.
 
 What a beast may activate is its perk's "Filter Activation" (entry point

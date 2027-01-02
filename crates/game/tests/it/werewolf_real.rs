@@ -41,7 +41,7 @@ fn the_player_turns_werewolf_and_back() {
     }
     let rt = r.session.runtime_mut().expect("runtime");
     assert_eq!(rt.actor_race(player), Some(BEAST));
-    assert!(rt.beast_form());
+    assert!(rt.beast_form() && rt.hands_only());
     assert!(!rt.inventory(player).equipped.contains(&CUIRASS));
     // Feeding: the perk's choice on a body, once.
     r.console("prid 0007f42c");

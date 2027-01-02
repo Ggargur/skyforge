@@ -1954,6 +1954,11 @@ impl Runtime {
         lock(&self.shared).race_switch.beast
     }
 
+    /// Whether the player's race takes no weapon or spell (the werewolf).
+    pub fn hands_only(&self) -> bool {
+        lock(&self.shared).hands_only()
+    }
+
     /// The name of the player's character, cut to what the menu takes.
     pub fn set_player_name(&mut self, name: &str) {
         lock(&self.shared).character.name = name

@@ -21,6 +21,7 @@
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
+use sky_esp::Subrecords;
 
 use crate::natives::{Native, boolean, form_arg, this_ref};
 use crate::state::{Command, State};
@@ -101,6 +102,23 @@ impl State {
             self.move_race_gifts(Some(was), to, false);
         }
         true
+    }
+
+    /// Whether the player's race wields nothing but its hands: no bit but
+    /// the first of `RACE` `VNAM`'s thirteen equipment flags (xEdit). The
+    /// werewolf's does; the vampire lord's has bit 10 beside it.
+    pub(crate) fn hands_only(&mut self) -> bool {
+        let Some(race) = self.actor_race(self.player) else {
+            return false;
+        };
+        let flags = self.world.with_record(race, |_, body| {
+            Subrecords::new(body.data())
+                .filter_map(Result::ok)
+                .find(|s| &s.signature.0 == b"VNAM")
+                .and_then(|s| s.data.first_chunk().copied())
+                .map(u32::from_le_bytes)
+        });
+        matches!(flags, Some(Ok(Some(f))) if f & 0x1fff == 1)
     }
 
     /// `body` was fed on.
