@@ -142,7 +142,9 @@ pub fn world_state(
         bodies: collision.map(|c| c.body_states()).unwrap_or_default(),
         ragdolls,
         summons,
-        runes: ai.map(|a| a.driver.combat.rune_states()).unwrap_or_default(),
+        runes: ai
+            .map(|a| a.driver.combat.rune_states())
+            .unwrap_or_default(),
     }
 }
 

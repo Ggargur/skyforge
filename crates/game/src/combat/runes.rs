@@ -143,7 +143,11 @@ pub(super) fn surface(
     let range = (item.range * FEET).min(super::magic::MAX_SPELL_RANGE);
     let hit = collision?.fixed_hit(from, dir, range)?;
     let normal = hit.normal.try_normalize()?;
-    let normal = if normal.dot(dir) > 0.0 { -normal } else { normal };
+    let normal = if normal.dot(dir) > 0.0 {
+        -normal
+    } else {
+        normal
+    };
     Some((from + dir * hit.distance, normal))
 }
 
@@ -214,7 +218,9 @@ impl Combat {
         let fights = |a: GlobalFormId, b: GlobalFormId| {
             self.fighters.get(&a).is_some_and(|f| f.target == Some(b))
         };
-        fights(id, caster) || fights(caster, id) || (caster == player && rt.attacks_player_on_sight(id))
+        fights(id, caster)
+            || fights(caster, id)
+            || (caster == player && rt.attacks_player_on_sight(id))
     }
 
     /// Sets off the runes in `gone` (keys), each as its explosion.

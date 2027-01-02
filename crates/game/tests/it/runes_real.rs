@@ -46,7 +46,10 @@ fn a_fire_rune_lies_on_the_floor_and_is_kept_by_a_save() {
     assert_eq!(lying(&r), 1);
     let drawn = r.session.ai().expect("the AI").driver.combat.runes();
     let model = drawn.filter_map(|d| d.model).collect::<Vec<_>>();
-    assert!(model[0].to_ascii_lowercase().contains("runefire"), "{model:?}");
+    assert!(
+        model[0].to_ascii_lowercase().contains("runefire"),
+        "{model:?}"
+    );
     r.quicksave();
     r.quickload();
     r.wait(60);

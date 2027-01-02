@@ -791,7 +791,9 @@ pub(super) fn reach_of_spell(rt: &Runtime, item: &MagicItem) -> f32 {
     let ok = |r: f32| r.is_finite() && r > 0.0;
     let r = match item.delivery {
         // A rune's `SPIT` range is in feet.
-        delivery::TARGET_LOCATION if proj.as_ref().is_some_and(|p| p.lays_rune()) => item.range * FEET,
+        delivery::TARGET_LOCATION if proj.as_ref().is_some_and(|p| p.lays_rune()) => {
+            item.range * FEET
+        }
         delivery::CONTACT => return TOUCH_REACH,
         delivery::SELF => return 0.0,
         _ => proj
