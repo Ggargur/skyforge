@@ -54,3 +54,53 @@ fn a_stones_perk_comes_and_goes_with_its_ability() {
     rt.remove_spell(me, id(STEED));
     assert!(!rt.has_perk(me, id(STEED_PERK)));
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn peak_modifiers_of_other_keywords_add_and_armor_points_count() {
+    let Some(mut g) = start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    let s = &mut g.session;
+    let av = |s: &sky_game::session::Session<_>, name| {
+        let rt = s.runtime().expect("scripts");
+        rt.actor_value(rt.player(), name).unwrap_or(0.0)
+    };
+    let before = av(s, "damageresist");
+    // Oakflesh under Stoneflesh (one keyword): the larger, 60; the Lord
+    // Stone's 50 (a plain modifier) with it.
+    s.console("player.addspell 0005ad5c");
+    s.console("player.addspell 0005ad5d");
+    s.console("player.addspell 000e5f58");
+    let runtime = s.runtime_mut().expect("scripts");
+    let me = runtime.player();
+    for spell in [0x05ad5c, 0x05ad5d] {
+        let item = runtime
+            .magic_item(GlobalFormId::new(0, spell))
+            .expect("the spell");
+        runtime.apply_magic(sky_runtime::magic::Cast {
+            item: &item,
+            target: me,
+            caster: Some(me),
+            seconds: None,
+            splash: false,
+        });
+    }
+    assert_eq!(av(s, "damageresist") - before, 110.0);
+    // The Atronach Stone and Dragonskin, no keyword: 100 (UESP
+    // "Skyrim:Spell Absorption").
+    s.console("player.addspell 000e5f51");
+    assert_eq!(av(s, "absorbchance"), 50.0);
+    let rt = s.runtime_mut().expect("scripts");
+    let skin = rt
+        .magic_item(GlobalFormId::new(0, 0x0aa022))
+        .expect("Dragonskin");
+    rt.apply_magic(sky_runtime::magic::Cast {
+        item: &skin,
+        target: me,
+        caster: Some(me),
+        seconds: None,
+        splash: false,
+    });
+    assert_eq!(av(s, "absorbchance"), 100.0);
+}

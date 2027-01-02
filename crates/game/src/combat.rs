@@ -414,6 +414,12 @@ pub fn worn_reduction_of(armor: &[WornArmor], light: f32, heavy: f32, player: bo
 /// What worn armor takes off when skill at 100 adds `factor` times a
 /// piece's rating ([`armor_rating`]).
 pub fn worn_reduction_with(armor: &[WornArmor], light: f32, heavy: f32, factor: f32) -> f32 {
+    let (rating, pieces) = worn_rating(armor, light, heavy, factor);
+    armor_reduction(rating, pieces)
+}
+
+/// The rating of the worn armor and how many pieces have one.
+fn worn_rating(armor: &[WornArmor], light: f32, heavy: f32, factor: f32) -> (f32, usize) {
     let mut rating = 0.0;
     let mut pieces = 0;
     for a in armor {
@@ -424,7 +430,7 @@ pub fn worn_reduction_with(armor: &[WornArmor], light: f32, heavy: f32, factor: 
         rating += armor_rating(a.rating, skill, factor);
         pieces += 1;
     }
-    armor_reduction(rating, pieces)
+    (rating, pieces)
 }
 
 /// The game settings of a weapon block (`GMST`; the vanilla values by
@@ -5142,8 +5148,8 @@ impl Combat {
 
     /// The share of a hit `target`'s worn armor takes off.
     fn armor_of(&self, rt: &Runtime, target: GlobalFormId) -> f32 {
-        match self.gear.get(&target) {
-            Some(g) => worn_reduction_with(
+        let (rating, pieces) = self.gear.get(&target).map_or((0.0, 0), |g| {
+            worn_rating(
                 &perked_armor(rt, target, &g.armor),
                 rt.actor_value(target, "lightarmor").unwrap_or(0.0),
                 rt.actor_value(target, "heavyarmor").unwrap_or(0.0),
@@ -5152,9 +5158,9 @@ impl Combat {
                 } else {
                     self.config.armor_skill.0
                 },
-            ),
-            None => 0.0,
-        }
+            )
+        });
+        armor_reduction(rating + damage_resist(rt, target), pieces)
     }
 
     /// The player lets go of its draw, its block and what it casts (a
@@ -6215,6 +6221,14 @@ fn perked_armor(rt: &Runtime, wearer: GlobalFormId, armor: &[WornArmor]) -> Vec<
             a
         })
         .collect()
+}
+
+/// The armor points of spells, abilities and stones (`DamageResist`:
+/// Oakflesh, the Lord Stone; UESP "Skyrim:Armor": they add to the
+/// rating).
+pub(crate) fn damage_resist(rt: &Runtime, actor: GlobalFormId) -> f32 {
+    let r = rt.actor_value(actor, "damageresist").unwrap_or(0.0);
+    if r.is_finite() { r.max(0.0) } else { 0.0 }
 }
 
 /// Reach of `actor`'s weapon (or fists) in units, at its scale.

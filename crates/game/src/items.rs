@@ -456,7 +456,7 @@ pub fn player_info(
         encumbrance: carried_weight(catalog, world, names, rt, me),
         max_encumbrance: max_carry_weight(rt),
         gold: inv.items.get(&gold_of(rt)).copied().unwrap_or(0),
-        armor,
+        armor: armor + crate::combat::damage_resist(rt, me),
         damage,
         health: av("Health"),
         magicka: av("Magicka"),

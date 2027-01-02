@@ -60,7 +60,8 @@
 //!   stamina). A dual one does the same to its second value at its
 //!   weight. An absorb gives the caster what it took.
 //! - **Peak Value Modifier**: like a recovering modifier, but of several
-//!   on one value only the largest counts.
+//!   of one keyword (the `MGEF`'s associated form) on one value only the
+//!   largest counts; the others add up (CK wiki "Magic Effect").
 //! - **Paralysis**, **Calm**, **Demoralize** (fear), **Frenzy**,
 //!   **Light**, **Cloak**, **Summon Creature**: the game reads them from
 //!   [`Runtime::magic_flags`](crate::Runtime::magic_flags), [`Runtime::cloaks`](crate::Runtime::cloaks) and the events.
@@ -2235,6 +2236,10 @@ impl State {
             return out;
         }
         let ability = c.item.kind == MagicKind::Spell && c.item.spell_type == spell_type::ABILITY;
+        if self.absorbs(&c) {
+            out.kept_off += 1;
+            return out;
+        }
         // A disease is had or not: one had already is not caught again,
         // and Resist Disease is the chance of not catching it (UESP
         // "Skyrim:Resist Disease"). Its effects' own conditions are the
@@ -2516,6 +2521,32 @@ impl State {
             self.spell_experience(&c);
         }
         out
+    }
+
+    /// Whether the target's Spell Absorption takes all of what reaches
+    /// it from elsewhere: its `AbsorbChance` is the chance, and a spell
+    /// absorbed gives its base cost in magicka (UESP "Skyrim:Spell
+    /// Absorption": diseases, poisons and enchantments too, a spell on
+    /// oneself never). TODO(unverified): that a concentration spell is
+    /// asked at each of its ticks, and gives the ticks' share.
+    fn absorbs(&mut self, c: &Cast<'_>) -> bool {
+        if c.caster == Some(c.target)
+            || c.item.kind == MagicKind::Potion
+            || !(c.item.effects.iter()).any(|e| e.def.hostile() || e.def.detrimental())
+        {
+            return false;
+        }
+        let chance = self.av_get(c.target, "absorbchance").unwrap_or(0.0);
+        if !(chance > 0.0 && ((self.next_random() % 100) as f32) < chance) {
+            return false;
+        }
+        if c.item.kind == MagicKind::Spell {
+            let cost = c.item.base_cost() * c.seconds.unwrap_or(1.0);
+            if cost.is_finite() && cost > 0.0 {
+                self.av_restore(c.target, MAGICKA, cost);
+            }
+        }
+        true
     }
 
     /// Ends what the cure `kind` cures on `target`.
@@ -2858,6 +2889,7 @@ impl State {
 
     /// Makes the temporary modifiers of `actor`'s values from the effects
     /// on it: the sum of the recovering modifiers, and of the peak ones
+    /// of a keyword
     /// on a value the largest each way.
     pub(crate) fn recompute_temporary(&mut self, actor: GlobalFormId) {
         let effects: Vec<(GlobalFormId, f32)> = self
@@ -2866,7 +2898,7 @@ impl State {
             .map(|e| (e.effect, e.magnitude))
             .collect();
         let mut sums: BTreeMap<&'static str, f32> = BTreeMap::new();
-        let mut peaks: BTreeMap<(&'static str, bool), f32> = BTreeMap::new();
+        let mut peaks: BTreeMap<(&'static str, bool, GlobalFormId), f32> = BTreeMap::new();
         for (effect, magnitude) in effects {
             let Some(def) = self.magic_effect(effect) else {
                 continue;
@@ -2883,15 +2915,23 @@ impl State {
                     continue;
                 };
                 let x = magnitude * weight;
-                if def.archetype == archetype::PEAK_VALUE_MODIFIER {
-                    let p = peaks.entry((av, def.detrimental())).or_insert(0.0);
+                // A peak modifier's form is a keyword for those it does
+                // not stack with (CK wiki "Magic Effect"); one without,
+                // as one of another keyword, adds up.
+                // TODO(unverified): that those of one keyword on two
+                // values both count.
+                let keyword = (def.archetype == archetype::PEAK_VALUE_MODIFIER)
+                    .then_some(def.associated)
+                    .flatten();
+                if let Some(keyword) = keyword {
+                    let p = peaks.entry((av, def.detrimental(), keyword)).or_insert(0.0);
                     *p = p.max(x);
                 } else {
                     *sums.entry(av).or_insert(0.0) += if def.detrimental() { -x } else { x };
                 }
             }
         }
-        for ((av, down), x) in peaks {
+        for ((av, down, _), x) in peaks {
             *sums.entry(av).or_insert(0.0) += if down { -x } else { x };
         }
         // Nothing to add to or take from an actor nothing has touched.
