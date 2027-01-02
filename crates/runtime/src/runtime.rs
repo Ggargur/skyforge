@@ -167,6 +167,8 @@ pub struct Runtime {
     pub(crate) deferred: Option<Deferred>,
     /// References known to have no scripts, so a reload skips the lookup.
     pub(crate) scriptless: HashSet<GlobalFormId>,
+    /// Real seconds since the deleted references were looked at.
+    pub(crate) since_sweep: f64,
     /// Load doors scripts activated for the player, oldest first.
     pub(crate) teleports: VecDeque<Teleport>,
     /// Whom a script's `Activate` had the player talk to, until the host
@@ -232,6 +234,7 @@ impl Runtime {
             stats: RuntimeStats::default(),
             deferred: None,
             scriptless: HashSet::new(),
+            since_sweep: 0.0,
             teleports: VecDeque::new(),
             player_talk: None,
             furniture_uses: Vec::new(),
@@ -353,6 +356,26 @@ impl Runtime {
             return 0;
         }
         self.attach_scripts(form_handle(id), Some(class), &scripts, false)
+    }
+
+    /// Gives the references scripts just made their scripts, `OnInit`
+    /// first: the script that made one uses it as its script type in its
+    /// next instruction. Disabled ones too (CK wiki "PlaceAtMe -
+    /// ObjectReference": `OnInit` runs on such a one).
+    fn attach_made(&mut self) {
+        let made = std::mem::take(&mut lock(&self.shared).made);
+        for id in made {
+            {
+                let mut st = lock(&self.shared);
+                // As for one that loads: the level is kept before an
+                // actor's template is looked at.
+                st.attach_leveling();
+                if st.level_hold_attached() && st.is_actor(id) {
+                    st.world.reference_level(id);
+                }
+            }
+            self.attach_form(id);
+        }
     }
 
     /// The scripts the records give the form or reference `id`: its base
@@ -749,7 +772,7 @@ impl Runtime {
             Some(d) => d.inits.push((handle, attached)),
             None => {
                 self.fill_properties(handle, &attached);
-                self.vm.send_event(handle, "OnInit", vec![]);
+                self.vm.send_event_first(handle, "OnInit");
             }
         }
         n
@@ -1098,7 +1121,8 @@ impl Runtime {
     }
 
     fn has_commands(&self) -> bool {
-        !lock(&self.shared).commands.is_empty()
+        let st = lock(&self.shared);
+        !st.commands.is_empty() || !st.made.is_empty()
     }
 
     /// Gives the effects that started since the last call their script
@@ -1223,6 +1247,7 @@ impl Runtime {
         }
         let mut first = true;
         loop {
+            self.attach_made();
             self.apply_commands();
             self.run_scene_work();
             let mut queued = self.sync_flipped()
@@ -1261,6 +1286,7 @@ impl Runtime {
         st.refresh_script_values(&self.vm);
         st.start_waiting_scenes(&self.vm);
         drop(st);
+        self.sweep_deleted();
         total
     }
 
@@ -1277,6 +1303,12 @@ impl Runtime {
         self.vm.advance_time(real, menu_mode, game_hours);
         let mut st = lock(&self.shared);
         st.advance(real.as_secs_f64(), menu_mode, game_hours);
+        // Once a second, what held a deleted reference may have let go.
+        self.since_sweep += real.as_secs_f64();
+        if self.since_sweep >= 1.0 {
+            self.since_sweep = 0.0;
+            st.sweep_due = !st.deleting.is_empty();
+        }
         if !menu_mode {
             st.update_scenes(real.as_secs_f32().min(60.0), &self.vm);
             st.burn(real.as_secs_f32());
@@ -2917,6 +2949,12 @@ impl Runtime {
     /// blows and arrows go through it.
     pub fn is_ghost(&self, actor: GlobalFormId) -> bool {
         lock(&self.shared).is_ghost(actor).unwrap_or(false)
+    }
+
+    /// Whether blows and arrows go through `actor`: a ghost, or one
+    /// ethereal.
+    pub fn is_untouchable(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_untouchable(actor)
     }
 
     /// Whether an actor is invulnerable (`ActorBase.SetInvulnerable`, or

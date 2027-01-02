@@ -775,6 +775,9 @@ pub struct Rig {
     player: Player,
     clock: FixedStep,
     mode: Mode,
+    /// A jump asked in a frame too short for a fixed step: the next
+    /// step's. Dropped when the player is put somewhere.
+    jump_pending: bool,
     /// Walks through everything ([`Rig::set_noclip`]).
     noclip: bool,
     /// Since when the player waits for collision (spawn, teleport).
@@ -831,6 +834,7 @@ impl Rig {
             player,
             clock: FixedStep::default(),
             mode: Mode::Walk,
+            jump_pending: false,
             noclip: false,
             held_since: Some(Instant::now()),
             waits: Vec::new(),
@@ -918,6 +922,7 @@ impl Rig {
     /// Puts the feet at `feet` and holds the player until the collision
     /// there is resident (a load door, a fly-to-walk switch).
     pub fn teleport(&mut self, feet: Vec3) {
+        self.jump_pending = false;
         self.player.teleport(feet);
         if self.mode == Mode::Walk && self.fallen.is_none() {
             let c = self.player.config();
@@ -941,6 +946,7 @@ impl Rig {
     /// Puts the feet at `feet` without waiting for collision (the player
     /// stays where it was: a killmove holds it in place).
     pub fn hold_at(&mut self, feet: Vec3) {
+        self.jump_pending = false;
         self.player.teleport(feet);
         self.follow_player(feet);
     }
@@ -1029,13 +1035,17 @@ impl Rig {
         self.world.update(INSERT_BUDGET);
         self.world.set_focus(self.player.feet());
         let steps = self.clock.advance(dt);
+        // Above 60 fps a frame may run no step: the press waits for one.
+        let mut input = *input;
+        input.jump |= std::mem::take(&mut self.jump_pending);
+        self.jump_pending = input.jump && steps == 0;
         for _ in 0..steps {
             let s = Instant::now();
             // The world first: what it just got (insertions of this frame)
             // is in its queries before the player moves.
             self.world.step();
             if self.mode == Mode::Walk {
-                self.walk_step(input, space_ready);
+                self.walk_step(&input, space_ready);
             }
             push_sample(&mut self.step_times, s.elapsed());
         }
@@ -1810,6 +1820,31 @@ mod tests {
             rig.frame(&idle, STEP, false);
         }
         assert_eq!(rig.player().feet().z, z);
+    }
+
+    /// Above 60 fps most frames run no step.
+    #[test]
+    fn a_jump_pressed_in_a_frame_without_a_step_is_made() {
+        let mut world = empty_world();
+        world.add_terrain(
+            1,
+            Vec2::new(-2048.0, -2048.0),
+            vec![0.0; 33 * 33],
+            [false; 4],
+        );
+        assert!(world.settle(Duration::from_secs(5)));
+        let mut rig = Rig::new(world, PlayerConfig::default(), Vec3::new(0.0, 0.0, 10.0));
+        let idle = MoveInput::default();
+        for _ in 0..60 {
+            rig.frame(&idle, STEP, true);
+        }
+        assert!(rig.player().grounded());
+        let jump = MoveInput { jump: true, ..idle };
+        rig.frame(&jump, STEP / 3.0, true);
+        for _ in 0..12 {
+            rig.frame(&idle, STEP / 3.0, true);
+        }
+        assert!(rig.player().feet().z > 10.0, "{}", rig.player().feet());
     }
 
     #[test]

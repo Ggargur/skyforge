@@ -121,6 +121,11 @@ impl Sights {
         }
     }
 
+    /// Who has a registration.
+    pub(crate) fn owners(&self) -> impl Iterator<Item = sky_papyrus::Handle> + '_ {
+        self.registrations.iter().map(|r| r.owner)
+    }
+
     /// Drops the registrations made by `owners`.
     pub(crate) fn forget_owners(
         &mut self,

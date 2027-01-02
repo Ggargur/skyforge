@@ -294,7 +294,9 @@ at the sum of their magnitudes (UESP "Skyrim:Magic Items").
 **Soul trap.** Vanilla Soul Trap is a script effect, `magicSoulTrapFXScript`.
 When the effect ends on a target that died under it, the script calls
 `Caster.TrapSoul(Victim)`. `TrapSoul` is native here, and an effect with the
-Soul Trap archetype does the same on death.
+Soul Trap archetype does the same on death. A weapon's soul-trapping
+effect goes on just before a blow that takes the last of the health, so the
+killing blow fills the gem (UESP "Skyrim:Soul Trap (effect)").
 
 The soul's size depends on level:
 

@@ -445,6 +445,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         causes,
         earlier_runs,
         torch,
+        deleting,
+        scales,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -596,6 +598,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     if *harvested != b.harvested {
         o.push("harvested".into());
     }
+    one("deleting", deleting, &b.deleting, &mut o);
+    one("scales", scales, &b.scales, &mut o);
     if torch.to_bits() != b.torch.to_bits() {
         o.push("torch".into());
     }
@@ -747,6 +751,8 @@ fn save(t: &mut Town) -> SaveGame {
             yaw: 0.0,
             pitch: 0.0,
             flying: false,
+            drawn: false,
+            third_person: false,
         }),
         runtime,
         world,

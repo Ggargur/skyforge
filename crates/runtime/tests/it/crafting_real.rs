@@ -323,6 +323,29 @@ fn soul_trap_runs_the_vanilla_script() {
     assert_eq!(rt.item_count(me, made), 1);
     assert_eq!(rt.item_count(me, black), 0);
     assert!(rt.tempered(me, black).is_empty());
+    // A weapon's Soul Trap landing with the killing blow: the death comes
+    // before its script has run at all.
+    let weapon = rt.find_magic_item("EnchWeaponSoulTrap01").expect("trap");
+    rt.add_item(me, black, 1);
+    let next = (world.ids_with_signature(*b"ACHR").into_iter())
+        .filter(|&a| a != victim && rt.soul_of(a) == (5, true))
+        .take(200)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .find(|&a| {
+            let applied = rt.apply_magic(Cast {
+                item: &weapon,
+                target: a,
+                caster: Some(me),
+                seconds: None,
+                splash: false,
+            });
+            applied.effects > 0
+        })
+        .expect("another person");
+    assert!(rt.kill(next, Some(me)));
+    step(&mut rt);
+    assert_eq!(rt.tempered(me, black), vec![5]);
 }
 
 struct VfsScripts(Arc<Vfs>);

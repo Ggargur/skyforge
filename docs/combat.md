@@ -866,6 +866,10 @@ loses nothing. Neither is picked for a killmove. Essential and protected
 actors are different: they are hurt and only do not die. Its own effects
 (a ghost's abilities) stay on a ghost.
 
+One ethereal (Become Ethereal) takes no damage either: blows pass as through
+a ghost, hostile spells and poison do nothing, and no killmove picks it (UESP "Skyrim:Become Ethereal").
+Not built: that the ethereal cannot attack, and that interacting ends it.
+
 Alduin's ability holds him invulnerable while `IsAllowedToFly` is true:
 `SetAllowFlying` says so, and no effect on the Dragonrend actor value is
 on him. `Actor.SetRace` changes no race yet: it sends the player
