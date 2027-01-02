@@ -485,7 +485,12 @@ impl Queries for StateQueries<'_> {
         self.st.current_location(reference)
     }
     fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
-        self.st.reference(reference)?.editor_location
+        match self.st.reference(reference) {
+            Some(r) => r.editor_location,
+            // A location alias being filled asks it of each location,
+            // which is its own.
+            None => self.st.location_info(reference).map(|_| reference),
+        }
     }
     fn filling_persist_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         if !self.st.filling {

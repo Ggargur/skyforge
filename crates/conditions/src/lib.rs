@@ -83,7 +83,9 @@
 //!   alias's reference, else its location when it is a location alias.
 //! - `DoesNotExist` is 1 where there is nothing to run on.
 //!   `HasSameEditorLocAsRefAlias` with a keyword asks whether both editor
-//!   locations lie within one location that has it. `GetIsObjectType` is
+//!   locations lie within one location that has it; a location asked it
+//!   (88 location aliases of the masters do, as `BQ01`'s bandit camp in
+//!   the hold of a marker) counts as its own. `GetIsObjectType` is
 //!   13 for an actor, else by the record type of the base. `IsSpellTarget`,
 //!   `GetLocAliasRefTypeAliveCount` and `GetLowestRelationshipRank` are the
 //!   host's. `GetLineOfSight` is not evaluated: it needs the host's rays.

@@ -162,6 +162,7 @@ pub trait Queries {
     fn current_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         None
     }
+    /// Where a reference was placed; of a location, itself.
     fn editor_location(&mut self, reference: GlobalFormId) -> Option<GlobalFormId> {
         None
     }
