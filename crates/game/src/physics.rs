@@ -954,6 +954,7 @@ impl Rig {
     /// As [`Rig::hold_at`], with the feet on the ground: the AI walks
     /// the player, which does not fall.
     pub fn stand_at(&mut self, feet: Vec3) {
+        self.jump_pending = false;
         self.player.stand_at(feet);
         self.follow_player(feet);
     }
