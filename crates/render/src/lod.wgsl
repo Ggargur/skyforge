@@ -174,7 +174,14 @@ fn fs_lod(in: LodOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         n = -n;
     }
     var light = ambient_light(n);
-    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0);
+    var n_own = n;
+    if !lod_has(LOD_MODEL_SPACE) {
+        n_own = normalize(in.normal);
+        if !front && lod_has(LOD_TWO_SIDED) {
+            n_own = -n_own;
+        }
+    }
+    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0) * sun_shadow(in.world, n_own);
     var albedo = base.rgb * in.color;
     if lod_has(LOD_CLIP) && mask.origin.z == 1 {
         albedo = albedo * lod_noise(in.world.xy);
@@ -244,6 +251,6 @@ fn fs_tree(in: TreeOut) -> @location(0) vec4<f32> {
     // A rounded crown: the normal leans from up toward the viewer.
     let n = normalize(vec3<f32>(in.facing * 0.7, 1.0));
     var light = ambient_light(n);
-    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0);
+    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0) * sun_shadow(in.world, n);
     return vec4<f32>(apply_fog(base.rgb * max(light, vec3<f32>(0.0)), in.world), 1.0);
 }

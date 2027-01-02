@@ -18,7 +18,17 @@ pub const TERRAIN_SHADER_BODY: &str = include_str!("terrain.wgsl");
 /// lighting shader, then the landscape body. Sharing the declarations keeps
 /// one frame uniform for both pipelines.
 pub fn terrain_shader_source() -> String {
-    format!("{}\n{}", shared_prelude(), TERRAIN_SHADER_BODY)
+    terrain_source(true)
+}
+
+/// [`terrain_shader_source`] with or without the sun's shadow maps.
+pub(super) fn terrain_source(shadows: bool) -> String {
+    format!(
+        "{}\n{}\n{}",
+        shared_prelude(),
+        super::shadow_pass::shadow_source(shadows),
+        TERRAIN_SHADER_BODY
+    )
 }
 
 /// The frame uniform declaration, distance fog and ambient cube lookup of
@@ -87,7 +97,11 @@ pub(super) struct TerrainPass {
 }
 
 impl TerrainPass {
-    pub(super) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> TerrainPass {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        shadows: bool,
+    ) -> TerrainPass {
         let mut entries: Vec<wgpu::BindGroupLayoutEntry> =
             (0..2 * MAX_TEXTURES as u32).map(texture_entry).collect();
         entries.push(wgpu::BindGroupLayoutEntry {
@@ -107,7 +121,7 @@ impl TerrainPass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain"),
-            source: wgpu::ShaderSource::Wgsl(terrain_shader_source().into()),
+            source: wgpu::ShaderSource::Wgsl(terrain_source(shadows).into()),
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("terrain"),

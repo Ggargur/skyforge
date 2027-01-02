@@ -24,9 +24,15 @@ pub const GRASS_SHADER_BODY: &str = include_str!("grass.wgsl");
 /// The grass shader: the lighting shader's frame declarations, fog and
 /// ambient, then the grass body.
 pub fn grass_shader_source() -> String {
+    grass_source(true)
+}
+
+/// [`grass_shader_source`] with or without the sun's shadow maps.
+pub(super) fn grass_source(shadows: bool) -> String {
     format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         super::terrain::shared_prelude(),
+        super::shadow_pass::shadow_source(shadows),
         GRASS_SHADER_BODY
     )
 }
@@ -111,7 +117,11 @@ pub(super) struct GrassPass {
 }
 
 impl GrassPass {
-    pub(super) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> GrassPass {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        shadows: bool,
+    ) -> GrassPass {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("grass"),
             entries: &[
@@ -136,7 +146,7 @@ impl GrassPass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("grass"),
-            source: wgpu::ShaderSource::Wgsl(grass_shader_source().into()),
+            source: wgpu::ShaderSource::Wgsl(grass_source(shadows).into()),
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("grass"),

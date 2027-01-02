@@ -94,7 +94,7 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let n = normalize(t * t_n.x + b * t_n.y + n_geo * max(t_n.z, 0.0));
 
     var light = ambient_light(n);
-    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0);
+    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0) * sun_shadow(in.world, n_geo);
     let count = min(frame.counts.x, 16u);
     for (var i = 0u; i < count; i++) {
         let p = frame.points[i];

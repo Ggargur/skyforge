@@ -28,6 +28,8 @@ mod lod_pass;
 mod precipitation_pass;
 #[path = "screen_blood_gpu.rs"]
 mod screen_blood_pass;
+#[path = "shadow_gpu.rs"]
+mod shadow_pass;
 #[path = "sky_gpu.rs"]
 mod sky_pass;
 #[path = "soft_gpu.rs"]
@@ -84,7 +86,15 @@ impl Gpu {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("sky-render"),
                 required_features,
-                required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+                required_limits: wgpu::Limits {
+                    // The landscape binds the default 16; the sun's shadow
+                    // maps are one more, where the adapter has room.
+                    max_sampled_textures_per_shader_stage: adapter
+                        .limits()
+                        .max_sampled_textures_per_shader_stage
+                        .clamp(16, shadow_pass::TEXTURES_NEEDED),
+                    ..wgpu::Limits::default().using_resolution(adapter.limits())
+                },
                 ..wgpu::DeviceDescriptor::default()
             })
             .await
@@ -163,6 +173,7 @@ pub struct Renderer {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     material_layout: wgpu::BindGroupLayout,
+    frame_layout: wgpu::BindGroupLayout,
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
     /// The view model's frame uniform (its own projection).
@@ -191,6 +202,8 @@ pub struct Renderer {
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     /// GPU skinning: pipelines, layout, bone palette and instances.
     skinned: SkinnedPass,
+    /// The sun's shadow maps, drawn before the main pass.
+    shadows: shadow_pass::ShadowPass,
     samplers: HashMap<[wgpu::AddressMode; 2], wgpu::Sampler>,
     fallbacks: Fallbacks,
     /// Slots are `None` once removed; ids are never reused.
@@ -660,16 +673,19 @@ impl Renderer {
         let color_format = space.target_format(base);
         let device = gpu.device.clone();
         let queue = gpu.queue.clone();
+        let shadowed = shadow_pass::ShadowPass::supported(&device);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lighting"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shadow_pass::lighting_source(shadowed)),
         });
+        let mut frame_entries = vec![uniform_entry(
+            0,
+            wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+        )];
+        frame_entries.extend(shadow_pass::ShadowPass::layout_entries(shadowed));
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
-            entries: &[uniform_entry(
-                0,
-                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-            )],
+            entries: &frame_entries,
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material"),
@@ -691,6 +707,13 @@ impl Renderer {
                 },
             ],
         });
+        let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
+        let shadows = shadow_pass::ShadowPass::new(
+            &device,
+            &shader,
+            &material_layout,
+            &skinned.palette_layout,
+        );
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("lighting"),
             bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
@@ -702,56 +725,29 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_buffer.as_entire_binding(),
-            }],
-        });
+        let frame_group = shadows.frame_group(&device, &frame_layout, &frame_buffer, true);
         let view_model_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("view model frame"),
             size: size_of::<FrameUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let view_model_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("view model frame"),
-            layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: view_model_buffer.as_entire_binding(),
-            }],
-        });
+        let view_model_group =
+            shadows.frame_group(&device, &frame_layout, &view_model_buffer, true);
         let close_up_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("close up frame"),
             size: size_of::<FrameUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let close_up_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("close up frame"),
-            layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: close_up_buffer.as_entire_binding(),
-            }],
-        });
+        let close_up_group = shadows.frame_group(&device, &frame_layout, &close_up_buffer, true);
         let item_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("item view frame"),
             size: size_of::<FrameUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let item_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("item view frame"),
-            layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: item_buffer.as_entire_binding(),
-            }],
-        });
+        let item_group = shadows.frame_group(&device, &frame_layout, &item_buffer, false);
         let fallbacks = Fallbacks {
             white: solid_texture(&device, &queue, [255; 4]),
             grey: solid_texture(&device, &queue, [128, 128, 128, 255]),
@@ -760,15 +756,14 @@ impl Renderer {
             black: solid_texture(&device, &queue, [0, 0, 0, 255]),
             black_cube: solid_cube(&device, &queue, [0, 0, 0, 255]),
         };
-        let terrain = terrain::TerrainPass::new(&device, &frame_layout);
+        let terrain = terrain::TerrainPass::new(&device, &frame_layout, shadowed);
         let sky = sky_pass::SkyPass::new(&device, &frame_layout, color_format);
         let water = water_pass::WaterPass::new(&device, &frame_layout);
         let grade = grade_pass::GradePass::new(&device);
-        let lod = lod_pass::LodPass::new(&device, &frame_layout, &fallbacks.grey);
-        let grass = grass_pass::GrassPass::new(&device, &frame_layout);
+        let lod = lod_pass::LodPass::new(&device, &frame_layout, &fallbacks.grey, shadowed);
+        let grass = grass_pass::GrassPass::new(&device, &frame_layout, shadowed);
         let precipitation = precipitation_pass::PrecipitationPass::new(&device, &frame_layout);
         let screen_blood = screen_blood_pass::ScreenBloodPass::new(&device);
-        let skinned = SkinnedPass::new(&device, &frame_layout, &material_layout);
         let instance_capacity = 1024;
         let instance_buffer = Self::instance_buffer(&device, instance_capacity);
         let particles = ParticleBuffers::new(&device);
@@ -784,6 +779,7 @@ impl Renderer {
             shader,
             layout,
             material_layout,
+            frame_layout,
             frame_buffer,
             frame_group,
             view_model_buffer,
@@ -800,6 +796,7 @@ impl Renderer {
             local_map: None,
             pipelines: HashMap::new(),
             skinned,
+            shadows,
             samplers: HashMap::new(),
             fallbacks,
             meshes: Vec::new(),
@@ -1824,6 +1821,15 @@ impl Renderer {
                     .ensure_pipeline(&self.device, &self.shader, self.color_format, key);
             }
         }
+        if self.shadows.prepare(&self.device, &self.queue, plan) {
+            let group = |frame| {
+                let (device, layout) = (&self.device, &self.frame_layout);
+                self.shadows.frame_group(device, layout, frame, true)
+            };
+            self.frame_group = group(&self.frame_buffer);
+            self.view_model_group = group(&self.view_model_buffer);
+            self.close_up_group = group(&self.close_up_buffer);
+        }
         self.particles
             .write(&self.device, &self.queue, &plan.particles);
         self.skinned
@@ -1885,6 +1891,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        self.draw_shadow_maps(&mut enc, plan);
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),

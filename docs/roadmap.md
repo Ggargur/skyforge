@@ -42,7 +42,7 @@ Open:
 - Grass placement checks (#122); placed decals (#187); in-game check of skirts and decals (#204)
 - The fields of view of the first person arms, the world map and character creation are unverified (#668)
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
-- Snow and moss over objects, shadows, trees in the wind (#516)
+- Snow and moss over objects, shadows of lamps and indoors, trees in the wind (#516)
 - Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes and a scene at rest is looked over for its assets only in turns, so recording the passes is the largest part of the renderer's left; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
 - Hitches on new land: the scene's uploads have a time a frame and far cells come one a frame; the story manager's quest starts, the AI's intake and the walk over instances while loading still hitch (#602)
 

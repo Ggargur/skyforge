@@ -27,6 +27,9 @@ pub(crate) const SKIN_SLACK: f32 = 32.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frustum {
     planes: [Vec4; 5],
+    /// The sides of a part of the view that is not asked for
+    /// ([`Frustum::without`]).
+    hole: Option<[Vec4; 4]>,
 }
 
 impl Frustum {
@@ -36,6 +39,7 @@ impl Frustum {
         let [x, y, z, w] = [0, 1, 2, 3].map(|i| view_projection.row(i));
         Frustum {
             planes: [w + x, w - x, w + y, w - y, w - z],
+            hole: None,
         }
     }
 
@@ -45,6 +49,16 @@ impl Frustum {
         let [x, y, w] = [0, 1, 3].map(|i| view_projection.row(i));
         Frustum {
             planes: [w + x, w - x, w + y, w - y, Vec4::ZERO],
+            hole: None,
+        }
+    }
+
+    /// This view without what lies wholly between the sides of `inner`.
+    pub fn without(self, inner: &Frustum) -> Frustum {
+        let [left, right, bottom, top, _] = inner.planes;
+        Frustum {
+            hole: Some([left, right, bottom, top]),
+            ..self
         }
     }
 
@@ -57,10 +71,19 @@ impl Frustum {
     /// [`sees`](Self::sees) for a box already in the world.
     pub fn sees_box(&self, b: &Aabb) -> bool {
         let (centre, half) = (b.center(), (b.max - b.min) * 0.5 + SLACK);
-        !self.planes.iter().any(|p| {
+        // How far inside a side the box's centre is, and how far it reaches.
+        let to = |p: &Vec4| {
             let n = p.truncate();
-            n.dot(centre) + p.w + n.abs().dot(half) < 0.0
-        })
+            (n.dot(centre) + p.w, n.abs().dot(half))
+        };
+        let within = |p: &Vec4| {
+            let (inside, reach) = to(p);
+            inside - reach > 0.0
+        };
+        !self.planes.iter().any(|p| {
+            let (inside, reach) = to(p);
+            inside + reach < 0.0
+        }) && !self.hole.is_some_and(|h| h.iter().all(within))
     }
 }
 
@@ -171,6 +194,25 @@ mod tests {
         // Half in: tan(32.5 degrees) * 500 is 318.5.
         assert!(sees(Vec3::new(500.0, 325.0, 0.0)));
         assert!(v.sees(&cube(Vec3::ZERO, 5000.0), &Mat4::IDENTITY), "around");
+    }
+
+    #[test]
+    fn a_hole_leaves_out_what_is_wholly_in_it() {
+        let wide = view();
+        let narrow = Frustum::sides(
+            FlyCamera {
+                fov_y: 20f32.to_radians(),
+                ..FlyCamera::default()
+            }
+            .view_projection(1.0),
+        );
+        let ring = wide.without(&narrow);
+        let sees = |y, half| ring.sees_box(&cube(Vec3::new(500.0, y, 0.0), half));
+        assert!(!sees(0.0, 10.0), "in the hole");
+        assert!(sees(88.0, 10.0), "across its edge");
+        assert!(sees(200.0, 10.0), "beside it");
+        assert!(sees(0.0, 200.0), "around it");
+        assert!(!sees(900.0, 10.0), "out of view");
     }
 
     #[test]

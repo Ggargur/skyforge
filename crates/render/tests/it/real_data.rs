@@ -913,3 +913,43 @@ fn a_particle_system_with_no_shader_is_not_drawn() {
     let rune = systems("meshes/dlc02/effects/runefrenzyprojectile.nif");
     assert!(rune.iter().any(|n| n == "particleSparks01"), "{rune:?}");
 }
+
+/// `Cast_Shadows` says what throws a shadow: nearly every solid shape of
+/// the buildings, trees, rocks and bodies has it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn solid_shapes_say_that_they_cast_shadows() {
+    let vfs = vanilla("Skyrim - Meshes");
+    for (folder, least) in [
+        ("meshes/architecture/", 0.9),
+        ("meshes/landscape/trees/", 0.9),
+        ("meshes/landscape/rocks/", 0.9),
+        ("meshes/clutter/", 0.9),
+        ("meshes/actors/character/character assets/", 0.9),
+        ("meshes/armor/", 0.9),
+    ] {
+        let paths: Vec<&str> = vfs.list(folder).filter(|p| p.ends_with(".nif")).collect();
+        let parts = crate::par_blocks(&paths, 32, |block| {
+            let (mut casting, mut all) = (0usize, 0usize);
+            for p in block {
+                let Ok(bytes) = vfs.read(p) else { continue };
+                let Ok(model) = Model::from_nif_bytes(&bytes) else {
+                    continue;
+                };
+                for s in &model.shapes {
+                    let m = &s.material;
+                    let solid = m.shading == sky_render::material::Shading::Lit
+                        && m.alpha.blend.is_none()
+                        && !m.decal;
+                    all += usize::from(solid);
+                    casting += usize::from(solid && m.casts_shadows);
+                }
+            }
+            (casting, all)
+        });
+        let (casting, all) = parts.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let share = casting as f64 / all.max(1) as f64;
+        println!("{folder}: {casting} of {all} solid shapes cast ({share:.3})");
+        assert!(share >= least, "{folder}");
+    }
+}

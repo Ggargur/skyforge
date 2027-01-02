@@ -296,6 +296,9 @@ pub struct FramePlan {
     /// [`crate::item_view`]: drawn last over the finished frame, with that
     /// view's eye and light.
     pub item: ViewModelPlan,
+    /// The sun's shadow maps ([`crate::Scene::add_sun_shadows`]), drawn
+    /// before all else.
+    pub shadows: crate::shadow::ShadowPlan,
 }
 
 impl FramePlan {
@@ -392,6 +395,29 @@ impl FramePlan {
     {
         let batches = self.skinned_batches(items, eye);
         self.skinned.extend(batches);
+    }
+
+    /// Adds a shadow map with what is drawn into it (see
+    /// [`FramePlan::shadows`]). Blended shapes that throw none are left out
+    /// by the renderer, which knows their materials.
+    pub fn add_shadow_map<'a, I>(
+        &mut self,
+        cascade: crate::shadow::Cascade,
+        items: &[DrawItem],
+        skinned: I,
+    ) where
+        I: IntoIterator<Item = &'a SkinnedItem>,
+        I::IntoIter: Clone,
+    {
+        let mut order: Vec<&DrawItem> = items.iter().collect();
+        order.sort_by_key(|d| (d.material, d.mesh));
+        let opaque = push_runs(&mut self.instances, order.into_iter());
+        let skinned = self.skinned_batches(skinned, Vec3::ZERO);
+        self.shadows.maps.push(crate::shadow::CascadePlan {
+            cascade,
+            opaque,
+            skinned,
+        });
     }
 
     /// Adds the view model's draws: its unskinned shapes (`items`, a

@@ -117,7 +117,7 @@ fn fs_grass(in: GrassOut) -> @location(0) vec4<f32> {
     }
     let n = normalize(in.up);
     var light = ambient_light(n);
-    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0);
+    light += frame.sun_color.rgb * max(dot(n, frame.to_sun.xyz), 0.0) * sun_shadow(in.world, n);
     let albedo = base.rgb * in.color;
     return vec4<f32>(apply_fog(albedo * max(light, vec3<f32>(0.0)), in.world), 1.0);
 }

@@ -1449,12 +1449,7 @@ impl Scene {
         let mut plan = plan_frame(&self.items(view), eye);
         let membranes = self.membrane_items();
         // The world's skinned shapes in view; a membrane lies over one.
-        let seen = |i: &usize| {
-            let item = &self.actor_skinned[*i];
-            let bounds = self.skinned_bounds.get(*i).copied().flatten();
-            view.zip(bounds)
-                .is_none_or(|(v, b)| v.sees(&b, &item.transform))
-        };
+        let seen = |i: &usize| self.skinned_seen(*i, view);
         let world = |r: std::ops::Range<usize>| r.filter(seen).map(|i| &self.actor_skinned[i]);
         match &self.view_model {
             Some((skinned, statics)) => {
@@ -1493,6 +1488,40 @@ impl Scene {
             plan.particles.sort(eye);
         }
         plan
+    }
+
+    /// Adds the sun's shadow maps for `camera` to its frame's plan. Each is
+    /// given what its own volume holds, so that what stands behind the eye
+    /// still throws its shadow into view. Effects, particles, the view
+    /// model and what is held close up throw none.
+    pub fn add_sun_shadows(
+        &self,
+        plan: &mut FramePlan,
+        shadows: &crate::SunShadows,
+        camera: &crate::FlyCamera,
+        aspect: f32,
+    ) {
+        plan.shadows.settings = shadows.settings;
+        let held = self.view_model.as_ref().map(|(skinned, _)| skinned.clone());
+        let mut nearer = None;
+        for cascade in shadows.cascades(camera, aspect) {
+            let volume = cascade.casters(nearer.as_ref());
+            nearer = Some(cascade);
+            let mut items = self.placed_items(false, false, Some(&volume));
+            self.hung_items(Some(&volume), &mut items);
+            let skinned = (0..self.actor_skinned.len())
+                .filter(|i| held.as_ref().is_none_or(|h| !h.contains(i)))
+                .filter(|i| self.skinned_seen(*i, Some(&volume)))
+                .map(|i| &self.actor_skinned[i]);
+            plan.add_shadow_map(cascade, &items, skinned);
+        }
+    }
+
+    /// Whether `view`, when there is one, may see the skinned shape `i`.
+    fn skinned_seen(&self, i: usize, view: Option<&Frustum>) -> bool {
+        let bounds = self.skinned_bounds.get(i).copied().flatten();
+        view.zip(bounds)
+            .is_none_or(|(v, b)| v.sees(&b, &self.actor_skinned[i].transform))
     }
 
     /// Sets the animation clock (seconds; the caller advances it with the
@@ -2834,6 +2863,17 @@ impl Scene {
     /// [`Scene::draw_items`], only those `view` may see when it is given.
     fn items(&self, view: Option<&Frustum>) -> Vec<DrawItem> {
         let mut out = self.placed_items(self.draw_effects, false, view);
+        self.hung_items(view, &mut out);
+        out.extend_from_slice(&self.fx.draws);
+        if self.view_model.is_none() {
+            // No view model to draw them in.
+            out.extend_from_slice(&self.fx.vm_draws);
+        }
+        out
+    }
+
+    /// Adds what hangs on the actors (weapons, helmets) that `view` may see.
+    fn hung_items(&self, view: Option<&Frustum>, out: &mut Vec<DrawItem>) {
         // The view model's are drawn apart ([`Scene::frame_plan`]).
         let held = match &self.view_model {
             Some((_, statics)) => statics.clone(),
@@ -2848,12 +2888,6 @@ impl Scene {
                 out.push(*item);
             }
         }
-        out.extend_from_slice(&self.fx.draws);
-        if self.view_model.is_none() {
-            // No view model to draw them in.
-            out.extend_from_slice(&self.fx.vm_draws);
-        }
-        out
     }
 
     /// What the local map shows: the placed objects, with no actors and no
@@ -3535,8 +3569,29 @@ mod tests {
         );
         scene.pose_palette(false);
         assert_eq!(seen(&scene), [0, 1, 2], "the fallen bones are ahead");
-        scene.view_model = Some((0..1, 0..0));
+        let shadows = crate::SunShadows {
+            settings: crate::ShadowSettings::default(),
+            // Low, from behind the eye.
+            to_sun: Vec3::new(-1.0, 0.0, 0.2).normalize(),
+        };
+        let cast = |s: &Scene| {
+            let mut plan = s.frame_plan_seen(&camera, 1.0);
+            s.add_sun_shadows(&mut plan, &shadows, &camera, 1.0);
+            let maps = plan.shadows.maps.iter();
+            maps.map(|m| {
+                let mut of: Vec<u32> = m.skinned.iter().map(|b| b.mesh.0).collect();
+                of.sort_unstable();
+                of
+            })
+            .collect::<Vec<_>>()
+        };
         scene.set_ragdoll("a", None);
+        scene.pose_palette(true);
+        assert_eq!(seen(&scene), [1, 2]);
+        let none = Vec::new();
+        assert_eq!(cast(&scene), [vec![0, 1, 2], none.clone()], "from behind");
+        scene.view_model = Some((0..1, 0..0));
+        assert_eq!(cast(&scene), [vec![1, 2], none], "not the view model");
         scene.pose_palette(true);
         let plan = scene.frame_plan_seen(&camera, 1.0);
         assert_eq!(plan.view_model.skinned.len(), 1, "kept whole");
@@ -3585,6 +3640,17 @@ mod tests {
         assert_eq!(plan.instances.len(), 1);
         assert_eq!(plan.instances[0].model[3][0], 500.0);
         assert_eq!(scene.frame_plan(camera.position).instances.len(), 3);
+        let mut plan = plan;
+        let shadows = crate::SunShadows {
+            settings: crate::ShadowSettings::default(),
+            // Low, from behind the eye.
+            to_sun: Vec3::new(-1.0, 0.0, 0.2).normalize(),
+        };
+        scene.add_sun_shadows(&mut plan, &shadows, &camera, 1.0);
+        let maps = &plan.shadows.maps;
+        assert_eq!(maps[0].opaque[0].instances, 1..4, "the ones behind cast");
+        assert!(maps[1].opaque.is_empty(), "the near map has them");
+        assert_eq!(plan.instances.len(), 1 + 3);
         assert_eq!(
             scene.map_plan(camera.position).instances.len(),
             3,

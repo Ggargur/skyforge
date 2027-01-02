@@ -80,6 +80,78 @@ const COVER: u32 = 536870912u;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
+// The sun's shadow maps (shadow.rs); taken as a whole by the passes with
+// their own shaders and left out where there are none (`shadow_source`).
+const MAX_CASCADES: u32 = 4u;
+// The part of a map's half width over which it blends into the next one.
+const CASCADE_BLEND: f32 = 0.1;
+// Texels a look-up may reach from its point.
+const TAPS: f32 = 5.0;
+
+struct SunShadow {
+    // World to each map, reverse-Z.
+    view_proj: array<mat4x4<f32>, 4>,
+    // World units a texel covers, by map.
+    texel: vec4<f32>,
+    // x: maps, y: shadow distance, z: fade range before it, w: 1 / size.
+    params: vec4<f32>,
+};
+@group(0) @binding(1) var<uniform> sun_maps: SunShadow;
+@group(0) @binding(2) var t_sun_depth: texture_depth_2d_array;
+@group(0) @binding(3) var s_sun_depth: sampler_comparison;
+
+// `world` in map `i`: where in the texture, and its depth.
+fn sun_map_at(i: u32, world: vec3<f32>) -> vec3<f32> {
+    let p = sun_maps.view_proj[i] * vec4<f32>(world, 1.0);
+    return vec3<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5, p.z);
+}
+
+// The share of the sun map `i` lets through at `world`, whose surface
+// faces `n`: nine filtered taps under a tent. The point is first moved off
+// its surface by as much as the taps reach along it, so that a slope does
+// not shade itself.
+fn sun_through_map(i: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let ndl = clamp(dot(n, frame.to_sun.xyz), 0.0, 1.0);
+    let off = sun_maps.texel[i] * (0.5 + 2.0 * sqrt(1.0 - ndl * ndl));
+    let at = sun_map_at(i, world + n * off);
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let w = f32((2 - abs(x)) * (2 - abs(y))) / 16.0;
+            let uv = at.xy + vec2<f32>(f32(x), f32(y)) * sun_maps.params.w;
+            lit += w * textureSampleCompareLevel(t_sun_depth, s_sun_depth, uv, i, at.z);
+        }
+    }
+    return lit;
+}
+
+// The share of the sun that reaches `world`, on a surface whose own normal
+// (not the normal map's) is `n`: 1 in the open and past the shadow
+// distance.
+fn sun_shadow(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let maps = min(u32(sun_maps.params.x), MAX_CASCADES);
+    let fade = clamp((sun_maps.params.y - distance(frame.eye.xyz, world)) / max(sun_maps.params.z, 1.0), 0.0, 1.0);
+    if maps == 0u || fade <= 0.0 {
+        return 1.0;
+    }
+    // The finest map that holds the point, blended into the next one along
+    // its edge.
+    for (var i = 0u; i < maps; i++) {
+        let at = abs(sun_map_at(i, world).xy * 2.0 - 1.0);
+        let inside = 1.0 - max(at.x, at.y) - 2.0 * TAPS * sun_maps.params.w;
+        if inside <= 0.0 {
+            continue;
+        }
+        var lit = sun_through_map(i, world, n);
+        if inside < CASCADE_BLEND && i + 1u < maps {
+            lit = mix(sun_through_map(i + 1u, world, n), lit, inside / CASCADE_BLEND);
+        }
+        return mix(1.0, lit, fade);
+    }
+    return 1.0;
+}
+// End of the sun's shadow maps.
+
 @group(1) @binding(0) var<uniform> mat: Material;
 @group(1) @binding(1) var t_diffuse: texture_2d<f32>;
 @group(1) @binding(2) var t_normal: texture_2d<f32>;
@@ -294,6 +366,65 @@ fn vs_skinned(v: VsSkinnedIn) -> VsOut {
         tangent = vec4<f32>(select(v.tangent.xyz, normalize(t), dot(t, t) > 1e-8), v.tangent.w);
     }
     return shade_vertex(model, position, normal, tangent, v.uv, v.color, v.tints.x, v.tints.y);
+}
+
+// What the sun sees of a shape, drawn into a shadow map (`frame.view_proj`
+// is the map's): its depth, with the holes of its alpha test.
+struct CasterOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) alpha: f32,
+};
+
+fn cast_vertex(world: vec4<f32>, uv: vec2<f32>, alpha: f32) -> CasterOut {
+    var o: CasterOut;
+    o.clip = frame.view_proj * world;
+    // Nearer the sun than the map's depth goes: at its near end.
+    o.clip.z = min(o.clip.z, o.clip.w);
+    o.uv = uv * mat.uv.zw + mat.uv.xy;
+    o.alpha = select(1.0, alpha, has(VERTEX_ALPHA)) * mat.params.y;
+    return o;
+}
+
+@vertex
+fn vs_cast(v: VsIn) -> CasterOut {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    return cast_vertex(model * vec4<f32>(v.position, 1.0), v.uv, v.color.a);
+}
+
+struct VsSkinnedCastIn {
+    @location(0) position: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) m0: vec4<f32>,
+    @location(6) m1: vec4<f32>,
+    @location(7) m2: vec4<f32>,
+    @location(8) m3: vec4<f32>,
+    @location(9) bone_ids: vec4<u32>,
+    @location(10) weights: vec4<f32>,
+    @location(11) morph: vec3<f32>,
+    @location(12) palette: u32,
+    @location(13) morph_factor: f32,
+};
+
+@vertex
+fn vs_cast_skinned(v: VsSkinnedCastIn) -> CasterOut {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * skin_matrix(v.bone_ids, v.weights, v.palette);
+    let position = v.position + v.morph * v.morph_factor;
+    return cast_vertex(model * vec4<f32>(position, 1.0), v.uv, v.color.a);
+}
+
+@fragment
+fn fs_cast(in: CasterOut) {
+    // Raised by the mip level where `shade_fragment` does it.
+    let raise = alpha_mip_scale(in.uv);
+    var alpha = textureSample(t_diffuse, s_tex, in.uv).a * in.alpha;
+    if !has(BLENDED) || has(COVER) {
+        alpha = alpha * raise;
+    }
+    if !alpha_passes(mat.flags.y, alpha, mat.params.z) {
+        discard;
+    }
 }
 
 // Blood over a skinned shape: the shape posed as `vs_skinned` does it,
@@ -714,7 +845,19 @@ fn shade_fragment(in: VsOut, front: bool) -> vec4<f32> {
     var spec = vec3<f32>(0.0);
 
     let l_sun = frame.to_sun.xyz;
-    let ndl_sun = max(dot(n, l_sun), 0.0);
+    // Shadowed by the surface's own normal: a normal map leans too far. A
+    // shape with a model space map need not have one.
+    var n_own = n;
+    if !has(MODEL_SPACE_NORMALS) {
+        n_own = normalize(in.normal);
+        if !front && has(TWO_SIDED) {
+            n_own = -n_own;
+        }
+    }
+    var ndl_sun = max(dot(n, l_sun), 0.0);
+    if ndl_sun > 0.0 {
+        ndl_sun *= sun_shadow(in.world, n_own);
+    }
     light += frame.sun_color.rgb * ndl_sun;
     if spec_on {
         let h = normalize(l_sun + view);

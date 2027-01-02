@@ -17,6 +17,7 @@ pub mod slsf1 {
     pub const SPECULAR: u32 = 1 << 0;
     pub const VERTEX_ALPHA: u32 = 1 << 3;
     pub const ENVIRONMENT_MAPPING: u32 = 1 << 7;
+    pub const CAST_SHADOWS: u32 = 1 << 9;
     pub const PARALLAX: u32 = 1 << 11;
     pub const MODEL_SPACE_NORMALS: u32 = 1 << 12;
     /// Screen-space refraction (heat shimmer, glass): needs a distortion
@@ -321,6 +322,8 @@ pub struct Material {
     /// placing reference's emittance colour (see [`crate::Instance`]).
     pub external_emittance: bool,
     pub decal: bool,
+    /// `Cast_Shadows`.
+    pub casts_shadows: bool,
     /// `Refraction` / `Fire_Refraction`: a distortion surface (heat shimmer
     /// over fires), not drawn as colour.
     pub refraction: bool,
@@ -403,6 +406,7 @@ impl Default for Material {
             own_emit: false,
             external_emittance: false,
             decal: false,
+            casts_shadows: true,
             refraction: false,
             z_test: true,
             z_write: true,
@@ -463,6 +467,7 @@ impl Material {
         self.own_emit = f1 & slsf1::OWN_EMIT != 0;
         self.external_emittance = f1 & slsf1::EXTERNAL_EMITTANCE != 0;
         self.decal = f1 & (slsf1::DECAL | slsf1::DYNAMIC_DECAL) != 0;
+        self.casts_shadows = f1 & slsf1::CAST_SHADOWS != 0;
         self.refraction = f1 & (slsf1::REFRACTION | slsf1::FIRE_REFRACTION) != 0;
         self.z_test = f1 & slsf1::ZBUFFER_TEST != 0;
         self.z_write = f2 & slsf2::ZBUFFER_WRITE != 0;

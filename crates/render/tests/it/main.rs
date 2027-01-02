@@ -10,6 +10,7 @@ mod headless;
 mod materials_gpu;
 mod particle_textures_real;
 mod real_data;
+mod shadows_gpu;
 mod skinning_real;
 mod soft_gpu;
 mod water_gpu;

@@ -192,6 +192,7 @@ ini.
 | `--no-ai` | NPCs stand where their records place them |
 | `--no-lod` | Nothing is drawn beyond the loaded cells |
 | `--no-grass` | No grass on the landscape |
+| `--no-shadows` | No shadows of the sun |
 | `--no-audio` | No sound device. Sound is still mixed, into nothing |
 | `--no-ui` | No HUD or menus. Notifications and message boxes are logged |
 | `--no-prefetch` | Load doors fade to black while the destination loads |

@@ -160,6 +160,9 @@ pub struct ViewDistances {
     pub trees: f32,
     /// `[Grass] fGrassStartFadeDistance`.
     pub grass_fade: f32,
+    /// `[Display]` `fShadowDistance`, `iShadowMapResolution`, `iNumSplits`
+    /// and `fFirstSliceDistance`.
+    pub shadows: sky_render::ShadowSettings,
 }
 
 impl Default for ViewDistances {
@@ -169,6 +172,7 @@ impl Default for ViewDistances {
             lod: LodDistances::default(),
             trees: DEFAULT_TREE_DISTANCE,
             grass_fade: sky_render::grass::DEFAULT_GRASS_FADE_START,
+            shadows: sky_render::ShadowSettings::default(),
         }
     }
 }
@@ -179,8 +183,9 @@ const MAX_PREFS: u64 = 1024 * 1024;
 impl ViewDistances {
     /// The values `text` sets; the High preset's for those it lacks or
     /// gives no number for. The upper bounds are the port's own, above
-    /// the Ultra preset's (60000, 90000, 250000, 75000, 7000), so that an
-    /// edited ini cannot ask for the whole map at full detail.
+    /// the Ultra preset's (60000, 90000, 250000, 75000, 7000, and 10000
+    /// with 4096 texels for the shadows), so that an edited ini cannot ask
+    /// for the whole map at full detail.
     pub fn from_ini(text: &str) -> ViewDistances {
         let values = crate::settings::ini_values(text);
         let read = |key: &str, default: f32, max: f32| {
@@ -199,6 +204,16 @@ impl ViewDistances {
             },
             trees: block("ftreeloaddistance", d.trees, 250_000.0),
             grass_fade: read("grass/fgrassstartfadedistance", d.grass_fade, 20_000.0),
+            shadows: sky_render::ShadowSettings {
+                distance: read("display/fshadowdistance", d.shadows.distance, 20_000.0),
+                resolution: read(
+                    "display/ishadowmapresolution",
+                    d.shadows.resolution as f32,
+                    8192.0,
+                ) as u32,
+                splits: read("display/inumsplits", d.shadows.splits as f32, 4.0) as u32,
+                first: read("display/ffirstslicedistance", d.shadows.first, 20_000.0),
+            },
         }
     }
 

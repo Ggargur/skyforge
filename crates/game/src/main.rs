@@ -156,6 +156,9 @@ struct Args {
     /// Do not draw landscape grass.
     #[arg(long)]
     no_grass: bool,
+    /// Do not draw the sun's shadows.
+    #[arg(long)]
+    no_shadows: bool,
     /// Camera yaw and pitch in degrees at the start of `--worldspace` or
     /// `--cell` (yaw 0 looks east, 90 north), for screenshots.
     #[arg(long, num_args = 2, value_names = ["YAW", "PITCH"], allow_negative_numbers = true)]
@@ -934,6 +937,9 @@ struct App {
     vsync: bool,
     /// `--grass-fade-distance`.
     grass_fade: f32,
+    /// The ini's, with no distance under `--no-shadows`.
+    shadows: sky_render::ShadowSettings,
+    shadow_sun: sky_render::SteadySun,
     first_frame: bool,
     last: Instant,
     /// When the window last got a `RedrawRequested`.
@@ -1576,7 +1582,18 @@ impl App {
             plan_frame(&[], view.camera.position)
         } else {
             let aspect = gfx.config.width as f32 / gfx.config.height.max(1) as f32;
-            scene.frame_plan_seen(&view.camera, aspect)
+            let mut plan = scene.frame_plan_seen(&view.camera, aspect);
+            // Outdoors only: what a cell's own directional light does
+            // indoors is not the sun's.
+            let shadowed = gfx.renderer.shadows_supported() && gfx.renderer.has_sky();
+            if shadowed && view.lighting.sun_color.max_element() > 0.0 {
+                let sun = sky_render::SunShadows {
+                    settings: self.shadows,
+                    to_sun: self.shadow_sun.follow(-view.lighting.sun_direction),
+                };
+                scene.add_sun_shadows(&mut plan, &sun, &view.camera, aspect);
+            }
+            plan
         };
         frame_parts::add(Part::Plan, planning.elapsed());
 
@@ -2322,6 +2339,15 @@ fn main() -> Result<()> {
         render_times: VecDeque::new(),
         vsync: !args.no_vsync,
         grass_fade: args.grass_fade_distance.unwrap_or(distances.grass_fade),
+        shadows: sky_render::ShadowSettings {
+            distance: if args.no_shadows {
+                0.0
+            } else {
+                distances.shadows.distance
+            },
+            ..distances.shadows
+        },
+        shadow_sun: sky_render::SteadySun::default(),
         first_frame: false,
         last: now,
         last_redraw: now,

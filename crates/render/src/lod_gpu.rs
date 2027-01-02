@@ -31,7 +31,17 @@ pub const LOD_SHADER_BODY: &str = include_str!("lod.wgsl");
 /// The LOD shader: the lighting shader's frame declarations, fog and
 /// ambient, then the LOD body.
 pub fn lod_shader_source() -> String {
-    format!("{}\n{}", super::terrain::shared_prelude(), LOD_SHADER_BODY)
+    lod_source(true)
+}
+
+/// [`lod_shader_source`] with or without the sun's shadow maps.
+pub(super) fn lod_source(shadows: bool) -> String {
+    format!(
+        "{}\n{}\n{}",
+        super::terrain::shared_prelude(),
+        super::shadow_pass::shadow_source(shadows),
+        LOD_SHADER_BODY
+    )
 }
 
 /// Side of the square window of cells the mask covers.
@@ -234,6 +244,7 @@ impl LodPass {
         device: &wgpu::Device,
         frame_layout: &wgpu::BindGroupLayout,
         no_noise: &wgpu::TextureView,
+        shadows: bool,
     ) -> LodPass {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lod"),
@@ -269,7 +280,7 @@ impl LodPass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lod"),
-            source: wgpu::ShaderSource::Wgsl(lod_shader_source().into()),
+            source: wgpu::ShaderSource::Wgsl(lod_source(shadows).into()),
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("lod"),
