@@ -2901,13 +2901,6 @@ impl Runtime {
             .collect()
     }
 
-    /// Every actor with [`Runtime::taken_gear`], the living (a disarmed
-    /// one) too, sorted.
-    pub fn stripped_actors(&self) -> Vec<GlobalFormId> {
-        let st = lock(&self.shared);
-        st.inventories.taken.keys().copied().collect()
-    }
-
     /// The actors in combat with `target` (whose combat target it is),
     /// in no order.
     pub fn attackers_of(&self, target: GlobalFormId) -> Vec<GlobalFormId> {

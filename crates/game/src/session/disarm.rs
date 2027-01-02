@@ -89,6 +89,11 @@ impl<A: AudioOut> Session<A> {
         let Some(dropped) = rt.drop_item(target, main, count) else {
             return;
         };
+        // From now on what it carries says what it wears and fights with,
+        // saved as a trade's dressing is.
+        if target != me {
+            rt.set_dressed(target);
+        }
         if target != me && ai.driver.combat.grabs.len() < crate::combat::MAX_DISARMS {
             ai.driver.combat.grabs.push((target, dropped, 0.0));
         }

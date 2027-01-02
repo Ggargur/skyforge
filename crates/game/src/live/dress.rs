@@ -76,9 +76,9 @@ impl LiveAi {
     pub(super) fn dress_actors(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>) {
         let Some(h) = host else { return };
         let Some(rt) = h.runtime() else { return };
-        // Those a trade or a script's outfit dressed, and those whose
-        // gear was taken (looted bodies, the disarmed), sorted.
-        let looted = rt.stripped_actors();
+        // Those a trade or a script's outfit dressed, and the looted
+        // bodies, sorted.
+        let looted = rt.actors_with_taken_gear();
         let mut list = rt.dressed_actors();
         list.extend(rt.outfitted_actors());
         list.extend(&looted);
@@ -124,20 +124,8 @@ impl LiveAi {
                 // What it wore: a dressed one's pick with what was taken
                 // still there, else the record's.
                 let dressed = rt.is_dressed(id) || rt.outfit_pieces(id).is_some();
-                let worn = if loot && !dressed && dead {
+                let worn = if loot && !dressed {
                     k.gear.clone()
-                } else if loot && !dressed {
-                    // A living one whose weapon is gone takes its next.
-                    let mut g = k.gear.clone();
-                    let held = [&g.weapon, &g.left, &g.ranged];
-                    let lost = (held.iter().copied().flatten())
-                        .any(|w| taken.binary_search(&w.form).is_ok());
-                    if lost {
-                        let next = crate::follower_trade::best_gear_with(world, rt, id, dual, &[]);
-                        (g.weapon, g.left, g.ranged, g.ammo) =
-                            (next.weapon, next.left, next.ranged, next.ammo);
-                    }
-                    g
                 } else {
                     crate::follower_trade::best_gear_with(world, rt, id, dual, &taken)
                 };
