@@ -373,7 +373,7 @@ pub(crate) fn describe_items(
 }
 
 /// What the items of `inv` weigh.
-pub fn carried_weight(
+fn items_weight(
     catalog: &mut ItemCatalog,
     world: &World<'_>,
     names: Option<&Names>,
@@ -386,6 +386,33 @@ pub fn carried_weight(
             Some(catalog.get(world, names, f)?.info.weight * weighed)
         })
         .sum()
+}
+
+/// What `actor` carries weighs: its items, each armor piece it wears
+/// after its perks on that ("Mod Armor Weight": Conditioning, Unhindered,
+/// the Steed Stone, which "makes worn armor weigh nothing", UESP
+/// "Skyrim:The Steed Stone").
+pub fn carried_weight(
+    catalog: &mut ItemCatalog,
+    world: &World<'_>,
+    names: Option<&Names>,
+    rt: &Runtime,
+    actor: GlobalFormId,
+) -> f32 {
+    use sky_records::perk::entry_point::MOD_ARMOR_WEIGHT;
+    let inv = rt.inventory(actor);
+    let mut weight = items_weight(catalog, world, names, &inv);
+    for &f in &inv.equipped {
+        let Some(i) = catalog.get(world, names, f) else {
+            continue;
+        };
+        if i.info.kind == ItemType::Armor {
+            let worn = i.info.weight;
+            let form = Some(catalog.record_of(f));
+            weight += rt.perk_value(actor, MOD_ARMOR_WEIGHT, worn, [form, None]) - worn;
+        }
+    }
+    weight.max(0.0)
 }
 
 /// What the player may carry (see the module docs).
@@ -426,10 +453,10 @@ pub fn player_info(
         }
     }
     PlayerInfo {
-        encumbrance: carried_weight(catalog, world, names, &inv),
+        encumbrance: carried_weight(catalog, world, names, rt, me),
         max_encumbrance: max_carry_weight(rt),
         gold: inv.items.get(&gold_of(rt)).copied().unwrap_or(0),
-        armor,
+        armor: armor + crate::combat::damage_resist(rt, me),
         damage,
         health: av("Health"),
         magicka: av("Magicka"),
@@ -557,7 +584,7 @@ mod tests {
                 .all(|m| m.in_container && m.stealing && m.equipped == EquipMark::None)
         );
         // 9 + 3 * 0.5 + 9 (the claw weighs too) + 0 + 0.
-        let w = carried_weight(&mut cat, &world, None, &inv);
+        let w = items_weight(&mut cat, &world, None, &inv);
         assert!((w - 19.5).abs() < 1e-4, "{w}");
         assert_eq!(ui_kind(ItemType::Armor), ItemKind::Apparel);
     }

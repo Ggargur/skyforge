@@ -61,6 +61,8 @@ pub struct UiMessages {
     pub help: Vec<Message>,
     /// `Message.Show` of messages that are not boxes, in order.
     pub shown: Vec<Message>,
+    /// Game settings that name a form, as their setting and the form.
+    pub settings_of: Vec<(&'static str, GlobalFormId)>,
     /// The quests' news, in order.
     pub quests: Vec<QuestNotice>,
 }
@@ -87,6 +89,7 @@ pub fn ui_messages(messages: Vec<Message>) -> UiMessages {
             Message::Notification(t) => out.notifications.push(t),
             Message::MessageBox(t) => out.message_boxes.push(t),
             Message::Setting(name) => out.settings.push(name),
+            Message::SettingOf(name, form) => out.settings_of.push((name, form)),
             m @ Message::Shown { .. } => out.shown.push(m),
             Message::Quest(n) => out.quests.push(n),
             m @ (Message::Help { .. } | Message::ResetHelp(_)) => out.help.push(m),
