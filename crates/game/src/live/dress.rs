@@ -124,8 +124,20 @@ impl LiveAi {
                 // What it wore: a dressed one's pick with what was taken
                 // still there, else the record's.
                 let dressed = rt.is_dressed(id) || rt.outfit_pieces(id).is_some();
-                let worn = if loot && !dressed {
+                let worn = if loot && !dressed && dead {
                     k.gear.clone()
+                } else if loot && !dressed {
+                    // A living one whose weapon is gone takes its next.
+                    let mut g = k.gear.clone();
+                    let held = [&g.weapon, &g.left, &g.ranged];
+                    let lost = (held.iter().copied().flatten())
+                        .any(|w| taken.binary_search(&w.form).is_ok());
+                    if lost {
+                        let next = crate::follower_trade::best_gear_with(world, rt, id, dual, &[]);
+                        (g.weapon, g.left, g.ranged, g.ammo) =
+                            (next.weapon, next.left, next.ranged, next.ammo);
+                    }
+                    g
                 } else {
                     crate::follower_trade::best_gear_with(world, rt, id, dual, &taken)
                 };

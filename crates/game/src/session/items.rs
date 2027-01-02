@@ -169,8 +169,9 @@ impl<A: AudioOut> Session<A> {
                 audio.play_ui(id);
             }
         }
+        let me = cx.rt.player();
         for r in step.dropped {
-            self.place_dropped(r);
+            self.place_dropped(me, r);
         }
         let Some(sc) = self.scripts.as_mut() else {
             return;
@@ -207,20 +208,21 @@ impl<A: AudioOut> Session<A> {
         let rt = self.scripts.as_mut()?.host.runtime_mut()?;
         let count = rt.player_may_part(form, count, None);
         let r = rt.drop_item(rt.player(), form, count)?;
-        self.place_dropped(r);
+        let me = self.runtime()?.player();
+        self.place_dropped(me, r);
         Some(r)
     }
 
-    /// Puts what was just dropped in front of the player, in sight, shows
+    /// Puts what `holder` just dropped in front of it, in sight, shows
     /// it to fall from there and plays its drop sound.
-    fn place_dropped(&mut self, r: GlobalFormId) {
+    pub(super) fn place_dropped(&mut self, holder: GlobalFormId, r: GlobalFormId) {
         let Some(sc) = self.scripts.as_mut() else {
             return;
         };
         let Some(rt) = sc.host.runtime_mut() else {
             return;
         };
-        let Some(player) = rt.placement(rt.player()) else {
+        let Some(player) = rt.placement(holder) else {
             return;
         };
         let under = Vec3::from(player.position);

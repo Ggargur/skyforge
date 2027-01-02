@@ -3,8 +3,9 @@
 //! combat_rules_real:: -- --ignored --nocapture`
 
 use sky_game::player::Act;
-use sky_game::session::Input;
+use sky_game::session::{Input, Session};
 use sky_loadorder::GlobalFormId;
+use sky_runtime::magic::Cast;
 
 use crate::common::Headless;
 use crate::common::real::{Place, start};
@@ -80,4 +81,64 @@ fn critical_charge_gives_the_attacks_out_of_a_sprint() {
         assert!(hit, "{want}: {raised:?}");
         assert!(raised.iter().any(|s| s == state), "{want}: {raised:?}");
     }
+}
+
+/// `VoiceDisarm1` on `who`, as the shout's blast puts it.
+fn disarm(r: &mut Headless, who: GlobalFormId) {
+    let rt = r.session.runtime_mut().expect("runtime");
+    let item = rt.magic_item(GlobalFormId::new(0, 0x0008_bb27)).unwrap();
+    rt.apply_magic(Cast {
+        item: &item,
+        target: who,
+        caster: None,
+        seconds: None,
+        splash: false,
+    });
+    r.wait(5);
+}
+
+fn count(r: &Headless, who: GlobalFormId, form: u32) -> u32 {
+    let rt = r.session.runtime().expect("runtime");
+    let inv = rt.peek_inventory(who);
+    inv.items
+        .get(&GlobalFormId::new(0, form))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// The iron sword.
+const SWORD: u32 = 0x0001_2eb7;
+
+/// The drawn weapon falls into the world, the player's and an NPC's; a
+/// sheathed one stays.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_disarm_takes_the_drawn_weapon() {
+    let Some(mut r) = armed() else { return };
+    let me = r.session.runtime().expect("runtime").player();
+    r.step(&Input::act(Act::Ready));
+    r.wait(90);
+    disarm(&mut r, me);
+    assert_eq!(count(&r, me, SWORD), 1, "sheathed");
+    r.step(&Input::act(Act::Ready));
+    r.wait(90);
+    disarm(&mut r, me);
+    assert_eq!(count(&r, me, SWORD), 0);
+
+    let bandit = GlobalFormId::new(0, 0x0003_9cf5);
+    let rt = r.session.runtime_mut().expect("runtime");
+    let placed = rt.place_at(bandit, me, 1).expect("the bandit");
+    r.wait(60);
+    r.step(&Input::act(Act::Provoke));
+    let drawn = |s: &Session<_>| {
+        let combat = &s.ai()?.driver.combat;
+        let gear = combat.gear(placed)?.weapon.as_ref()?.form;
+        combat.fighter(placed)?.drawn.then_some(gear)
+    };
+    r.until("a drawn foe", 30, |s, _| drawn(s).is_some());
+    let (id, weapon) = (placed, drawn(&r.session).expect("its weapon"));
+    disarm(&mut r, id);
+    let ai = r.session.ai().expect("ai");
+    let held = ai.driver.combat.gear(id).and_then(|g| g.weapon.as_ref());
+    assert_ne!(held.map(|w| w.form), Some(weapon), "still in hand");
 }

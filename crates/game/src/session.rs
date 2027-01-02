@@ -43,6 +43,7 @@ mod console_report;
 pub(crate) mod console_screen;
 mod controls;
 mod crafting;
+mod disarm;
 mod fast_travel;
 mod favor;
 mod furniture;
@@ -1311,6 +1312,7 @@ impl<A: AudioOut> Session<A> {
             self.update_favor(dt);
             self.update_greetings(dt);
             self.update_ai(dt, scene);
+            self.update_disarms(dt);
             self.unseat_for_killmove();
             self.update_heads(dt, scene);
             self.update_traps(world_dt);

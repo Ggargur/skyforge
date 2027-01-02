@@ -2093,6 +2093,11 @@ impl Runtime {
         lock(&self.shared).tick_magic(dt)
     }
 
+    /// Whether `weapon` in `actor`'s hands is a spell's.
+    pub fn is_bound_weapon(&self, actor: GlobalFormId, weapon: GlobalFormId) -> bool {
+        lock(&self.shared).is_bound_weapon(actor, weapon)
+    }
+
     /// Whether `ammo` is a bound bow's arrow.
     pub fn is_bound_arrow(&mut self, ammo: GlobalFormId) -> bool {
         lock(&self.shared).is_bound_arrow(ammo)
@@ -2882,13 +2887,10 @@ impl Runtime {
         forms.map_or_else(Vec::new, |f| f.iter().copied().collect())
     }
 
-    /// The dead actors with [`Runtime::taken_gear`], sorted.
+    /// The actors with [`Runtime::taken_gear`], sorted.
     pub fn actors_with_taken_gear(&self) -> Vec<GlobalFormId> {
-        let mut st = lock(&self.shared);
-        let all: Vec<_> = st.inventories.taken.keys().copied().collect();
-        all.into_iter()
-            .filter(|&a| st.is_dead(a) == Some(true))
-            .collect()
+        let st = lock(&self.shared);
+        st.inventories.taken.keys().copied().collect()
     }
 
     /// The actors in combat with `target` (whose combat target it is),

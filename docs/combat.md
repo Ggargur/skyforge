@@ -498,6 +498,30 @@ TODO(unverified): the graph refuses an attack in the air, and a jump during
 the wind-up leaves the attack before its hit, so no attack from a jump lands
 here; what the engine does with one is not known.
 
+### Attacks out of a sprint
+
+The races' `ATKD` have sprint attacks, and the idles that send them ask
+`IsSprinting` and a perk: `CriticalCharge` for a one-handed weapon,
+`GreatCriticalCharge` for a two-handed one. Without the perk the swing is
+the usual one. The plain one costs nothing; a power one pays as any power
+attack, and its attack type is the forward one, which the two perks' damage
+asks for with `IsSprinting`. The human graph hears a sprint's power attack
+from the plain sprint attack's state alone, so the plain event opens it
+(TODO(unverified): that the original gets there so). `IsSprinting` holds for
+the player's sprint that gets somewhere, and for the blows of an attack made
+out of one. NPCs do not sprint-attack.
+
+### Disarm
+
+The Disarm effect (archetype 9: the shout up to its word's level, the
+Disarming Bash at a power bash, half the time by its effect's condition)
+takes the drawn weapon (`session/disarm.rs`): it falls into the world, a
+dual wielder's other one goes back to the inventory, a bound or quest one
+stays (UESP "Skyrim:Disarm"; TODO(unverified): the quest one). An NPC takes
+its next weapon or fights with its fists, and picks the fallen one up if it
+still stands beside it after `fCombatAcquireWeaponDisarmedTime`; it does not
+walk back for it.
+
 ## Bows
 
 - **Draw.** The arrow is nocked after 0.4 s and the bow is fully drawn after a
