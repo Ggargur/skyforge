@@ -62,7 +62,7 @@ pub enum EntryValue {
     /// A spell or a leveled list.
     Form(GlobalFormId),
     Text(String),
-    /// A choice added to an activation ([`crate::activate_choices`]).
+    /// A choice added to an activation (`activate_choices.rs`).
     Choice {
         label: Option<usize>,
         flags: u16,
