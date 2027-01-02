@@ -1048,6 +1048,28 @@ impl<A: AudioOut> Session<A> {
                 Some(&self.rig.world),
                 self.audio.as_mut(),
             );
+            // The player's critical hits are said: `sCriticalStrike` and
+            // who was struck. TODO(unverified): that the original says
+            // it at each one, and in this form.
+            for b in o.landed.iter().map(|l| &l.blow) {
+                if !(b.critical && b.attacker == rt.player() && b.target != b.attacker) {
+                    continue;
+                }
+                let Some(names) = self.names.as_ref() else {
+                    break;
+                };
+                let words = self.critical_words.get_or_insert_with(|| {
+                    let text = names.setting_texts(world, &["sCriticalStrike"]);
+                    text.into_iter().flatten().next().unwrap_or_default().into()
+                });
+                let name =
+                    (rt.base_of(b.target)).and_then(|base| names.name_of(world, base, b.target));
+                if let (Some(name), Some(ui)) = (name, self.ui.as_mut())
+                    && !words.is_empty()
+                {
+                    ui.notify(&format!("{words} {name}"));
+                }
+            }
             if let Some(r) = self.recording.as_mut() {
                 let me = rt.player();
                 for l in &o.landed {
@@ -1219,6 +1241,7 @@ mod tests {
                 kind: BlowKind::Melee,
                 outcome: sky_runtime::actor_values::HitOutcome::Damaged(50.0),
                 sneak: 1.0,
+                critical: false,
                 source: Some(GlobalFormId::new(0, 0x12EB7)),
                 blocked_with: None,
                 at: None,

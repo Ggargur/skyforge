@@ -224,7 +224,8 @@ pub struct WeaponStats {
     pub stagger: f32,
 }
 
-/// WEAP `CRDT` (24 bytes in SSE; the last 8 are padding kept in the raw payload).
+/// WEAP `CRDT` (24 bytes in SSE, 16 in LE; the padding is kept in the raw
+/// payload). Flag 1: the effect is only for a killed target ("On Death").
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WeaponCrit {
     pub damage: u16,
@@ -344,9 +345,14 @@ impl<'a> RecordView<'a> for Weap<'a> {
                         c.skip(2)?;
                         let percent_mult = c.f32()?;
                         let flags = c.u8()?;
-                        c.skip(3)?;
+                        // SSE's 24 bytes pad the form to offset 16, LE's
+                        // 16 have it at 12 (xEdit, `CRDT`).
+                        let sse = d.len() >= 24;
+                        c.skip(if sse { 7 } else { 3 })?;
                         let effect = c.form()?;
-                        c.skip(8)?; // padding/unknown, kept in the raw payload
+                        if sse {
+                            c.skip(4)?;
+                        }
                         Ok(WeaponCrit {
                             damage,
                             percent_mult,
