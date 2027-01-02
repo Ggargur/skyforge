@@ -411,6 +411,9 @@ pub(crate) struct State {
     pub(crate) character: crate::character::Character,
     /// `SetRace` and beast form.
     pub(crate) race_switch: crate::race_switch::RaceSwitch,
+    /// The switched race when its body is drawn, not the character's own;
+    /// worked out again on a load.
+    pub(crate) race_body: Option<GlobalFormId>,
     /// The nose, eye and mouth types there are, once read; not saved.
     pub(crate) face_type_counts: Option<[u8; 3]>,
     /// `Game.ShowRaceMenu` was called and the host has not opened it; not
@@ -622,6 +625,7 @@ impl State {
             player_base,
             character: Default::default(),
             race_switch: Default::default(),
+            race_body: None,
             face_type_counts: None,
             race_menu: false,
             save_requests: Default::default(),

@@ -129,8 +129,9 @@ run at once; a lone choice that replaces the default gives the prompt its
 label; several are asked in a message box (`take_choice_box`, answered by
 `answer_message`). The box is not saved: a load closes it.
 
-No body counts as eaten and `GetVampireFeed` answers 0, and the feeding
-animations the fragments ask for are not played (#516).
+A choice that runs at once from a perk that asks `HasBeenEaten` (the
+werewolf's feeding) marks the body as eaten. Cannibalism and vampire feeding
+mark none, and `GetVampireFeed` answers 0 (#516).
 
 ## Detection and sneaking
 

@@ -10,11 +10,17 @@
 //! stay: skills are the character's. A race given to the dead is not
 //! taken ("can only be used on living NPCs", the same page).
 //!
-//! What was worn at the first switch is put on again at the way back,
+//! What was worn at the switch to another body is put on again at the way back,
 //! as far as it is still carried: the shipped
 //! `PlayerWerewolfChangeScript` removes its transition skin first because
 //! `SetRace` "stored all equipped items". The script itself takes them
 //! off (`UnequipAll`).
+//!
+//! The own race's vampire race (`PlayerVampireQuestScript`) is the same
+//! person: the clothes stay as they are, a beast form goes back to it too,
+//! and the character's own body and face stay drawn.
+//! TODO(unverified): a vampire's own head parts and eyes are not drawn
+//! (#516).
 //!
 //! TODO(unverified): that the values move by the difference, that skills
 //! stay, and that a weapon goes back to the hand it was in.
@@ -36,7 +42,7 @@ pub const MAX_EATEN: usize = 1024;
 pub struct RaceSwitch {
     /// The race standing over the character's own.
     pub race: Option<GlobalFormId>,
-    /// What was worn when it was first switched.
+    /// What was worn when the character's own body was left.
     pub worn: Vec<GlobalFormId>,
     /// `Game.SetBeastForm`: a werewolf or vampire lord, as the menus and
     /// activation see it.
@@ -66,15 +72,41 @@ impl RaceSwitch {
 }
 
 impl State {
+    /// The character's own race, asked without the switch.
+    fn own_race(&mut self) -> Option<GlobalFormId> {
+        let over = self.race_switch.race.take();
+        let own = self.actor_race(self.player);
+        self.race_switch.race = over;
+        own
+    }
+
+    /// Whether `race` is the character's `own` or its vampire race (the
+    /// `Vampire` keyword, and the own race as its morph race).
+    fn same_person(&self, race: GlobalFormId, own: GlobalFormId) -> bool {
+        race == own
+            || self.race_info(race).is_some_and(|r| {
+                r.vampire
+                    && self
+                        .race_info(own)
+                        .is_some_and(|o| o.morph_race == r.morph_race)
+            })
+    }
+
+    /// Puts a saved switch in place; what is no race is dropped.
+    pub(crate) fn restore_race_switch(&mut self, saved: &RaceSwitch) {
+        self.race_switch = saved.clone();
+        let race = saved.race.filter(|&r| self.race_info(r).is_some());
+        self.race_switch.race = race;
+        let own = self.own_race();
+        self.race_body = race.filter(|&r| !own.is_some_and(|o| self.same_person(r, o)));
+    }
+
     /// `SetRace` on the player: `race`, or (`None`) the character's own.
     /// False when nothing was taken.
     pub(crate) fn switch_player_race(&mut self, race: Option<GlobalFormId>) -> bool {
         let player = self.player;
         let was = self.actor_race(player);
-        // The character's own, asked without the switch.
-        let over = self.race_switch.race.take();
-        let own = self.actor_race(player);
-        self.race_switch.race = over;
+        let own = self.own_race();
         let (Some(was), Some(to)) = (was, race.or(own)) else {
             return false;
         };
@@ -88,20 +120,20 @@ impl State {
         self.actor_state(player);
         self.actor_values(player);
         self.fill_inventory(player);
-        if Some(to) == own {
-            self.race_switch.race = None;
-            self.move_race_gifts(Some(was), to, false);
+        let other = |st: &Self, r| !own.is_some_and(|o| st.same_person(r, o));
+        let (left, leaves) = (other(self, was), other(self, to));
+        if leaves && !left {
+            self.race_switch.worn = self.worn_forms(player);
+        }
+        self.race_switch.race = (Some(to) != own).then_some(to);
+        self.race_body = leaves.then_some(to);
+        self.move_race_gifts(Some(was), to, false);
+        if left && !leaves {
             for form in std::mem::take(&mut self.race_switch.worn) {
                 if self.item_count(player, form) > 0 && self.set_equipped(player, form, true) {
                     self.request_equip(player, form, true);
                 }
             }
-        } else {
-            if over.is_none() {
-                self.race_switch.worn = self.worn_forms(player);
-            }
-            self.race_switch.race = Some(to);
-            self.move_race_gifts(Some(was), to, false);
         }
         true
     }

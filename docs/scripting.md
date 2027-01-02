@@ -819,7 +819,9 @@ nothing on it.
 `Actor.SetRace` changes the player's race (no other actor's yet,
 `sky_runtime::race_switch`): the body, its behaviour graph, the race's
 spells and starting values change, the character's own race comes back with
-the way back, and what was worn is put on again. `Game.SetBeastForm` takes
+the way back, and what was worn is put on again. A vampire of the own race
+keeps the character's body, face and clothes as they are (its own head parts
+and eyes are not drawn yet, #516). `Game.SetBeastForm` takes
 away the character menus and the map (the vampire lord keeps magic and
 favorites, by its race's equipment flags). The werewolf's claws are its graph's
 `AttackStartRight` and `AttackStartLeft`, taken with `IsAttacking` set.

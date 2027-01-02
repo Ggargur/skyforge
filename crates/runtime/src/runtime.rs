@@ -1863,7 +1863,7 @@ impl Runtime {
     /// record's: character creation's, or a switched race.
     pub fn chosen_look(&self) -> Option<crate::character::Look> {
         let mut st = lock(&self.shared);
-        let (switched, player) = (st.race_switch.race, st.player);
+        let (switched, player) = (st.race_body, st.player);
         match switched {
             Some(race) => Some(crate::character::Look {
                 race,
@@ -1878,7 +1878,7 @@ impl Runtime {
     pub fn player_features(&self) -> sky_world::actors::Features {
         let st = lock(&self.shared);
         // Another race's body takes none of them.
-        match st.race_switch.race {
+        match st.race_body {
             Some(_) => Default::default(),
             None => st.character.features.clone(),
         }

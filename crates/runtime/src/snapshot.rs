@@ -560,6 +560,8 @@ impl Runtime {
             changed: _,
             character,
             race_switch,
+            // From the switched race.
+            race_body: _,
             clock_game,
             clock_real,
             commands,
@@ -1526,8 +1528,7 @@ impl Runtime {
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
         st.restore_deferred_kills(&snap.deferred_kills);
-        st.race_switch = snap.race_switch.clone();
-        st.race_switch.race = st.race_switch.race.filter(|&r| st.race_info(r).is_some());
+        st.restore_race_switch(&snap.race_switch);
         st.race_menu = false;
         st.hour_set = None;
         st.save_requests = Default::default();

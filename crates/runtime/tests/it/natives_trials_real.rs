@@ -344,7 +344,7 @@ fn a_summoned_dragon_may_fly_after_the_wait() {
 }
 
 /// Turning into a Vampire Lord shields the player for the change of race
-/// only, and this engine has no change of race yet.
+/// only.
 #[test]
 #[ignore]
 fn a_failed_vampire_lord_change_leaves_no_shield() {

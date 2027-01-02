@@ -532,6 +532,7 @@ impl State {
     /// nothing of what it went through.
     fn respawn(&mut self, id: GlobalFormId) {
         self.set_dead(id, false);
+        self.uneat(id);
         self.forget_derived(id);
         self.forget_inventory(id);
         self.set_teammate(id, false, true);

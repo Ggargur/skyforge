@@ -72,3 +72,39 @@ fn the_player_turns_werewolf_and_back() {
     assert!(!rt.beast_form());
     assert!(rt.inventory(player).equipped.contains(&CUIRASS));
 }
+
+/// A vampire is the same person: the face stays, a beast form gives the
+/// clothes back to the vampire, and the cure dresses nobody.
+#[test]
+#[ignore]
+fn a_vampire_keeps_face_and_clothes() {
+    const VAMPIRE: GlobalFormId = GlobalFormId(0x0008_8794);
+    const NORD: GlobalFormId = GlobalFormId(0x0001_3746);
+    let Some(mut r) = start(Place::Cell("LoreiusFarmhouse"), |_| {}) else {
+        return;
+    };
+    r.console("player.additem 00012e49 1");
+    r.console("player.equipitem 00012e49");
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.set_player_weight(70);
+    let (player, body) = (rt.player(), (rt.chosen_look(), rt.player_features()));
+    assert_ne!(body.1, Default::default());
+    // Dressed or not, then the race: is the cuirass on, the body the own?
+    let mut turn = |dressed, race| {
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_equipped(player, CUIRASS, dressed);
+        let this = ObjRef::new(form_handle(player), "Actor");
+        let to = Value::Object(ObjRef::new(form_handle(race), "Race"));
+        rt.vm_mut().call_method(this, "SetRace", vec![to]);
+        r.wait(10);
+        let rt = r.session.runtime_mut().expect("runtime");
+        assert_eq!(rt.actor_race(player), Some(race));
+        let worn = rt.inventory(player).equipped.contains(&CUIRASS);
+        (worn, (rt.chosen_look(), rt.player_features()) == body)
+    };
+    assert_eq!(turn(true, VAMPIRE), (true, true));
+    assert_eq!(turn(false, NORD), (false, true), "the cure dresses nobody");
+    assert_eq!(turn(true, VAMPIRE), (true, true));
+    assert!(!turn(true, BEAST).1, "the beast's own body");
+    assert_eq!(turn(false, VAMPIRE), (true, true), "dressed again");
+}
