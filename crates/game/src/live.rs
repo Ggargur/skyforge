@@ -38,7 +38,10 @@
 //! [`LiveAi::away`] lists is rebuilt from the runtime whenever a cell
 //! loads or a script moves the actor, so a script always wins.
 //! A body that lies in a cell other than the one it is read with is away
-//! too: it is shown with the cell it lies in, and nothing runs it.
+//! too: it is shown with the cell it lies in, and nothing runs it. One the
+//! AI still lists (killed with the world held, which the AI is not told
+//! of) stays where it is until the shown cell the AI has it in goes; from
+//! then on the same holds.
 //! Not done: one never read this game (a non-persistent actor of a
 //! cell not visited since the load) is not brought back.
 //!
@@ -2532,8 +2535,11 @@ impl LiveAi {
             };
             let now = space_now(world, rt, id);
             // A body that lies in another cell of its space is shown with
-            // that one, as a visitor ([`LiveAi::start_visits`]).
+            // that one, as a visitor ([`LiveAi::start_visits`]). Not one
+            // the AI still lists under a shown cell: no visit would start,
+            // so hiding it would leave it nowhere.
             let lies_away = rt.is_dead(id)
+                && self.driver.ai.actor(id).is_none()
                 && now.zip(rt.placement(id)).is_some_and(|(space, p)| {
                     cell_at(world, space, Vec3::from(p.position)).is_some_and(|c| c != cell)
                 });
