@@ -1497,6 +1497,8 @@ impl App {
         if let Some(scene) = self.scene.as_mut() {
             scene.set_animation_view(Some(eye));
             scene.set_animation_time(anim);
+            // Nobody sees a hitch.
+            scene.set_take_time(None);
             scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         }
         // A session counted the hidden frame in `step_hidden`.
