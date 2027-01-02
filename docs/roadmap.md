@@ -86,6 +86,7 @@ Done:
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to Gerdur's errand and into her house
+- In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
 
 Open:
 - On from the errand to the Jarl to Whiterun (#288)
