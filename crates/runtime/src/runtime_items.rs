@@ -78,8 +78,14 @@ impl Runtime {
                 self.send_filtered(holder, form, "OnItemRemoved", args)
             }
             InventoryEvent::ContainerChanged { item_ref, new, old } => {
+                // One just made has no script instance yet.
+                self.attach_form(item_ref);
                 let args = vec![value(self, new), value(self, old)];
                 self.send_event(item_ref, "OnContainerChanged", args)
+            }
+            InventoryEvent::Gone { item_ref } => {
+                self.delete_reference(item_ref);
+                0
             }
             InventoryEvent::Equipped {
                 actor,

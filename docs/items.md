@@ -456,6 +456,17 @@ reference down. A script's `AddItem` of a held reference takes it out of
 whoever has it (CK wiki "AddItem - ObjectReference"). Where the holder is
 neither (one static), it lies at the holder instead.
 
+## Scripts on a copy that never lay in the world
+
+An item whose record has a script, crafted, bought, taken from a chest or
+given by a script, gets a reference of its own as it enters an inventory
+(`item_scripts.rs`), so its `OnInit`, `OnContainerChanged`, `OnEquipped` and
+`OnRead` run: the parts of a Hearthfire house build that way. One reference
+per holder and form. It moves with the last of its form, and goes out of the
+game when the last is destroyed. TODO(unverified): whether the original tells
+a second copy of a stack, and when it drops the instance. A consumed item's
+`OnEquipped` is not sent.
+
 A script that names a held reference reaches the inventory. `RemoveItem`
 takes that one item out and deletes it, or moves it to the other container
 (CK wiki "RemoveItem - ObjectReference"). 120 of the game's script sources
@@ -751,8 +762,8 @@ skipped).
   centred ones, the book texts Ruffle's HTML parser drops (#276).
 - Scrolls from the menu; torches in others' hands and the torch's bash and
   fire (#516).
-- A picked-up reference goes back into the world only when that single
-  item is dropped. When its items leave another way (moved to a container,
+- A picked-up reference whose form has no script and that no alias holds
+  goes back into the world only when that single item is dropped. When its items leave another way (moved to a container,
   removed by a script, eaten, dropped as part of a stack) the reference
   stays with its old holder, hidden, and scripts are not told it moved.
 - Respawning containers refill when their cell resets, not by a clock

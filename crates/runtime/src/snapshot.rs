@@ -669,6 +669,8 @@ impl Runtime {
             stages_set: _,
             // Copied out of the VM again by the next refresh.
             script_values: _,
+            // A cache of records, rebuilt on demand.
+            item_scripts: _,
         } = &mut *guard;
         let barter = barter.snapshot();
         let books = books.snapshot();

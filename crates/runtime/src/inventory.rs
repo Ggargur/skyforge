@@ -20,7 +20,8 @@
 //! the filters of `AddInventoryEventFilter`) and of the item's own
 //! reference when it has one (`OnContainerChanged`, `OnEquipped`,
 //! `OnUnequipped`); they are queued here and sent by the runtime's next
-//! update.
+//! update. A copy that never lay in the world gets one where its form has
+//! scripts (`item_scripts.rs`).
 //!
 //! Sizes are bounded: [`MAX_HOLDERS`] inventories of [`MAX_STACKS`]
 //! different items, [`MAX_COUNT`] of each. Past a bound an addition is
@@ -183,6 +184,8 @@ pub enum InventoryEvent {
         item_ref: Option<GlobalFormId>,
         on: bool,
     },
+    /// The item's reference is destroyed: it leaves the game.
+    Gone { item_ref: GlobalFormId },
 }
 
 /// Something the player was given or lost that the HUD says ("Iron
@@ -422,6 +425,18 @@ impl State {
                 item_ref: how.item_ref,
                 source: how.other,
             });
+            // One whose form has scripts and came as no reference.
+            let copy = match how.item_ref {
+                Some(_) => None,
+                None => self.script_copy(holder, form, added, how.other),
+            };
+            if let Some(item_ref) = copy {
+                self.queue_inventory_event(InventoryEvent::ContainerChanged {
+                    item_ref,
+                    new: Some(holder),
+                    old: how.other,
+                });
+            }
         }
         added
     }
@@ -511,6 +526,7 @@ impl State {
         let taken = self.take(holder, form, count, Move::default()).0;
         if taken > 0 && self.item_count(holder, form) == 0 {
             self.spend_quest_refs(holder, form);
+            self.destroy_script_copies(holder, form);
         }
         taken
     }
@@ -947,21 +963,26 @@ impl State {
             .or(Some(first))
     }
 
-    /// The references of `form` that `holder` holds and a quest alias
-    /// does too, quest objects last, else in FormID order. A plain picked-up one is not followed:
-    /// what was eaten or spent of its form leaves it behind.
+    /// The references of `form` that `holder` holds and that a quest
+    /// alias does too or whose form has scripts, quest objects last, else
+    /// in FormID order. A plain picked-up one is not followed: what was
+    /// eaten or spent of its form leaves it behind.
     pub(crate) fn held_alias_refs(
         &mut self,
         holder: GlobalFormId,
         form: GlobalFormId,
     ) -> Vec<GlobalFormId> {
         let held: Vec<_> = (self.inventories.held.iter())
-            .filter(|&(&r, &h)| h == holder && !self.alias_table.holding(r).is_empty())
+            .filter(|&(_, &h)| h == holder)
             .map(|(&r, _)| r)
             .collect();
+        let scripted = self.has_item_script(form);
         let mut refs: Vec<_> = held
             .into_iter()
-            .filter(|&r| self.reference(r).and_then(|s| s.base) == Some(form))
+            .filter(|&r| {
+                (scripted || !self.alias_table.holding(r).is_empty())
+                    && self.reference(r).and_then(|s| s.base) == Some(form)
+            })
             .collect();
         refs.sort_by_key(|&r| self.is_quest_ref(r));
         refs

@@ -459,6 +459,7 @@ mod forms;
 mod handle;
 pub mod image_space;
 pub mod inventory;
+mod item_scripts;
 pub mod items;
 mod level_hold;
 pub mod load_screens;
