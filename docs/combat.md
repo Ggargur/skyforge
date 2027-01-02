@@ -683,7 +683,8 @@ the victim's place more than 10 units over or under the killer's floor (a
 stair, a slope of a house), the victim is set on what lies there, if that is
 within 24 units of the navmesh and 70 of the killer's height; the killer
 stands within 24 units of its floor too (a stair's navmesh runs 17 units off
-its steps in Warmaidens). On a level floor, off the navmesh, on a rock, and
+its steps in Warmaidens). A place up to 22 units off a navmesh's edge counts
+as on it. On a level floor, off the navmesh, on a rock, and
 where something fixed lies more than 8 units over the land, it keeps the
 height the clip gives. TODO(unverified): what the original does on uneven
 ground, and these figures; the offsets are not scaled with the actors, and no source
