@@ -40,10 +40,10 @@ fn the_dragon_killed_in_the_air_is_where_its_body_lands() {
     assert!(killed.z > meet.z + 300.0, "on the wing: {killed}");
     r.console("5a6ca.kill");
     r.until("the body to lie still", 120, |s, _| {
-        s.collision().ragdoll_asleep(u64::from(DRAGON.0))
+        s.collision().ragdoll_asleep(DRAGON.0)
     });
     r.wait(30);
-    let body = r.session.collision().ragdoll_places(u64::from(DRAGON.0));
+    let body = r.session.collision().ragdoll_places(DRAGON.0);
     let pelvis = body.and_then(|p| p.first().copied()).expect("a ragdoll");
     let there = at(&mut r);
     println!("killed {killed}, pelvis {pelvis}, reference {there}");
