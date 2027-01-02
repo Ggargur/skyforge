@@ -176,7 +176,7 @@ Done:
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); detection rules (#131, #493)
-- The sprinting power attack (Critical Charge), the power bash (Disarming Bash) and the torch bash's perk (#516)
+- The sprinting power attack (Critical Charge) and the power bash (Disarming Bash) (#516)
 - The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 - From Warmaidens' upper floor a fighter finds no way down to its foe (#659)
@@ -189,11 +189,12 @@ Done:
 - Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
 - Harvesting plants, nests, egg sacs and coin purses, with its look, theft and regrowth
 - The player holds a torch: flame, light, sound, and it burns down
+- Others take torches out at night outdoors, and a torch bash burns and lights oil
 - Scripts give, take and count the very item a reference names
 
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
-- Torches in others' hands, the torch bash and setting alight, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
+- Others' torches indoors in the dark, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
 
 ### Magic
 

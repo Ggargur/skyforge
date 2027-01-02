@@ -515,6 +515,8 @@ impl Runtime {
             player_swimming: _,
             breath_held,
             torch_burned,
+            // Not saved: the game asks again.
+            torches_out: _,
             harvested,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
@@ -1448,6 +1450,7 @@ impl Runtime {
         st.restore_teammates(&snap.teammates);
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.torch_burned = crate::torch::check(snap.torch).map_or(0.0, |()| snap.torch);
+        st.torches_out.clear();
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.shake = None;

@@ -139,10 +139,11 @@ pub fn equip(
     let new = slot_of(db, form);
     let weapon = matches!(new, Some(Slot::Weapon { .. }));
     let torch = new == Some(Slot::Torch);
-    // Others do not hold one yet (#516): one would cost them the shield and
-    // show nothing for it.
+    // Another's torch goes in its left hand and takes nothing off for
+    // good: its shield is back once the torch is put away
+    // (TODO(unverified): the original's AI picks its gear anew).
     if torch && holder != rt.player() {
-        return Err(EquipError::NotEquippable);
+        off.clear();
     }
     if weapon && inv.hands[HAND_LEFT] == Some(form) && inv.items.get(&form) < Some(&2) {
         // The one there is moves to the right hand.
@@ -160,8 +161,9 @@ pub fn equip(
     let on = if torch {
         clear_spell_hand(rt, holder, HAND_LEFT);
         keep_right_hand(db, rt, holder, form);
-        // Put on anew, it burns its whole time (UESP "Skyrim:Torch").
-        if !inv.equipped.contains(&form) {
+        // Put on anew, it burns its whole time (UESP "Skyrim:Torch"); only
+        // the player's burns.
+        if holder == rt.player() && !inv.equipped.contains(&form) {
             rt.rest_torch();
         }
         rt.set_hand(holder, HAND_LEFT, Some(form))
