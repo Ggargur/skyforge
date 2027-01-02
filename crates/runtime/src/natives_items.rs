@@ -201,6 +201,8 @@ fn remove_all_items(st: &mut State, c: &NativeCall<'_>) -> Res {
     // Quest objects stay unless `abRemoveQuestItems` (CK wiki
     // "RemoveAllItems - ObjectReference").
     let quest_items = boolean(c, 2, false);
+    // A bound weapon ends; moved, it would outlast its spell.
+    st.sheathe_bound(holder);
     let inv = st.inventory(holder);
     for (&f, &n) in &inv.items {
         let n = if quest_items { n } else { inv.unbound(f, n) };

@@ -60,6 +60,9 @@ pub struct PlayerTurn {
     stealth_shown: Option<bool>,
     /// The player's weapons are out (R, or an attack).
     drawn: bool,
+    /// They were out when the last turn ended: putting them away
+    /// dispels bound weapons.
+    had_drawn: bool,
     /// The player swims ([`PlayerTurn::set_swimming`]).
     swimming: bool,
     /// The player is on furniture or a ride ([`PlayerTurn::set_seated`]).
@@ -108,6 +111,7 @@ impl PlayerTurn {
     pub fn save_loading(&mut self) {
         self.death.loaded();
         self.buttons.clear();
+        self.had_drawn = false;
     }
 
     /// A save loaded over `rt`: an arrest or a trespass under way
@@ -420,6 +424,12 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
             act => do_act(f, act, &mut eye, &mut out),
         }
     }
+    // Put away by the key, a swim or a seat since the last turn (UESP
+    // "Skyrim:Bound Weapon": sheathing dispels).
+    if f.turn.had_drawn && !f.turn.drawn {
+        f.rt.sheathe_bound(me);
+    }
+    f.turn.had_drawn = f.turn.drawn;
     // A button held long enough throws its power attack.
     let delay = f
         .turn
