@@ -96,6 +96,7 @@ pub(crate) fn floor_mesh(
         }
     }
     NavMeshData {
+        room: None,
         id: gid(id),
         vertices,
         triangles,

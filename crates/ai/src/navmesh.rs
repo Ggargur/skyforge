@@ -15,6 +15,16 @@
 //!   [`Path::landings`] point);
 //! - [`NavWorld::random_point`]: a point on the navmesh near a centre.
 //!
+//! # Seams
+//!
+//! Two navmeshes of one interior are also joined where their outer edges
+//! lie along each other without an edge link: same line, same height, a
+//! triangle on each side. The Creation Kit links only edges whose ends
+//! match ("Category:Navmesh", "Finalizing Navmesh"), so a stair whose
+//! foot is cut finer than the floor it meets has none (Warmaidens'). The
+//! five masters have 61 interiors with such pieces (test cells aside).
+//! TODO(unverified): how the original walks between them.
+//!
 //! # A*
 //!
 //! A node is a triangle entered through an edge; it stands at that edge's
@@ -84,6 +94,50 @@ pub const LINK_LEDGE_UP: u32 = 1;
 /// triangle (Creation Kit wiki, "Category:Navmesh", "Dropdowns").
 pub const LINK_LEDGE_DOWN: u32 = 2;
 
+/// How far (game units) two outer edges may lie apart in plan view and
+/// still be a seam. TODO(unverified): the port's own, as are the next two.
+const SEAM_OFF: f32 = 2.0;
+/// How far apart in height a seam's two sides may be.
+const SEAM_STEP: f32 = 8.0;
+/// The shortest stretch two edges must share: wider than an actor's radius.
+const SEAM_MIN: f32 = 32.0;
+/// Most triangles looked up and pairs of edges compared as one mesh is
+/// added, and most seams of one triangle: hostile data gets fewer seams, not
+/// a long frame.
+const MAX_SEAM_TESTS: usize = 1 << 21;
+const MAX_SEAMS: usize = 8;
+
+/// A way out of a triangle along part of its edge `a`-`b`.
+#[derive(Debug, Clone, Copy)]
+struct Seam {
+    to: TriRef,
+    a: Vec3,
+    b: Vec3,
+}
+
+/// The stretch of edge `a`-`b` (of a triangle whose third corner is `a3`)
+/// that edge `c`-`d` (third corner `c3`) lies along from the other side.
+fn seam([a, b, a3]: [Vec3; 3], [c, d, c3]: [Vec3; 3]) -> Option<(Vec3, Vec3)> {
+    let ab = (b - a).truncate();
+    let length = ab.length();
+    let u = ab.try_normalize()?;
+    let side = |p: Vec3| cross(u, (p - a).truncate());
+    if side(c).abs() > SEAM_OFF || side(d).abs() > SEAM_OFF || side(a3) * side(c3) >= 0.0 {
+        return None;
+    }
+    let along = |p: Vec3| u.dot((p - a).truncate());
+    let (tc, td) = (along(c), along(d));
+    let (lo, hi) = (tc.min(td).max(0.0), tc.max(td).min(length));
+    if hi - lo < SEAM_MIN {
+        return None;
+    }
+    let level = |t: f32| {
+        let on_cd = c.z + (d.z - c.z) * (t - tc) / (td - tc);
+        (a.z + (b.z - a.z) * t / length - on_cd).abs() <= SEAM_STEP
+    };
+    (level(lo) && level(hi)).then(|| (a.lerp(b, lo / length), a.lerp(b, hi / length)))
+}
+
 /// Why a navmesh was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavMeshError {
@@ -134,6 +188,9 @@ pub struct NavMeshData {
     /// Door triangles (`NVNM` door list): the triangle in front of each
     /// (load) door and the door reference.
     pub doors: Vec<(u32, GlobalFormId)>,
+    /// The interior cell it is in, `None` outside: meshes of one interior
+    /// are joined along seams (see the module docs).
+    pub room: Option<GlobalFormId>,
 }
 
 impl NavMeshData {
@@ -191,6 +248,7 @@ impl NavMeshData {
             .collect();
         Ok(NavMeshData {
             id,
+            room: g.cell.cell.and_then(&resolve),
             vertices,
             triangles,
             doors,
@@ -366,6 +424,11 @@ pub struct NavWorld {
     generation: u64,
     /// Door reference → its door triangles (slot, triangle).
     doors: HashMap<GlobalFormId, Vec<TriRef>>,
+    /// The ways out of a triangle across a seam.
+    seams: HashMap<TriRef, Vec<Seam>>,
+    /// More meshes of the cells around are still being read: a way not
+    /// found now may be there in a moment.
+    pub reading: bool,
     /// Loaded meshes with a preferred triangle.
     roads: usize,
     /// What leads where beyond the loaded meshes, once it is read.
@@ -508,6 +571,100 @@ impl NavWorld {
         if let Some(s) = self.slots.get_mut(slot as usize) {
             *s = Some(mesh);
         }
+        self.join_seams(slot);
+    }
+
+    /// Joins the mesh in `slot` to the others of its interior.
+    fn join_seams(&mut self, slot: u32) {
+        let Some(mesh) = self.slots.get(slot as usize).and_then(Clone::clone) else {
+            return;
+        };
+        let Some(room) = mesh.room else { return };
+        // A triangle's edge `i` with its third corner.
+        let edge = |c: [Vec3; 3], i: usize| [c[i], c[(i + 1) % 3], c[(i + 2) % 3]];
+        let mut tests = 0;
+        let mut found = Vec::new();
+        'mesh: for (tri, t) in mesh.triangles.iter().enumerate() {
+            let Some(c) = mesh.corners(t) else { continue };
+            let here = TriRef {
+                slot,
+                tri: tri as u32,
+            };
+            for i in (0..3).filter(|&i| t.edges[i] == Edge::None) {
+                let (a, b) = (c[i], c[(i + 1) % 3]);
+                let Some(((x0, y0), (x1, y1))) = triangle_cells(&c) else {
+                    continue;
+                };
+                let mut near: Vec<TriRef> = Vec::new();
+                for x in x0..=x1 {
+                    for y in y0..=y1 {
+                        let Some(list) = self.grid.get(&(x, y)) else {
+                            continue;
+                        };
+                        tests += list.len();
+                        if tests > MAX_SEAM_TESTS {
+                            break 'mesh;
+                        }
+                        near.extend(list.iter().filter(|n| n.slot != slot));
+                    }
+                }
+                near.sort_unstable();
+                near.dedup();
+                for there in near {
+                    let Some((other, o)) = self.tri(there) else {
+                        continue;
+                    };
+                    let Some(d) = other.corners(o).filter(|_| other.room == Some(room)) else {
+                        continue;
+                    };
+                    for j in (0..3).filter(|&j| o.edges[j] == Edge::None) {
+                        tests += 1;
+                        if tests > MAX_SEAM_TESTS {
+                            break 'mesh;
+                        }
+                        let Some((p, q)) = seam(edge(c, i), edge(d, j)) else {
+                            continue;
+                        };
+                        // The same stretch, on the other triangle's edge.
+                        let back = seam(edge(d, j), [a, b, c[(i + 2) % 3]]);
+                        let Some((r, s)) = back else { continue };
+                        found.push((
+                            here,
+                            Seam {
+                                to: there,
+                                a: p,
+                                b: q,
+                            },
+                        ));
+                        found.push((
+                            there,
+                            Seam {
+                                to: here,
+                                a: r,
+                                b: s,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        for (from, seam) in found {
+            let list = self.seams.entry(from).or_default();
+            if list.len() < MAX_SEAMS {
+                list.push(seam);
+            }
+        }
+    }
+
+    /// The ways out of `t`: the triangle beyond and the stretch crossed.
+    fn exits(&self, t: TriRef) -> impl Iterator<Item = (TriRef, Vec3, Vec3)> + '_ {
+        let c = self.corners(t);
+        let edges = (0..3).filter_map(move |i| {
+            let c = c?;
+            Some((self.neighbour(t, i)?, c[i], c[(i + 1) % 3]))
+        });
+        let seams = self.seams.get(&t).into_iter().flatten();
+        edges.chain(seams.map(|s| (s.to, s.a, s.b)))
     }
 
     /// Removes a mesh; does nothing when it is not loaded. Costs as much
@@ -517,6 +674,10 @@ impl NavWorld {
             return;
         };
         self.generation += 1;
+        self.seams.retain(|t, list| {
+            list.retain(|s| s.to.slot != slot);
+            t.slot != slot && !list.is_empty()
+        });
         if let Some(Some(mesh)) = self.slots.get_mut(slot as usize).map(Option::take) {
             self.roads -= usize::from(has_road(&mesh));
             for (_, door) in &mesh.doors {
@@ -612,12 +773,11 @@ impl NavWorld {
         self.tri(n).map(|_| n)
     }
 
-    /// The edge `(a, b)` of `t` that leads to `next`.
+    /// The stretch `(a, b)` of an edge of `t` that leads to `next`.
     fn portal(&self, t: TriRef, next: TriRef) -> Option<(Vec3, Vec3)> {
-        let c = self.corners(t)?;
-        (0..3)
-            .find(|&i| self.neighbour(t, i) == Some(next))
-            .map(|i| (c[i], c[(i + 1) % 3]))
+        self.exits(t)
+            .find(|&(n, ..)| n == next)
+            .map(|(_, a, b)| (a, b))
     }
 
     /// Whether going from `t` to `next` is a jump down a ledge.
@@ -999,15 +1159,11 @@ impl NavWorld {
             let Some(&(g, p, _)) = s.best.get(&t) else {
                 continue;
             };
-            let Some(c) = self.corners(t) else { continue };
-            for i in 0..3 {
-                let Some(n) = self.neighbour(t, i) else {
-                    continue;
-                };
+            for (n, a, b) in self.exits(t) {
                 let mid = if Some(n) == goal {
                     to
                 } else {
-                    entry_point(c[i], c[(i + 1) % 3], p, to)
+                    entry_point(a, b, p, to)
                 };
                 let preferred = self.flags(n).is_some_and(|f| f & TRI_PREFERRED != 0);
                 let cost = if preferred { PREFERRED_COST } else { 1.0 };

@@ -33,8 +33,11 @@ const BASE_EVERY: f64 = 120.0;
 /// waits for a moment it goes unnoticed: the player has done nothing for
 /// this long, or has just arrived somewhere.
 const QUIET: f64 = 1.0;
-/// Seconds after the last base when it waits no longer.
-const BASE_LATEST: f64 = 300.0;
+/// Seconds after the last base when it no longer waits for the player to
+/// stand still (a fight it still waits out).
+const BASE_LATEST: f64 = 900.0;
+/// The folder, inside a report's, of the play before the last death.
+const DEATH: &str = "death";
 /// The oldest base kept is the last one at least this old, seconds.
 const KEEP: f64 = 180.0;
 /// The most the recording holds; the oldest frames go first.
@@ -123,6 +126,8 @@ pub struct Recorder {
     /// When the player last did something.
     active: f64,
     writers: Vec<JoinHandle<()>>,
+    /// The play up to the load after the last death.
+    death: Option<Arc<Recorder>>,
     /// The time of the last report asked for, and its number in it.
     last_name: (String, u32),
 }
@@ -159,10 +164,32 @@ impl Recorder {
         let last_name = std::mem::take(&mut self.last_name);
         *self = Recorder {
             options: std::mem::take(&mut self.options),
+            death: self.death.take(),
             writers,
             last_name,
             ..Recorder::default()
         };
+    }
+
+    /// A load after a death: the play up to here is set apart, for a
+    /// report to write beside its own. The next death takes its place.
+    pub fn keep_death(&mut self) {
+        if self.frames.is_empty() {
+            return;
+        }
+        self.death = Some(Arc::new(Recorder {
+            frames: std::mem::take(&mut self.frames),
+            first: self.first,
+            bases: std::mem::take(&mut self.bases),
+            events: std::mem::take(&mut self.events),
+            time: self.time,
+            ..Recorder::default()
+        }));
+    }
+
+    /// Whether a base save is held.
+    pub fn has_base(&self) -> bool {
+        !self.bases.is_empty()
     }
 
     /// The number the next frame gets.
@@ -340,13 +367,22 @@ impl Recorder {
             bases: self.bases.clone(),
             events: self.events.clone(),
             time: self.time,
+            death: self.death.clone(),
             ..Recorder::default()
         };
         let words = words.to_owned();
         let folder = dir.join(&name);
         self.writers.retain(|w| !w.is_finished());
         self.writers.push(std::thread::spawn(move || {
-            match copy.write(&folder, &words, picture) {
+            let written = copy.write(&folder, &copy.options, &words, picture);
+            if let Some(death) = &copy.death {
+                let none = std::sync::mpsc::channel().1;
+                let into = folder.join(DEATH);
+                if let Err(e) = death.write(&into, &copy.options, &words, none) {
+                    eprintln!("recorder: {} not written: {e}", into.display());
+                }
+            }
+            match written {
                 Ok(bytes) => eprintln!(
                     "recorder: report {} written, {:.1} MiB",
                     folder.display(),
@@ -369,6 +405,7 @@ impl Recorder {
     fn write(
         &self,
         folder: &Path,
+        options: &str,
         words: &str,
         picture: Receiver<sky_save::Screenshot>,
     ) -> std::io::Result<u64> {
@@ -377,7 +414,7 @@ impl Recorder {
         let put =
             |file: &str, text: &str| std::fs::write(folder.join(file), without_home(text, &home));
         put("words.txt", words)?;
-        put("options.txt", &self.options)?;
+        put("options.txt", options)?;
         put("trace.txt", &self.trace())?;
         // The input from the base on; all of it without one.
         let from = self.bases.front().map_or(self.first, |b| b.at);
@@ -498,10 +535,12 @@ fn prune(dir: &Path) {
     let old = names.len().saturating_sub(REPORTS_KEPT);
     for name in &names[..old] {
         let folder = dir.join(name);
-        for file in FILES {
-            let _ = std::fs::remove_file(folder.join(file));
+        for folder in [folder.join(DEATH), folder] {
+            for file in FILES {
+                let _ = std::fs::remove_file(folder.join(file));
+            }
+            let _ = std::fs::remove_dir(folder);
         }
-        let _ = std::fs::remove_dir(folder);
     }
 }
 
@@ -711,12 +750,38 @@ mod tests {
         busy(&mut r, 200);
         assert!(!r.wants_base(false), "W is held");
         assert!(r.wants_base(true));
-        busy(&mut r, 100);
-        assert!(r.wants_base(false));
+        busy(&mut r, 700);
+        assert!(r.wants_base(false), "long enough");
         r.base("view", Vec::new);
         r.push(frame(1.0, Input::release(KeyCode::KeyW)));
         busy(&mut r, 130);
         assert!(r.wants_base(false), "nothing is done");
+    }
+
+    #[test]
+    fn the_play_before_a_death_is_written_beside_the_report_after_the_load() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut r = Recorder::new("skyforge test".into());
+        r.base("view", || b"SAVE".to_vec());
+        r.push(frame(0.5, Input::default()));
+        r.event("died".into());
+        r.keep_death();
+        r.restart();
+        // A load with no death keeps it.
+        r.restart();
+        r.push(frame(0.5, Input::default()));
+        let name = r.report(
+            dir.path().to_owned(),
+            "2026-01-01_00-00-00",
+            "",
+            no_picture(),
+        );
+        r.finish();
+        let death = dir.path().join(name).join("death");
+        let read = |f: &str| std::fs::read_to_string(death.join(f)).expect(f);
+        assert_eq!(read("base.skysave"), "SAVE");
+        assert!(read("trace.txt").contains("died"));
+        assert_eq!(read("options.txt"), "skyforge test");
     }
 
     #[test]

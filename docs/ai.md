@@ -20,12 +20,21 @@ All 15 966 `NAVM`s of the masters (2.7 M vertices, 3.3 M triangles) and every
   jump down and that the AI does not weigh the height, so no limit is put
   on it. A walker near the player walks over the edge and falls; one with
   the navmesh only is put at the foot.
+- Two meshes of one interior are also joined along a **seam**: outer edges
+  on one line and one height, a triangle on each side, 32 units shared or
+  more. The links need edges whose ends match, and 61 interiors of the
+  masters have floors or stairs that only touch (Warmaidens, the Drunken
+  Huntsman): without the seam a fighter upstairs found no way down.
+  TODO(unverified): how the original walks there, and the limits.
 - Meshes with non-finite vertices are rejected. Degenerate or huge triangles
   stay out of the lookup grid.
 
 **Paths** are A* over triangles, bounded to 30 000 expansions, then
 string-pulled through the crossed edges. Turning points are kept 24 units off
 the corners they wrap.
+While cells are still being read, as just after a load, a walk with no way
+found waits and asks again instead of failing: the meshes between may be the
+ones still to come.
 A step onto a preferred triangle (the roads) costs half its length, so a walk
 keeps to the road where that is at most about twice as long (Creation Kit wiki
 "Category:Navmesh", "Preferred Pathing": lower cost; the half is

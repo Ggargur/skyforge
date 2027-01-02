@@ -168,7 +168,9 @@ Done:
 - A fight on sight asks for a free line to the enemy
 - The player's critical hits by the weapon and the perks; maces ignore armor, axes cause bleeding, bash perks cast their spell
 - People on chairs, beds and leaning get up before they draw, by the quick exit where there is one (#659)
-- The two of a killmove stay together
+- A fighter finds the way between floors whose navmeshes only touch (#659)
+- A walk waits for navmesh still being read, as after a load (#459)
+- The two of a killmove stay together, and on a house's stairs the victim is set on its step (#659)
 - The camera paths film the melee killmoves the player does and those done on it, looking at the body with each shot's own angle, and in first person the view follows the camera bone; `killmove` in the console starts one
 - The killmove shots' origin height and the body part they look at are unverified; some face and side shots still cut a head or leave one actor out (#659)
 - The dead player falls as a dead actor does, seen from behind, until the load
@@ -179,7 +181,7 @@ Open:
 - The sprinting power attack (Critical Charge) and the power bash (Disarming Bash) (#516)
 - The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
-- From Warmaidens' upper floor a fighter finds no way down to its foe (#659)
+- A killmove's victim placed beside a narrow stair still keeps the killer's height (#659)
 
 ### Items
 
@@ -268,7 +270,7 @@ Done:
 - Console commands that change the game: additem, equipitem, addspell, setstage, coc, player.moveto, setav, kill, resurrect, unlock, fw
 - Console commands for driving a session: set (hour, time scale, days, globals), player.setangle, lookat, activate, ai
 - Console commands for playtests: tgm and tcl for the player, near, frames (the last frames' cost and rate), slowdisk
-- Playtest recorder: the last minutes of play kept, F10 or `report` writes them with a picture, `skyforge-ctl report` reads them and `skyforge-ctl replay` plays them again
+- Playtest recorder: the last minutes of play kept, F10 or `report` writes them with a picture, `skyforge-ctl report` reads them and `skyforge-ctl replay` plays them again; the play before the last death is kept too
 - Console: a free camera for pictures (tfc, cam) and a killing blow dealt as the fight's (strike)
 - Console socket (`--console-socket`): a program runs console lines, holds keys and mouse buttons, takes pictures and ends the game
 - The console in the game (the ~ key): the game's own movie, typed lines run, history, over play, menus and loading
@@ -277,7 +279,7 @@ Done:
 
 Open:
 - Limited character menu and its sounds, loading screen models (#288); journal leftovers (#284, #320)
-- Playtest recorder: keeping it after a death's load and after a crash, a cheaper base save (#657)
+- Playtest recorder: keeping it after a crash, a cheaper base save (#657)
 - Menu pause leftovers (#322); CLIK keys (#177); controls (#297)
 - Console: tai, hud and cull, and the rest of the original's commands; clicking a reference to select it; goals to play toward, replays and rebuilding in place for `skyforge-ctl` (#607)
 

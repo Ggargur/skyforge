@@ -2104,6 +2104,15 @@ impl AiDriver {
             }
             self.player_graph_owed(event);
         }
+        // A stagger takes a graph out of its chair: the seat is let go.
+        let staggered: Vec<GlobalFormId> = self.combat.staggering().collect();
+        for r in staggered {
+            if self.ai.knock_off(r)
+                && let Some(a) = self.animators.get_mut(&r)
+            {
+                a.knocked_off();
+            }
+        }
         self.combat.send_pending(&mut self.animators);
     }
 
@@ -2729,7 +2738,7 @@ impl AiDriver {
                 &self.scales,
                 rt,
                 f.player,
-                collision.as_deref(),
+                (collision.as_deref(), &self.nav),
                 f.dt,
             );
             self.combat.package_acts(
@@ -3971,6 +3980,7 @@ mod tests {
 
     fn empty_mesh(id: u32) -> Arc<NavMeshData> {
         Arc::new(NavMeshData {
+            room: None,
             id: GlobalFormId::new(0, id),
             vertices: Vec::new(),
             triangles: Vec::new(),

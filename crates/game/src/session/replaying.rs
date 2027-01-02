@@ -16,6 +16,12 @@ impl<A: AudioOut> Session<A> {
         !self.menu_load_pending() && !self.waiting() && !self.rig.is_held()
     }
 
+    /// The report is played out: whatever its input still held is let go,
+    /// or the player would walk on.
+    pub(crate) fn replay_over(&mut self) {
+        self.let_go();
+    }
+
     /// Saves swapped in so far: a load that failed leaves it.
     pub(crate) fn saves_applied(&self) -> u32 {
         self.saves.applied

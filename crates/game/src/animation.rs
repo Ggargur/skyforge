@@ -425,7 +425,15 @@ struct Rooted {
     over: bool,
     /// The AI was given the enter's clip ([`Animator::new_enter_clip`]).
     told: bool,
+    /// A quick exit's graph is up before its clip is over: the rest of the
+    /// clip's way (from the anchor), and the seconds of [`GLIDE`] gone.
+    glide: Option<(Offset, f32)>,
 }
+
+/// Seconds a quick exit takes over the rest of its clip's way once its
+/// graph is up. TODO(unverified): the port's own, short so that a fighter
+/// is soon free.
+const GLIDE: f32 = 0.25;
 
 /// Getting up from a ragdoll: the graph is sent into its ragdoll state,
 /// then (an update later, so that it has taken the first) into the
@@ -694,6 +702,21 @@ impl Animator {
         }
     }
 
+    /// Something took the graph out of its furniture states (a stagger):
+    /// it holds no pose and has none to get out of.
+    pub fn knocked_off(&mut self) {
+        self.pose = None;
+        self.pose_events = None;
+        self.exit = None;
+        self.settle = None;
+        self.rooted = None;
+        self.instant = None;
+        self.owed_enter = None;
+        self.told_clip = None;
+        self.posed_at = None;
+        self.held.clear();
+    }
+
     /// The event that takes the pose held at once, if the graph has it.
     fn instant_event(&self) -> Option<String> {
         let p = self.pose?;
@@ -717,10 +740,11 @@ impl Animator {
     }
 
     /// Whether nothing else is to move the actor: it is [`Animator::busy`],
-    /// or its graph plays a side of a paired animation, which goes on
+    /// it goes the rest of a quick exit's way (it may draw meanwhile), or
+    /// its graph plays a side of a paired animation, which goes on
     /// past the killmove that started it.
     pub fn holds_still(&self) -> bool {
-        self.busy() || self.pair.is_some()
+        self.busy() || self.rooted.is_some_and(|r| r.glide.is_some()) || self.pair.is_some()
     }
 
     /// Starts the get-up from a ragdoll: the graph goes into its ragdoll
@@ -1230,6 +1254,7 @@ impl Animator {
                         elapsed: 0.0,
                         over: false,
                         told: false,
+                        glide: None,
                     });
                 }
             } else {
@@ -1524,20 +1549,24 @@ impl Animator {
                     && r.clip.is_some()
                 {
                     // Up before the clip is over (the quick exit), the
-                    // actor would stand inside its seat: it is put where
-                    // the clip ends.
-                    if quick && let Some(m) = r.clip.and_then(|a| p.motion(a)) {
-                        let all = root_motion::total(m);
-                        if all.at.is_finite()
+                    // actor would stand inside its seat: it goes on, soon,
+                    // to where the clip ends.
+                    let end = r.clip.and_then(|a| p.motion(a)).map(root_motion::total);
+                    let end = end.filter(|all| {
+                        quick
+                            && all.at.is_finite()
                             && all.turn.is_finite()
                             && all.at.length() <= MAX_ROOT_OFFSET
-                        {
-                            r.offset = all;
-                        }
-                    }
+                    });
                     let at = r.offset.place(r.anchor.0, r.anchor.1);
-                    self.landing = Some(at);
-                    self.last = Some(at);
+                    if let Some(end) = end {
+                        r.glide = Some((end.relative_to(r.offset), 0.0));
+                        (r.anchor, r.offset) = (at, Offset::ZERO);
+                        self.rooted = Some(r);
+                    } else {
+                        self.landing = Some(at);
+                        self.last = Some(at);
+                    }
                 }
             } else if e.elapsed > EXIT_TIMEOUT || e.asked > EXIT_TIMEOUT * 2.0 {
                 // The graph never got up: start it over, standing.
@@ -1632,6 +1661,24 @@ impl Animator {
         };
         let p = &*self.project;
         r.elapsed += dt;
+        if let Some((rest, gone)) = r.glide {
+            let gone = gone + dt;
+            let part = (gone / GLIDE).min(1.0);
+            r.offset = Offset {
+                at: rest.at * part,
+                turn: rest.turn * part,
+            };
+            r.glide = Some((rest, gone));
+            if part < 1.0 {
+                self.rooted = Some(r);
+            } else {
+                let at = r.offset.place(r.anchor.0, r.anchor.1);
+                self.landing = Some(at);
+                self.last = Some(at);
+                self.rooted = None;
+            }
+            return;
+        }
         if r.clip.is_none() && r.elapsed <= ROOT_FIND + dt {
             // The heaviest clip that started since and moves the root.
             r.clip = self
@@ -1863,6 +1910,7 @@ impl Animator {
             elapsed: 0.0,
             over: false,
             told: false,
+            glide: None,
         });
     }
 

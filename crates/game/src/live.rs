@@ -1747,6 +1747,7 @@ impl LiveAi {
             noted("ai dress", 0, || {
                 self.dress_actors(world, host.as_deref_mut())
             });
+            self.driver.nav.reading = !self.pending.is_empty() || !self.held.is_empty();
             let runtime = host.as_deref_mut().and_then(ScriptHost::runtime_mut);
             let (_, tick) = noted("ai tick", 0, || {
                 self.driver.tick(AiFrame {
@@ -3938,6 +3939,7 @@ mod tests {
                 flags: 0,
             };
             nav.add(Arc::new(NavMeshData {
+                room: None,
                 id: GlobalFormId(500 + i as u64),
                 vertices: vec![
                     at(x0, -1000.0),
