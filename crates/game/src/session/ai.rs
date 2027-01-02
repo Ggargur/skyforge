@@ -828,7 +828,7 @@ impl<A: AudioOut> Session<A> {
             forward,
             matches!(here, SpaceKey::Exterior(_)),
             (days.fract() * 24.0) as f32,
-            self.torch || self.play.torch.light.is_some(),
+            self.torch || self.play.torch.flame.light.is_some(),
         );
         if let Some(r) = self.act_target.fly
             && self.act_target.fight

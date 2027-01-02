@@ -274,6 +274,9 @@ pub struct Sneaker {
     pub weight: f32,
     /// What its perks make of the noise of its movement (1: nothing).
     pub noise_mult: f32,
+    /// It cannot be seen; it is still heard (UESP "Skyrim:Invisibility
+    /// (effect)").
+    pub invisible: bool,
 }
 
 impl Default for Sneaker {
@@ -286,6 +289,7 @@ impl Default for Sneaker {
             skill: 15.0,
             weight: 0.0,
             noise_mult: 1.0,
+            invisible: false,
         }
     }
 }
@@ -312,7 +316,12 @@ pub fn detection_level(set: &DetectionSettings, t: &Sneaker, s: &Sight) -> f32 {
     if !(s.distance.is_finite() && s.distance < reach) {
         return f32::NEG_INFINITY;
     }
-    let seen = s.line && s.in_cone;
+    // Unseen and making no noise, there is nothing to notice.
+    // TODO(unverified): that arm's length still gives one away.
+    if t.invisible && !t.moving && s.distance > POINT_BLANK {
+        return f32::NEG_INFINITY;
+    }
+    let seen = s.line && s.in_cone && !t.invisible;
     // Upright in plain view, or upright at arm's length whichever way
     // the detector faces: noticed.
     if !t.sneaking && (seen || s.distance <= POINT_BLANK) {

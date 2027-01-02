@@ -319,6 +319,9 @@ pub(crate) struct State {
     pub(crate) breath_held: f32,
     /// Seconds the player's torch has burned (`torch.rs`).
     pub(crate) torch_burned: f32,
+    /// Who the game has take a torch out, and which (`torch.rs`). Not
+    /// saved: the game asks again.
+    pub(crate) torches_out: std::collections::BTreeMap<GlobalFormId, GlobalFormId>,
     /// The plants harvested since their cell last reset
     /// ([`crate::harvest`]).
     pub(crate) harvested: std::collections::BTreeSet<GlobalFormId>,
@@ -654,6 +657,7 @@ impl State {
             player_swimming: false,
             breath_held: 0.0,
             torch_burned: 0.0,
+            torches_out: Default::default(),
             harvested: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),

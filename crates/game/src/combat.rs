@@ -877,6 +877,14 @@ impl Gear {
         self.shield()
     }
 
+    /// Whether the left hand is free for a torch beside what it holds
+    /// (`ranged`: its bow): no shield, second weapon or weapon of both,
+    /// and no staff, which readies both hands for magic.
+    pub fn left_free(&self, ranged: bool) -> bool {
+        let hands = self.graph_hands(ranged);
+        hands.left == 0 && !crate::player_graph::readies_magic(hands)
+    }
+
     /// Whether it has a bow or crossbow and ammunition that fits it.
     pub fn can_shoot(&self) -> bool {
         match (&self.ranged, &self.ammo) {
@@ -1850,6 +1858,8 @@ pub struct Combat {
     summoned: Vec<summon::Summoned>,
     /// Summoned creatures that went, for the host.
     dismissed: Vec<GlobalFormId>,
+    /// Raised ones sent away, whose effects are to end.
+    released: Vec<GlobalFormId>,
     /// Spells that reached an actor, and those that went off somewhere,
     /// for the host to show.
     spell_hits: Vec<SpellHit>,
@@ -1905,6 +1915,7 @@ impl Combat {
             decapitated: Vec::new(),
             summoned: Vec::new(),
             dismissed: Vec::new(),
+            released: Vec::new(),
             last_time: std::time::Duration::ZERO,
         }
     }
@@ -2116,6 +2127,33 @@ impl Combat {
             .collect();
         out.sort_unstable();
         out
+    }
+
+    /// Whether `actor`'s weapons are out, and whether its left hand is
+    /// free for a torch.
+    pub fn torch_hand(&self, actor: GlobalFormId) -> (bool, bool) {
+        if self.spells.acting.hands_up(actor) {
+            return (false, false);
+        }
+        match self.fighters.get(&actor) {
+            Some(f) if f.phase != Phase::Calm => {
+                let gear = self.gear.get(&actor);
+                (f.drawn, gear.is_none_or(|g| g.left_free(f.ranged)))
+            }
+            _ => (false, true),
+        }
+    }
+
+    /// What `actor`'s left hand goes back to once it holds no torch.
+    pub fn left_hand(&self, actor: GlobalFormId) -> u8 {
+        let Some(gear) = self.gear.get(&actor) else {
+            return 0;
+        };
+        match self.fighters.get(&actor) {
+            Some(f) if f.phase != Phase::Calm => gear.graph_hands(f.ranged).left,
+            _ if gear.shield().is_some() => crate::player_graph::HAND_SHIELD,
+            _ => 0,
+        }
     }
 
     /// Actors fighting now.
@@ -2400,6 +2438,7 @@ impl Combat {
         // are brought back by the host ([`Combat::summoned`]).
         self.summoned.clear();
         self.dismissed.clear();
+        self.released.clear();
         // Whoever was casting starts over: its cast is not saved. What
         // anyone had detected is sensed again. A foe kept for when one
         // gets up from bleeding out is the old game's: the save says
@@ -3826,10 +3865,16 @@ impl Combat {
             self.stealth.told_blocking = self.player.blocking;
             rt.set_blocking(id, self.player.blocking);
         }
-        let weight = self
+        let weight: f32 = self
             .gear
             .get(&id)
             .map_or(0.0, |g| g.armor.iter().map(|a| a.weight).sum());
+        // Muffle takes its share of the armor's weight from the noise
+        // (UESP "Skyrim:Muffle (effect)",
+        // <https://en.uesp.net/wiki/Skyrim:Muffle_(effect)>).
+        let muffle = rt.actor_value(id, "movementnoisemult").unwrap_or(0.0);
+        let weight = weight * (1.0 - muffle.clamp(0.0, 1.0));
+        let invisible = rt.magic_flags(id).invisible;
         let none = [None, None];
         let light = self.player.light.unwrap_or(detection::DEFAULT_LIGHT);
         self.stealth.sneaker = detection::Sneaker {
@@ -3847,6 +3892,7 @@ impl Combat {
             ),
             weight,
             noise_mult: rt.perk_value(id, ep::MOD_DETECTION_MOVEMENT, 1.0, none),
+            invisible,
         };
     }
 
@@ -4466,6 +4512,7 @@ impl Combat {
         target: GlobalFormId,
         (swing, power, hands): (Swing, bool, &[usize]),
     ) -> Option<Blow> {
+        rt.break_invisibility(attacker);
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
         let reach = self.swing_reach(rt, attacker, swing) * me.scale;
@@ -5449,6 +5496,7 @@ impl Combat {
             power,
             self.config.damage_range(true),
         );
+        rt.break_invisibility(player);
         let left = rt.item_count(player, ammo.form);
         let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
         Ok(Shot {
@@ -6161,6 +6209,16 @@ mod tests {
         let h = shield.graph_hands(false);
         assert_eq!((h.right, h.left), (4, crate::player_graph::HAND_SHIELD));
         assert_eq!(Gear::default().graph_hands(false).right, 0);
+        // A torch goes beside a sword or fists, not beside the others.
+        let staff = Gear {
+            weapon: Some(w(8)),
+            ..Default::default()
+        };
+        assert!(sword.left_free(false) && Gear::default().left_free(false));
+        for taken in [&dagger_pair, &shield, &staff] {
+            assert!(!taken.left_free(false));
+        }
+        assert!(!crossbow.left_free(true));
     }
 
     #[test]
