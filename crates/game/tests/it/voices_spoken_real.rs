@@ -16,7 +16,12 @@ use crate::common::real::{Place, start};
 fn said(r: &Headless, topics: &[&str]) -> Vec<String> {
     let audio = &r.session.audio().expect("audio").out;
     let paths = audio.played.iter().map(|(_, p)| p.to_ascii_lowercase());
-    let of = |p: &str| topics.iter().find(|t| p.contains(*t)).map(|t| (*t).to_owned());
+    let of = |p: &str| {
+        topics
+            .iter()
+            .find(|t| p.contains(*t))
+            .map(|t| (*t).to_owned())
+    };
     paths.filter_map(|p| of(&p)).collect()
 }
 
@@ -48,10 +53,7 @@ fn the_player_says_as_many_words_as_the_shout_uses() {
     // Held for all three: the first word, then the other two.
     r.step(&Input::action(KeyAction::Shout(true)));
     r.wait(240);
-    assert_eq!(
-        said(&r, &TOPICS),
-        ["_shout01a_", "_shout01b_", "_shout03_"]
-    );
+    assert_eq!(said(&r, &TOPICS), ["_shout01a_", "_shout01b_", "_shout03_"]);
 }
 
 #[test]
@@ -72,7 +74,10 @@ fn a_blade_swung_near_is_remarked_on_once() {
     let near = ai.driver.ai.actor(who).expect("one").feet();
     let feet = r.feet();
     let ai = r.session.ai_mut().expect("ai");
-    ai.driver.ai.teleport(who, feet + (near - feet).normalize_or(glam::Vec3::X) * 120.0);
+    ai.driver.ai.teleport(
+        who,
+        feet + (near - feet).normalize_or(glam::Vec3::X) * 120.0,
+    );
     // Their hellos over.
     r.wait(900);
     let heard = r.session.audio().expect("audio").out.played.len();

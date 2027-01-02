@@ -44,8 +44,7 @@ pub(super) fn update(
 ) {
     searches.retain_mut(|s| {
         s.left -= elapsed;
-        let calm =
-            !rt.is_dead(s.actor) && driver.combat.mood(rt, s.actor) == Mood::Calm;
+        let calm = !rt.is_dead(s.actor) && driver.combat.mood(rt, s.actor) == Mood::Calm;
         if s.left <= 0.0 || !calm || driver.ai.actor(s.actor).is_none() {
             driver.ai.detour(s.actor, None);
             return false;

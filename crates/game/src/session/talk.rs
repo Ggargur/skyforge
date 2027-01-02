@@ -564,11 +564,7 @@ impl<A: AudioOut> Session<A> {
                 _ => None,
             }
             .unwrap_or_default();
-            let pause = if stage.shout {
-                0.0
-            } else {
-                self.line_pause
-            };
+            let pause = if stage.shout { 0.0 } else { self.line_pause };
             self.scripted
                 .push(Scripted::new(id, speaker, name, lines, stage, pause));
         }

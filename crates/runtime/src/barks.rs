@@ -27,8 +27,8 @@
 //! TODO(unverified): that the flag works the same between others, for
 //! friends by faction, and for the player's teammates. "Package Flags"'s
 //! "Reaction to player actions"
-//! and "Greet corpse behavior" gate lines not done here (a weapon swung,
-//! a thing knocked over, `NoticeCorpse`).
+//! and "Greet corpse behavior" gate the lines of [`crate::remarks`] and
+//! [`crate::bodies`].
 //!
 //! The lines go through the path of the ambient ones
 //! ([`crate::Runtime::take_say_requests`]): the first valid response of the

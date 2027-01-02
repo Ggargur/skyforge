@@ -68,9 +68,7 @@ impl crate::Runtime {
         }
         // One brought back to life or taken away is nobody's find.
         let mut bodies = std::mem::take(&mut st.ambient.bodies);
-        bodies.retain(|&(b, _)| {
-            st.is_dead(b) == Some(true) && !st.is_disabled(b)
-        });
+        bodies.retain(|&(b, _)| st.is_dead(b) == Some(true) && !st.is_disabled(b));
         st.ambient.bodies.clone_from(&bodies);
         bodies
     }
