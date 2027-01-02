@@ -136,7 +136,8 @@ pub struct Booted {
 /// the new-game startup. Scripts run on later [`Runtime::update`] calls.
 pub fn boot(world: Arc<World<'static>>, vfs: Arc<Vfs>, log: GameLog) -> Result<Booted, String> {
     let t0 = Instant::now();
-    let mut runtime = Runtime::new(world, VfsScripts(vfs), log);
+    let mut runtime = Runtime::new(world, VfsScripts(vfs.clone()), log);
+    runtime.set_node_source(model_nodes(vfs));
     let report = runtime.start_new_game().map_err(|e| e.to_string())?;
     // Containers' leveled lists roll differently in each game, the same
     // in its saves.
@@ -346,4 +347,25 @@ mod tests {
         // An unwritable path is reported when opening.
         assert!(GameLog::new(Some(Path::new("/nonexistent-dir/x.log"))).is_err());
     }
+}
+
+/// The named nodes of the models scripts ask about (`HasNode`,
+/// `MoveToNode`), read from `vfs`. One that cannot be read has none.
+pub fn model_nodes(vfs: Arc<Vfs>) -> sky_runtime::NodeSource {
+    Arc::new(move |model: &str| {
+        let path = sky_vfs::normalize_path(&format!("meshes/{model}"));
+        let Some(nif) = (vfs.read(&path).ok()).and_then(|b| sky_nif::Nif::parse(&b).ok()) else {
+            return Vec::new();
+        };
+        nif.walk()
+            .filter_map(|v| match v.block {
+                sky_nif::Block::Node(n) => Some(sky_runtime::ModelNode {
+                    name: n.av.net.name.clone()?,
+                    position: v.transform.translation,
+                    rotation: v.transform.rotation,
+                }),
+                _ => None,
+            })
+            .collect()
+    })
 }

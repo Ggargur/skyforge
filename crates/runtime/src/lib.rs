@@ -448,6 +448,8 @@ pub mod harvest;
 pub mod object_state;
 pub mod reset_natives;
 pub mod torch;
+mod translate;
+pub use translate::{MAX_TRANSLATIONS, ModelNode, NodeSource, Translation};
 pub use created::{Blast, LooseItem};
 pub mod actor_bodies;
 pub mod crime;

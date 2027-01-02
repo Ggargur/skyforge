@@ -261,6 +261,7 @@ impl State {
         self.put_down_quest_items(id);
         // Only a counted one costs a new count: old explosions come
         // through here all through a fight.
+        self.translations.remove(&id);
         let gone = self.refs.remove(&id).flatten();
         if gone.is_some_and(|r| r.counts_as_dead()) {
             self.lookups.dead = None;
@@ -372,6 +373,7 @@ impl RuntimeSnapshot {
         let handles: HashSet<_> = gone.iter().map(|&id| form_handle(id)).collect();
         self.attached.retain(|(h, _)| !handles.contains(h));
         self.refs.retain(|r| !out(&r.id));
+        self.translations.retain(|t| !out(&t.0));
         self.wrecks.retain(|w| !out(&w.0));
         self.causes.retain(|(a, b)| !out(a) && !out(b));
         self.owners.refs.retain(|r| !out(&r.id));

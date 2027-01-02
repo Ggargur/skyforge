@@ -249,6 +249,7 @@ coord_fns! {
 
 fn set_position(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
+    st.end_translation(id);
     let p = [float(c, 0, 0.0), float(c, 1, 0.0), float(c, 2, 0.0)];
     let before = st.location_before(id);
     let attached = st.attached_before(id);
@@ -267,6 +268,7 @@ fn set_position(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 fn set_angle(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
+    st.end_translation(id);
     let a = [0, 1, 2].map(|i| float(c, i, 0.0).to_radians());
     let changed = st.reference(id).is_some_and(|r| {
         let changed = r.angle != a;
@@ -281,6 +283,7 @@ fn set_angle(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 
 fn move_to(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
+    st.end_translation(id);
     let t = form_arg(c, 0).ok_or("MoveTo needs a target reference")?;
     let ta = match st.reference(t) {
         Some(r) => r.angle,
@@ -783,6 +786,13 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "TetherToHorse"),
     ("Actor", "SetVehicle"),
     ("ObjectReference", "SetMotionType"),
+    ("ObjectReference", "TranslateTo"),
+    ("ObjectReference", "SplineTranslateTo"),
+    ("ObjectReference", "SplineTranslateToRefNode"),
+    ("ObjectReference", "StopTranslation"),
+    ("ObjectReference", "HasNode"),
+    ("ObjectReference", "MoveToNode"),
+    ("Game", "FindClosestActor"),
     ("ObjectReference", "Enable"),
     ("ObjectReference", "EnableNoWait"),
     ("ObjectReference", "Disable"),
@@ -1123,6 +1133,13 @@ fn function(class: &str, name: &str) -> Option<Native> {
         }
         ("Actor", "SetVehicle") => crate::vehicle::set_vehicle,
         ("ObjectReference", "SetMotionType") => crate::tether::set_motion_type,
+        ("ObjectReference", "TranslateTo") => crate::translate::translate_to,
+        ("ObjectReference", "SplineTranslateTo") => crate::translate::spline_translate_to,
+        ("ObjectReference", "SplineTranslateToRefNode") => crate::translate::spline_to_node,
+        ("ObjectReference", "StopTranslation") => crate::translate::stop_translation,
+        ("ObjectReference", "HasNode") => crate::translate::has_node,
+        ("ObjectReference", "MoveToNode") => crate::translate::move_to_node,
+        ("Game", "FindClosestActor") => crate::translate::find_closest_actor,
         ("ObjectReference", "GetBaseObject") => get_base_object,
         ("ObjectReference", "BlockActivation") => block_activation,
         ("ObjectReference", "IsActivationBlocked") => is_activation_blocked,

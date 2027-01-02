@@ -105,6 +105,11 @@ pub trait SceneSink {
         remove_by_transform(self, refs);
     }
 
+    /// Moves the instance of the reference `key`, drawn as `model` at
+    /// `from`, to `to` (and its collision with it): what a translation does
+    /// each frame. Nothing by default.
+    fn move_reference(&mut self, _key: u64, _model: &str, _from: Mat4, _to: Mat4) {}
+
     /// Draws `model` at `transform` for the reference `key` (a simulated
     /// body), whatever else is drawn for it. Nothing by default.
     fn set_moving(&mut self, _key: u64, _model: &str, _transform: Mat4) {}
@@ -550,6 +555,10 @@ impl SceneSink for Scene {
         Scene::add_instances(self, instances);
     }
 
+    fn move_reference(&mut self, _key: u64, model: &str, from: Mat4, to: Mat4) {
+        Scene::move_instance(self, model, &from, to);
+    }
+
     fn set_posed(&mut self, _key: u64, model: &str, transform: &Mat4, poses: NodePoses) {
         Scene::set_posed(self, model, transform, poses);
     }
@@ -895,6 +904,8 @@ pub struct RecordingScene {
     /// The keys of references added through [`SceneSink::add_references`]
     /// and not removed.
     pub keyed: HashSet<u64>,
+    /// Calls of [`SceneSink::move_reference`].
+    pub moves: usize,
     /// Calls of [`SceneSink::remove_references`] (each may scan the whole
     /// scene in the real one).
     pub removal_calls: usize,
@@ -1114,6 +1125,14 @@ impl SceneSink for RecordingScene {
             self.keyed.remove(k);
         }
         remove_by_transform(self, refs);
+    }
+
+    fn move_reference(&mut self, _key: u64, model: &str, from: Mat4, to: Mat4) {
+        self.moves += 1;
+        let at = |i: &&mut Instance| i.model == model && i.transform == from;
+        if let Some(i) = self.instances.iter_mut().find(at) {
+            i.transform = to;
+        }
     }
 
     fn release(&mut self, key: u64) {
