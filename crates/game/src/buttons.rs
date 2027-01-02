@@ -20,7 +20,7 @@ pub struct Held {
     /// A weapon in the left hand and none in the right.
     pub left_only: bool,
     pub shield: bool,
-    /// TODO(unverified): torches are not held yet (`inventory`).
+    /// A torch in the left hand.
     pub torch: bool,
     /// The right hand's button casts (a spell or a staff).
     pub casts_right: bool,

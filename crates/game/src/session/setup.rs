@@ -102,7 +102,7 @@ impl<A: AudioOut> Session<A> {
         }
         for name in &gifts.equip {
             let Some(item) = crate::player::find_item(world, name) else {
-                eprintln!("equip: no weapon, armor or ammunition named {name}");
+                eprintln!("equip: no weapon, armor, ammunition or torch named {name}");
                 continue;
             };
             match crate::inventory::equip_given(&**world, rt, me, item) {

@@ -437,6 +437,7 @@ mod greet;
 pub mod harvest;
 pub mod object_state;
 pub mod reset_natives;
+pub mod torch;
 pub use created::{Blast, LooseItem};
 pub mod actor_bodies;
 pub mod crime;
