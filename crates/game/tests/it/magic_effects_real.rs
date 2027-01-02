@@ -3,6 +3,7 @@
 
 use sky_game::player::Act;
 use sky_game::session::Input;
+use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
@@ -216,7 +217,12 @@ fn a_summon_comes_to_another_cell_with_the_player() {
         Some((s.creature, ai.driver.ai.actor(s.creature)?.feet()))
     };
     let (creature, _) = first(&r).expect("an atronach");
-    r.console("coc WhiterunDragonsreach");
+    let name = "WhiterunDragonsreach";
+    r.console(&format!("coc {name}"));
+    let hall = r.session.world().interior_id(name).expect("the hall");
+    r.until(name, 180, |s, _| {
+        s.space() == SpaceKey::Interior(hall) && s.stands()
+    });
     r.wait(240);
     let (after, at) = first(&r).expect("still run");
     assert_eq!(after, creature);
