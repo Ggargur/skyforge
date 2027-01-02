@@ -1262,12 +1262,16 @@ impl<A: AudioOut> Session<A> {
         if paused {
             self.killcam.drop_view();
         }
-        let dt = dt * self.killcam.rate();
+        // Slow Time: the world's clock, and the player's own.
+        let (slow, pace) = self.time_pace();
+        let dt = dt * self.killcam.rate() * slow;
+        let mine = dt * pace / slow;
+        self.rig.set_world_rate(slow / pace);
         let work = Instant::now();
         if paused {
             self.play.jump = false;
         } else {
-            self.move_player(dt);
+            self.move_player(mine);
         }
         self.update_travel(dt, scene);
         self.update_free_camera(dt);
@@ -1319,7 +1323,7 @@ impl<A: AudioOut> Session<A> {
         self.update_help(world_dt);
         self.update_player_controls(world_dt);
         frame_parts::time(Part::Animation, || {
-            self.update_player_body((dt, real), paused, scene)
+            self.update_player_body((mine, real), paused, scene)
         });
         self.update_torch(world_dt, scene);
         self.update_bearers(world_dt, scene);
@@ -1366,6 +1370,20 @@ impl<A: AudioOut> Session<A> {
                 .max(self.script_fade())
         };
         (fade, world_dt)
+    }
+
+    /// [`Combat::player_pace`] and the sounds that go with it; 1 and 1
+    /// with no scripts or no AI.
+    fn time_pace(&mut self) -> (f32, f32) {
+        let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+        let (slow, pace) = match (rt, self.ai.as_mut()) {
+            (Some(rt), Some(ai)) => ai.driver.combat.player_pace(rt),
+            _ => (1.0, 1.0),
+        };
+        if let Some(audio) = self.audio.as_mut() {
+            audio.slow_time(slow < 1.0);
+        }
+        (slow, pace)
     }
 
     /// The frames so far, counting those the window presented before the

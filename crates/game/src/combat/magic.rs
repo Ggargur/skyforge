@@ -1539,7 +1539,8 @@ impl Combat {
                 }
             }
         }
-        self.player_spells(ai, scales, rt, player.1, collision, dt);
+        let mine = dt * self.player_rate;
+        self.player_spells(ai, scales, rt, player.1, collision, mine);
         self.player_shout_tick(ai, scales, rt, player.1, collision, dt);
         self.npc_spells(ai, scales, rt, player, collision, dt);
         self.sync_dual(rt);
@@ -2553,6 +2554,7 @@ mod tests {
                 time: 1.0,
                 shout,
                 dual: false,
+                left: false,
                 at: None,
                 told: false,
                 age: 0.0,

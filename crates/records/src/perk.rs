@@ -194,6 +194,7 @@ pub mod entry_point {
     pub fn name(index: u8) -> Option<&'static str> {
         NAMES.get(index as usize).copied()
     }
+    pub const MOD_PLAYER_MAGIC_SLOWDOWN: u8 = 70;
 }
 
 /// What an entry point effect does to the value (xEdit "Function").

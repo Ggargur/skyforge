@@ -1304,9 +1304,14 @@ impl Runtime {
     /// Update registrations (`RegisterForUpdate` and friends) count on the
     /// same clocks.
     pub fn advance_time(&mut self, real: Duration, menu_mode: bool, game_hours: f64) {
-        self.vm.advance_time(real, menu_mode, game_hours);
+        // Scripts wait in real seconds (CK wiki "Wait - Utility"): Slow
+        // Time slows the world `real` is of, not them.
         let mut st = lock(&self.shared);
-        st.advance(real.as_secs_f64(), menu_mode, game_hours);
+        let waited = real.div_f32(st.time_rate());
+        drop(st);
+        self.vm.advance_time(waited, menu_mode, game_hours);
+        st = lock(&self.shared);
+        st.advance(waited.as_secs_f64(), menu_mode, game_hours);
         // Once a second, what held a deleted reference may have let go.
         self.since_sweep += real.as_secs_f64();
         if self.since_sweep >= 1.0 {
@@ -2091,6 +2096,11 @@ impl Runtime {
     /// Advances the effects on every actor.
     pub fn tick_magic(&mut self, dt: f32) {
         lock(&self.shared).tick_magic(dt)
+    }
+
+    /// How fast the world's clock runs: below 1 under Slow Time.
+    pub fn time_rate(&self) -> f32 {
+        lock(&self.shared).time_rate()
     }
 
     /// Whether `ammo` is a bound bow's arrow.

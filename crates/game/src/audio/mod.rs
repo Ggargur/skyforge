@@ -188,6 +188,10 @@ const SPEECH_ATTENUATION: Attenuation = Attenuation {
 };
 /// Seconds a cut-off line fades out over.
 const SPEECH_CUT_FADE: f32 = 0.08;
+/// `VOCShoutFXSlowTimeActiveLPSD`, `VOCShoutFXSlowTimeOutSD`.
+const SLOW_TIME_LOOP: GlobalFormId = GlobalFormId(0x0003_F593);
+const SLOW_TIME_OUT: GlobalFormId = GlobalFormId(0x0003_F594);
+const SLOW_TIME_FADE: f32 = 0.5;
 
 /// One frame of input for [`GameAudio::update`].
 pub struct AudioFrame<'a> {
@@ -240,6 +244,8 @@ pub struct GameAudio<O: AudioOut> {
     pub ambience: Ambience,
     pub music: Music,
     pub weather: WeatherAudio,
+    /// The voice of [`GameAudio::slow_time`]'s loop.
+    slow_loop: Option<VoiceId>,
     reader: Reader,
     /// Cells asked of the reader.
     asked: HashSet<GlobalFormId>,
@@ -312,6 +318,7 @@ impl<O: AudioOut> GameAudio<O> {
             ambience: Ambience::default(),
             music: Music::default(),
             weather: WeatherAudio::default(),
+            slow_loop: None,
             reader,
             asked: HashSet::new(),
             feet: HashMap::new(),
@@ -478,6 +485,24 @@ impl<O: AudioOut> GameAudio<O> {
             Some(position),
             0.0,
         )
+    }
+
+    /// The loop heard while time is slowed, and the sound of its end.
+    /// The records `MAGShoutSlowTimeActiveLP` and `...Out` name these and
+    /// no record names those, so the engine plays them (CommonLibSSE-NG's
+    /// `SlowTimeEffect` keeps a sound handle). TODO(unverified): that the
+    /// loop starts with the effect and the other as it ends. The voices
+    /// themselves keep their pitch (TODO(unverified)).
+    pub fn slow_time(&mut self, on: bool) {
+        match self.slow_loop {
+            None if on => self.slow_loop = self.start_ui(SLOW_TIME_LOOP),
+            Some(v) if !on => {
+                self.out.stop(v, SLOW_TIME_FADE);
+                self.slow_loop = None;
+                self.play_ui(SLOW_TIME_OUT);
+            }
+            _ => {}
+        }
     }
 
     /// [`play_at`](Self::play_at) for a sound with no place: a menu's.
@@ -1048,7 +1073,11 @@ impl<O: AudioOut> GameAudio<O> {
             ear: _,
             reverb: _,
             stats: _,
+            slow_loop,
         } = self;
+        if let Some(v) = slow_loop.take() {
+            out.stop(v, 0.05);
+        }
         for (_, v) in script_voices.drain() {
             out.stop(v, 0.05);
         }

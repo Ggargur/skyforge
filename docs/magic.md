@@ -681,6 +681,27 @@ The player's graphs, in both views, are told the start of the spell's kind,
 its charge and its release as the fight holds them
 ([actors](actors.md)). Rituals are not animated (issue #602).
 
+## Slow Time
+
+A Slow Time effect (`MGEF` archetype 37) on the player sets how fast the
+world's clock runs: its magnitude (0.3, 0.2, 0.1 for the shout's words).
+Nothing of it is saved or set: each frame reads it from the player's effects,
+so a load, a death or the effect's end put the clock right by themselves.
+The player keeps `fVATSPlayerMagicTimeSlowdownMult` (0.6) of the time the
+world loses, as perks change it ("Mod Player Magic Slowdown"): 0.72 at the
+first word. Who runs on which clock:
+
+| Clock | What |
+|---|---|
+| The world's | Physics, ragdolls, arrows and spells in flight, NPCs' AI, animation and fights, magic effects' durations (potions too), game time |
+| The player's | Its movement, its graphs in both views, its swings, casts and powers |
+| Real seconds | Scripts' `Wait` and update registrations (CK wiki "Wait - Utility"), the Slow Time effect's own duration, the mouse |
+
+The effect's loop (`VOCShoutFXSlowTimeActiveLPSD`) plays while it lasts and
+`...OutSD` as it ends; no other sound changes. The image space modifiers' blur
+is not drawn. TODO(unverified): the formula of the player's share, which
+effects' durations the original runs on the world's clock, and the sounds.
+
 ## NPCs
 
 An NPC's cast is played by its graph
