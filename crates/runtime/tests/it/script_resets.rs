@@ -225,6 +225,9 @@ fn a_reset_starts_the_scripts_over_at_the_next_load() {
     rt.run_ops(100_000);
     let player = rt.player();
     assert!(rt.pick_up(gid(TAKEN), player).is_some());
+    for r in [PERSIST, NO_RESPAWN] {
+        assert!(rt.set_locked(gid(r), true));
+    }
     leave(&mut rt);
     // Ten days pass; the waits of 100 seconds have not.
     pass(&mut rt, 1.0, 300.0);
@@ -240,6 +243,9 @@ fn a_reset_starts_the_scripts_over_at_the_next_load() {
     for r in [NO_RESPAWN, PINNED, TAKEN, BOSS] {
         assert!(flag(&rt, r, "used"), "{r:X}");
     }
+    // The locks are the records' again, a persistent reference's too.
+    let locked = |r| rt.reference_info(gid(r)).expect("placed").locked;
+    assert!(!locked(PERSIST) && locked(NO_RESPAWN));
     // A save between the reset and the load loses nothing of it.
     let save = rt.snapshot();
     assert_eq!(save.resets.check(), Ok(()));

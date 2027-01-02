@@ -378,15 +378,20 @@ impl State {
     }
 
     /// Whether no reset takes `id` from where the player left it: its
-    /// "No Respawn" flag, a persistent reference, or one a quest alias
-    /// holds (CK wiki "Cell Reset").
+    /// "No Respawn" flag, or a quest alias holds it (CK wiki "Cell
+    /// Reset"). A persistent item stays too, so that no second one of a
+    /// quest's lies there: TODO(unverified), that page exempts none.
+    /// Persistent doors and containers reset like the others.
     pub(crate) fn stays_where_put(&mut self, id: GlobalFormId) -> bool {
-        let persistent = self.world.with_record(id, |info, _| info.flags);
-        !self.respawn_flagged(id)
-            || persistent
-                .and_then(Result::ok)
-                .is_none_or(|f| f & PERSISTENT != 0)
-            || !self.alias_table.holding(id).is_empty()
+        if !self.respawn_flagged(id) || !self.alias_table.holding(id).is_empty() {
+            return true;
+        }
+        let flags = self.world.with_record(id, |info, _| info.flags);
+        let persistent = flags
+            .and_then(Result::ok)
+            .is_none_or(|f| f & PERSISTENT != 0);
+        let base = self.reference(id).and_then(|s| s.base);
+        persistent && base.is_some_and(|b| self.world.item_info(b).is_some())
     }
 
     /// Whether the record of `id` or of its base names scripts.

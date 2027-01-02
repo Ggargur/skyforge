@@ -236,7 +236,11 @@ impl<A: AudioOut> Session<A> {
                 .is_none_or(|(_, d)| at <= d + ARROW_SLACK)
                 .then_some((id, ammo))
         });
-        let arrow = arrow.filter(|&(_, ammo)| self.world.item_info(ammo).is_some());
+        // Not a trap's dart or bolt, which no inventory shows.
+        let arrow = arrow.filter(|&(_, ammo)| {
+            let info = self.world.item_info(ammo);
+            info.is_some_and(|i| i.playable)
+        });
         let mut arrow_taken = false;
         if activation.is_none()
             && let Some(pressed) = self.play.activate.take()

@@ -328,8 +328,9 @@ A reset also puts back the placed objects of the cell: an item the player
 or a script took lies there again (what was taken stays in the inventory),
 an item moved goes back (other objects are moved back by their own
 scripts, if at all), a lock is locked again and a leveled item is rolled
-anew. What stays: what the player dropped, persistent references, those a
-quest alias holds and those flagged "No Respawn" (CK wiki "Cell Reset").
+anew. What stays: what the player dropped, those a quest alias holds and
+those flagged "No Respawn" (CK wiki "Cell Reset"), and persistent items
+(`TODO(unverified)`: that page exempts none).
 A taken reference with a script of its own or of its base does not lie
 there again (`TODO(unverified)`: the original makes a new copy).
 Enable states do not change.
@@ -416,7 +417,8 @@ one of these goes on, the call giving None (`TODO(unverified)`).
 
 What a mistake here would break, and what the pages say of each:
 
-- **Persistent references** reset like the others: no page exempts them,
+- **Persistent references** reset like the others, but for where an item
+  lies ([Placed objects](#placed-objects)): no page exempts them,
   and `OnInit` is "called again when an object is reset" (CK wiki
   "OnInit").
 - **Quest and alias scripts** keep their variables: "Quests and their
