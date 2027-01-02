@@ -2,6 +2,7 @@
 //! SKYRIM_DATA.
 
 use glam::Vec3;
+use sky_ai::furniture::MarkerUse;
 use sky_game::audio::fake::FakeAudio;
 use sky_game::combat::Difficulty;
 use sky_game::session::{Input, Pointer, PointerButton, Session};
@@ -44,8 +45,9 @@ fn one_who_carries_a_torch_takes_it_out_at_night_and_puts_it_away() {
                 .iter()
                 .any(|c| c.contains("actors/character/"))
     };
+    let afoot = |a: &sky_ai::AiActor| a.pose().is_none_or(|p| p.0 == MarkerUse::Stand);
     let who = (ai.ai.actors().iter())
-        .find(|a| a.pose().is_none() && person(a.reference))
+        .find(|a| afoot(a) && person(a.reference))
         .map(|a| a.reference)
         .expect("a person");
     r.console(&format!("{:08x}.additem 1d4ec 1", who.0));
