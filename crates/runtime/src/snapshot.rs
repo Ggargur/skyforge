@@ -1403,7 +1403,13 @@ impl Runtime {
         st.forms.form_lists = snap
             .form_lists
             .iter()
-            .map(|(k, v)| (*k, Some(v.clone())))
+            .map(|(k, v)| {
+                // Copies a save of an earlier build holds go (no vanilla
+                // list's record has one).
+                let mut seen = HashSet::new();
+                let v = v.iter().copied().filter(|f| seen.insert(*f)).collect();
+                (*k, Some(v))
+            })
             .collect();
         st.forms.leveled = snap.leveled.iter().cloned().collect();
         st.forms.keyword_data = snap
