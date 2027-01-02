@@ -3092,13 +3092,31 @@ impl Combat {
                     a.send_event(out);
                     fighter.warned = false;
                 }
+                // Its package has the weapon out (an armed one's only; not
+                // on a seat, whose graph would not take the equip).
+                // TODO(unverified): fists and spells are left away, and the
+                // weapon goes away as after a fight once the package ends.
+                // An act (a `UseWeapon`) draws by its own order.
+                let held = (ai.actor(id).and_then(|a| a.package()))
+                    .is_some_and(|p| p.weapon_drawn && p.act.is_none())
+                    && gear.is_some_and(|g| g.weapon.is_some() || g.ranged.is_some());
+                if held
+                    && !fighter.drawn
+                    && matches!(fighter.phase, Phase::Calm | Phase::Sheathing)
+                    && ai.furniture.seat_of(id).is_none()
+                    && anim.as_deref().is_none_or(|a| !a.posed() && !a.busy())
+                {
+                    fighter.ranged = gear.is_some_and(|g| g.weapon.is_none());
+                    let anim = anim.as_deref_mut();
+                    Self::start_draw(fighter, id, gear, anim, &mut self.weapon_changes);
+                }
                 // For its seat, once the graph takes it: not mid-draw.
                 let now = seated
                     && anim.as_deref().is_none_or(|a| {
                         a.would_take("Unequip") || a.would_take("combatStanceStop")
                     });
                 if fighter.drawn
-                    && (fighter.calm > CALM_TIME || now)
+                    && (now || (!held && fighter.calm > CALM_TIME))
                     && fighter.phase == Phase::Ready
                 {
                     fighter.enter(Phase::Sheathing);
@@ -3172,33 +3190,7 @@ impl Combat {
                     if fighter.phase == Phase::Calm {
                         fighter.ranged = fighter.wants_ranged;
                     }
-                    fighter.swapping = false;
-                    fighter.enter(Phase::Drawing);
-                    let hands = gear
-                        .map(|g| g.graph_hands(fighter.ranged))
-                        .unwrap_or_default();
-                    match anim {
-                        // A creature: no weapon to draw, into its combat
-                        // stance.
-                        Some(a) if a.project().event("WeapEquip").is_none() => {
-                            a.send_event("combatStanceStart");
-                            fighter.drawn = true;
-                            self.weapon_changes
-                                .push((id, Some(u8::from(fighter.ranged))));
-                        }
-                        Some(a) => {
-                            a.set_variable("iRightHandType", f32::from(hands.right));
-                            a.set_variable("iLeftHandType", f32::from(hands.left));
-                            crate::player_graph::hold_weapon(a, Some(hands));
-                            a.send_event("WeapEquip");
-                            fighter.asked = true;
-                        }
-                        None => {
-                            fighter.drawn = true;
-                            self.weapon_changes
-                                .push((id, Some(u8::from(fighter.ranged))));
-                        }
-                    }
+                    Self::start_draw(fighter, id, gear, anim, &mut self.weapon_changes);
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
                 }
@@ -3940,6 +3932,41 @@ impl Combat {
     fn has_crossbow(gear: Option<&Gear>) -> bool {
         gear.and_then(|g| g.ranged.as_ref())
             .is_some_and(|w| w.info.animation_type == sky_world::actors::ANIM_CROSSBOW)
+    }
+
+    /// The weapon of `fighter.ranged` starts coming out.
+    fn start_draw(
+        fighter: &mut Fighter,
+        id: GlobalFormId,
+        gear: Option<&Gear>,
+        anim: Option<&mut Animator>,
+        changes: &mut Vec<(GlobalFormId, Option<u8>)>,
+    ) {
+        fighter.swapping = false;
+        fighter.enter(Phase::Drawing);
+        let hands = gear
+            .map(|g| g.graph_hands(fighter.ranged))
+            .unwrap_or_default();
+        match anim {
+            // A creature: no weapon to draw, into its combat
+            // stance.
+            Some(a) if a.project().event("WeapEquip").is_none() => {
+                a.send_event("combatStanceStart");
+                fighter.drawn = true;
+                changes.push((id, Some(u8::from(fighter.ranged))));
+            }
+            Some(a) => {
+                a.set_variable("iRightHandType", f32::from(hands.right));
+                a.set_variable("iLeftHandType", f32::from(hands.left));
+                crate::player_graph::hold_weapon(a, Some(hands));
+                a.send_event("WeapEquip");
+                fighter.asked = true;
+            }
+            None => {
+                fighter.drawn = true;
+                changes.push((id, Some(u8::from(fighter.ranged))));
+            }
+        }
     }
 
     /// The weapon in hand (`Some(true)`) or away once a draw or sheathe

@@ -1352,6 +1352,7 @@ mod tests {
             allow: Default::default(),
             tree: None,
             ignore_combat: false,
+            weapon_drawn: false,
             combat_style: None,
             default_list: false,
             greet: None,
