@@ -309,8 +309,7 @@ impl State {
         if self.form_type(word) != "WordOfPower" {
             return false;
         }
-        let new =
-            self.shouts.known.len() < MAX_SHOUT_ENTRIES && self.shouts.known.insert(word);
+        let new = self.shouts.known.len() < MAX_SHOUT_ENTRIES && self.shouts.known.insert(word);
         if new {
             self.increment_stat("Words Of Power Learned", 1);
         }
