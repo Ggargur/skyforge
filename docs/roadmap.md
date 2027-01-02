@@ -79,6 +79,7 @@ Done:
 - Quests, stages, aliases (their items and packages), scenes and the story manager
 - Main quest mechanics: walk-through doors, force-greets, packages that shout, cast or use weapons, things that break
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
+- Bleak Falls Barrow from Farengar's errand to the Dragonstone, tried room by room by console; a learnt word's music (#288)
 - Movable statics that animate at a script's word, as the hall that falls in on Helgen's keep (#642)
 - The story manager's change of location, sent for the player (#514)
 - Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
@@ -95,6 +96,7 @@ Open:
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)
+- Bleak Falls Barrow not walked in one run; its boss once slept on after a death reload, not reproduced (#288)
 
 ### Papyrus VM and natives
 

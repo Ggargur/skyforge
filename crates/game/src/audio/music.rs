@@ -154,7 +154,7 @@ pub struct Music {
     stack: Vec<Pushed>,
     playing: Option<Playing>,
     /// The type a ducking type plays over.
-    under: Option<Playing>,
+    under: Vec<Playing>,
     /// The type that takes over at the playing track's next cue point.
     switch_to: Option<GlobalFormId>,
     /// The location's music of the last frame.
@@ -190,10 +190,7 @@ impl Music {
     /// Stops the music and forgets the types scripts added; the next frame
     /// picks again from where the player is.
     pub fn forget_game(&mut self, out: &mut dyn AudioOut) {
-        for p in [self.playing.take(), self.under.take()]
-            .into_iter()
-            .flatten()
-        {
+        for p in self.playing.take().into_iter().chain(self.under.drain(..)) {
             stop(out, &p, p.kind.fade);
         }
         self.stack.clear();
@@ -207,9 +204,9 @@ impl Music {
         self.playing.as_ref().map(|p| p.kind.id)
     }
 
-    /// The music type ducked under the one playing.
+    /// The music type ducked last, under the one playing.
     pub fn ducked(&self) -> Option<GlobalFormId> {
-        self.under.as_ref().map(|p| p.kind.id)
+        self.under.last().map(|p| p.kind.id)
     }
 
     /// The type that takes over at the next cue point.
@@ -273,12 +270,13 @@ impl Music {
                 || input.combat == Some(id)
                 || self.stack.iter().any(|p| p.id == id)
         };
-        if let Some(u) = &self.under
-            && !may(u.kind.id)
-        {
-            let u = self.under.take().expect("checked");
-            stop(out, &u, u.kind.fade);
-        }
+        self.under.retain(|u| {
+            let keep = may(u.kind.id);
+            if !keep {
+                stop(out, u, u.kind.fade);
+            }
+            keep
+        });
         let dt = input.dt;
         // Hear the track: where it was and is.
         let mut cue_passed = false;
@@ -301,7 +299,7 @@ impl Music {
                 if let Some(p) = self.playing.take() {
                     stop(out, &p, p.kind.fade);
                 }
-                if let Some(u) = self.under.take() {
+                for u in self.under.drain(..) {
                     stop(out, &u, u.kind.fade);
                 }
                 self.track = None;
@@ -309,7 +307,7 @@ impl Music {
             (Some(w), cur) if cur != Some(w.id) => {
                 let now = cur.is_none()
                     || w.abrupt()
-                    || (w.ducks() && self.under.is_none())
+                    || self.ducks_the_playing(&w)
                     || !self.playing.as_ref().is_some_and(Playing::cue_ahead);
                 if now {
                     self.take_over(out, w, false);
@@ -328,13 +326,16 @@ impl Music {
     /// its track's finale at a cue point).
     fn take_over(&mut self, out: &mut dyn AudioOut, w: Arc<MusicType>, at_cue: bool) {
         self.switch_to = None;
+        // A type ducked before comes back where it is.
+        let back = self.under.iter().position(|u| u.kind.id == w.id);
+        let duck = !at_cue && back.is_none() && self.ducks_the_playing(&w);
         let mut finale = None;
         if let Some(old) = self.playing.take() {
-            if w.ducks() && self.under.is_none() && !at_cue {
+            if duck {
                 if let Some(v) = old.voice {
                     out.set_volume(v, MUSIC_VOLUME * db_to_gain(w.ducking));
                 }
-                self.under = Some(old);
+                self.under.push(old);
                 self.playing = Some(Playing::new(w, None));
                 self.track = None;
                 return;
@@ -358,8 +359,8 @@ impl Music {
             }
         }
         self.track = None;
-        if self.under_id() == Some(w.id) {
-            let mut u = self.under.take().expect("checked");
+        if let Some(i) = back {
+            let mut u = self.under.remove(i);
             if let Some(v) = u.voice {
                 out.set_volume(v, MUSIC_VOLUME);
                 self.track = u.track.as_ref().map(|t| t.file.clone());
@@ -371,8 +372,18 @@ impl Music {
         }
     }
 
-    fn under_id(&self) -> Option<GlobalFormId> {
-        self.under.as_ref().map(|u| u.kind.id)
+    /// Whether `w` plays over the track playing, which is ducked: a type
+    /// that ducks, with nothing ducked yet or with the higher priority (CK
+    /// wiki, Music Type, "Ducks Current Track": a track of higher priority
+    /// added to one playing ducks that one, as a learnt word's does the
+    /// combat music).
+    fn ducks_the_playing(&self, w: &MusicType) -> bool {
+        w.ducks()
+            && (self.under.is_empty()
+                || self
+                    .playing
+                    .as_ref()
+                    .is_some_and(|p| p.voice.is_some() && w.priority < p.kind.priority))
     }
 
     /// Starts the next track of the type playing when its last ended.
