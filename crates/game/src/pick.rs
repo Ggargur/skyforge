@@ -30,8 +30,10 @@
 //! High Hrothgar are such: the plate that is activated lies behind the
 //! collision of the stone it stands in.
 //! TODO(unverified): how the original's pick reaches them (its settings
-//! name a pick radius, `fActivatePickRadius`). A static with
-//! neither known yet does not occlude. The same goes for references the
+//! name a pick radius, `fActivatePickRadius`).
+//!
+//! A static with neither collision nor triangles known yet does not
+//! occlude. The same goes for references the
 //! player cannot activate: a base without a name (`FULL`), such as the
 //! practice dummies or an unnamed activator ([`PickRole::Occlude`]).
 //! Water (an activator with a water type) and trigger volumes are not
