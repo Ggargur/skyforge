@@ -27,6 +27,16 @@ impl<A: AudioOut> Session<A> {
         if line.len() > console::MAX_LINE {
             return Err("the line is too long".into());
         }
+        self.record_console(line);
+        self.console_run(line)
+    }
+
+    /// As [`Session::console_checked`], for a line a replay has no need
+    /// of: what is typed in the window is replayed by its keys.
+    pub(super) fn console_run(&mut self, line: &str) -> Result<String, String> {
+        if line.len() > console::MAX_LINE {
+            return Err("the line is too long".into());
+        }
         let typed = line;
         let Some(line) = console::parse(line) else {
             return Ok(String::new());
