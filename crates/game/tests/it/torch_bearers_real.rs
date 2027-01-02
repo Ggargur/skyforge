@@ -64,6 +64,9 @@ fn one_who_carries_a_torch_takes_it_out_at_night_and_puts_it_away() {
     assert_ne!(rt.equipped_item_type(who, HAND_LEFT), 11);
     let playing = clips(&r.session, who);
     assert!(!playing.iter().any(|c| c.contains("/tor_")), "{playing:?}");
+    // One a script or the console equips is held by day too.
+    r.console(&format!("{:08x}.equipitem 1d4ec", who.0));
+    r.until("the equipped torch", 20, |s, _| s.torch_of(who).is_some());
 }
 
 /// `TrapOilPool01` at the north end of the row of `BleakFallsBarrow01`.
