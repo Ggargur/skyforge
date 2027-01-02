@@ -101,7 +101,7 @@ Open:
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules: line of sight in conditions (#516)
-- `SetRace` on actors other than the player; the vampire lord; a beast's howl, power attacks and camera height; vampire feeding (#516)
+- `SetRace` on actors other than the player; the vampire lord; a beast's howl, power attacks and camera height; vampire feeding and the vampire's own face (#516)
 - Story events not sent yet (hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
