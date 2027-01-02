@@ -547,6 +547,29 @@ over the vanilla masters. The window and the first frame never wait for it.
 Cells that stream in before it is ready show by their record flags and are
 reconciled when it arrives.
 
+**Made references.** What `PlaceAtMe`, `PlaceActorAtMe` or `DropObject`
+makes has its scripts before the caller's next instruction, so that it can be
+cast to its script type. `OnInit` is queued and holds the instance: a call
+from another script waits for it to end (CK wiki "OnInit"). Disabled ones
+get it too.
+
+`Delete` disables a reference made in game and takes it away once no script
+variable, running function, update, animation or line of sight registration
+or quest alias holds it (CK wiki "Delete - ObjectReference"); deleted ones
+that only hold each other go together. It is looked at when one is deleted
+and then once a second, and what waits is saved (`DELE`). A placed reference
+is only disabled.
+
+A function or event is the current state's, the script's own or an inherited
+one, before any in the empty state (CK wiki "States (Papyrus)").
+
+**Critters** (butterflies, moths, dragonflies, fish) appear where their
+spawners put them and can be caught. They do not move yet: `TranslateTo`,
+`SplineTranslateTo`, `StopTranslation`, `MoveToNode`, `HasNode`,
+`FindClosestActor` and `PlayAnimation` on them are missing or do nothing
+(#696). `SetScale` is kept for references made in game and shows when one is
+next shown.
+
 **Per frame.** The VM gets at most 1.2 ms (`fUpdateBudgetMS`) and cell work at
 most 1 ms.
 
