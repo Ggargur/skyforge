@@ -88,12 +88,16 @@ use sky_loadorder::GlobalFormId;
 use sky_papyrus::Handle;
 use sky_world::leveling::{CellLeft, MAX_LOCKS};
 
+use crate::conditions::CREATED_PLUGIN;
 use crate::handle::form_handle;
 use crate::natives::lock;
 use crate::regard::attacks_on_sight;
 use crate::runtime::Runtime;
 use crate::state::State;
 use crate::teammates::WAITING;
+
+/// The record flag of a persistent reference (xEdit, `REFR` record flags).
+const PERSISTENT: u32 = 0x400;
 
 /// The most references kept that wait for their `OnReset`.
 pub const MAX_RESET_EVENTS: usize = 1 << 16;
@@ -259,6 +263,7 @@ impl State {
             self.script_effects.retain(|e| !reset.contains(&e.target));
         }
         for id in resets.contents {
+            self.reset_placed(id);
             self.reset_reference(id, releveled.contains(&id));
         }
     }
@@ -368,6 +373,65 @@ impl State {
             && self.world.container_info(base).is_some_and(|c| c.respawns)
         {
             self.refill(id);
+        }
+    }
+
+    /// Whether no reset takes `id` from where the player left it: its
+    /// "No Respawn" flag, a persistent reference, or one a quest alias
+    /// holds (CK wiki "Cell Reset").
+    pub(crate) fn stays_where_put(&mut self, id: GlobalFormId) -> bool {
+        let persistent = self.world.with_record(id, |info, _| info.flags);
+        !self.respawn_flagged(id)
+            || persistent
+                .and_then(Result::ok)
+                .is_none_or(|f| f & PERSISTENT != 0)
+            || !self.alias_table.holding(id).is_empty()
+    }
+
+    /// A placed object of a reset cell: a taken item lies there again
+    /// (what was taken stays in the inventory), a moved one goes back, a
+    /// lock is locked again and a leveled item is what it rolls now.
+    /// What the player dropped stays, as does what
+    /// [`State::stays_where_put`] names.
+    fn reset_placed(&mut self, id: GlobalFormId) {
+        let seen = match self.refs.get(&id) {
+            Some(Some(s)) => s.signature == *b"REFR",
+            _ => self.is_held(id) || self.world.leveling().roll(id).is_some(),
+        };
+        if !seen || id.plugin_index() == CREATED_PLUGIN || self.stays_where_put(id) {
+            return;
+        }
+        if self.inventories.stacks.contains_key(&id) {
+            return;
+        }
+        if self.inventories.held.remove(&id).is_some() {
+            self.inventories.dropped.remove(&id);
+            self.note_enable_flip(id);
+        }
+        // A pin left by an alias that has let go.
+        self.world.leveling().pin_roll(id, false);
+        let roll = self
+            .world
+            .leveling()
+            .roll(id)
+            .and_then(|_| self.world.placed_roll(id));
+        if let (Some(roll), Some(base)) = (roll, self.ref_baseline.get_mut(&id)) {
+            base.base = roll.item;
+            base.item_count = Some(roll.count);
+        }
+        let Some(home) = self.ref_baseline.get(&id).cloned() else {
+            return;
+        };
+        if let Some(Some(s)) = self.refs.get_mut(&id) {
+            s.base = home.base;
+            s.item_count = home.item_count;
+            s.position = home.position;
+            s.angle = home.angle;
+            s.cell = home.cell;
+            s.locked = home.locked;
+            s.lock_level = home.lock_level;
+            s.open_state = home.open_state;
+            self.note_changed(id);
         }
     }
 

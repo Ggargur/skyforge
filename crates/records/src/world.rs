@@ -511,6 +511,9 @@ pub struct Placed<'a> {
     /// `XCNT`: how many items the reference stands for (a pile of
     /// arrows).
     pub item_count: Option<i32>,
+    /// `XLIB`: the leveled list whose item replaces the reference (its
+    /// base is then a dummy).
+    pub leveled_item: Option<FormRef>,
     /// `XEMI`: where the reference's external emittance comes from, a
     /// `LIGH` (its colour) or a `REGN` (its weather's Effect Lighting
     /// colour by time of day). CK wiki "Reference", Emittance.
@@ -620,6 +623,7 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
             b"XHOR" => v.horse = Some(parse(d, |c| c.form())?),
             b"XRNK" => v.owner_rank = Some(parse(d, |c| c.i32())?),
             b"XCNT" => v.item_count = Some(parse(d, |c| c.i32())?),
+            b"XLIB" => v.leveled_item = Some(parse(d, |c| c.form())?),
             b"XEMI" => v.emittance = Some(parse(d, |c| c.form())?),
             // A broken pose is dropped; the reference still places.
             b"XRGD" => v.ragdoll = decode_ragdoll(d).unwrap_or_default(),

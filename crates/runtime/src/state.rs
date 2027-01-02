@@ -1216,6 +1216,7 @@ impl State {
 
     pub(crate) fn load_ref(&mut self, id: GlobalFormId) -> Option<RefState> {
         let order = self.world.load_order();
+        let mut leveled = false;
         let loaded = self.world.with_record(id, |info, body| {
             let placed: Option<Placed<'_>> = match &info.signature.0 {
                 b"REFR" => Refr::decode(body, false).ok().map(|r| r.0),
@@ -1223,6 +1224,7 @@ impl State {
                 _ => return None,
             };
             let p = placed?;
+            leveled = p.leveled_item.is_some();
             let res = |f: sky_records::FormRef| f.resolve(order, info.plugin).ok();
             let place = p.placement.unwrap_or_default();
             let location = |f: Option<sky_records::FormRef>| {
@@ -1280,6 +1282,10 @@ impl State {
         });
         let loaded = match loaded {
             Some(Ok(Some(mut r))) => {
+                if leveled && let Some(roll) = self.placed_roll(id) {
+                    r.base = roll.item;
+                    r.item_count = Some(roll.count);
+                }
                 r.open_state = self.initial_open_state(r.base);
                 let home = self
                     .world
@@ -1328,6 +1334,21 @@ impl State {
                 lock_leveled: false,
             }),
             _ => None,
+        }
+    }
+
+    /// What the leveled reference `id` rolled to. A game not yet handed
+    /// the world reads what its save kept, and keeps nothing.
+    pub(crate) fn placed_roll(
+        &mut self,
+        id: GlobalFormId,
+    ) -> Option<sky_world::placed_rolls::PlacedRoll> {
+        if self.level_hold_attached() {
+            return self.world.placed_roll(id);
+        }
+        match self.held_roll(id) {
+            Some(r) if r.count > 0 => Some(r),
+            kept => self.world.roll_placed(id, kept.map_or(0, |r| r.generation)),
         }
     }
 

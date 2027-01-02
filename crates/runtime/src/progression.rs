@@ -48,6 +48,7 @@ use std::collections::HashMap;
 
 use sky_loadorder::GlobalFormId;
 pub use sky_world::leveling::{LevelLocks, MAX_LOCKS};
+pub use sky_world::placed_rolls::PlacedRoll;
 use sky_world::settings::SkillLearning;
 
 use crate::actor_values::{HEALTH, MAGICKA, STAMINA};
@@ -380,6 +381,12 @@ impl ProgressionSnapshot {
             .chain(self.locks.references.values())
         {
             Self::saved_level("kept level", u32::from(l))?;
+        }
+        if self.locks.rolls.len() > MAX_LOCKS {
+            return Err("too many placed rolls".into());
+        }
+        for roll in self.locks.rolls.values() {
+            roll.check()?;
         }
         Ok(())
     }

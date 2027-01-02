@@ -67,6 +67,7 @@ mod parents;
 pub mod perk_fixture;
 mod persistent;
 mod placed_lists;
+pub mod placed_rolls;
 mod scene;
 pub mod settings;
 mod shared;
