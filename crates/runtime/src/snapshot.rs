@@ -335,6 +335,8 @@ pub struct RuntimeSnapshot {
     /// References `Delete` was called on that something still holds
     /// ([`crate::deleting`]), by id.
     pub deleting: Vec<GlobalFormId>,
+    /// What `SetScale` gave references made in game, by id.
+    pub scales: Vec<(GlobalFormId, f32)>,
     /// The plants harvested, by reference.
     pub harvested: Vec<GlobalFormId>,
     /// What is left of damaged references, and who is to blame for them.
@@ -525,6 +527,9 @@ impl Runtime {
             deleting,
             made: _,
             sweep_due: _,
+            scales,
+            // Read from the records again.
+            cell_bases: _,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
             // Rebuilt from the aliases.
@@ -1081,6 +1086,7 @@ impl Runtime {
             torch: *torch_burned,
             harvested: harvested.iter().copied().collect(),
             deleting: deleting.iter().copied().collect(),
+            scales: scales.iter().map(|(&i, &s)| (i, s)).collect(),
             delayed_activations,
             object_states: object_states.iter().map(|(&i, s)| (i, s.clone())).collect(),
             wrecks: destruction.wrecks.iter().map(|(&i, &w)| (i, w)).collect(),
@@ -1460,6 +1466,10 @@ impl Runtime {
             .collect();
         st.sweep_due = !st.deleting.is_empty();
         st.made.clear();
+        st.scales = (snap.scales.iter().copied())
+            .filter(|&(_, s)| crate::critters::check_scale(s))
+            .take(crate::deleting::MAX_DELETING)
+            .collect();
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.shake = None;

@@ -27,6 +27,7 @@ mod calendar_real;
 mod cart_load_real;
 mod carts_real;
 mod cells;
+mod critters_real;
 mod chair_entry_real;
 mod change_location_real;
 mod claw_doors_real;

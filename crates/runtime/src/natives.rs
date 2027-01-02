@@ -789,6 +789,8 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("ObjectReference", "TetherToHorse"),
     ("Actor", "SetVehicle"),
     ("ObjectReference", "SetMotionType"),
+    ("ObjectReference", "SetScale"),
+    ("Game", "FindRandomReferenceOfAnyTypeInList"),
     ("ObjectReference", "Enable"),
     ("ObjectReference", "EnableNoWait"),
     ("ObjectReference", "Disable"),
@@ -1126,6 +1128,8 @@ fn function(class: &str, name: &str) -> Option<Native> {
         }
         ("Actor", "SetVehicle") => crate::vehicle::set_vehicle,
         ("ObjectReference", "SetMotionType") => crate::tether::set_motion_type,
+        ("ObjectReference", "SetScale") => crate::critters::set_scale,
+        ("Game", "FindRandomReferenceOfAnyTypeInList") => crate::critters::find_random_of_any,
         ("ObjectReference", "GetBaseObject") => get_base_object,
         ("ObjectReference", "BlockActivation") => block_activation,
         ("ObjectReference", "IsActivationBlocked") => is_activation_blocked,

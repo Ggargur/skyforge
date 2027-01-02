@@ -397,20 +397,17 @@ impl Vm {
     pub(crate) fn lookup(&self, class: ClassId, state: &str, name: &str) -> Option<FnId> {
         let name = lower(name);
         let state = lower(state);
-        let mut c = Some(class);
-        while let Some(id) = c {
-            let cl = &self.classes[id];
-            if !state.is_empty()
-                && let Some(f) = cl.states.get(&state).and_then(|m| m.get(&name))
-            {
-                return Some(*f);
-            }
-            if let Some(f) = cl.states.get("").and_then(|m| m.get(&name)) {
-                return Some(*f);
-            }
-            c = cl.parent;
-        }
-        None
+        // The current state first, the script's own then those of the ones
+        // it extends; the empty state after all of them (CK wiki "States
+        // (Papyrus)", "How Functions Are Picked").
+        let within = |state: &str| {
+            std::iter::successors(Some(class), |&c| self.classes[c].parent)
+                .find_map(|c| self.classes[c].states.get(state)?.get(&name).copied())
+        };
+        (!state.is_empty())
+            .then(|| within(&state))
+            .flatten()
+            .or_else(|| within(""))
     }
 
     /// Find a function of a script (empty state, through parents).

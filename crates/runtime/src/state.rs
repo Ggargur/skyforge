@@ -478,6 +478,10 @@ pub(crate) struct State {
     pub(crate) made: Vec<GlobalFormId>,
     /// Deleted references something still holds (`deleting.rs`).
     pub(crate) deleting: BTreeSet<GlobalFormId>,
+    /// What `SetScale` gave references made in game (`critters.rs`).
+    pub(crate) scales: BTreeMap<GlobalFormId, f32>,
+    /// The placed objects of the cells searched, with their bases.
+    pub(crate) cell_bases: HashMap<GlobalFormId, crate::critters::CellBases>,
     /// One joined, or a second passed: look at them again.
     pub(crate) sweep_due: bool,
     /// The sky's weather (`weather.rs`).
@@ -631,6 +635,8 @@ impl State {
             made: Vec::new(),
             deleting: BTreeSet::new(),
             sweep_due: false,
+            scales: BTreeMap::new(),
+            cell_bases: HashMap::new(),
             inventories: Default::default(),
             magic: Default::default(),
             ragdoll: Default::default(),

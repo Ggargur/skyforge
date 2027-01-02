@@ -64,7 +64,7 @@ pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
     let transform = placement.map(|p| sky_world::Transform {
         position: p.position,
         rotation: p.angle,
-        scale: 1.0,
+        scale: rt.scale_of(item.id),
     });
     // A trigger box a script moved: its volume is the reference's own.
     if let Some((model, scale)) = world.primitive_of(item.id) {

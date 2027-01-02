@@ -279,6 +279,7 @@ impl State {
         self.types.remove(&id);
         self.temporary.remove(&id);
         self.deleting.remove(&id);
+        self.scales.remove(&id);
         self.blasts.retain(|b| b.0 != id);
         self.loaded_refs.remove(&id);
         self.cell_load_due.remove(&id);
@@ -382,6 +383,7 @@ impl RuntimeSnapshot {
         let handles: HashSet<_> = gone.iter().map(|&id| form_handle(id)).collect();
         self.attached.retain(|(h, _)| !handles.contains(h));
         self.deleting.retain(|a| !out(a));
+        self.scales.retain(|(a, _)| !out(a));
         self.refs.retain(|r| !out(&r.id));
         self.wrecks.retain(|w| !out(&w.0));
         self.causes.retain(|(a, b)| !out(a) && !out(b));
