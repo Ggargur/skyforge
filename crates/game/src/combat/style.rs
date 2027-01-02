@@ -24,7 +24,8 @@
 //!   twice as often and never flanks.
 //! - Equipment: the melee and ranged weights move the distances it
 //!   changes weapon at (none for a weight of 0: never that weapon when it
-//!   has the other); the magic weight is the spell module's.
+//!   has the other); the magic weight is the spell module's,
+//!   which weighs a spell's damage by it against the weapon's.
 //! - Avoid threat chance: the chance it sidesteps a foe that draws a bow
 //!   or charges a spell at it.
 //!

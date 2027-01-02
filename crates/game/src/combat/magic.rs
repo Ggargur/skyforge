@@ -48,23 +48,28 @@
 //! [`super::shout`]'s.
 //!
 //! The spells play their `MGEF` sounds: the release sound as a spell
-//! goes and the hit sound on whom it reaches. An NPC's graph is started
-//! by the spell's casting and delivery ([`cast_start_event`]) and let go
-//! with `MRh_SpellRelease_Event`.
+//! goes and the hit sound on whom it reaches.
 //!
 //! A hostile spell that reaches someone starts a fight like a blow. The
 //! paralysed stand still, the calmed stop fighting, the afraid flee and
 //! the frenzied attack whoever is near ([`sky_runtime::magic::MagicFlags`]).
 //!
-//! NPCs ([`SpellBook`]): one that knows a spell that restores its own
-//! health casts it below [`HEAL_BELOW`] of its health; one that knows
-//! hostile spells (or holds a staff) and has the magicka casts the
-//! costliest it can pay for that reaches its foe, unless its combat
-//! style (`CSTY`) gives magic no weight.
+//! NPCs ([`SpellBook`]) choose by their spells' records, unless their
+//! combat style (`CSTY`) gives magic no weight, and pay magicka: a spell
+//! that restores their health below [`HEAL_BELOW`] of it; a ward while a
+//! hostile spell of their foe's is on its way; with no summon at their
+//! side, a conjuration, or a reanimation of a corpse nearby; a cloak that
+//! is not up; else the costliest hostile spell (or staff) that reaches
+//! the foe. In reach of their weapon they throw it only when its damage
+//! by the style's magic weight is more than the weapon's by its own (CK
+//! wiki "Combat Style", <https://ck.uesp.net/wiki/Combat_Style>), and
+//! while one reaches that would be, they do not close in. Their graphs
+//! play the casts ([`super::cast_graph`]).
 //!
 //! TODO(unverified): [`TOUCH_REACH`], the width of a stream
 //! ([`STREAM_RADIUS`]), the default ranges, how long an NPC keeps a
-//! concentration spell up, when it prefers a spell to its weapon, and how
+//! concentration spell up, in which order an NPC picks among what it may
+//! cast, that it holds its ground, and how
 //! far a push of a given force slides, the forces that throw an actor
 //! down and how long it lies. Areas and cones do not check for walls between. A cloak
 //! reaches those near once a second. A cone's `PROJ` spread (degrees,
@@ -543,9 +548,11 @@ impl Spells {
         let Some(book) = self.books.get(&id) else {
             return false;
         };
+        if book.magic <= 0.0 || book.offensive.is_empty() {
+            return false;
+        }
         let magicka = rt.actor_value(id, "magicka").unwrap_or(0.0);
-        book.magic > 0.0
-            && book.offensive.iter().any(|(item, purse)| {
+        book.offensive.iter().any(|(item, purse)| {
                 (matches!(purse, Purse::Free) || magicka >= cost_of(rt, id, item, *purse))
                     && dist <= reach_of_spell(rt, item) * 0.9
                     && damage_of(item) * book.magic > weapon_score

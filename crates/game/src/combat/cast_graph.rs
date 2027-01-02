@@ -128,7 +128,13 @@ impl Combat {
     /// Nothing is done for those that do not cast.
     pub fn tell_casts(&mut self, animators: &mut HashMap<GlobalFormId, Animator>, dt: f32) {
         for (&id, c) in &self.spells.npc {
+            // A staff's casts are not a hand's: they stay on the clock.
+            let staff = self.fighters.get(&id).is_some_and(|f| {
+                let hands = self.gear.get(&id).map(|g| g.graph_hands(f.ranged));
+                hands.is_some_and(|h| h.right == HAND_STAFF)
+            });
             if c.shout.is_none()
+                && !staff
                 && !self.spells.graphs.contains_key(&id)
                 && let Some(a) = animators.get(&id)
                 && let Some(g) = Graphed::new(
@@ -158,8 +164,13 @@ impl Combat {
                     if let (Some(c), Some(f)) = (cast, fighters.get_mut(&id)) {
                         let gear = gear.get(&id);
                         let weapon = gear.map(|g| g.graph_hands(f.ranged)).unwrap_or_default();
-                        let up = f.spell_hands.unwrap_or(weapon);
-                        // A staff's hands stay as they are.
+                        // As the graph holds them, which a load may
+                        // have built anew.
+                        let told = |v: &str, h: u8| a.variable(v).map_or(h, |x| x as u8);
+                        let up = Hands {
+                            right: told("iRightHandType", weapon.right),
+                            left: told("iLeftHandType", weapon.left),
+                        };
                         let both = crate::player_body::takes_both_hands(weapon.right);
                         let want = Hands {
                             right: HAND_MAGIC,
@@ -171,7 +182,7 @@ impl Combat {
                                 weapon.left
                             },
                         };
-                        if f.drawn && weapon.right != HAND_STAFF && up != want {
+                        if f.drawn && up != want {
                             ready_hands(a, up, want);
                             f.spell_hands = Some(want);
                             *equip = EQUIP_WAIT;

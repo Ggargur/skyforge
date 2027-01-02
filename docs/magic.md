@@ -204,6 +204,35 @@ A fire-and-forget spell is charged for its charge time and goes when let go;
 the magicka is taken then. A concentration spell is paid by the second and
 ends when the magicka does.
 
+## NPCs' casts and choices
+
+An NPC's cast is played by its graph
+([`cast_graph`](../crates/game/src/combat/cast_graph.rs)). A human graph is
+driven by the same hands as the player's third person body: the spell's
+hands are readied (the weapon goes away), charged and let go, and the spell
+leaves at the graph's `..._SpellFire_Event`. A draugr's graph hears casts of
+its left hand only. Creatures have events of their own (`Spell_FireForget_*`,
+`Spell_Concentration_*`, `Spell_Ready`, `Spell_Release`; the dragon priest's
+`MLh_SpellFireForget*`), read from their graphs; a fight's `weapEquip` comes
+first. A stagger, a death or paralysis ends the cast (`CastStop`,
+`InterruptCast`). A graph that never fires is waited for 1.5 s past the
+charge. Staff casts are not animated: they go on the clock.
+
+What it casts goes by the spell's records, and its combat style (`CSTY`):
+
+1. A spell that restores health, below half health.
+2. A ward, while a hostile spell of its foe's is on its way.
+3. With no summon at its side: a conjuration, or a reanimation of a corpse
+   within 1500 units.
+4. A cloak that is not up.
+5. The costliest hostile spell it can pay for that reaches. Within its
+   weapon's reach only when the spell's damage times the style's magic
+   weight is more than the weapon's damage times its weight (CK wiki
+   "Combat Style"); while such a spell reaches, it does not close in.
+
+The order, the corpse distance and holding its ground are
+TODO(unverified). A style has no field for a caster's distance.
+
 ## Dual casting
 
 Both hands holding the same spell (in the viewer, `--spell` and
