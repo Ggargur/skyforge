@@ -520,8 +520,9 @@ the effect's duration (UESP
 [Skyrim:Bound Weapon](https://en.uesp.net/wiki/Skyrim:Bound_Weapon)): the
 hand that cast it (the left for a dual cast), or both for the bow and the
 battleaxe. One-handed ones can be cast into each hand. The bow's 100 arrows
-come and go by the effect's script (`BoundBowEffectScript`). The records are
-not playable, so no menu lists them.
+come and go by the effect's script (`BoundBowEffectScript`); one that was
+shot is neither picked up nor found on a body. The weapons' records are not
+playable, so no menu lists them.
 
 - **Its end.** The time runs out, the effect is dispelled, the holder dies,
   the player puts the weapons away (the key, a swim, a seat), or another

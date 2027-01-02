@@ -2064,7 +2064,12 @@ impl Runtime {
         lock(&self.shared).tick_magic(dt)
     }
 
-    /// [`State::sheathe_bound`].
+    /// Whether `ammo` is a bound bow's arrow.
+    pub fn is_bound_arrow(&mut self, ammo: GlobalFormId) -> bool {
+        lock(&self.shared).is_bound_arrow(ammo)
+    }
+
+    /// `actor` put its weapons away: its bound ones are dispelled.
     pub fn sheathe_bound(&mut self, actor: GlobalFormId) {
         lock(&self.shared).sheathe_bound(actor)
     }

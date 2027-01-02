@@ -58,12 +58,7 @@ impl BoundWeapon {
 impl State {
     /// Which hand a bound spell `source` is cast from: the left for a
     /// dual cast, or when only the left holds it.
-    pub(crate) fn bound_left(
-        &self,
-        actor: GlobalFormId,
-        source: GlobalFormId,
-        dual: bool,
-    ) -> bool {
+    pub(crate) fn bound_left(&self, actor: GlobalFormId, source: GlobalFormId, dual: bool) -> bool {
         let holds = |h| self.equipped_spell(actor, h) == Some(source);
         dual || holds(HAND_LEFT) && !holds(HAND_RIGHT)
     }
@@ -127,6 +122,13 @@ impl State {
         self.magic.bound.push(b);
     }
 
+    /// A bound bow's arrow: nobody picks it up or finds it on a body
+    /// (UESP "Skyrim:Bound Weapon").
+    pub fn is_bound_arrow(&mut self, ammo: GlobalFormId) -> bool {
+        let record = self.base_item(ammo);
+        self.has_keyword(record, GlobalFormId::new(0, BOUND_ARROW_KEYWORD))
+    }
+
     /// What `actor`'s inventory has in its hands, without copying it.
     fn weapons_in(&self, actor: GlobalFormId) -> [Option<GlobalFormId>; 2] {
         let inv = self.inventories.by_holder.get(&actor);
@@ -177,11 +179,9 @@ impl State {
             && let Some(ammo) = b.ammo
             && self.item_count(b.actor, ammo) > 0
         {
-            let keyword = GlobalFormId::new(0, BOUND_ARROW_KEYWORD);
             let on: Vec<GlobalFormId> = self.inventory(b.actor).equipped.into_iter().collect();
             for f in on {
-                let record = self.base_item(f);
-                if f != ammo && self.has_keyword(record, keyword) {
+                if f != ammo && self.is_bound_arrow(f) {
                     self.set_equipped(b.actor, f, false);
                 }
             }

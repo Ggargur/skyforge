@@ -51,7 +51,10 @@ fn hands(r: &mut Headless) -> [(Option<u32>, Option<u32>); 2] {
     let weapons = rt.inventory(me).hands;
     [HAND_LEFT, HAND_RIGHT].map(|h| {
         let spell = rt.equipped_spell(me, h);
-        (weapons[h].map(|f| f.local_id()), spell.map(|f| f.local_id()))
+        (
+            weapons[h].map(|f| f.local_id()),
+            spell.map(|f| f.local_id()),
+        )
     })
 }
 
@@ -75,6 +78,8 @@ fn bound_weapons_are_held_for_their_time() {
     let bow = [(None, None), (Some(BOUND_BOW_WEAPON), None)];
     assert_eq!(hands(&mut r), bow);
     assert_eq!(count(&mut r, BOUND_ARROW), 100);
+    let rt = r.session.runtime_mut().expect("a runtime");
+    assert!(rt.is_bound_arrow(id(BOUND_ARROW)));
 
     r.quicksave();
     r.quickload();

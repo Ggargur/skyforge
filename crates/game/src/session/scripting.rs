@@ -240,6 +240,7 @@ impl<A: AudioOut> Session<A> {
         let arrow = arrow.filter(|&(_, ammo)| {
             let info = self.world.item_info(ammo);
             info.is_some_and(|i| i.playable)
+                && !(sc.host.runtime_mut()).is_some_and(|rt| rt.is_bound_arrow(ammo))
         });
         let mut arrow_taken = false;
         if activation.is_none()
