@@ -20,8 +20,8 @@ const KEYWORDS: [u64; 12] = [
     0x25253, 0x25254, 0x25255, 0xBFC7C, 0x2892E, 0x2892F, 0x28930, 0x28931, 0x28932, 0x28933,
     0x28934, 0x28935,
 ];
-/// No alias of the masters has an id over this.
-const ALIASES: u32 = 256;
+/// Over every alias id of the masters (the highest is 555, `CWSiege`).
+const ALIASES: u32 = 556;
 
 type Taken = Vec<(u64, u32, Option<GlobalFormId>, Option<GlobalFormId>)>;
 

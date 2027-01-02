@@ -8,10 +8,10 @@
 //! and nothing changes: its base (`GetIsID`, `IsInList`), its location ref
 //! types (`HasRefType`), its editor location (`GetIsEditorLocAlias`).
 //! `GetGlobalValue` asks nothing of the candidate, whatever it compares
-//! with: when a lone one fails, none passes. The list is only shortened and keeps its FormID order, so the
-//! candidate taken is the one the full list gives; the conditions still run
-//! on each. A list with `GetRandomPercent` is left whole: every candidate
-//! tried draws a number.
+//! with: when a lone one fails, none passes. The list is only shortened and
+//! keeps its FormID order, so the candidate taken is the one the full list
+//! gives; the conditions still run on each. A list with `GetRandomPercent`
+//! is left whole: every candidate tried draws a number.
 
 use std::collections::HashMap;
 use std::sync::Arc;
