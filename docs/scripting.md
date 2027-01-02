@@ -104,7 +104,10 @@ Bound natives cover quests, stages, objectives, aliases, references, locks and
 open state, factions, actors, actor values and combat state, kill and
 resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
 `IncrementStat`), map markers ([UI](ui.md#map-markers)), form and leveled lists, locations, linked refs, globals, sound and
-music, weather, `Debug`, and update registrations. Among the answers
+music, weather, `Debug`, and update registrations (one per form, alias or
+effect and clock; `OnUpdate` reaches every script of it, as CK wiki
+"OnUpdate - Form" says, so a quest script hears what its stage fragment
+registered). Among the answers
 (`sky_runtime`'s `natives_answers`): `Location.GetRefTypeAliveCount` (the
 location's own special references, alive and enabled), `Form.GetGoldValue`
 (-1 without a value, the base of a placed reference or of an enchanted

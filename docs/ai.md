@@ -262,7 +262,10 @@ A scene's package leads through load doors as an actor's own does, on screen
 and off: where an actor's place is chosen, it is tried before the alias and
 own packages, at any hour, when its conditions pass. An actor offstage that
 reaches the place of its scene's `Travel` package is reported to the scene as
-arrived. So Borri comes out of High Hrothgar to teach Whirlwind Sprint.
+arrived. So Borri comes out of High Hrothgar to teach Whirlwind Sprint. Not one
+whose package has a greeting or an act still to give: at Kynesgrove the
+innkeeper already stands on her mark while the traveller's cells load, and is
+not done until she has run and spoken.
 
 Not yet: the override package lists of an alias (`SPOR`, `OCOR`, `GWOR`,
 `ECOR`), location-alias places, alias targets of an actor's own packages, and
