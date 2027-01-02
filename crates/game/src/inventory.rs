@@ -161,8 +161,9 @@ pub fn equip(
     let on = if torch {
         clear_spell_hand(rt, holder, HAND_LEFT);
         keep_right_hand(db, rt, holder, form);
-        // Put on anew, it burns its whole time (UESP "Skyrim:Torch").
-        if !inv.equipped.contains(&form) {
+        // Put on anew, it burns its whole time (UESP "Skyrim:Torch"); only
+        // the player's burns.
+        if holder == rt.player() && !inv.equipped.contains(&form) {
             rt.rest_torch();
         }
         rt.set_hand(holder, HAND_LEFT, Some(form))

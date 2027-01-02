@@ -385,8 +385,10 @@ Others take a torch out on their own, looked at every 5 seconds
 climate's full dark, whoever's race may hold one (`RACE` `VNAM` bit 11) and
 who carries a light that can be carried; one a script or the console equips
 is held at any hour. It is in the left hand with the weapons away too (the
-behaviors' `torchEquip`), not on furniture, and not in a fight with a
-shield, a bow or a weapon of both hands. It does not burn down (UESP
+behaviors' `torchEquip`), not on furniture, not in a fight with a shield, a
+second weapon, a staff, a bow or a weapon of both hands, and not while a
+package has it cast with its hands up. One that casts in a fight keeps it:
+its hands do not show the spell yet (#329). It does not burn down (UESP
 "Skyrim:Followers"). The nearest 24 are shown; their lights stand in the
 frame's 16 with the placed ones, the nearest first, and are heard within
 2000 units. Their inventory and what they wear are left alone:
