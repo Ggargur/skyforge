@@ -225,7 +225,7 @@ Done:
 Open:
 - Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
 - Magic menu follow-ups (#313); runes placed in dungeons, Spawn Hazard and Slow Time (#516, #129)
-- NPCs' staff casts' animation (#516), ritual spells' animation, explosions scripts place around their caster (#602)
+- Ritual spells' animation, explosions scripts place around their caster (#602)
 
 ### Progression
 
