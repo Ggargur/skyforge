@@ -121,6 +121,9 @@ fn assemble_every_vanilla_interior() {
     let mut no_lighting = 0usize;
     // `XPRM` boxes and spheres: trigger and collision volumes, no file.
     let mut primitives = 0usize;
+    // Placed leveled items whose list gave nothing: a chance none, or no
+    // entry for the level.
+    let mut nothing_rolled = 0usize;
     for edid in &edids {
         let scene = match world.interior(edid) {
             Ok(s) => s,
@@ -150,6 +153,7 @@ fn assemble_every_vanilla_interior() {
         for s in &scene.skipped {
             match &s.reason {
                 SkipReason::NoModel(sig) => *no_model.entry(sig.to_string()).or_default() += 1,
+                SkipReason::NothingRolled => nothing_rolled += 1,
                 other => problems.push(format!("{edid}: {:?} {:?} {other:?}", s.reference, s.base)),
             }
         }
@@ -160,6 +164,9 @@ fn assemble_every_vanilla_interior() {
         t.elapsed()
     );
     println!("base records without a model, by type: {no_model:?}; {primitives} primitive volumes");
+    println!("leveled items that gave nothing: {nothing_rolled}");
+    // 45 of the 3,369 placed when this was written.
+    assert!(nothing_rolled < 300, "{nothing_rolled} gave nothing");
     assert!(
         primitives > 1000,
         "vanilla interiors have trigger boxes: {primitives}"
