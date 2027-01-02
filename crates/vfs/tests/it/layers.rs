@@ -195,3 +195,13 @@ fn default_archive_list_puts_patch_last_and_ini_lists_override_it() {
     );
     assert_eq!(vanilla_archive_names(Some("[General]\n")).len(), 18);
 }
+
+#[test]
+fn an_ini_that_is_not_utf8_is_read() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ini = dir.path().join("Skyrim.ini");
+    // "; café" as an older editor wrote it, then a setting.
+    std::fs::write(&ini, b"; caf\xe9\r\n[Archive]\r\n").expect("write");
+    let text = sky_vfs::read_ini(&ini).expect("read");
+    assert_eq!(text, "; caf\u{e9}\r\n[Archive]\r\n");
+}

@@ -37,7 +37,7 @@ fn exists_in(dir: &Path, name: &str) -> bool {
 /// [`sky_loadorder::read_ccc`]) and resolves the plugins to load.
 pub fn resolve_plugins(data: &Path, plugins_txt: Option<&Path>) -> Result<Vec<String>> {
     let text = plugins_txt
-        .map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display())))
+        .map(|p| sky_vfs::read_ini(p).with_context(|| format!("reading {}", p.display())))
         .transpose()?;
     let names: Vec<String> = std::fs::read_dir(data)
         .with_context(|| format!("reading {}", data.display()))?
@@ -124,7 +124,7 @@ impl Sources {
     pub fn ini_text(&self) -> Result<Option<String>> {
         self.ini
             .as_ref()
-            .map(|p| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display())))
+            .map(|p| sky_vfs::read_ini(p).with_context(|| format!("reading {}", p.display())))
             .transpose()
     }
 
