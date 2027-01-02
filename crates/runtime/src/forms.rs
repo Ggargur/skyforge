@@ -70,14 +70,15 @@ impl State {
         self.form_list_mut(id).map(|l| l.clone())
     }
 
-    /// `FormList.AddForm`: appended (duplicates allowed) unless the list
-    /// holds [`MAX_ENTRIES`] already. False when nothing was added.
+    /// `FormList.AddForm`: appended unless the list holds the form or
+    /// [`MAX_ENTRIES`] already (CK wiki "AddForm - FormList": a list
+    /// cannot hold an entry twice). False when nothing was added.
     pub fn form_list_add(&mut self, list: GlobalFormId, form: GlobalFormId) -> bool {
         if !self.exists(form) {
             return false;
         }
         match self.form_list_mut(list) {
-            Some(l) if l.len() < MAX_ENTRIES => {
+            Some(l) if l.len() < MAX_ENTRIES && !l.contains(&form) => {
                 l.push(form);
                 true
             }

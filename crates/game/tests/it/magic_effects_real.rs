@@ -221,3 +221,31 @@ fn banish_daedra_sends_a_summoned_atronach_back() {
     cast(&mut r, BANISH_DAEDRA, HAND_RIGHT);
     assert!(summon(&r).is_none(), "sent back");
 }
+
+/// A bow over the sword of the other hand: both spells come back when the
+/// bow goes (#696, entry 19).
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn a_bound_bow_over_a_bound_sword_gives_the_sword_spell_back() {
+    const BOUND_SWORD: u32 = 0x0002_11EB;
+    const BOUND_BOW: u32 = 0x0002_11ED;
+    const BOUND_BOW_WEAPON: u32 = 0x0005_8F60;
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(120);
+    cast(&mut r, BOUND_SWORD, HAND_LEFT);
+    cast(&mut r, BOUND_BOW, HAND_RIGHT);
+    r.wait(10);
+    assert_eq!(hands(&mut r)[HAND_RIGHT], (Some(BOUND_BOW_WEAPON), None));
+    act(&mut r, Act::Ready, 90);
+    if count(&mut r, BOUND_BOW_WEAPON) > 0 {
+        act(&mut r, Act::Ready, 90);
+    }
+    assert_eq!(count(&mut r, BOUND_BOW_WEAPON), 0, "the bow is put away");
+    assert_eq!(
+        hands(&mut r),
+        [(None, Some(BOUND_SWORD)), (None, Some(BOUND_BOW))],
+        "(weapon, spell), left then right"
+    );
+}
