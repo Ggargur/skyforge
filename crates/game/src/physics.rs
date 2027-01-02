@@ -797,6 +797,9 @@ pub struct Rig {
     frame_times: std::collections::VecDeque<Duration>,
     /// Ragdolls handed to the scene at rest (not again until they move).
     ragdolls_resting: Vec<u64>,
+    /// Corpses (and the fallen) whose ragdolls came to rest in the last
+    /// [`Rig::sync`].
+    rested: Vec<GlobalFormId>,
     /// Where the player's feet were as its body fell ([`Rig::fall`]):
     /// while set it has a ragdoll and no capsule, and is not moved.
     fallen: Option<Vec3>,
@@ -838,6 +841,7 @@ impl Rig {
             step_times: std::collections::VecDeque::new(),
             frame_times: std::collections::VecDeque::new(),
             ragdolls_resting: Vec::new(),
+            rested: Vec::new(),
             fallen: None,
         }
     }
@@ -1112,6 +1116,7 @@ impl Rig {
             scene.set_severed_head(&crate::adapt::actor_key(GlobalFormId(owner)), None);
         }
         // The ragdolls that move, and each once more as it comes to rest.
+        self.rested.clear();
         let keys = self.world.ragdoll_keys();
         self.ragdolls_resting.retain(|k| keys.contains(k));
         for key in keys {
@@ -1130,7 +1135,12 @@ impl Rig {
             let was = self.ragdolls_resting.contains(&key);
             match (resting, was) {
                 (true, true) => continue,
-                (true, false) => self.ragdolls_resting.push(key),
+                (true, false) => {
+                    self.ragdolls_resting.push(key);
+                    if owner.is_none() && key != PLAYER_BODY {
+                        self.rested.push(GlobalFormId(key));
+                    }
+                }
                 // Woken (struck, or something fell on it): it moves again
                 // and its next rest is pushed too.
                 (false, true) => self.ragdolls_resting.retain(|&k| k != key),
@@ -1148,6 +1158,11 @@ impl Rig {
             }
         }
         updates
+    }
+
+    /// The actors whose ragdolls came to rest in the last [`Rig::sync`].
+    pub fn take_rested(&mut self) -> Vec<GlobalFormId> {
+        std::mem::take(&mut self.rested)
     }
 
     /// Makes the head cut off `actor` a body where `at` puts it (its node
