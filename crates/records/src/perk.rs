@@ -42,6 +42,7 @@ pub mod entry_point {
     pub const CALCULATE_MY_CRITICAL_HIT_DAMAGE: u8 = 2;
     pub const MOD_BUY_PRICES: u8 = 8;
     pub const ACTIVATE: u8 = 14;
+    pub const FILTER_ACTIVATION: u8 = 74;
     pub const IGNORE_RUNNING_DURING_DETECTION: u8 = 15;
     pub const MOD_SNEAK_ATTACK_MULT: u8 = 18;
     pub const MOD_RECOVER_ARROW_CHANCE: u8 = 21;
@@ -196,6 +197,7 @@ pub mod entry_point {
     pub fn name(index: u8) -> Option<&'static str> {
         NAMES.get(index as usize).copied()
     }
+    pub const MOD_PLAYER_MAGIC_SLOWDOWN: u8 = 70;
 }
 
 /// What an entry point effect does to the value (xEdit "Function").

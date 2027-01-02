@@ -1159,7 +1159,9 @@ impl Procedure {
         match self.phase {
             Phase::Start => {
                 let start = i.place_ref;
-                let Some(start) = start else {
+                // A start in another space: to the way there, the load
+                // door, as a travel goes (the host takes it through).
+                let Some(start) = start.filter(|&s| i.links.here(s)) else {
                     return self.reach(i, Then::Stand, true);
                 };
                 self.patrol = Some(Patrol {
@@ -1448,6 +1450,8 @@ mod tests {
         HashMap<GlobalFormId, (Vec3, Option<GlobalFormId>)>,
         /// Furniture of others.
         Vec<GlobalFormId>,
+        /// Markers in another space.
+        Vec<GlobalFormId>,
     );
 
     impl Links for Chain {
@@ -1459,6 +1463,9 @@ mod tests {
         }
         fn may_use(&mut self, r: GlobalFormId) -> bool {
             !self.1.contains(&r)
+        }
+        fn here(&mut self, r: GlobalFormId) -> bool {
+            !self.2.contains(&r)
         }
     }
 
@@ -1850,6 +1857,26 @@ mod tests {
             sim.tick(&mut p, None, 0.0, None),
             Order::Go { .. }
         ));
+    }
+
+    /// A start behind a load door: the walk goes to the way there (the
+    /// centre the host gives), and no chain is begun or ended.
+    #[test]
+    fn a_patrol_starting_in_another_space_walks_to_the_way_there() {
+        let mut sim = Sim::new(Vec3::ZERO);
+        sim.links
+            .0
+            .insert(gid(10), (Vec3::new(5000.0, 0.0, 0.0), None));
+        sim.links.2.push(gid(10));
+        sim.place_ref = Some(gid(10));
+        let mut p = Procedure::new(ProcedureKind::Patrol);
+        let door = Vec3::new(300.0, 0.0, 0.0);
+        let o = sim.tick(&mut p, Some(door), 0.0, None);
+        assert!(
+            matches!(o, Order::Go { goal, .. } if goal.distance(door) < 1.0),
+            "{o:?}"
+        );
+        assert!(p.patrol.is_none() && !p.patrol_over());
     }
 
     /// One fleeing to a place whose walk to ordered furniture fails runs
@@ -2395,7 +2422,7 @@ mod tests {
 
         // Not repeatable: stands at the end.
         let mut sim2 = Sim::new(Vec3::ZERO);
-        sim2.links = Chain(sim.links.0.clone(), Vec::new());
+        sim2.links = Chain(sim.links.0.clone(), Vec::new(), Vec::new());
         sim2.place_ref = Some(gid(10));
         sim2.allow.repeat = false;
         let mut p = Procedure::new(ProcedureKind::Patrol);
@@ -2407,7 +2434,7 @@ mod tests {
 
         // A loop goes round: 10 → 11 → 12 → 10.
         let mut sim3 = Sim::new(Vec3::ZERO);
-        sim3.links = Chain(sim.links.0.clone(), Vec::new());
+        sim3.links = Chain(sim.links.0.clone(), Vec::new(), Vec::new());
         sim3.links.0.insert(gid(12), (pts[2], Some(gid(10))));
         sim3.place_ref = Some(gid(10));
         let mut p = Procedure::new(ProcedureKind::Patrol);

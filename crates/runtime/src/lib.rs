@@ -165,7 +165,10 @@
 //!   clock: a new `RegisterFor[Single]Update` from any of its scripts
 //!   replaces the previous one, and the event goes to all of them (CK wiki
 //!   "OnUpdate - Form"). TODO(unverified): that one script's registration
-//!   replaces another's and one's `UnregisterForUpdate` drops another's.
+//!   replaces another's and one's `UnregisterForUpdate` drops another's (the
+//!   game's data leans on it: the stage fragments of `MQ106`, `MQ201`,
+//!   `MQ305` and `TG05` unregister what the quest script's `OnUpdate`
+//!   registered).
 //!   `RegisterForUpdate` with an interval of zero or less only
 //!   unregisters. Real-time updates count unpaused time; a repeating update fires at most once
 //!   per [`Runtime::update`] however much time passed. Events are sent at
@@ -279,9 +282,8 @@
 //!   Falls and traps spare ghosts and the invulnerable too. The quests
 //!   lift these with `Actor.GetLeveledActorBase` (the reference's own base), Alduin's
 //!   ability by its condition `IsAllowedToFly` (`SetAllowFlying`,
-//!   Dragonrend), and the transformation scripts after `SetRace`, which
-//!   changes no race yet and only tells the player the switch is over
-//!   (`OnRaceSwitchComplete`).
+//!   Dragonrend), and the transformation scripts around `SetRace`
+//!   ([`race_switch`]).
 //! - `AllowPCDialogue` overrides the race's "Allow PC Dialogue" flag for
 //!   one reference ([`Runtime::approach`]). `Location.SetCleared` and
 //!   `IsCleared`: the flag, under which the location's cells wait a
@@ -449,9 +451,11 @@ mod conditions;
 pub mod copies;
 pub mod crafting;
 mod created;
+pub mod deferred_kill;
 mod greet;
 pub mod harvest;
 pub mod object_state;
+pub mod race_switch;
 pub mod reset_natives;
 pub mod torch;
 mod translate;

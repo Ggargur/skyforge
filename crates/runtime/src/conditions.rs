@@ -370,6 +370,16 @@ impl Queries for StateQueries<'_> {
     fn is_locked(&mut self, reference: GlobalFormId) -> Option<bool> {
         Some(self.st.reference(reference)?.locked)
     }
+    fn has_been_eaten(&mut self, reference: GlobalFormId) -> bool {
+        self.st.race_switch.eaten.contains(&reference)
+    }
+    fn is_unlocked_door(&mut self, reference: GlobalFormId) -> bool {
+        let shut = self.st.reference(reference).map(|r| (r.base, r.locked));
+        let Some((Some(base), false)) = shut else {
+            return false;
+        };
+        self.st.form_type(base) == "Door"
+    }
     fn has_3d(&mut self, reference: GlobalFormId) -> Option<bool> {
         Some(self.st.has_3d(reference))
     }

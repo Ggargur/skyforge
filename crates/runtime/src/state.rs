@@ -409,6 +409,11 @@ pub(crate) struct State {
     pub player_base: GlobalFormId,
     /// What the player chose in character creation.
     pub(crate) character: crate::character::Character,
+    /// `SetRace` and beast form.
+    pub(crate) race_switch: crate::race_switch::RaceSwitch,
+    /// The switched race when its body is drawn, not the character's own;
+    /// worked out again on a load.
+    pub(crate) race_body: Option<GlobalFormId>,
     /// The nose, eye and mouth types there are, once read; not saved.
     pub(crate) face_type_counts: Option<[u8; 3]>,
     /// `Game.ShowRaceMenu` was called and the host has not opened it; not
@@ -561,8 +566,8 @@ pub(crate) struct State {
     pub(crate) level_hold: crate::level_hold::LevelHold,
 }
 
-/// An update registration (`RegisterForUpdate` and friends), owned by one
-/// script on an object.
+/// An update registration (`RegisterForUpdate` and friends): the object's,
+/// heard by every script of it.
 pub(crate) struct Timer {
     pub handle: Handle,
     pub script: String,
@@ -619,6 +624,8 @@ impl State {
             player,
             player_base,
             character: Default::default(),
+            race_switch: Default::default(),
+            race_body: None,
             face_type_counts: None,
             race_menu: false,
             save_requests: Default::default(),
@@ -1269,6 +1276,8 @@ impl State {
         let loaded = self.world.with_record(id, |info, body| {
             let placed: Option<Placed<'_>> = match &info.signature.0 {
                 b"REFR" => Refr::decode(body, false).ok().map(|r| r.0),
+                // A placed projectile: a trap's rune.
+                b"PGRE" => sky_records::decode_projectile(body).ok(),
                 b"ACHR" => Achr::decode(body, false).ok().map(|a| a.0),
                 _ => return None,
             };

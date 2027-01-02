@@ -702,6 +702,12 @@ fn decode_placed<'a>(body: &'a RecordBody<'_>, sig4: &[u8; 4]) -> Result<Placed<
     Ok(v)
 }
 
+/// A placed projectile (`PGRE`, such as a trap's rune): what it shares
+/// with a `REFR` (xEdit's `wbDefinitionsTES5`, `PGRE`).
+pub fn decode_projectile<'a>(body: &'a RecordBody<'_>) -> Result<Placed<'a>> {
+    decode_placed(body, b"PGRE")
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Refr<'a>(pub Placed<'a>);
 

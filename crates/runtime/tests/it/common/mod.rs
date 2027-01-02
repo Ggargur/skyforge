@@ -1014,6 +1014,8 @@ pub fn library() -> Vec<Script> {
             .func("", "IsAllowedToFly", nat("Bool", &[]))
             .func("", "CanFlyHere", nat("Bool", &[]))
             .func("", "AllowPCDialogue", nat("None", &[b]))
+            .func("", "StartDeferredKill", nat("None", &[]))
+            .func("", "EndDeferredKill", nat("None", &[]))
             .func("", "IsInCombat", nat("Bool", &[]))
             .func("", "IsCommandedActor", nat("Bool", &[]))
             .func("", "DamageActorValue", nat("None", &[("s", "String"), f]))

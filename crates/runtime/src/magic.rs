@@ -687,6 +687,10 @@ pub struct ActiveEffect {
     pub concentration: bool,
 }
 
+/// The slowest the world's clock is let run (a modded magnitude near 0
+/// would stop the game).
+const MIN_TIME_RATE: f32 = 0.05;
+
 /// What the game needs to know of the effects on an actor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MagicFlags {
@@ -721,6 +725,13 @@ pub enum MagicEvent {
         creature: GlobalFormId,
         seconds: f32,
         limit: usize,
+    },
+    /// A Spawn Hazard effect reached `target`: the hazard (`HAZD`) stands
+    /// there, `caster`'s own.
+    Hazard {
+        target: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        hazard: GlobalFormId,
     },
     /// A reanimation raised `corpse`; the caster keeps `limit` summoned
     /// or raised at once.
@@ -1960,6 +1971,25 @@ impl State {
         f
     }
 
+    /// How fast the world's clock runs while a Slow Time effect (`MGEF`
+    /// archetype 37) is on the player: its magnitude, the multiplier the
+    /// CK wiki's "Magic Effect" names (Tiid's words: 0.3, 0.2, 0.1); 1
+    /// without one.
+    pub fn time_rate(&mut self) -> f32 {
+        let player = self.player;
+        let defs = &self.magic.effects;
+        self.active_effects(player)
+            .iter()
+            .filter(|e| {
+                let def = defs.get(&e.effect).and_then(|d| d.as_ref());
+                def.is_some_and(|d| d.archetype == archetype::SLOW_TIME)
+            })
+            .map(|e| e.magnitude)
+            .filter(|m| m.is_finite() && *m > 0.0)
+            .fold(1.0, f32::min)
+            .max(MIN_TIME_RATE)
+    }
+
     /// The cloaks around actors: the actor, the spell the cloak casts on
     /// those near, and how near in units (the effect's magnitude in feet;
     /// TODO(unverified)).
@@ -2482,6 +2512,15 @@ impl State {
                                 creature,
                                 seconds,
                                 limit,
+                            });
+                        }
+                    }
+                    archetype::SPAWN_HAZARD => {
+                        if let Some(hazard) = def.associated {
+                            self.magic_event(MagicEvent::Hazard {
+                                target: c.target,
+                                caster: c.caster,
+                                hazard,
                             });
                         }
                     }
@@ -3073,6 +3112,10 @@ impl State {
         if self.magic.active.is_empty() {
             return;
         }
+        // Slow Time's own seconds are the clock's, not the world's it
+        // slows (UESP "Skyrim talk:Slow Time", players' counts: 48 s by
+        // the wall clock for 16 s with Stability and a potion).
+        let unslowed = dt / self.time_rate();
         // Those with an effect that runs out, and the dead (an actor with
         // abilities alone has nothing to advance).
         let mut actors = std::mem::take(&mut self.magic.scratch);
@@ -3119,7 +3162,11 @@ impl State {
             // Empty until an effect ends.
             let mut ended = Vec::new();
             list.retain_mut(|e| {
-                e.elapsed += dt;
+                let slows = effects
+                    .get(&e.effect)
+                    .and_then(|d| d.as_ref())
+                    .is_some_and(|d| d.archetype == archetype::SLOW_TIME);
+                e.elapsed += if slows { unslowed } else { dt };
                 let over = e.duration.is_some_and(|d| e.elapsed >= d);
                 let stays = effects
                     .get(&e.effect)

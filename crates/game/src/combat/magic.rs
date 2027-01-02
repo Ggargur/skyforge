@@ -223,6 +223,9 @@ pub(super) struct NpcCast {
     /// Cast with both hands ([`Runtime::dual_cast_item`]): `item` is the
     /// dual cast.
     pub(super) dual: bool,
+    /// From the left hand: a spell of its own, beside the staff in the
+    /// right.
+    pub(super) left: bool,
     /// The chest of the foe it casts at, as of the last step: the art of
     /// a stream points there. `None` for a heal and before the first
     /// step; rebuilt every step, so never saved.
@@ -626,6 +629,7 @@ impl Spells {
                     time: super::shout::NPC_SHOUT_AIM,
                     shout: Some((s.shout, s.words)),
                     dual: false,
+                    left: false,
                     at: None,
                     told: false,
                     age: 0.0,
@@ -708,7 +712,12 @@ impl Spells {
         // TODO(unverified): that it always does when it can; the
         // original's rule for when an NPC dual casts is not public.
         let mut dual = false;
+        // A staff takes the right hand: its own casts are that one's,
+        // a spell beside it the left's.
+        let staff = self.staff(gear, rt, id).map(|(s, _, _)| s.id);
+        let left = staff.is_some_and(|s| s != item.id);
         if !heal
+            && staff.is_none()
             && item.delivery != delivery::SELF
             && purse == Purse::Magicka
             && let Some(d) = rt
@@ -734,6 +743,7 @@ impl Spells {
                 time,
                 shout: None,
                 dual,
+                left,
                 at: None,
                 told: false,
                 age: 0.0,
@@ -741,10 +751,10 @@ impl Spells {
                 corpse,
             },
         );
-        // NPCs cast with the right hand, and a dual cast with the left
+        // NPCs cast with the right hand, a dual cast with the left
         // too.
-        for &left in cast_hands(dual) {
-            self.owe(id, cast_start_event(&self.npc[&id].item, left));
+        for &side in cast_hands(dual) {
+            self.owe(id, cast_start_event(&self.npc[&id].item, side || left));
         }
         true
     }
@@ -1463,6 +1473,15 @@ impl Combat {
                     corpse,
                     limit,
                 } => self.raised(corpse, caster, limit),
+                MagicEvent::Hazard {
+                    target,
+                    caster,
+                    hazard,
+                } => {
+                    if let Some(spot) = Self::spot_of(ai, scales, player, target) {
+                        self.hazards.add_owned(hazard, spot.feet, caster);
+                    }
+                }
                 MagicEvent::Banish { target } => self.banish(target),
                 MagicEvent::Disarm { target } => {
                     if self.disarms.len() < super::MAX_DISARMS {
@@ -1534,8 +1553,9 @@ impl Combat {
                 }
             }
         }
-        self.player_spells(ai, scales, rt, player.1, collision, dt);
-        self.player_shout_tick(ai, scales, rt, player.1, collision, dt);
+        let mine = dt * self.player_rate;
+        self.player_spells(ai, scales, rt, player.1, collision, mine);
+        self.player_shout_tick(ai, scales, rt, player.1, collision, mine);
         self.npc_spells(ai, scales, rt, player, collision, dt);
         self.sync_dual(rt);
     }
@@ -2548,6 +2568,7 @@ mod tests {
                 time: 1.0,
                 shout,
                 dual: false,
+                left: false,
                 at: None,
                 told: false,
                 age: 0.0,

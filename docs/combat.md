@@ -906,9 +906,8 @@ A swing, a shot, a hostile spell or an activation of the player's ends it
 
 Alduin's ability holds him invulnerable while `IsAllowedToFly` is true:
 `SetAllowFlying` says so, and no effect on the Dragonrend actor value is
-on him. `Actor.SetRace` changes no race yet: it sends the player
-`OnRaceSwitchComplete`, so a transformation that does not happen is shut
-down by its script and leaves no shield on the player.
+on him. The shield a transformation puts up around `Actor.SetRace` comes
+down again once the new race is taken ([Beast form](scripting.md#beast-form)).
 
 ## Bleedout
 

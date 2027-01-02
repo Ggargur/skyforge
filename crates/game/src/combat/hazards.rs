@@ -50,6 +50,8 @@ struct One {
     blame: Option<GlobalFormId>,
     /// Its caster, never touched.
     spared: Option<GlobalFormId>,
+    /// A spell's own: only its caster's enemies are touched.
+    owned: bool,
     /// The reference a script placed: it goes with it.
     of: Option<GlobalFormId>,
     /// Read at the first step.
@@ -90,12 +92,27 @@ impl Hazards {
             at,
             blame,
             spared,
+            owned: false,
             of,
             def: None,
             key: self.made,
             age: 0.0,
             next: 0.0,
         });
+    }
+
+    /// The hazard a Spawn Hazard effect leaves, `owner`'s (CK wiki "Magic
+    /// Effect": owned by the caster, so it only hits enemies).
+    /// TODO(unverified): its spell is not scaled with the effect's
+    /// magnitude, as the page says the original scales it.
+    pub(super) fn add_owned(&mut self, base: GlobalFormId, at: Vec3, owner: Option<GlobalFormId>) {
+        let before = self.made;
+        self.add(base, at, (owner, owner), None);
+        if self.made > before
+            && let Some(h) = self.list.last_mut()
+        {
+            h.owned = owner.is_some();
+        }
     }
 }
 
@@ -136,6 +153,12 @@ impl Combat {
             return;
         }
         let mut list = std::mem::take(&mut self.hazards.list);
+        // Enemies: those the owner fights and those who fight it.
+        let fighters = &self.fighters;
+        let enemies = |a: GlobalFormId, b: GlobalFormId| {
+            fighters.get(&a).and_then(|f| f.target) == Some(b)
+                || fighters.get(&b).and_then(|f| f.target) == Some(a)
+        };
         // The newest first, to keep each kind within its limit.
         let mut kinds: Vec<GlobalFormId> = Vec::with_capacity(list.len());
         let mut over = Vec::new();
@@ -161,6 +184,7 @@ impl Combat {
                 over.push(h.key);
             }
         }
+        let mut casts = Vec::new();
         list.retain_mut(|h| {
             let Some(def) = h.def.clone() else {
                 return false;
@@ -178,11 +202,12 @@ impl Combat {
                 {
                     for (id, feet, _, _) in Self::bodies(ai, rt, player) {
                         let inside = hull::within(ai, id, feet, h.at, def.radius);
-                        let spared = Some(id) == h.spared || rt.is_ghost(id);
+                        let friend = h.owned && h.spared.is_some_and(|o| !enemies(o, id));
+                        let spared = Some(id) == h.spared || friend || rt.is_ghost(id);
                         if inside && !spared && !rt.magic_flags(id).ethereal {
                             // Nobody attacks oneself.
                             let by = h.blame.filter(|&b| b != id);
-                            self.enchant(rt, by, id, item);
+                            casts.push((by, id, Arc::clone(item)));
                         }
                     }
                 }
@@ -190,6 +215,9 @@ impl Combat {
             true
         });
         self.hazards.list = list;
+        for (by, id, item) in casts {
+            self.enchant(rt, by, id, &item);
+        }
     }
 }
 

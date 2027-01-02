@@ -62,7 +62,8 @@
 //!   ones said longest ago), which is also how "do all before repeating"
 //!   is met.
 //! - An invisible-continue response is followed at once by the first
-//!   linked topic with a valid response.
+//!   linked topic with a valid response; with none yet, and an end
+//!   fragment, by the first one valid after the fragment ran.
 //! - A topic without a quest is never said; a quest's dialogue conditions
 //!   see no aliases other than its own.
 //! - A condition function the evaluator does not know fails the response
@@ -114,6 +115,8 @@ use crate::said_by::SaidBy;
 use crate::snapshot::RuntimeSnapshot;
 use crate::state::State;
 
+/// Script instructions an end fragment gets before its follow-up is chosen.
+const FOLLOW_OPS: u64 = 100_000;
 /// Follow-ups (invisible continue) chained after one response, at most.
 const MAX_CHAIN: usize = 8;
 /// Voice file names: the quest and topic EditorIDs together, at most.
@@ -260,6 +263,10 @@ pub(crate) struct Dialogue {
     /// What backing out of them says; over with them. Not saved: a load
     /// ends the conversation.
     walk_away: Option<WalkAway>,
+    /// The last response said to the player is an invisible continue whose
+    /// link had nothing to say yet: followed once its end fragment has
+    /// run. Over with the links, and not saved either.
+    follow_on_end: bool,
     /// `Say` calls the host has not taken yet, by request number.
     pub say_requests: Vec<SayRequest>,
     /// The stack of each `Say` call that waits for its line to end, by
@@ -399,6 +406,7 @@ impl Dialogue {
             with: _,
             links: _,
             walk_away: _,
+            follow_on_end: _,
             say_requests: _,
             say_waiting: _,
             next_say: _,
@@ -439,6 +447,7 @@ impl Dialogue {
         self.with = None;
         self.links.clear();
         self.walk_away = None;
+        self.follow_on_end = false;
         self.opening = None;
         self.conversation.clear();
         self.say_requests.clear();
@@ -1415,7 +1424,12 @@ impl State {
                 .find_map(|t| self.valid_info(*t, speaker, vm).map(|i| (*t, i)));
             match next {
                 Some((t, i)) => (topic, info) = (t, i),
-                None => break,
+                None => {
+                    if def.end.is_some() && self.dialogue.with == Some(speaker) {
+                        self.dialogue.follow_on_end = true;
+                    }
+                    break;
+                }
             }
         }
         out
@@ -1459,6 +1473,7 @@ impl State {
     pub(crate) fn clear_links(&mut self) {
         self.dialogue.links.clear();
         self.dialogue.walk_away = None;
+        self.dialogue.follow_on_end = false;
     }
 }
 
@@ -1928,6 +1943,34 @@ impl crate::Runtime {
     /// The speaker finished saying `line`: its end fragment runs.
     pub fn dialogue_line_ended(&mut self, line: &DialogueLine) {
         self.info_fragment(line, false);
+    }
+
+    /// `speaker` has nothing left to say and the player's topics would
+    /// show: the lines to say first, when the last one was an invisible
+    /// continue whose link only its end fragment (queued by
+    /// [`crate::Runtime::dialogue_line_ended`]) made valid (CK wiki "Topic
+    /// Info": the next response begins when this one is finished;
+    /// `MQ201`'s Malborn asks for the gear once stage 50 is set by this
+    /// very fragment).
+    pub fn dialogue_follow_up(&mut self, speaker: GlobalFormId) -> Vec<DialogueLine> {
+        if !std::mem::take(&mut lock(&self.shared).dialogue.follow_on_end) {
+            return Vec::new();
+        }
+        // The stage the link waits for is set by the fragment just queued.
+        self.run_ops(FOLLOW_OPS);
+        let lines = {
+            let mut st = lock(&self.shared);
+            let links = st.dialogue.links.clone();
+            let next = links
+                .iter()
+                .find_map(|t| st.valid_info(*t, speaker, Some(&self.vm)).map(|i| (*t, i)));
+            match next {
+                Some((t, i)) => st.say_info(t, i, speaker, Some(&self.vm)),
+                None => Vec::new(),
+            }
+        };
+        self.begin_fragments(&lines);
+        lines
     }
 
     /// Whether the line `info`, asked for by `request`, is said again

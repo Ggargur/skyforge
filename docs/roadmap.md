@@ -94,14 +94,15 @@ Done:
 - `MQ104` plays from the Jarl's hall to the dragon's soul and the first shout, from a start set by the console; the walk to the tower was not watched (#288)
 - `MQ104` ends and `MQ105` plays up High Hrothgar's trials to the horn's objective, from a start set by the console; the etched tablets can be read (#288)
 - From the tomb of Ustengrav through the Riverwood inn and Kynesgrove's dragon to `MQ201`'s errand, from starts set by the console (#288)
+- The horn's ceremony at High Hrothgar plays to `MQ105`'s end, and `MQ201` from Malborn through the party to the larder, from starts set by the console (#288)
 
 Open:
-- The Greybeards stay in the courtyard after the trials: a patrol does not lead through a load door (#288)
-- The horn's return to High Hrothgar and the ceremony are not played (#288)
+- `MQ201`'s embassy rooms, dossiers, prisoner and way out are not played; Ustengrav before the tomb is not walked in one run (#288)
+- The Greybeards leave High Hrothgar's courtyard only after a minute, unseen: the navmesh does not reach the load door they head for (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules: deferred kill, `SetRace` for actors, line of sight in conditions (#516)
-- Feeding and eating bodies play no animation, and no body counts as eaten (#516)
+- Quest item and script rules: line of sight in conditions (#516)
+- `SetRace` on actors other than the player; the vampire lord; a beast's howl, power attacks and camera height; vampire feeding and the vampire's own face (#516)
 - Story events not sent yet (hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -118,6 +119,7 @@ Done:
 - `TranslateTo`, `SplineTranslateTo` and `StopTranslation`, saved, with their events
 - Perks add their choices to an activation (#516, #131)
 - `OnHit` and `OnMagicEffectApply` for objects that do not break (#516)
+- The player's werewolf change by its quest: body, claws, feeding once on a body, the time running out and back; `SetRace` on the player, and deferred kill (#516)
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
@@ -226,12 +228,14 @@ Done:
 - NPCs' and creatures' casts are played by their graphs; casters choose wards, conjurations, cloaks, healing and range by records and style
 - Diseases are caught once, resisted and cured; the standing stones' perks, armor spells and Spell Absorption count
 - Runes laid by the player and by NPCs: set off by enemies and spells, one a caster, saved
+- Runes placed in dungeons (`PGRE`) are drawn, set off once and saved
+- Slow Time slows the world, the player less; Spawn Hazard effects leave their hazard
 
 Open:
 - Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
-- Magic menu follow-ups (#313); runes placed in dungeons, Spawn Hazard and Slow Time (#516, #129)
+- Magic menu follow-ups (#313)
 - The Ritual Stone's power, and `IsHostileToActor` in perks and effects (#516)
-- NPCs' staff casts' animation (#516), ritual spells' animation, explosions scripts place around their caster (#602)
+- Ritual spells' animation, explosions scripts place around their caster (#602)
 
 ### Progression
 

@@ -2536,6 +2536,10 @@ impl ScriptHost {
         world: &World<'_>,
         names: &Names,
     ) -> Option<CrosshairPrompt> {
+        let rt = self.runtime.as_ref()?;
+        if rt.activation_filtered(id) {
+            return None;
+        }
         let mut prompt = self.default_prompt(id, world, names)?;
         if let Some((perk, label)) = self.runtime.as_ref()?.replacing_choice(id)
             && let Some(label) = names.all_texts(world, perk, *b"EPF2").get(label)

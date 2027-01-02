@@ -360,6 +360,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         barter,
         books,
         character,
+        race_switch,
+        deferred_kills,
         clock_game,
         clock_real,
         combat_targets,
@@ -489,6 +491,8 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     one("barter", barter, &b.barter, &mut o);
     one("books", books, &b.books, &mut o);
     one("character", character, &b.character, &mut o);
+    one("race switch", race_switch, &b.race_switch, &mut o);
+    one("deferred kills", deferred_kills, &b.deferred_kills, &mut o);
     one("clock_game", clock_game, &b.clock_game, &mut o);
     one("clock_real", clock_real, &b.clock_real, &mut o);
     list("combat_targets", combat_targets, &b.combat_targets, &mut o);

@@ -814,6 +814,26 @@ stands; the crosshair finds it on its ragdoll's bodies, where it lies.
 `TODO(unverified)`: the `(Empty)` the original may add when there is
 nothing on it.
 
+## Beast form
+
+`Actor.SetRace` changes the player's race (no other actor's yet,
+`sky_runtime::race_switch`): the body, its behaviour graph, the race's
+spells and starting values change, the character's own race comes back with
+the way back, and what was worn is put on again. A vampire of the own race
+keeps the character's body, face and clothes as they are (its own head parts
+and eyes are not drawn yet, #516). `Game.SetBeastForm` takes
+away the character menus and the map (the vampire lord keeps magic and
+favorites, by its race's equipment flags). The werewolf's claws are its graph's
+`AttackStartRight` and `AttackStartLeft`, taken with `IsAttacking` set.
+
+What a beast may activate is its perk's "Filter Activation" (entry point
+74): nothing filtered has a prompt either. A body fed on answers
+`HasBeenEaten`.
+
+`Actor.StartDeferredKill` holds a death back until `EndDeferredKill`
+(`sky_runtime::deferred_kill`). Race, beast form, eaten bodies and held
+deaths are saved (`RCSW`, `DKIL`).
+
 ## Triggers and package fragments
 
 Trigger volumes report the player and every actor the AI runs: an actor is

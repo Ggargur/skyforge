@@ -103,6 +103,17 @@ pub struct RuntimeStats {
     pub setters_run: usize,
 }
 
+/// A rune placed in the game's records ([`Runtime::placed_rune`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedRune {
+    pub projectile: GlobalFormId,
+    pub position: [f32; 3],
+    /// Radians, as stored in `DATA`.
+    pub angle: [f32; 3],
+    /// `XOWN`: a faction or an actor's base.
+    pub owner: Option<GlobalFormId>,
+}
+
 /// What scripts changed on a reference, for callers (see
 /// [`Runtime::reference_info`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1304,9 +1315,19 @@ impl Runtime {
     /// Update registrations (`RegisterForUpdate` and friends) count on the
     /// same clocks.
     pub fn advance_time(&mut self, real: Duration, menu_mode: bool, game_hours: f64) {
-        self.vm.advance_time(real, menu_mode, game_hours);
+        // Scripts wait in real seconds (CK wiki "Wait - Utility"): Slow
+        // Time slows the world `real` is of, not them. Under a menu that
+        // pauses `real` is not slowed.
         let mut st = lock(&self.shared);
-        st.advance(real.as_secs_f64(), menu_mode, game_hours);
+        let waited = if menu_mode {
+            real
+        } else {
+            real.div_f32(st.time_rate())
+        };
+        drop(st);
+        self.vm.advance_time(waited, menu_mode, game_hours);
+        st = lock(&self.shared);
+        st.advance(waited.as_secs_f64(), menu_mode, game_hours);
         // Once a second, what held a deleted reference may have let go.
         self.since_sweep += real.as_secs_f64();
         if self.since_sweep >= 1.0 {
@@ -1859,14 +1880,29 @@ impl Runtime {
         lock(&self.shared).character.clone()
     }
 
-    /// The race and sex character creation chose, if it did.
+    /// The race and sex the player's body is drawn as, when not the
+    /// record's: character creation's, or a switched race.
     pub fn chosen_look(&self) -> Option<crate::character::Look> {
-        lock(&self.shared).character.look
+        let mut st = lock(&self.shared);
+        let (switched, player) = (st.race_body, st.player);
+        match switched {
+            Some(race) => Some(crate::character::Look {
+                race,
+                female: st.actor_is_female(player)?,
+            }),
+            None => st.character.look,
+        }
     }
 
-    /// What character creation chose of the body and head.
+    /// What character creation chose of the body and head (nothing under
+    /// a switched race).
     pub fn player_features(&self) -> sky_world::actors::Features {
-        lock(&self.shared).character.features.clone()
+        let st = lock(&self.shared);
+        // Another race's body takes none of them.
+        match st.race_body {
+            Some(_) => Default::default(),
+            None => st.character.features.clone(),
+        }
     }
 
     /// Each face slider's number, how many places it has and the worn one.
@@ -1931,6 +1967,17 @@ impl Runtime {
             self.send_event(player, "OnRaceSwitchComplete", Vec::new());
         }
         changed
+    }
+
+    /// Whether the player is a werewolf or vampire lord
+    /// (`Game.SetBeastForm`).
+    pub fn beast_form(&self) -> bool {
+        lock(&self.shared).race_switch.beast
+    }
+
+    /// Whether the player's race takes no weapon or spell (the werewolf).
+    pub fn hands_only(&self) -> bool {
+        lock(&self.shared).hands_only()
     }
 
     /// The name of the player's character, cut to what the menu takes.
@@ -2096,6 +2143,11 @@ impl Runtime {
     /// Whether `weapon` in `actor`'s hands is a spell's.
     pub fn is_bound_weapon(&self, actor: GlobalFormId, weapon: GlobalFormId) -> bool {
         lock(&self.shared).is_bound_weapon(actor, weapon)
+    }
+
+    /// How fast the world's clock runs: below 1 under Slow Time.
+    pub fn time_rate(&self) -> f32 {
+        lock(&self.shared).time_rate()
     }
 
     /// Whether `ammo` is a bound bow's arrow.
@@ -3112,6 +3164,35 @@ impl Runtime {
     /// Perks scripts gave an actor, in order.
     pub fn actor_perks(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         lock(&self.shared).actor_perks(actor)
+    }
+
+    /// The rune a `PGRE` reference places: None once it went off, while it
+    /// is disabled, and for what is no placed projectile.
+    pub fn placed_rune(&self, id: GlobalFormId) -> Option<PlacedRune> {
+        let mut st = lock(&self.shared);
+        if st.is_disabled(id) {
+            return None;
+        }
+        let r = st.reference(id)?;
+        if r.signature != *b"PGRE" || r.destroyed {
+            return None;
+        }
+        Some(PlacedRune {
+            projectile: r.base?,
+            position: r.position,
+            angle: r.angle,
+            owner: r.owner,
+        })
+    }
+
+    /// The rune of `id` went off: kept as destroyed, which a save keeps.
+    /// TODO(unverified): whether a cell's reset lays it again; here not.
+    pub fn spring_rune(&mut self, id: GlobalFormId) {
+        if let Some(r) = lock(&self.shared).reference(id)
+            && r.signature == *b"PGRE"
+        {
+            r.destroyed = true;
+        }
     }
 
     /// What scripts changed on a reference; None when `id` is not one.

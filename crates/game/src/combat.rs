@@ -1250,11 +1250,19 @@ impl Fighter {
         self.recovery = None;
         if equipping {
             // No attack until the weapon is out again.
-            r.equipping = true;
-            self.recovery = Some(r);
-            self.enter(Phase::Drawing);
-            self.asked = false;
+            self.wait_for_equip();
         }
+    }
+
+    /// An equip under way: no attack until the graph takes one again
+    /// ([`Fighter::recover`]).
+    fn wait_for_equip(&mut self) {
+        self.recovery = Some(Recovery {
+            equipping: true,
+            ..Recovery::default()
+        });
+        self.enter(Phase::Drawing);
+        self.asked = false;
     }
 
     /// A swing or bash starts, `cost` stamina paid for it; `played`: its
@@ -1427,6 +1435,9 @@ pub struct CombatConfig {
     pub damage_skill: ((f32, f32), (f32, f32)),
     pub detection: detection::DetectionSettings,
     pub death_force: DeathForce,
+    /// `fVATSPlayerMagicTimeSlowdownMult`: how much of the time Slow Time
+    /// takes from the world the player keeps ([`Combat::player_pace`]).
+    pub magic_slowdown: f32,
     /// `fWarningTimer`: seconds one warned may stay before the attack
     /// ([`comer`]).
     pub warning_timer: f32,
@@ -1513,6 +1524,7 @@ impl Default for CombatConfig {
             damage_skill: (DAMAGE_SKILL, PLAYER_DAMAGE_SKILL),
             detection: Default::default(),
             death_force: DeathForce::default(),
+            magic_slowdown: 0.6,
             warning_timer: 5.0,
             slowdown: 96.0,
             two_handed_speed: 1.5,
@@ -1575,6 +1587,7 @@ impl CombatConfig {
                 "fDamagePCSkillMin",
                 "fDamagePCSkillMax",
                 "fStaminaPowerBashBase",
+                "fVATSPlayerMagicTimeSlowdownMult",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -1623,6 +1636,7 @@ impl CombatConfig {
                 force: pair(37, d.death_force.force),
                 ranged: pair(39, d.death_force.ranged),
             },
+            magic_slowdown: or(49, d.magic_slowdown).min(1.0),
             warning_timer: or(41, d.warning_timer),
             slowdown: or(42, d.slowdown),
             two_handed_speed: v[43]
@@ -1822,6 +1836,9 @@ struct Strike {
 #[derive(Debug)]
 pub struct Combat {
     pub config: CombatConfig,
+    /// The player's seconds in one of the world's, above 1 under Slow Time
+    /// ([`Combat::player_pace`]); set each frame, so never saved.
+    player_rate: f32,
     gear: HashMap<GlobalFormId, Gear>,
     /// Changes with every actor's gear set or forgotten (for what keeps
     /// an index of it).
@@ -1917,6 +1934,7 @@ impl Combat {
     pub fn new(config: CombatConfig) -> Combat {
         Combat {
             config,
+            player_rate: 1.0,
             gear: HashMap::new(),
             gear_stamp: 0,
             fighters: HashMap::new(),
@@ -2023,6 +2041,27 @@ impl Combat {
     /// Those a killmove beheaded since the last take.
     pub fn take_decapitated(&mut self) -> Vec<GlobalFormId> {
         std::mem::take(&mut self.decapitated)
+    }
+
+    /// The world's clock and the player's own, in real seconds of each:
+    /// 1 and 1, or slowed by the player's Slow Time. The player keeps part
+    /// of the time the world loses (CK wiki "Perk Entry Point", "Modify
+    /// Player Magic Slowdown": at 1 he moves at normal speed; the game
+    /// setting's 0.6 gives 0.72 at the first word, UESP "Skyrim:Slow
+    /// Time" saying 70%). TODO(unverified): that it is linear in the
+    /// world's, as here.
+    pub fn player_pace(&mut self, rt: &Runtime) -> (f32, f32) {
+        use sky_records::perk::entry_point::MOD_PLAYER_MAGIC_SLOWDOWN;
+        let world = rt.time_rate();
+        let mut player = 1.0;
+        if world < 1.0 {
+            let (me, kept) = (rt.player(), self.config.magic_slowdown);
+            let kept = rt.perk_value(me, MOD_PLAYER_MAGIC_SLOWDOWN, kept, [None, None]);
+            let kept = if kept.is_finite() { kept } else { 0.0 };
+            player = world + (1.0 - world) * kept.clamp(0.0, 1.0);
+        }
+        self.player_rate = player / world;
+        (world, player)
     }
 
     /// What `actor` fights with.
@@ -3505,17 +3544,27 @@ impl Combat {
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
                 }
-                // It swings or shoots now: the weapon is back in hand.
-                if let Some(was) = fighter.spell_hands.take()
+                // It swings or shoots now: the weapon is back in hand. A
+                // staff that cast stays as it is.
+                let hands = gear
+                    .map(|g| g.graph_hands(fighter.ranged))
+                    .unwrap_or_default();
+                if let Some(was) = fighter.spell_hands
+                    && was != hands
                     && let Some(a) = anim.as_deref_mut()
                 {
-                    let hands = gear
-                        .map(|g| g.graph_hands(fighter.ranged))
-                        .unwrap_or_default();
+                    fighter.spell_hands = None;
                     cast_graph::ready_hands(a, was, hands);
                     fighter.told_hand = Some(hands.right);
                     self.weapon_changes
                         .push((id, Some(u8::from(fighter.ranged))));
+                    // The graph takes no attack while the weapon comes
+                    // back: one sent now would be lost.
+                    if !crate::player_graph::readies_magic(hands) {
+                        fighter.wait_for_equip();
+                        ai.set_combat(id, Some(Order::Face(facing)));
+                        continue;
+                    }
                 }
             }
             if airborne {
@@ -4195,9 +4244,10 @@ impl Combat {
     ) {
         let t0 = Instant::now();
         let player_id = rt.player();
-        self.advance_player_swing(ai, scales, rt, player, player_graph, collision, dt);
+        let mine = dt * self.player_rate;
+        self.advance_player_swing(ai, scales, rt, player, player_graph, collision, mine);
         let graphed = player_graph.is_some();
-        self.player_power_step(ai, scales, rt, player, collision, graphed, dt);
+        self.player_power_step(ai, scales, rt, player, collision, graphed, mine);
         let ids: Vec<GlobalFormId> = self.fighters.keys().copied().collect();
         for id in ids {
             let anim = animators.get(&id);

@@ -833,6 +833,9 @@ pub struct Rig {
     /// Where the player's feet were as its body fell ([`Rig::fall`]):
     /// while set it has a ragdoll and no capsule, and is not moved.
     fallen: Option<Vec3>,
+    /// [`Rig::set_world_rate`], and the part of a world step not yet run.
+    world_rate: f32,
+    world_owed: f32,
 }
 
 /// The key of the player's ragdoll: its reference's, as any corpse's (its
@@ -874,6 +877,8 @@ impl Rig {
             ragdolls_resting: Vec::new(),
             rested: Vec::new(),
             fallen: None,
+            world_rate: 1.0,
+            world_owed: 0.0,
         }
     }
 
@@ -1055,6 +1060,21 @@ impl Rig {
         }
     }
 
+    /// How many of the world's seconds pass in one of the player's: below
+    /// 1 under Slow Time, which slows the world more than the player.
+    pub fn set_world_rate(&mut self, rate: f32) {
+        self.world_rate = if rate.is_finite() {
+            rate.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        // At full rate the world keeps step with the player: a part left
+        // over would put every pose drawn from now on ahead by it.
+        if self.world_rate >= 1.0 {
+            self.world_owed = 0.0;
+        }
+    }
+
     /// Runs the physics for a frame of `dt` seconds. `space_ready` says
     /// whether the cell under the player is loaded (the caller's streaming
     /// knows). Returns the feet position to draw. Never blocks.
@@ -1071,7 +1091,11 @@ impl Rig {
             let s = Instant::now();
             // The world first: what it just got (insertions of this frame)
             // is in its queries before the player moves.
-            self.world.step();
+            self.world_owed += self.world_rate;
+            if self.world_owed >= 1.0 {
+                self.world_owed -= 1.0;
+                self.world.step();
+            }
             if self.mode == Mode::Walk {
                 self.walk_step(&input, space_ready);
             }
@@ -1144,7 +1168,9 @@ impl Rig {
         if !promoted.is_empty() {
             scene.remove_references(&promoted);
         }
-        let updates = self.world.take_pose_updates(self.clock.alpha());
+        // The world's own place between its last two steps.
+        let alpha = self.world_owed + self.clock.alpha() * self.world_rate;
+        let updates = self.world.take_pose_updates(alpha.min(1.0));
         for u in &updates {
             // A jointed instance is drawn by its parts.
             scene.set_moving(u.draw, &u.model, u.transform);
@@ -1520,6 +1546,36 @@ mod tests {
                 still: false,
             },
         )
+    }
+
+    /// Slow Time ends between two of the world's steps: what falls is drawn
+    /// where it would be without it, not ahead by the part left over.
+    #[test]
+    fn nothing_is_left_over_of_a_slowed_world() {
+        let drawn = |slowed: bool| {
+            let mut rig = clutter_rig();
+            let mut scene = RecordingScene::default();
+            let (key, inst) = crate_at(2000.0);
+            PhysicsSink {
+                scene: &mut scene,
+                world: Some(&mut rig.world),
+            }
+            .add_references(vec![(key, inst)]);
+            assert!(rig.world.settle(Duration::from_secs(5)));
+            if slowed {
+                // Half a step owed, before anything moves.
+                rig.set_world_rate(0.5);
+                rig.frame(&MoveInput::default(), STEP, true);
+                rig.set_world_rate(1.0);
+            }
+            assert!(rig.world.activate(key));
+            for _ in 0..10 {
+                rig.frame(&MoveInput::default(), STEP, true);
+            }
+            rig.sync(&mut scene);
+            scene.moving[&key].1.w_axis.z
+        };
+        assert_eq!(drawn(true), drawn(false));
     }
 
     fn actor_at(dead: bool, x: f32) -> Instance {
