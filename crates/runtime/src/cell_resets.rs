@@ -390,7 +390,7 @@ impl State {
     }
 
     /// Whether the record of `id` or of its base names scripts.
-    fn scripted_record(&mut self, id: GlobalFormId) -> bool {
+    pub(crate) fn scripted_record(&mut self, id: GlobalFormId) -> bool {
         let base = self.reference(id).and_then(|s| s.base);
         [Some(id), base].into_iter().flatten().any(|of| {
             let vmad = self.world.with_record(of, |_, body| {
@@ -421,7 +421,6 @@ impl State {
         // A scripted one stays the inventory's: its scripts are the
         // item's there (TODO(unverified): the original's new copy).
         if self.is_held(id) && self.scripted_record(id) {
-            self.world.leveling().pin_roll(id, true);
             return;
         }
         if self.inventories.held.remove(&id).is_some() {
@@ -446,6 +445,7 @@ impl State {
         // script, as the swinging walls do on `OnReset`.
         let item = home.base.is_some_and(|b| self.world.item_info(b).is_some());
         if let Some(Some(s)) = self.refs.get_mut(&id) {
+            let before = s.clone();
             if item {
                 s.base = home.base;
                 s.item_count = home.item_count;
@@ -456,7 +456,9 @@ impl State {
             s.locked = home.locked;
             s.lock_level = home.lock_level;
             s.open_state = home.open_state;
-            self.note_changed(id);
+            if *s != before {
+                self.note_changed(id);
+            }
         }
     }
 

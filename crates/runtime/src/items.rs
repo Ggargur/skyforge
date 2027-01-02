@@ -498,7 +498,7 @@ impl State {
             s.disabled = true;
             s.enable_parent = None;
         }
-        if self.stays_where_put(r) {
+        if self.stays_where_put(r) || self.scripted_record(r) {
             self.world.leveling().pin_roll(r, true);
         }
         self.note_enable_flip(r);
