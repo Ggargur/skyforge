@@ -33,8 +33,9 @@ impl State {
             // A hello asked for is the greeting: a blocking branch's
             // start comes before it (CK wiki "Dialogue Branch"), as
             // Irileth's does in Dragonsreach.
-            OpeningTopic::Subtype(s) if s == SUBTYPE_HELLO => (self.blocking(speaker, vm))
-                .or_else(|| self.subtype_info(s, speaker, vm)),
+            OpeningTopic::Subtype(s) if s == SUBTYPE_HELLO => {
+                (self.blocking(speaker, vm)).or_else(|| self.subtype_info(s, speaker, vm))
+            }
             OpeningTopic::Subtype(s) => self.subtype_info(s, speaker, vm),
         }
     }
