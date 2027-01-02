@@ -1193,7 +1193,7 @@ impl State {
     }
 
     /// The response of the winning blocking branch of `speaker`.
-    fn blocking(
+    pub(crate) fn blocking(
         &mut self,
         speaker: GlobalFormId,
         vm: Option<&Vm>,

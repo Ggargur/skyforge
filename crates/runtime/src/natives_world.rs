@@ -5,6 +5,7 @@
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
 
+use crate::SoundRequest;
 use crate::forms::EventKind;
 use crate::natives::{
     Native, boolean, float, form_arg, int, this_form, this_quest, this_ref, this_script,
@@ -804,10 +805,14 @@ fn get_equipped_spell(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(obj(st, spell))
 }
 
-/// `Game.TeachWord(akWord)`: the player learns a word of power.
+/// `Game.TeachWord(akWord)`: the player learns a word of power, and the
+/// music of a learnt word plays ([`State::word_music`]).
 fn teach_word(st: &mut State, c: &NativeCall<'_>) -> Res {
-    if let Some(w) = form_arg(c, 0) {
-        st.teach_word(w);
+    if let Some(w) = form_arg(c, 0)
+        && st.teach_word(w)
+        && let Some(music) = st.word_music()
+    {
+        st.sounds.push(SoundRequest::MusicAdd(music));
     }
     Ok(Value::None)
 }

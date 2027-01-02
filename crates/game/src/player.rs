@@ -208,7 +208,7 @@ pub fn parse_give(s: &str) -> Result<(String, u32), String> {
 /// records of those types: for the start of a run, not a frame.
 pub fn find_item(world: &World<'_>, edid: &str) -> Option<GlobalFormId> {
     [
-        *b"WEAP", *b"ARMO", *b"AMMO", *b"MISC", *b"INGR", *b"SLGM", *b"ALCH", *b"SCRL",
+        *b"WEAP", *b"ARMO", *b"AMMO", *b"MISC", *b"INGR", *b"SLGM", *b"ALCH", *b"SCRL", *b"LIGH",
     ]
     .into_iter()
     .find_map(|sig| {
