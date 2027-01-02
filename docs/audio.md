@@ -98,7 +98,10 @@ thunder sounds follows 0.4 to 3 s later.
 
 **Music.** These music types may play:
 
-- the types scripts added (`MusicType.Add`);
+- the types scripts added (`MusicType.Add`), and `MUSSpecialWordOfPower`
+  when `Game.TeachWord` teaches a new word (three tracks, plays one
+  selection; TODO(unverified): that `TeachWord` is what starts it in the
+  original);
 - the combat type (`DOBJ` `BTMS`, `MUSCombat`), while anyone attacks the
   player;
 - the location's: the cell's (`XCMO`), else its region's (`RDMO`), else
@@ -111,7 +114,7 @@ arrived in is still being read, the music of the place left goes on):
 
 | Flag | Effect |
 |---|---|
-| Ducks current track | Plays over the track, which goes on lowered by the type's ducking (dB); it comes back up when the type is done |
+| Ducks current track | Plays over the track, which goes on lowered by the type's ducking (dB); it comes back up when the type is done. A ducking type of higher priority does so to one that itself plays over another |
 | Abrupt transition | Takes over at once |
 | (neither) | Waits for the playing track's next cue point (`FNAM`); there the track's finale (`BNAM`) plays as it fades |
 | Does not queue | Dropped when added while another type wins |

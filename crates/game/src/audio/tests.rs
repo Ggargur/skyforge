@@ -39,6 +39,7 @@ const COMBAT: u32 = 0x152;
 const STINGER: u32 = 0x153;
 const QUEUELESS: u32 = 0x154;
 const ABRUPT: u32 = 0x155;
+const WORD: u32 = 0x156;
 const COMBAT_TRACK: u32 = 0x164;
 const BOSS_TRACK: u32 = 0x165;
 const STINGER_TRACK: u32 = 0x166;
@@ -358,6 +359,14 @@ fn plugin() -> Vec<u8> {
             "MUSDiscovery",
             MUSC_DUCKS_CURRENT_TRACK | MUSC_PLAYS_ONE_SELECTION,
             musc_pnam(3, 6.0),
+            1.0,
+            &[STINGER_TRACK],
+        ),
+        music_type(
+            WORD,
+            "MUSWord",
+            MUSC_DUCKS_CURRENT_TRACK | MUSC_PLAYS_ONE_SELECTION,
+            musc_pnam(1, 30.0),
             1.0,
             &[STINGER_TRACK],
         ),
@@ -1760,6 +1769,26 @@ fn a_ducking_stinger_plays_once_over_the_track_then_leaves() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_higher_ducking_type_plays_at_once_over_combat_music() {
+    let mut m = MusicRig::new();
+    m.run(2, Some(EXPLORE), None);
+    let explore = m.out.voice("music/explore/explore_a.wav").expect("explore");
+    m.run(2, Some(EXPLORE), Some(COMBAT));
+    let combat = m.out.voice("music/combat/combat_a.wav").expect("combat");
+    m.music.add(gid(WORD));
+    m.run(2, Some(EXPLORE), Some(COMBAT));
+    assert_eq!(m.music.current(), Some(gid(WORD)), "no wait for a cue point");
+    assert!(m.out.is_active(combat) && m.out.is_active(explore));
+    let sting = m.out.voice("music/special/discovery.wav").expect("the word's");
+    m.out.finish(sting);
+    m.run(2, Some(EXPLORE), Some(COMBAT));
+    assert_eq!(m.music.current(), Some(gid(COMBAT)));
+    assert_eq!(m.volume(combat), music::MUSIC_VOLUME);
+    assert_eq!(m.music.ducked(), Some(gid(EXPLORE)));
+    assert!(m.volume(explore) < music::MUSIC_VOLUME);
 }
 
 #[test]

@@ -44,6 +44,13 @@ fn a_word_wall_teaches_its_word_and_the_shout_can_be_used() {
         s.runtime().is_some_and(|rt| rt.is_word_known(WORD))
     });
     r.wait(60);
+    let heard = &r.session.audio().expect("audio").out.played;
+    assert!(
+        heard
+            .iter()
+            .any(|(_, path)| path.to_ascii_lowercase().contains("mus_special_wordofpower")),
+        "the music of a learnt word: {heard:?}"
+    );
 
     let rt = r.session.runtime_mut().expect("runtime");
     assert_eq!(rt.global(SHOUT_GLOBAL), Some(1.0), "the next wall's word");
