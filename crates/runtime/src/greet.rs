@@ -8,6 +8,7 @@ use sky_papyrus::Vm;
 
 use crate::natives::lock;
 use crate::runtime::Runtime;
+use crate::scenes::ActionKind;
 use crate::state::State;
 use sky_records::dialogue::SUBTYPE_HELLO;
 
@@ -40,15 +41,19 @@ impl State {
         }
     }
 
-    /// Whether an action of a playing scene names the alias that holds
-    /// `actor`: the scene holds it. TODO(unverified): an actor of a scene
-    /// that no action names is not held here.
+    /// Whether the phase a playing scene is in has something for the alias
+    /// that holds `actor` to do: a line, a package or a timer. Then the
+    /// scene holds it. One whose actions come in other phases, or that
+    /// only turns its head meanwhile, is free: the Greybeards' scene at
+    /// High Hrothgar waits in its first phase, Arngeir facing the player,
+    /// for the talk his `ForceGreet` opens. TODO(unverified): the
+    /// original's rule.
     fn scene_holds(&mut self, actor: GlobalFormId) -> bool {
         // With the aliases each began without, which it does not hold.
         let playing: Vec<_> = (self.scenes.playing.iter())
-            .map(|(&id, p)| (id, p.without.clone()))
+            .map(|(&id, p)| (id, p.phase, p.without.clone()))
             .collect();
-        playing.into_iter().any(|(id, without)| {
+        playing.into_iter().any(|(id, phase, without)| {
             let Some(def) = self.scene_def(id) else {
                 return false;
             };
@@ -56,7 +61,9 @@ impl State {
                 return false;
             };
             def.actions.iter().any(|a| {
-                !without.contains(&a.alias)
+                (a.start..=a.end).contains(&phase)
+                    && !matches!(&a.kind, ActionKind::Skipped)
+                    && !without.contains(&a.alias)
                     && u32::try_from(a.alias).is_ok_and(|alias| {
                         self.alias_slot(quest, alias)
                             .is_some_and(|i| self.aliases[i].filled == Some(actor))
