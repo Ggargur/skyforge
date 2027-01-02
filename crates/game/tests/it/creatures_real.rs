@@ -198,7 +198,8 @@ struct NoQueries;
 impl sky_conditions::Queries for NoQueries {}
 
 /// Idles of markers that loop and that `IdleStop` does not end: who
-/// leaves the marker walks, and does not glide along asleep.
+/// leaves the marker walks, and does not glide along asleep. One struck
+/// down in its idle is not stood up.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn who_leaves_an_idle_marker_gets_up_and_walks() {
@@ -229,5 +230,13 @@ fn who_leaves_an_idle_marker_gets_up_and_walks() {
         walk(&mut a);
         walk(&mut free);
         assert_eq!(a.states(), free.states(), "{graph} {idle} {stop:?}");
+        if graph == "defaultmale" {
+            for down in ["bleedOutStart", "Ragdoll", "staggerStart"] {
+                let mut a = new();
+                assert!(a.send_event(idle) && a.send_event(down), "{idle} {down}");
+                let stop = tree.stop_event(&a, who, &mut NoQueries);
+                assert_eq!(stop, None, "{idle} {down}");
+            }
+        }
     }
 }

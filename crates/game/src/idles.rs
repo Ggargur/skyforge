@@ -222,9 +222,13 @@ impl IdleTree {
     /// `ActionIdleStop` gives, or `ActionResetGraph` when the graph does
     /// not take that now: the scrib's and the seeker's have none, and the
     /// human one's wounded and crossed arms do not hear `IdleStop`. None
-    /// with the weapon out, which a reset would put away.
+    /// with the weapon out, which a reset would put away, and none after a
+    /// stagger, a fall or bleeding out, which a reset would end.
     /// TODO(unverified): that the original falls back on the reset.
     pub fn stop_event(&self, anim: &Animator, who: Subjects, q: &mut dyn Queries) -> Option<&str> {
+        if anim.idle_cut {
+            return None;
+        }
         let behavior = project_behavior(anim.project());
         let mut event = |action: &str| {
             let n = self.pick(self.action(action)?, &behavior, who, q)?;

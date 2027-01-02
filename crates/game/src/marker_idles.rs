@@ -139,6 +139,7 @@ pub(crate) fn step(
             if let Some(n) = event {
                 let before = anim.states();
                 if anim.would_take(&n.event) && anim.send_event(&n.event) {
+                    anim.idle_cut = false;
                     play.from = Some(before);
                     play.wait = LOOK;
                     play.played |= 1 << i;

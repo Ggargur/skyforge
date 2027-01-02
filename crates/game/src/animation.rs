@@ -443,6 +443,9 @@ struct GettingUp {
 pub struct Animator {
     /// The idle marker it stands on, and what it plays there.
     pub(crate) marker: Option<crate::marker_idles::MarkerPlay>,
+    /// A stagger, a fall or bleeding out took the graph since its marker's
+    /// idle started: there is no idle left to take it out of.
+    pub(crate) idle_cut: bool,
     project: Arc<Project>,
     instance: Instance,
     /// What the graph has its actor hold ([`crate::anim_objects`]).
@@ -616,6 +619,7 @@ impl Animator {
             project,
             instance,
             marker: None,
+            idle_cut: false,
             held: Held::default(),
             vars,
             moving: false,
@@ -861,6 +865,10 @@ impl Animator {
         let p = &*self.project;
         if p.event(name).is_none() {
             return false;
+        }
+        let cuts = ["staggerStart", "Ragdoll", "bleedOutStart"];
+        if cuts.iter().any(|c| name.eq_ignore_ascii_case(c)) && self.instance.would_take(p, name) {
+            self.idle_cut = true;
         }
         self.instance.send_named(p, name);
         // These can take the graph out of an idle with no unload event:
