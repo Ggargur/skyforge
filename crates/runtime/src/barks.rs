@@ -195,19 +195,7 @@ impl State {
         subtypes: &[[u8; 4]],
         dying: bool,
     ) -> bool {
-        if actor == self.player || self.npc_base(actor).is_none() || self.dialogue.with.is_some() {
-            return false;
-        }
-        if !dying && self.is_dead(actor) == Some(true) {
-            return false;
-        }
-        let amb = &self.ambient;
-        if amb.speaking.len() >= MAX_LINES
-            || amb.speaking.contains(&actor)
-            || self.dialogue.speaks_a_line(actor)
-            || (!dying && amb.barks.paused.contains_key(&actor))
-            || amb.barks.waiting() >= MAX_PAUSED
-        {
+        if !self.may_bark(actor, dying) {
             return false;
         }
         let Some((topic, _)) = subtypes
@@ -222,6 +210,34 @@ impl State {
             }
             return false;
         };
+        self.queue_bark(actor, topic, None, dying)
+    }
+
+    /// Whether `actor` is free to bark now.
+    pub(crate) fn may_bark(&mut self, actor: GlobalFormId, dying: bool) -> bool {
+        if actor == self.player || self.npc_base(actor).is_none() || self.dialogue.with.is_some() {
+            return false;
+        }
+        if !dying && self.is_dead(actor) == Some(true) {
+            return false;
+        }
+        let amb = &self.ambient;
+        amb.speaking.len() < MAX_LINES
+            && !amb.speaking.contains(&actor)
+            && !self.dialogue.speaks_a_line(actor)
+            && (dying || !amb.barks.paused.contains_key(&actor))
+            && amb.barks.waiting() < MAX_PAUSED
+    }
+
+    /// Asks for a bark of `topic`: the response `info`, or the first valid
+    /// one when the line is taken.
+    pub(crate) fn queue_bark(
+        &mut self,
+        actor: GlobalFormId,
+        topic: GlobalFormId,
+        info: Option<GlobalFormId>,
+        dying: bool,
+    ) -> bool {
         let stage = SayStage {
             dying,
             ..SayStage::default()
@@ -231,6 +247,9 @@ impl State {
             .is_none()
         {
             return false;
+        }
+        if let Some(r) = self.dialogue.say_requests.last_mut() {
+            r.info = info;
         }
         let pause = self.ambient_timers().attack.0;
         self.ambient.speaking.insert(actor);

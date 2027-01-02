@@ -93,11 +93,12 @@ impl State {
             .take(ASKED)
             .collect();
         for actor in near {
-            // Asked first: a bark with no line makes its actor wait.
+            // Chosen once: most bump lines ask `GetRandomPercent`, and each
+            // look for a valid one rolls again.
             if self.package_allows(actor, interrupt::REACT_TO_PLAYER)
-                && self.npc_base(actor).is_some()
-                && self.subtype_info(subtype, actor, None).is_some()
-                && self.bark(actor, subtype, false)
+                && self.may_bark(actor, false)
+                && let Some((topic, info)) = self.subtype_info(subtype, actor, None)
+                && self.queue_bark(actor, topic, Some(info), false)
             {
                 let wait = self.world_float("fCommentOnPlayerActionsTimer", WAIT);
                 self.ambient.barks.remark_wait = wait;

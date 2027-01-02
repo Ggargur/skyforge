@@ -42,6 +42,11 @@ fn u32b(x: u32) -> Vec<u8> {
 }
 
 fn topic(id: u32, subtype: &[u8; 4], line: &str) -> Vec<u8> {
+    topic_if(id, subtype, line, &[])
+}
+
+/// A topic whose response has the `conditions`.
+fn topic_if(id: u32, subtype: &[u8; 4], line: &str, conditions: &[u8]) -> Vec<u8> {
     let b = [
         sub(b"EDID", &zstr(&format!("Topic{id:X}"))),
         sub(b"PNAM", &50.0f32.to_le_bytes()),
@@ -57,6 +62,7 @@ fn topic(id: u32, subtype: &[u8; 4], line: &str) -> Vec<u8> {
         sub(b"ENAM", &[0, 0, 0, 0]),
         sub(b"TRDT", &t),
         sub(b"NAM1", &zstr(line)),
+        conditions.to_vec(),
     ]
     .concat();
     let mut out = record(b"DIAL", 0, id, &b);
@@ -126,6 +132,9 @@ fn plugin_with_actors() -> Vec<u8> {
     topics.extend(topic(0x0100_1315, b"LOTC", "There you are!"));
     topics.extend(topic(0x0100_1316, b"LOTN", "Must have run off."));
     topics.extend(topic(0x0100_1317, b"ASNC", "What have I done?"));
+    // `GetRandomPercent <= 49`.
+    let half = ctda(0xA0, 49.0, 77, 0, 0);
+    topics.extend(topic_if(0x0100_1318, b"ACAC", "Watch it.", &half));
     f.extend(group(*b"DIAL", 0, &topics));
     f.extend(group(
         *b"FACT",
@@ -233,6 +242,27 @@ fn an_actor_out_of_range_or_not_seeing_the_player_does_not_greet() {
     };
     rt.ambient_update(0.25, &[blind]);
     assert!(heard(&mut rt).is_empty());
+}
+
+#[test]
+fn a_bump_line_rolls_its_chance_once() {
+    let mut rt = fresh();
+    let blind = |distance: f32| Nearby {
+        sees_player: false,
+        at: [0.0; 3],
+        ..near(0, distance, Mood::Calm)
+    };
+    let mut said = 0;
+    for _ in 0..100 {
+        // Away for longer than `fCommentOnPlayerActionsTimer`.
+        for _ in 0..5 {
+            rt.ambient_update(5.0, &[blind(600.0)]);
+        }
+        rt.ambient_update(0.25, &[blind(40.0)]);
+        said += heard(&mut rt).len();
+    }
+    // Each further roll would halve it.
+    assert!((35..=65).contains(&said), "{said} of 100");
 }
 
 #[test]

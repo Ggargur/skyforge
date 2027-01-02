@@ -352,6 +352,9 @@ pub struct SayRequest {
     pub id: u32,
     pub speaker: GlobalFormId,
     pub topic: GlobalFormId,
+    /// The response chosen when it was asked for; None: the first valid
+    /// one when it is taken.
+    pub info: Option<GlobalFormId>,
     pub stage: SayStage,
 }
 
@@ -453,6 +456,11 @@ impl Dialogue {
         self.body_requests.clear();
         self.about = None;
         self.speakers.clear();
+    }
+
+    /// `actor` has another race or sex: what is kept of its voice goes.
+    pub(crate) fn forget_speaker(&mut self, actor: GlobalFormId) {
+        self.speakers.remove(&actor);
     }
 
     /// The number of the last request queued.
@@ -1501,6 +1509,7 @@ impl State {
             id,
             speaker,
             topic,
+            info: None,
             stage,
         });
         self.dialogue.say_for.insert(id, who);
@@ -1959,7 +1968,10 @@ impl crate::Runtime {
                     .remove(&r.id)
                     .map(|shout| (r.speaker, shout));
                 st.dialogue.about = st.dialogue.body_requests.remove(&r.id);
-                let mut lines = match st.valid_info(r.topic, r.speaker, Some(&self.vm)) {
+                let info = r
+                    .info
+                    .or_else(|| st.valid_info(r.topic, r.speaker, Some(&self.vm)));
+                let mut lines = match info {
                     Some(i) => st.say_info(r.topic, i, r.speaker, Some(&self.vm)),
                     None => Vec::new(),
                 };
@@ -2145,6 +2157,7 @@ pub(crate) fn register_latent(vm: &mut Vm, shared: &Shared) {
             id: request,
             speaker,
             topic,
+            info: None,
             stage: SayStage {
                 in_head: matches!(c.args.get(2), Some(Value::Bool(true))),
                 ..SayStage::default()
