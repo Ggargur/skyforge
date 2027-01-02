@@ -996,6 +996,9 @@ fn function(
             }
         }
         46 => on_ref(q, &|q, s| b(q.is_dead(s))),
+        // `HasBeenEaten`, `GetVampireFeed`: no body is eaten and nobody
+        // is seen feeding here yet (#516).
+        127 | 226 => 0.0,
         47 => match form(p1) {
             Some(item) => on_ref(q, &|q, s| q.item_count(s, item) as f32),
             None => 0.0,

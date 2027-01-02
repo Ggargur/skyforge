@@ -147,6 +147,7 @@ mod package_act_real;
 mod package_cast_real;
 mod package_weapon_real;
 mod patrol_end_real;
+mod perk_choice_real;
 mod physics;
 mod physics_real;
 mod placement_real;

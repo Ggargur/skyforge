@@ -382,6 +382,7 @@ pub(crate) struct State {
     /// Sound requests and `PlayAndWait` stacks (`sound.rs`).
     pub(crate) sounds: crate::sound::Sounds,
     pub(crate) questions: crate::message::Questions,
+    pub(crate) choices: crate::activate_choices::Choices,
     /// Behavior graphs, animation event registrations and requests
     /// (`anim_events.rs`).
     pub(crate) anim: crate::anim_events::AnimEvents,
@@ -606,6 +607,7 @@ impl State {
             rng: 0x9E37_79B9_7F4A_7C15,
             sounds: Default::default(),
             questions: Default::default(),
+            choices: Default::default(),
             anim: Default::default(),
             sight: Default::default(),
             dialogue: Default::default(),

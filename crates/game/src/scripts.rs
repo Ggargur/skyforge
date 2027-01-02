@@ -2473,7 +2473,11 @@ impl ScriptHost {
         if by == rt.player() {
             rt.break_invisibility(by);
         }
-        let a = rt.activate(target, Some(by));
+        let a = if by == rt.player() {
+            rt.activate_by_player(target)
+        } else {
+            rt.activate(target, Some(by))
+        };
         self.stats.activations += 1;
         Some(Activation {
             target,
@@ -2494,6 +2498,18 @@ impl ScriptHost {
         self.activate_with(origin, dir, scene, &NoCollision)
     }
 
+    /// The default activation the player picked among a perk's choices.
+    pub fn activate_default(&mut self, target: GlobalFormId) -> Option<Activation> {
+        let rt = self.runtime.as_mut()?;
+        let a = rt.activate(target, Some(rt.player()));
+        Some(Activation {
+            target,
+            distance: 0.0,
+            handlers: a.handlers,
+            action: a.action,
+        })
+    }
+
     /// The activate prompt of the reference the crosshair is on ("Open
     /// The Inn", "Search Chest (Locked: Adept)"), with its id and
     /// whether it is someone else's (shown red; taking an item is
@@ -2511,8 +2527,28 @@ impl ScriptHost {
         self.prompt_of(id, world, names)
     }
 
-    /// The activate prompt of `id` ([`ScriptHost::prompt_with`]).
+    /// The activate prompt of `id` ([`ScriptHost::prompt_with`]), under
+    /// the label of a perk's choice that replaces it.
     pub fn prompt_of(
+        &self,
+        id: GlobalFormId,
+        world: &World<'_>,
+        names: &Names,
+    ) -> Option<CrosshairPrompt> {
+        let mut prompt = self.default_prompt(id, world, names)?;
+        if let Some((perk, label)) = self.runtime.as_ref()?.replacing_choice(id)
+            && let Some(label) = names.all_texts(world, perk, *b"EPF2").get(label)
+        {
+            prompt.text = match prompt.text.split_once('\n') {
+                Some((_, name)) => format!("{label}\n{name}"),
+                None => label.clone(),
+            };
+        }
+        Some(prompt)
+    }
+
+    /// The prompt of the default activation of `id`.
+    pub fn default_prompt(
         &self,
         id: GlobalFormId,
         world: &World<'_>,

@@ -62,6 +62,13 @@ pub enum EntryValue {
     /// A spell or a leveled list.
     Form(GlobalFormId),
     Text(String),
+    /// A choice added to an activation ([`crate::activate_choices`]).
+    Choice {
+        label: Option<usize>,
+        flags: u16,
+        fragment: u16,
+        spell: Option<GlobalFormId>,
+    },
 }
 
 /// One effect of a perk.
@@ -146,6 +153,7 @@ impl PerkData {
 /// | Mod Armor Rating, Mod Armor Weight | armor piece | |
 /// | Mod Percent Blocked, the detection entry points | | |
 /// | Mod Buy Prices, Mod Sell Prices | vendor | |
+/// | Activate | what is activated | |
 pub type PerkTabs = [Option<GlobalFormId>; 2];
 
 /// Which of [`PerkTabs`] holds the other actor of `entry_point` (the
@@ -171,7 +179,8 @@ fn other_actor_tab(entry_point: u8) -> Option<usize> {
         ep::MOD_INCOMING_DAMAGE
         | ep::MOD_INCOMING_STAGGER
         | ep::MOD_BUY_PRICES
-        | ep::MOD_SELL_PRICES => Some(0),
+        | ep::MOD_SELL_PRICES
+        | ep::ACTIVATE => Some(0),
         _ => None,
     }
 }
@@ -198,6 +207,7 @@ impl State {
                     .filter(|g| *g != GlobalFormId::NULL)
             };
             let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+            let mut labels = 0usize;
             let effects = p
                 .effects
                 .iter()
@@ -218,6 +228,23 @@ impl State {
                             priority: e.priority,
                             rank: e.rank,
                             value: match &e.param {
+                                // `EPF3`: the flags, then the fragment.
+                                param if e.choice_flags.is_some() => {
+                                    let raw = e.choice_flags.unwrap_or(0);
+                                    let label = e.label.is_some().then(|| {
+                                        labels += 1;
+                                        labels - 1
+                                    });
+                                    EntryValue::Choice {
+                                        label,
+                                        flags: raw as u16,
+                                        fragment: (raw >> 16) as u16,
+                                        spell: match param {
+                                            PerkParam::Form(f) => res(*f),
+                                            _ => None,
+                                        },
+                                    }
+                                }
                                 PerkParam::Float(v) => EntryValue::Float(finite(*v)),
                                 PerkParam::Floats(a, b) => {
                                     EntryValue::Floats(finite(*a), finite(*b))
@@ -435,12 +462,13 @@ impl State {
     /// Whether the conditions of an entry point effect hold: tab 0 on
     /// the owner, tabs 1 and 2 on what `tabs` gives. A tab with
     /// conditions and nothing to run them on fails.
-    fn perk_tabs_pass(
+    pub(crate) fn perk_tabs_pass(
         &mut self,
         owner: GlobalFormId,
         entry_point: u8,
         conds: &[(u8, Vec<Cond>)],
         tabs: PerkTabs,
+        vm: Option<&sky_papyrus::Vm>,
     ) -> bool {
         for (tab, list) in conds {
             if list.is_empty() {
@@ -467,11 +495,26 @@ impl State {
                 subject: Some(subject),
                 target,
             };
-            if !self.evaluate_strict(GlobalFormId::NULL, list, who, None) {
+            if !self.evaluate_strict(GlobalFormId::NULL, list, who, vm) {
                 return false;
             }
         }
         true
+    }
+
+    /// The effects of `owner`'s perks on `entry_point`, by priority.
+    pub(crate) fn perk_entries(
+        &mut self,
+        owner: GlobalFormId,
+        entry_point: u8,
+    ) -> Vec<(Arc<PerkDef>, usize)> {
+        let index = self.perk_index(owner);
+        let start = index.partition_point(|e| e.entry_point < entry_point);
+        index[start..]
+            .iter()
+            .take_while(|e| e.entry_point == entry_point)
+            .map(|e| (Arc::clone(&e.perk), e.effect))
+            .collect()
     }
 
     /// `value` after the perks of `owner` on `entry_point`
@@ -501,7 +544,7 @@ impl State {
             else {
                 continue;
             };
-            if !self.perk_tabs_pass(owner, entry_point, conds, tabs) {
+            if !self.perk_tabs_pass(owner, entry_point, conds, tabs, None) {
                 continue;
             }
             let av = |st: &mut State, index: f32| {
@@ -554,7 +597,7 @@ impl State {
                 tabs: conds,
                 ..
             } = &e.perk.effects[e.effect]
-                && self.perk_tabs_pass(owner, entry_point, conds, tabs)
+                && self.perk_tabs_pass(owner, entry_point, conds, tabs, None)
             {
                 out.push(*spell);
             }

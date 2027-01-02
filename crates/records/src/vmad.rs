@@ -495,6 +495,32 @@ impl<'a> Vmad<'a> {
     }
 }
 
+/// Script and function of the perk fragment numbered `index` (UESP
+/// "Skyrim Mod:Mod File Format/VMAD Field", PERK records; xEdit's
+/// `wbVMADFragmentedPERK`). None when there is none, or the section is cut
+/// short.
+pub fn perk_fragment(vmad: &Vmad<'_>, index: u16) -> Option<(String, String)> {
+    let Some(Fragments::Raw(raw)) = &vmad.fragments else {
+        return None;
+    };
+    let mut c = Cursor::new(raw);
+    let _version = c.i8().ok()?;
+    let _file = wstr(&mut c).ok()?;
+    for _ in 0..c.u16().ok()? {
+        let at = c.u16().ok()?;
+        c.skip(3).ok()?;
+        let script = wstr(&mut c).ok()?;
+        let function = wstr(&mut c).ok()?;
+        if at == index {
+            return Some((
+                script.as_str().into_owned(),
+                function.as_str().into_owned(),
+            ));
+        }
+    }
+    None
+}
+
 /// The `VMAD` of any record, decoded with the fragment section its
 /// signature implies. `Ok(None)` when the record has no scripts.
 pub fn vmad_of<'a>(body: &'a RecordBody<'_>) -> Result<Option<Vmad<'a>>> {
