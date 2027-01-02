@@ -81,6 +81,14 @@
 //! - Run on a linked reference: parameter 3 is the link keyword (0 or
 //!   negative: the link without a keyword). Run on a quest alias: the
 //!   alias's reference, else its location when it is a location alias.
+//! - `DoesNotExist` is 1 where there is nothing to run on.
+//!   `HasSameEditorLocAsRefAlias` with a keyword asks whether both editor
+//!   locations lie within one location that has it; a location asked it
+//!   (88 location aliases of the masters do, as `BQ01`'s bandit camp in
+//!   the hold of a marker) counts as its own. `GetIsObjectType` is
+//!   13 for an actor, else by the record type of the base. `IsSpellTarget`,
+//!   `GetLocAliasRefTypeAliveCount` and `GetLowestRelationshipRank` are the
+//!   host's. `GetLineOfSight` is not evaluated: it needs the host's rays.
 //! - `GetVMQuestVariable` reads the variable named in `CIS2` (as stored,
 //!   e.g. `::Done_var`) on the quest's scripts: Bool and Int as numbers,
 //!   an object as 1 (0 for None), anything else 0.
