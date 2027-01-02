@@ -686,8 +686,6 @@ What it casts goes by the spell's records, and its combat style (`CSTY`):
 The order, the corpse distance and holding its ground are
 TODO(unverified). A style has no field for a caster's distance.
 
-A staggered or paralysed caster loses its cast.
-
 ## Scripts
 
 An effect whose `MGEF` has scripts gets an `ActiveMagicEffect` object with
