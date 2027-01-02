@@ -76,9 +76,9 @@ impl LiveAi {
     pub(super) fn dress_actors(&mut self, world: &World<'_>, host: Option<&mut ScriptHost>) {
         let Some(h) = host else { return };
         let Some(rt) = h.runtime() else { return };
-        // Those a trade or a script's outfit dressed, and the looted
-        // bodies, sorted.
-        let looted = rt.actors_with_taken_gear();
+        // Those a trade or a script's outfit dressed, and those whose
+        // gear was taken (looted bodies, the disarmed), sorted.
+        let looted = rt.stripped_actors();
         let mut list = rt.dressed_actors();
         list.extend(rt.outfitted_actors());
         list.extend(&looted);

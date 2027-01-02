@@ -2892,8 +2892,18 @@ impl Runtime {
         forms.map_or_else(Vec::new, |f| f.iter().copied().collect())
     }
 
-    /// The actors with [`Runtime::taken_gear`], sorted.
+    /// The dead actors with [`Runtime::taken_gear`], sorted.
     pub fn actors_with_taken_gear(&self) -> Vec<GlobalFormId> {
+        let mut st = lock(&self.shared);
+        let all: Vec<_> = st.inventories.taken.keys().copied().collect();
+        all.into_iter()
+            .filter(|&a| st.is_dead(a) == Some(true))
+            .collect()
+    }
+
+    /// Every actor with [`Runtime::taken_gear`], the living (a disarmed
+    /// one) too, sorted.
+    pub fn stripped_actors(&self) -> Vec<GlobalFormId> {
         let st = lock(&self.shared);
         st.inventories.taken.keys().copied().collect()
     }
