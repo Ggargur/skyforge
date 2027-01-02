@@ -590,8 +590,13 @@ impl PlayerGraph {
             self.jump = Some(Jumping::default());
             self.landing = None;
         }
-        for c in act_commands(act, &self.stance) {
-            self.apply(c);
+        match act {
+            PlayerAct::Attack { swing, .. } if self.claws() => self.claw(swing),
+            _ => {
+                for c in act_commands(act, &self.stance) {
+                    self.apply(c);
+                }
+            }
         }
         match act {
             PlayerAct::Cast { on: true, .. } => self.stop_owed = None,
@@ -605,6 +610,27 @@ impl PlayerGraph {
             }
             _ => {}
         }
+    }
+
+    /// Whether the graph attacks by a beast's events: it knows no
+    /// `attackStart` (the werewolf's `werewolfbehavior.hkx`).
+    fn claws(&self) -> bool {
+        let p = self.animator.project();
+        p.event("attackStart").is_none() && p.event("AttackStartRight").is_some()
+    }
+
+    /// A claw swing: the race's `ATKE` event of that hand
+    /// (`WerewolfBeastRace`). The werewolf graph's movement machine takes
+    /// it on the condition `IsAttacking`, so that is set first.
+    ///
+    /// TODO(unverified): that the engine sets it; power and dual attacks
+    /// play the plain swing, as the standing graph takes no other.
+    fn claw(&mut self, swing: Swing) {
+        self.animator.set_variable("IsAttacking", 1.0);
+        self.animator.send_event(match swing {
+            Swing::Left => "AttackStartLeft",
+            _ => "AttackStartRight",
+        });
     }
 
     /// Whatever the hands cast or let go is gone: a load, or hands put
