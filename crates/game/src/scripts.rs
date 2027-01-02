@@ -977,7 +977,8 @@ fn advance_clock(
     let delta_hours = match c.last_game_seconds {
         Some(prev) => ((game - prev) / 3600.0).max(0.0),
         None => {
-            c.start_hour = clock.hour;
+            // A load before the first frame has set it already.
+            c.start_hour.get_or_insert(clock.hour);
             0.0
         }
     };
@@ -985,7 +986,7 @@ fn advance_clock(
     c.elapsed_hours += delta_hours;
     rt.advance_time(dt, menu_mode, delta_hours);
     let plugin = rt.player().plugin_index();
-    let days = (f64::from(c.start_hour) + c.elapsed_hours) / 24.0;
+    let days = c.days();
     for (local, value) in [
         (GAME_HOUR, clock.hour),
         (GAME_DAYS_PASSED, days as f32),
@@ -999,8 +1000,20 @@ fn advance_clock(
 #[derive(Default)]
 struct ClockSync {
     last_game_seconds: Option<f64>,
-    start_hour: f32,
+    /// The hour of the first day the game began at; None before the
+    /// first frame and the first load.
+    start_hour: Option<f32>,
     elapsed_hours: f64,
+}
+
+impl ClockSync {
+    fn hours(&self) -> f64 {
+        f64::from(self.start_hour.unwrap_or(0.0)) + self.elapsed_hours
+    }
+
+    fn days(&self) -> f64 {
+        self.hours() / 24.0
+    }
 }
 
 /// The script runtime inside the game loop. See the module docs.
@@ -1116,7 +1129,8 @@ impl ScriptHost {
         }
         if let Some(days) = game_days.filter(|d| d.is_finite()) {
             let c = &mut self.clock;
-            c.elapsed_hours = days * 24.0 - f64::from(c.start_hour);
+            c.start_hour.get_or_insert(0.0);
+            c.elapsed_hours = days * 24.0 - f64::from(c.start_hour.unwrap_or(0.0));
         }
         if self.runtime.is_none() {
             return old;
@@ -1571,7 +1585,7 @@ impl ScriptHost {
     pub fn game_days(&self) -> Option<f64> {
         let c = &self.clock;
         c.last_game_seconds?;
-        Some((f64::from(c.start_hour) + c.elapsed_hours) / 24.0)
+        Some(c.days())
     }
 
     /// Holds back the actors of the cells that load from now on (not
@@ -1973,7 +1987,7 @@ impl ScriptHost {
     /// TODO(unverified): what the original does to `GameDaysPassed` when a
     /// script sets `GameHour`, an earlier hour included.
     pub fn set_clock_hour(&mut self, hour: f32) {
-        let days = f64::from(self.clock.start_hour) + self.clock.elapsed_hours;
+        let days = self.clock.hours();
         let set = (days / 24.0).floor() * 24.0 + f64::from(hour);
         self.clock.elapsed_hours += set - days;
     }
@@ -1983,7 +1997,8 @@ impl ScriptHost {
     /// back, only the date does: that clock never runs back.
     pub fn set_game_days(&mut self, days: f64) {
         let before = self.clock.elapsed_hours;
-        self.clock.elapsed_hours = days * 24.0 - f64::from(self.clock.start_hour);
+        let start = f64::from(self.clock.start_hour.unwrap_or(0.0));
+        self.clock.elapsed_hours = days * 24.0 - start;
         let forward = self.clock.elapsed_hours - before;
         if forward > 0.0
             && let Some(rt) = self.runtime.as_mut()
@@ -2745,6 +2760,21 @@ mod tests {
             let hour = (loaded.game_days().expect("days") * 24.0).rem_euclid(24.0);
             assert!((hour - f64::from(to)).abs() < 1e-4, "{hour} {to}");
         }
+    }
+
+    /// F9 while the scripts still start: the first frame after it must
+    /// not add its hour to the days passed (#696, entry 15).
+    #[test]
+    fn a_load_before_the_first_frame_keeps_the_date() {
+        use sky_papyrus::MemorySource;
+        let world = sky_world::testutil::doors_world().expect("world");
+        let log = crate::boot::GameLog::new(None).expect("log");
+        let rt = Runtime::new(world, MemorySource::default(), log);
+        let mut host = ScriptHost::new(HostConfig::default());
+        host.load_runtime(rt, Some(2.5), true);
+        host.frame(&mut RecordingScene::default(), &input());
+        let days = host.game_days().expect("days");
+        assert!((days - 2.5).abs() < 1e-6, "{days}");
     }
 
     /// A load forgets who had left their cell, and drops what was
