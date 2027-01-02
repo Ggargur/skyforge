@@ -117,3 +117,25 @@ fn an_arrow_shot_into_the_floor_is_taken_back() {
             .is_none_or(|p| !p.contains("Arrow"))
     );
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_barrows_boss_dead_clears_the_location() {
+    // `BleakFallsBarrowLocation`, its one boss and its map marker.
+    let location = GlobalFormId(0x0001_8EE9);
+    let boss = GlobalFormId(0x0009_BCD6);
+    let marker = GlobalFormId(0x0001_6232);
+    let Some(mut r) = start(Place::Cell("BleakFallsBarrow02"), |_| {}) else {
+        return;
+    };
+    let rt = r.session.runtime().expect("runtime");
+    assert!(!rt.location_cleared(location));
+    r.console(&format!("prid {:08x}", boss.0));
+    r.console("kill");
+    r.wait(10);
+    r.quicksave();
+    r.quickload();
+    let rt = r.session.runtime().expect("runtime");
+    assert!(rt.location_cleared(location), "cleared, and saved so");
+    assert_eq!(rt.cleared_markers(), [marker], "the map says so");
+}

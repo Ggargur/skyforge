@@ -442,6 +442,9 @@ impl Queries for StateQueries<'_> {
                 "Scroll" | "Enchantment" | "Potion" | "Ingredient"
             ) && self.st.effects_have_keyword(form, keyword)
     }
+    fn location_cleared(&mut self, location: GlobalFormId) -> bool {
+        self.st.location_cleared(location)
+    }
     fn ref_types(&mut self, reference: GlobalFormId) -> Vec<GlobalFormId> {
         self.st
             .reference(reference)

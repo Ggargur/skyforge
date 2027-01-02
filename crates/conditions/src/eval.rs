@@ -127,6 +127,10 @@ pub trait Queries {
     fn has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
         false
     }
+    /// Whether a location is marked cleared.
+    fn location_cleared(&mut self, location: GlobalFormId) -> bool {
+        false
+    }
     /// Location ref types of a reference (`XLRT`).
     fn ref_types(&mut self, reference: GlobalFormId) -> Vec<GlobalFormId> {
         Vec::new()
@@ -1128,6 +1132,8 @@ fn function(
             Some(perk) => on_ref(q, &|q, s| b(q.has_perk(s, perk))),
             None => 0.0,
         },
+        // `GetLocationCleared`: the location is the parameter.
+        250 => b(form(p1).is_some_and(|l| q.location_cleared(l))),
         453 => on_ref(q, &|q, s| b(q.is_player_teammate(s))),
         503 => match on {
             Some(s) => b(q.allows_world_interactions(s)?),
