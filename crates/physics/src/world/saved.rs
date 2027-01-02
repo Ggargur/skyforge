@@ -312,6 +312,7 @@ impl CollisionWorld {
     /// ([`CollisionWorld::take_restored_heads`]).
     pub fn restore_ragdolls(&mut self, states: Vec<RagdollState>) {
         self.restored_ragdolls.clear();
+        self.reposed = true;
         // No blow still waiting, and no fall under way, goes over into
         // the loaded game.
         self.pending_pushes.clear();
@@ -381,6 +382,12 @@ impl CollisionWorld {
                 self.restore_head(key);
             }
         }
+    }
+
+    /// Whether a load posed the ragdolls anew since the last call: what
+    /// was last seen of one at rest is no longer where it lies.
+    pub fn take_reposed(&mut self) -> bool {
+        std::mem::take(&mut self.reposed)
     }
 
     /// The saved state for the ragdoll `key` about to be made, if any

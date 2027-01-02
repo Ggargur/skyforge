@@ -522,11 +522,18 @@ impl State {
         );
         // The improvement stays with the item.
         self.crafting.popped.clear();
+        // A stolen one stays stolen (UESP "Skyrim:Smithing"). Those not
+        // stolen leave first, so it is one only when all are.
+        let stolen = self.inventory(p).stolen_count(item) >= self.item_count(p, item);
         self.remove_item(p, item, 1);
         let quality = self.crafting.popped.pop().map(|c| c.quality);
         self.crafting.popped.clear();
         self.spend_gem(p, gem);
-        self.give(p, id, 1, Move::default());
+        let how = Move {
+            stolen: u32::from(stolen),
+            ..Move::default()
+        };
+        self.give(p, id, 1, how);
         if let Some(q) = quality {
             self.add_temper(p, id, q);
         }

@@ -1609,3 +1609,37 @@ fn a_line_whose_script_closes_its_choices_is_not_called_out_in_passing() {
     assert_eq!(said.first().map(|l| l.info), Some(line));
     assert!(!g.rt.dialogue_topics(farengar).is_empty());
 }
+
+/// Dragonborn deletes a brawl line and puts another in its place: that
+/// one is said (#696, entry 14).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_brawl_winner_says_the_line_that_replaced_the_deleted_one() {
+    const UTHGERD: GlobalFormId = GlobalFormId(0x0009_1918);
+    const TOPIC: GlobalFormId = GlobalFormId(0x000C_EFBA);
+    let Some(mut g) = new_game() else { return };
+    // The brawl's story event starts `DGIntimidateQuest`.
+    let keyword = ObjRef::new(form_handle(GlobalFormId(0x0004_7AE2)), "Keyword");
+    let opponent = ObjRef::new(form_handle(UTHGERD), "Actor");
+    g.rt.vm_mut().call_method(
+        keyword,
+        "SendStoryEvent",
+        vec![
+            Value::None,
+            Value::Object(opponent),
+            Value::None,
+            Value::Int(0),
+            Value::Int(0),
+        ],
+    );
+    for _ in 0..120 {
+        g.rt.advance_time(Duration::from_millis(16), false, 0.0);
+        g.rt.run_ops(200_000);
+    }
+    g.rt.take_say_requests();
+    g.rt.say_by_order(UTHGERD, TOPIC, None).expect("queued");
+    let first = (g.rt.take_say_requests().iter())
+        .flat_map(|s| s.lines.iter().map(|l| l.info))
+        .next();
+    assert_eq!(first, Some(GlobalFormId::new(4, 0x02_8EAB)));
+}

@@ -265,7 +265,7 @@ impl Combat {
     /// starts, unless its voice recovers or it knows none of its words.
     pub fn player_shout(&mut self, rt: &Runtime) -> Result<GlobalFormId, NoShout> {
         let player = rt.player();
-        if rt.is_dead(player) || rt.magic_flags(player).paralyzed {
+        if rt.is_dead(player) || rt.magic_flags(player).paralyzed || self.in_killmove(player) {
             return Err(NoShout::NoShout);
         }
         if self.spells.power.is_some() {

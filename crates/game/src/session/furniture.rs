@@ -424,6 +424,20 @@ impl<A: AudioOut> Session<A> {
         }
     }
 
+    /// A killmove took the player off its furniture
+    /// ([`crate::ai::AiDriver::play_player_pair`]): the session holds no
+    /// seat either.
+    pub(super) fn unseat_for_killmove(&mut self) {
+        let me = GlobalFormId::new(0, crate::player_body::PLAYER_REF);
+        let paired = self
+            .ai
+            .as_ref()
+            .is_some_and(|a| a.driver.combat.in_killmove(me));
+        if paired && self.furniture.seated.is_some() {
+            self.forget_furniture();
+        }
+    }
+
     /// The player was moved off its furniture (a load, a door, a scripted
     /// move) or died: no seat held, no request pending, nothing held in
     /// place.
