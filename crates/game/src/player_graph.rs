@@ -612,7 +612,10 @@ impl PlayerGraph {
         }
         if matches!(
             act,
-            PlayerAct::Attack { .. } | PlayerAct::SprintAttack(_) | PlayerAct::Bash
+            PlayerAct::Attack { .. }
+                | PlayerAct::SprintAttack(_)
+                | PlayerAct::Bash
+                | PlayerAct::PowerBash
         ) {
             self.sprint_power = None;
         }
