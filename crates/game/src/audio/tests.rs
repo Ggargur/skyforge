@@ -609,10 +609,7 @@ fn plugin() -> Vec<u8> {
     .concat();
     f.extend(group(*b"REGN", 0, &regions));
     let sounds = |sig: &[u8; 4], id, open: &[u8; 4], close: &[u8; 4]| {
-        let subs = [
-            sub(open, &u32s(&[BIRDS])),
-            sub(close, &u32s(&[STEP_SOUN])),
-        ];
+        let subs = [sub(open, &u32s(&[BIRDS])), sub(close, &u32s(&[STEP_SOUN]))];
         rec(sig, id, "Thing", &subs)
     };
     f.extend(sounds(b"DOOR", DOOR, b"SNAM", b"ANAM"));

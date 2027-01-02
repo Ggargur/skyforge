@@ -355,28 +355,31 @@ impl World<'_> {
             b"ALCH", b"AMMO", b"APPA", b"ARMO", b"BOOK", b"INGR", b"KEYM", b"LIGH", b"MISC",
             b"SCRL", b"SLGM", b"WEAP",
         ];
-        let (signature, own) = self.with_record(id, |info, body| {
-            let signature = info.signature.0;
-            let raw = Subrecords::new(body.data())
-                .filter_map(Result::ok)
-                .find_map(|s| {
-                    let v = match act {
-                        ItemSound::PickUp if s.signature.0 == *b"YNAM" => s.data.get(..4),
-                        ItemSound::PutDown if s.signature.0 == *b"ZNAM" => s.data.get(..4),
-                        // Value, flags, addiction, its chance, the sound.
-                        ItemSound::Use if s.signature.0 == *b"ENIT" && signature == *b"ALCH" => {
-                            s.data.get(16..20)
-                        }
-                        _ => None,
-                    };
-                    Some(u32::from_le_bytes(v?.try_into().ok()?))
-                });
-            let own = raw
-                .filter(|&raw| raw != 0)
-                .and_then(|raw| self.load_order().resolve(info.plugin, raw).ok());
-            (signature, own)
-        })?
-        .ok()?;
+        let (signature, own) = self
+            .with_record(id, |info, body| {
+                let signature = info.signature.0;
+                let raw = Subrecords::new(body.data())
+                    .filter_map(Result::ok)
+                    .find_map(|s| {
+                        let v = match act {
+                            ItemSound::PickUp if s.signature.0 == *b"YNAM" => s.data.get(..4),
+                            ItemSound::PutDown if s.signature.0 == *b"ZNAM" => s.data.get(..4),
+                            // Value, flags, addiction, its chance, the sound.
+                            ItemSound::Use
+                                if s.signature.0 == *b"ENIT" && signature == *b"ALCH" =>
+                            {
+                                s.data.get(16..20)
+                            }
+                            _ => None,
+                        };
+                        Some(u32::from_le_bytes(v?.try_into().ok()?))
+                    });
+                let own = raw
+                    .filter(|&raw| raw != 0)
+                    .and_then(|raw| self.load_order().resolve(info.plugin, raw).ok());
+                (signature, own)
+            })?
+            .ok()?;
         if !ITEMS.contains(&&signature) {
             return None;
         }

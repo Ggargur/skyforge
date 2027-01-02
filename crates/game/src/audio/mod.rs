@@ -409,12 +409,7 @@ impl<O: AudioOut> GameAudio<O> {
     /// at `position` (`None`: placeless); asked before its record is read,
     /// once it is. A place out of the sound's earshot is not played, nor is
     /// a looping sound: nothing would stop it.
-    pub fn play_object(
-        &mut self,
-        base: GlobalFormId,
-        act: Act,
-        position: impl Into<Option<Vec3>>,
-    ) {
+    pub fn play_object(&mut self, base: GlobalFormId, act: Act, position: impl Into<Option<Vec3>>) {
         let position = position.into();
         match self.objects.known.get(&base) {
             Some(Some(sounds)) => {

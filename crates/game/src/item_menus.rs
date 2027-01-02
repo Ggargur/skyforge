@@ -710,8 +710,11 @@ impl ItemsView {
         };
         let seen = (cx.witnesses)(cx.rt);
         let r = cx.rt.pickpocket(&attempt, &seen);
-        if matches!(r, sky_runtime::pickpocket::Pickpocketed::Taken { .. }
-                | sky_runtime::pickpocket::Pickpocketed::Placed { .. }) {
+        if matches!(
+            r,
+            sky_runtime::pickpocket::Pickpocketed::Taken { .. }
+                | sky_runtime::pickpocket::Pickpocketed::Placed { .. }
+        ) {
             let act = if placing {
                 ItemSound::PutDown
             } else {

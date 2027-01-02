@@ -83,9 +83,7 @@ pub use actors::{
 };
 pub use alternate::{ShapeTextures, TextureSet};
 pub use cells::CellSpace;
-pub use door_ways::{
-    DOOR_AUTOMATIC, DOOR_HIDDEN, DOOR_MINIMAL_USE, DoorWay, door_flags,
-};
+pub use door_ways::{DOOR_AUTOMATIC, DOOR_HIDDEN, DOOR_MINIMAL_USE, DoorWay, door_flags};
 pub use error::{Error, Result};
 pub use exterior::{
     CELL_SIZE, DEFAULT_LAND_DIFFUSE, DEFAULT_LAND_NORMAL, ExteriorCell, LandTexture, Landscape,

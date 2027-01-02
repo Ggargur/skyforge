@@ -153,7 +153,9 @@ fn a_dropped_sword_is_heard() {
     r.wait(60);
     let heard = played(&r, from);
     assert!(
-        heard.iter().any(|p| p.contains("itm") && p.contains("down")),
+        heard
+            .iter()
+            .any(|p| p.contains("itm") && p.contains("down")),
         "{heard:?}"
     );
 }
