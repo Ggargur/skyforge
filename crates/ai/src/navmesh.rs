@@ -621,8 +621,22 @@ impl NavWorld {
                         // The same stretch, on the other triangle's edge.
                         let back = seam(edge(d, j), [a, b, c[(i + 2) % 3]]);
                         let Some((r, s)) = back else { continue };
-                        found.push((here, Seam { to: there, a: p, b: q }));
-                        found.push((there, Seam { to: here, a: r, b: s }));
+                        found.push((
+                            here,
+                            Seam {
+                                to: there,
+                                a: p,
+                                b: q,
+                            },
+                        ));
+                        found.push((
+                            there,
+                            Seam {
+                                to: here,
+                                a: r,
+                                b: s,
+                            },
+                        ));
                     }
                 }
             }

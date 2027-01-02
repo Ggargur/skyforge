@@ -442,7 +442,12 @@ fn a_killmove_on_stairs_puts_the_victim_on_its_step() {
     r.console(&line);
     r.wait(2 * SECOND);
     let me = r.session.runtime().expect("runtime").player();
-    let mine = r.session.runtime().expect("runtime").position(me).expect("placed")[2];
+    let mine = r
+        .session
+        .runtime()
+        .expect("runtime")
+        .position(me)
+        .expect("placed")[2];
     let said = r.console("player.killmove d15b0");
     r.wait(10);
     let theirs = feet(&r, ULFBERTH);
