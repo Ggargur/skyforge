@@ -49,6 +49,7 @@ fn seat(r: u32, kind: MarkerUse) -> PlayerSeat {
         perch: false,
         keywords: Vec::new(),
         wait: 0.0,
+        list: None,
     };
     PlayerSeat::of(&f, 0).expect("seat")
 }

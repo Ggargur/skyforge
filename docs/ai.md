@@ -283,6 +283,17 @@ masters' 515 `FURN` records: forges, grindstones, thrones, levers), which
 590 of their 2889 packages with a sandbox turn off. The templates spell
 the names with and without spaces; both are read.
 
+**What is played on an idle marker.** The marker (`IDLM`) lists idles
+(`IDLA`): one at random, or each in turn with "Run In Sequence" (`IDLF` bit 0),
+its idle time (`IDLT`) between two; "Do Once" (bit 2) plays each once (CK wiki
+[Idle Markers](https://ck.uesp.net/wiki/Idle_Markers); bits from xEdit). Each
+`IDLE` plays its event on actors of the graph it names, when its conditions
+pass, and the graph gives what it holds (broom, book). One that loops goes on
+until the actor leaves, which plays what the idle tree gives `ActionIdleStop`.
+A sandbox does not look at markers "Ignored by Sandbox" (bit 4). Only actors
+near the player play, and none starts an idle in a scene
+(`crates/game/src/marker_idles.rs`, with what is unverified).
+
 A sandbox that allows sleeping sleeps at night (1213 of those 2889 do:
 738 as "Allow Sleeping", 25 as "Allow Sleeping*", 450 as "AllowSleeping").
 The night starts between 19:00 and 1:00 and lasts 6 to 10 hours (the game

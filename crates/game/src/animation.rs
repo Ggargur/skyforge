@@ -441,6 +441,8 @@ struct GettingUp {
 /// One actor's graph (see the module docs).
 #[derive(Debug, Clone)]
 pub struct Animator {
+    /// The idle marker it stands on, and what it plays there.
+    pub(crate) marker: Option<crate::marker_idles::MarkerPlay>,
     project: Arc<Project>,
     instance: Instance,
     /// What the graph has its actor hold ([`crate::anim_objects`]).
@@ -613,6 +615,7 @@ impl Animator {
         let mut a = Animator {
             project,
             instance,
+            marker: None,
             held: Held::default(),
             vars,
             moving: false,

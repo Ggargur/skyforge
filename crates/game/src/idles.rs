@@ -20,6 +20,9 @@
 //! sibling. A subtree only counts for actors of the behavior graph it
 //! names (`DNAM`, inherited by the nodes that name none).
 //!
+//! An idle of no parent is under no action: only what lists it (an idle
+//! marker, `marker_idles`) plays it.
+//!
 //! A condition whose function `sky-conditions` does not evaluate reads 0
 //! ([`Evaluator::set_unknown_value`]): the actor is not jumping, carrying
 //! a torch or on a mount. Passing them instead (as elsewhere) would enter
@@ -161,7 +164,9 @@ impl IdleTree {
                         order.resolve(info.plugin, r.raw()).ok()
                     }
                 };
-                let parent = resolve(v.parent)?;
+                // One of no parent is in no action's walk, but an idle
+                // marker may list it.
+                let parent = resolve(v.parent).unwrap_or(GlobalFormId::NULL);
                 Some((
                     IdleNode {
                         id,
@@ -207,6 +212,11 @@ impl IdleTree {
     }
 
     /// The children of an idle or action, in order.
+    /// The idle of the `IDLE` form `id`.
+    pub fn node(&self, id: GlobalFormId) -> Option<&IdleNode> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
     pub fn children(&self, parent: GlobalFormId) -> impl Iterator<Item = &IdleNode> + '_ {
         self.children
             .get(&parent)

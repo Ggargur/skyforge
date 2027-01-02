@@ -191,6 +191,7 @@ fn a_player_on_its_way_to_a_seat_does_not_sit_yet() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut d = Drive {
@@ -236,6 +237,7 @@ fn a_walk_that_ends_on_furniture_leaves_the_players_own_seat() {
                 perch: false,
                 keywords: Vec::new(),
                 wait: 0.0,
+                list: None,
             }],
         );
         let mut d = Drive {

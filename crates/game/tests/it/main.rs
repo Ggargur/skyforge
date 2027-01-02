@@ -118,6 +118,7 @@ mod magic_menu_real;
 mod main_menu_real;
 mod map_markers;
 mod mare_real;
+mod marker_idles_real;
 mod materials_real;
 mod menu_voices_real;
 mod message_real;

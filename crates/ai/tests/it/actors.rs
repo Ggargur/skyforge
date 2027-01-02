@@ -670,6 +670,7 @@ fn a_detour_s_arrival_is_not_the_procedure_s() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
@@ -863,6 +864,7 @@ fn a_held_actor_stands_still_until_let_go() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
@@ -997,6 +999,7 @@ fn an_actor_talking_with_the_player_stands_turns_and_then_goes_on() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
@@ -1385,6 +1388,7 @@ pub(crate) fn chair_ai() -> (Ai, ActorSpec, Vec3) {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));
@@ -2833,6 +2837,7 @@ fn a_travel_that_has_moved_does_not_take_a_walk_to_furniture_back() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     noon_events(&mut ai, &nav, &mut host, 60);
@@ -3042,6 +3047,7 @@ fn a_new_package_for_the_same_seat_leaves_the_actor_on_it() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut greet = s.packages[0].clone();
@@ -3581,6 +3587,7 @@ fn restrained_on_the_way(
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut s = spec(Vec3::new(1500.0, 1500.0, 0.0));

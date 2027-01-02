@@ -1237,6 +1237,7 @@ fn an_actor_in_bed_sleeps_for_the_runtime() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     assert!(!a.rt.is_sleeping(a.npc));
