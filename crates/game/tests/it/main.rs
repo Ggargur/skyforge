@@ -91,6 +91,7 @@ mod item_menus_real;
 mod item_view_real;
 mod jail;
 mod jail_real;
+mod jarl_reward_real;
 mod journal;
 mod journal_real;
 mod keep_collapse_real;
