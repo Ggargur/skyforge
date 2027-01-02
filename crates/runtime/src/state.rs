@@ -1702,11 +1702,7 @@ impl State {
             }
         });
         game_due.sort_by(|a, b| a.0.total_cmp(&b.0));
-        out.extend(
-            game_due
-                .into_iter()
-                .map(|(_, h)| (h, "OnUpdateGameTime")),
-        );
+        out.extend(game_due.into_iter().map(|(_, h)| (h, "OnUpdateGameTime")));
         out
     }
 

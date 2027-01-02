@@ -442,7 +442,15 @@ fn update_registrations_send_on_update() {
     );
     step(&mut rt, 1.0, 0.0);
     step(&mut rt, 1.0, 0.0);
-    assert_eq!(traces(&mut rt), ["lever update", "extra update", "lever update", "extra update"]);
+    assert_eq!(
+        traces(&mut rt),
+        [
+            "lever update",
+            "extra update",
+            "lever update",
+            "extra update"
+        ]
+    );
     // Menu time does not count for real-time updates.
     rt.advance_time(Duration::from_secs(5), true, 0.0);
     rt.run_ops(100_000);
