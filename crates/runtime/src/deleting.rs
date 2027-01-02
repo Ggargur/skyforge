@@ -62,6 +62,7 @@ impl Runtime {
                     .chain(st.sight.owners())
                     .filter(|h| gone.contains(h)),
             );
+            held.extend(st.anim.held_of(&gone));
             for &id in &waiting {
                 if !st.alias_table.holding(id).is_empty() {
                     held.insert(form_handle(id));

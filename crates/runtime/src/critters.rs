@@ -8,8 +8,8 @@
 //! the radius, none if none was found). TODO(unverified): the original's
 //! way of choosing, and references made at play, which are not searched.
 //!
-//! `SetScale` is kept for references made in game only, and shows when the
-//! reference is next shown. TODO(unverified): placed ones.
+//! `SetScale` is kept for references made in game only, and shows on
+//! all but actors. TODO(unverified): placed ones.
 
 use std::sync::Arc;
 
@@ -144,8 +144,8 @@ pub(crate) fn set_scale(st: &mut State, c: &NativeCall<'_>) -> Result<Value, Str
 }
 
 impl Runtime {
-    /// The scale `SetScale` gave the reference `id`, 1 without one.
-    pub fn scale_of(&self, id: GlobalFormId) -> f32 {
-        lock(&self.shared).scales.get(&id).copied().unwrap_or(1.0)
+    /// The scale `SetScale` gave the reference `id`.
+    pub fn scale_of(&self, id: GlobalFormId) -> Option<f32> {
+        lock(&self.shared).scales.get(&id).copied()
     }
 }

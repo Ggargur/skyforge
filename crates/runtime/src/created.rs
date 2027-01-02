@@ -289,6 +289,7 @@ impl State {
         self.timers.retain(|t| t.handle != h);
         self.forms.registrations.retain(|r| r.0 != h);
         self.sight.forget(id);
+        self.anim.drop_owner(h);
         self.forms.inventory_filters.retain(|k, _| k.0 != h);
         let a = &mut self.actors;
         a.states.remove(&id);

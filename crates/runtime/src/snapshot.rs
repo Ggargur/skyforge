@@ -1477,7 +1477,10 @@ impl Runtime {
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.torch_burned = crate::torch::check(snap.torch).map_or(0.0, |()| snap.torch);
         st.torches_out.clear();
+        // Never the player or a placed one, whatever the file says.
+        let player = st.player;
         st.deleting = (snap.deleting.iter().copied())
+            .filter(|i| i.plugin_index() == crate::conditions::CREATED_PLUGIN && *i != player)
             .take(crate::deleting::MAX_DELETING)
             .collect();
         st.sweep_due = !st.deleting.is_empty();

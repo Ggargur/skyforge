@@ -567,8 +567,8 @@ one, before any in the empty state (CK wiki "States (Papyrus)").
 spawners put them and can be caught. They do not move yet: `TranslateTo`,
 `SplineTranslateTo`, `StopTranslation`, `MoveToNode`, `HasNode`,
 `FindClosestActor` and `PlayAnimation` on them are missing or do nothing
-(#696). `SetScale` is kept for references made in game and shows when one is
-next shown.
+(#696). `SetScale` is kept for references made in game and shows on all but
+actors.
 
 **Per frame.** The VM gets at most 1.2 ms (`fUpdateBudgetMS`) and cell work at
 most 1 ms.

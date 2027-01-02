@@ -1,11 +1,12 @@
 //! References made at play: their scripts at once, and `Delete`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::common::{self, *};
 use sky_papyrus::testutil::{Func, Script};
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
-use sky_runtime::{Runtime, form_handle};
+use sky_runtime::{AnimationGraph, Runtime, form_handle};
 
 #[test]
 fn a_script_can_use_what_it_just_placed_as_its_script_type() {
@@ -73,4 +74,33 @@ fn a_deleted_reference_leaves_no_script_instance_behind() {
     assert_eq!(kept(&mut rt), 0, "its script instance is still saved");
     assert_eq!(rt.deleted_waiting(), 0);
     assert!(rt.position(made).is_none(), "its state is still kept");
+}
+
+#[test]
+fn a_deleted_reference_stays_while_it_waits_for_animation_events() {
+    let (mut rt, _) = runtime();
+    rt.start_new_game().expect("startup");
+    rt.run_ops(1_000_000);
+    let made = rt
+        .place_at(gid(LEVER_BASE), gid(MARKER), 1)
+        .expect("placed");
+    rt.reference_loaded(made);
+    rt.run_ops(1_000_000);
+    let graph = AnimationGraph::new(["FootLeft"]);
+    rt.set_animation_graph(gid(BOSS), Some(Arc::new(graph)));
+    let lever = || ObjRef::new(form_handle(made), "LeverScript");
+    let boss = Value::Object(ObjRef::new(form_handle(gid(BOSS)), "Actor"));
+    let event = vec![boss, Value::from("FootLeft")];
+    let got = call(&mut rt, lever(), "RegisterForAnimationEvent", event);
+    assert!(matches!(got, Value::Bool(true)), "{got:?}");
+    call(&mut rt, lever(), "Delete", vec![]);
+    assert_eq!(rt.deleted_waiting(), 1);
+    assert!(rt.position(made).is_some());
+    // The sender's graph goes, and the registration with it.
+    rt.set_animation_graph(gid(BOSS), None);
+    rt.run_ops(1_000_000);
+    rt.advance_time(Duration::from_secs(1), false, 0.0);
+    rt.run_ops(1_000_000);
+    assert_eq!(rt.deleted_waiting(), 0);
+    assert!(rt.position(made).is_none());
 }
