@@ -321,9 +321,10 @@ impl State {
         new
     }
 
-    /// The shout `word` is a word of: no script adds the player's shouts
-    /// (the word walls and `MQ104` only teach and unlock words), yet a
-    /// word unlocked can be shouted (UESP "Skyrim:Dragon Shouts"). The
+    /// The shout `word` is a word of. Of the game's scripts only the
+    /// werewolf's add a shout to the player, his howl; those that teach
+    /// the words of the dragon shouts add none, yet a word unlocked can be
+    /// shouted (UESP "Skyrim:Dragon Shouts"). The
     /// three words of Marked for Death are also in shouts of Dawnguard's
     /// dragons, its own `SHOU` coming first in load order.
     /// TODO(unverified): how the original picks it.
