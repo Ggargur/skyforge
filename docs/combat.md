@@ -292,8 +292,29 @@ An NPC's swing follows the player's rules (#305):
   told both until it puts the weapon away. Without it the graph went back to
   the unarmed standing state, which takes no `attackStart`. TODO(unverified):
   when the engine sets them.
-- An equip the graph does not take (getting up from a ragdoll or a seat) is
-  asked again, and its time starts once the actor is up.
+- An equip the graph does not take (getting up from a ragdoll) is asked
+  again, and its time starts once the actor is up.
+- Someone on furniture, or getting off it, is asked for no equip (nor a
+  creature for its combat stance) until up: the human graph takes
+  `WeapEquip` from a chair's state and then never takes the exit event
+  (seen in the game's graph). It only faces the foe, which makes the AI
+  leave the marker.
+- People who fight or flee leave by the quick exit the idle tree picks under
+  `IsExitingInteractionQuick` (chairs, beds; a wall or a counter has none).
+  TODO(unverified): that the original calls a fight a hurry, and whether
+  creatures leave their furniture so too (ours keep the plain exit). The
+  human graph is up before the chair's quick clip is over, so the actor is
+  put where the clip ends, not inside the chair. The tree picks the bed's
+  quick exit for coffins and altars too, but their states do not take it:
+  those leave by the plain one.
+- An exit that will not end (its event taken by nothing, or cut off by a
+  stagger) ends once the graph stands or has its weapon or hands up, 0.5 s
+  after it was asked for: the graph is not started over. TODO(unverified):
+  the time, and what the original does with such an exit.
+- A fight that ends with the weapon out puts it away at once when the
+  actor's seat or bed is waiting, and it walks back only once the clip that
+  puts it away is over (other actors keep it out for a while). One that is
+  still coming out comes out first. TODO(unverified): that the original does so.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
   inhaling takes no attack. One that goes gets its exhale, and the graphs end
   it themselves ([Magic](magic.md#shouts) has the events of each graph). One

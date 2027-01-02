@@ -419,6 +419,7 @@ fn the_player_s_graph_chops_wood_on_a_woodchopping_block() {
         g.update(&f, DT);
     }
     g.set_pose_events(Some(PoseEvents {
+        quick_exit: None,
         enter,
         exit,
         instant: None,
