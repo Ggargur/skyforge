@@ -127,9 +127,15 @@ impl State {
         self.magic.bound.push(b);
     }
 
+    /// What `actor`'s inventory has in its hands, without copying it.
+    fn weapons_in(&self, actor: GlobalFormId) -> [Option<GlobalFormId>; 2] {
+        let inv = self.inventories.by_holder.get(&actor);
+        inv.map_or([None; 2], |i| i.hands)
+    }
+
     /// Whether the hands `b` took still hold its weapon and nothing else.
-    fn bound_held(&mut self, b: &BoundWeapon) -> bool {
-        let hands = self.inventory(b.actor).hands;
+    fn bound_held(&self, b: &BoundWeapon) -> bool {
+        let hands = self.weapons_in(b.actor);
         [HAND_LEFT, HAND_RIGHT]
             .into_iter()
             .filter(|&h| b.takes(h))
@@ -149,7 +155,7 @@ impl State {
         let intact = self.bound_held(&b);
         // Out of its hand first: one of two would else be taken out of
         // the other.
-        if self.inventory(b.actor).hands[b.hand()] == Some(b.weapon) {
+        if self.weapons_in(b.actor)[b.hand()] == Some(b.weapon) {
             self.set_hand(b.actor, b.hand(), None);
         }
         self.remove_item(b.actor, b.weapon, 1);
@@ -186,10 +192,11 @@ impl State {
     /// Bound weapons put down, dropped from the hand or swapped for
     /// something else: their effects end.
     pub(crate) fn check_bound(&mut self) {
-        if self.magic.bound.is_empty() {
-            return;
-        }
-        for b in self.magic.bound.clone() {
+        // From the end: a dispel takes its entry out.
+        for i in (0..self.magic.bound.len()).rev() {
+            let Some(&b) = self.magic.bound.get(i) else {
+                continue;
+            };
             if !self.bound_held(&b) {
                 self.dispel_where(b.actor, |e| e.id == b.effect);
             }
