@@ -659,13 +659,33 @@ its charge and its release as the fight holds them
 
 ## NPCs
 
-An NPC that casts starts its graph's right hand by the spell
-(`MRh_SpellAimedStart`, `MRh_SpellSelfStart`, the concentration starts,
-`MRh_WardStart`), and lets go with `MRh_SpellRelease_Event`. An NPC that knows a spell
-restoring its own health casts it below half its health. One that knows hostile spells (or holds a staff) and has the magicka
-casts the costliest it can pay for that reaches its target; within reach of
-its weapon it swings half the time. A combat style whose magic weight is 0
-never casts. A staggered or paralysed caster loses its cast.
+An NPC's cast is played by its graph
+([`cast_graph`](../crates/game/src/combat/cast_graph.rs)). A human graph is
+driven by the same hands as the player's third person body: the spell's
+hands are readied (the weapon goes away), charged and let go, and the spell
+leaves at the graph's `..._SpellFire_Event`. A draugr's graph hears casts of
+its left hand only. Creatures have events of their own (`Spell_FireForget_*`,
+`Spell_Concentration_*`, `Spell_Ready`, `Spell_Release`; the dragon priest's
+`MLh_SpellFireForget*`), read from their graphs; a fight's `weapEquip` comes
+first. A stagger, a death or paralysis ends the cast (`CastStop`,
+`InterruptCast`). A graph that never fires is waited for 1.5 s past the
+charge. Staff casts are not animated: they go on the clock.
+
+What it casts goes by the spell's records, and its combat style (`CSTY`):
+
+1. A spell that restores health, below half health.
+2. A ward, while a hostile spell of its foe's is on its way.
+3. With no summon at its side: a conjuration, or a reanimation of a corpse
+   within 1500 units that the spell would raise (its level and conditions;
+   no ash).
+4. A cloak that is not up.
+5. The costliest hostile spell it can pay for that reaches. Within its
+   weapon's reach only when the spell's damage times the style's magic
+   weight is more than the weapon's damage times its weight (CK wiki
+   "Combat Style"); while such a spell reaches, it does not close in.
+
+The order, the corpse distance and holding its ground are
+TODO(unverified). A style has no field for a caster's distance.
 
 ## Scripts
 

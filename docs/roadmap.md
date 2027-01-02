@@ -214,11 +214,12 @@ Done:
 - Invisibility and muffle against detection
 - Banishing and commanding summoned creatures
 - The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
+- NPCs' and creatures' casts are played by their graphs; casters choose wards, conjurations, cloaks, healing and range by records and style
 
 Open:
 - Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
 - Magic menu follow-ups (#313); runes and the other hazards (#516)
-- NPC casters' cast animation (#329), ritual spells' animation, explosions scripts place around their caster (#602)
+- NPCs' staff casts' animation (#516), ritual spells' animation, explosions scripts place around their caster (#602)
 
 ### Progression
 

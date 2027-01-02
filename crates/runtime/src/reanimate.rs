@@ -15,7 +15,9 @@
 //! `Resurrect` gives it.
 
 use sky_loadorder::GlobalFormId;
+use sky_records::magic::archetype;
 
+use crate::magic::MagicItem;
 use crate::runtime::Runtime;
 use crate::state::State;
 
@@ -76,6 +78,24 @@ impl Runtime {
     pub fn invisible_actors(&self) -> Vec<GlobalFormId> {
         let st = crate::natives::lock(&self.shared);
         st.magic.unseen.values().copied().collect()
+    }
+
+    /// Whether `item`, cast by `caster`, would raise the corpse `id`: it
+    /// can be raised, and the spell's level and conditions allow it.
+    pub fn would_raise(&self, item: &MagicItem, caster: GlobalFormId, id: GlobalFormId) -> bool {
+        let mut st = crate::natives::lock(&self.shared);
+        if !st.can_be_raised(id) {
+            return false;
+        }
+        let level = st.level_for_magic(id) as f32;
+        let (by, dual) = (Some(caster), item.dual_cast);
+        item.effects
+            .iter()
+            .filter(|e| e.def.archetype == archetype::REANIMATE && level <= e.magnitude)
+            .any(|e| {
+                st.conditions_pass(id, by, &e.conditions, dual)
+                    && st.conditions_pass(id, by, &e.def.conditions, dual)
+            })
     }
 
     /// The raised actors and who each serves, by actor.

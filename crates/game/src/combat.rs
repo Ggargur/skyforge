@@ -173,6 +173,7 @@ use sky_records::package::interrupt;
 
 pub mod attacks;
 mod blast;
+mod cast_graph;
 pub mod comer;
 pub mod console_strike;
 mod critical;
@@ -201,9 +202,9 @@ pub use attacks::Swing;
 use attacks::angle_between;
 pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
-    CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
-    MAX_SPELL_RANGE, NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS,
-    SpellBook, TOUCH_REACH,
+    CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown, MAX_SPELL_RANGE,
+    NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS, SpellBook,
+    TOUCH_REACH,
 };
 pub use style::{Move, Tactics};
 
@@ -970,6 +971,8 @@ pub struct Fighter {
     synced: Option<GlobalFormId>,
     /// It fights with its bow (the one drawn, or to draw).
     pub ranged: bool,
+    /// The hands its graph holds for a spell, in place of its weapon's.
+    spell_hands: Option<crate::player_graph::Hands>,
     /// The weapon it wants in hand; differing from `ranged`, it swaps.
     wants_ranged: bool,
     /// Putting one weapon away to draw the other.
@@ -1128,6 +1131,7 @@ impl Fighter {
             attack_stop_owed: false,
             synced: None,
             ranged: false,
+            spell_hands: None,
             wants_ranged: false,
             swapping: false,
             hold: 0.0,
@@ -3054,14 +3058,24 @@ impl Combat {
             // The equip clears what the graph goes back to the readied
             // weapon by: told again while it is out (a stagger or a shout
             // would end in the unarmed stance, which hears no attack).
-            if fighter.drawn
-                && fighter.phase != Phase::Sheathing
-                && let Some(a) = anim.as_deref_mut()
-            {
-                let hands = gear
-                    .map(|g| g.graph_hands(fighter.ranged))
-                    .unwrap_or_default();
-                crate::player_graph::hold_weapon(a, Some(hands));
+            if !fighter.drawn || fighter.phase == Phase::Sheathing {
+                fighter.spell_hands = None;
+            } else if let Some(a) = anim.as_deref_mut() {
+                match fighter.spell_hands {
+                    Some(h) => {
+                        for c in crate::player_graph::drawn_state(Some(h)) {
+                            if let crate::player_graph::Cmd::Var(v, x) = c {
+                                a.set_variable(v, x);
+                            }
+                        }
+                    }
+                    None => {
+                        let hands = gear
+                            .map(|g| g.graph_hands(fighter.ranged))
+                            .unwrap_or_default();
+                        crate::player_graph::hold_weapon(a, Some(hands));
+                    }
+                }
             }
             // Asked only while a stagger is followed.
             let armed = race_attacks.is_some_and(|list| {
@@ -3423,23 +3437,54 @@ impl Combat {
                     continue;
                 }
             }
+            // What its weapon does in a blow, by its style's weight.
+            let (damage, by) = match gear.and_then(|g| g.in_hand(fighter.ranged)) {
+                Some(w) => (
+                    f32::from(w.info.damage),
+                    if fighter.ranged {
+                        tactics.weight_ranged
+                    } else {
+                        tactics.weight_melee
+                    },
+                ),
+                None => (
+                    rt.actor_value(id, "unarmeddamage").unwrap_or(0.0),
+                    tactics.weight_unarmed,
+                ),
+            };
+            let weapon_score = damage * by;
             // A spell, when it knows one that helps now.
             if fighter.pause <= 0.0 {
                 let weapon_reach = reach_of(&self.gear, &self.config, rt, id, me.scale)
                     + hull::apart(ai, (id, &me), (target, &foe));
-                if self.spells.starts_cast(
-                    &self.gear,
-                    &mut self.rng,
-                    rt,
-                    id,
+                let situation = magic::Situation {
                     dist,
                     weapon_reach,
+                    weapon_score,
                     health,
-                    over,
-                ) {
+                    target,
+                    player: player_id,
+                    summoned: self.summoned.iter().any(|s| s.caster == id),
+                    corpse: &|spell| corpse_near(ai, rt, (id, me.feet), spell),
+                };
+                if self
+                    .spells
+                    .starts_cast(&self.gear, &mut self.rng, rt, id, over, &situation)
+                {
                     fighter.enter(Phase::Casting);
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
+                }
+                // It swings or shoots now: the weapon is back in hand.
+                if let Some(was) = fighter.spell_hands.take()
+                    && let Some(a) = anim.as_deref_mut()
+                {
+                    let hands = gear
+                        .map(|g| g.graph_hands(fighter.ranged))
+                        .unwrap_or_default();
+                    cast_graph::ready_hands(a, was, hands);
+                    self.weapon_changes
+                        .push((id, Some(u8::from(fighter.ranged))));
                 }
             }
             if airborne {
@@ -3606,7 +3651,12 @@ impl Combat {
             }
             // It goes on while further than this from its foe.
             let stops = reach * 0.9;
-            if dist > stops {
+            // One whose spells reach from here, and that it sees the foe
+            // from, stays. TODO(unverified): a style names no distance.
+            let holds = face.is_some()
+                && dist > stops
+                && self.spells.holds_range(rt, id, dist, weapon_score);
+            if dist > stops && !holds {
                 let foe_speed = if target == player_id {
                     self.stealth.player_speed
                 } else {
@@ -3629,7 +3679,7 @@ impl Combat {
                 continue;
             }
             ai.set_combat(id, Some(Order::Face(facing)));
-            if fighter.pause > 0.0 {
+            if holds || fighter.pause > 0.0 {
                 continue;
             }
             // A creature swings as soon as one of its attacks covers the
@@ -6101,6 +6151,26 @@ fn by_order(a: &mut Animator, event: &str) {
         "Unequip" => crate::player_graph::hold_weapon(a, None),
         _ => {}
     }
+}
+
+/// How far a caster looks for a corpse to raise.
+const CORPSE_NEAR: f32 = 1500.0;
+
+/// The nearest corpse `spell` of the NPC `caster`, at `at`, would raise:
+/// one it would not (ash, too high a level) would be tried for ever.
+fn corpse_near(
+    ai: &Ai,
+    rt: &Runtime,
+    (caster, at): (GlobalFormId, Vec3),
+    spell: &MagicItem,
+) -> Option<GlobalFormId> {
+    ai.actors()
+        .iter()
+        .filter(|a| rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+        .map(|a| (a.reference, a.feet().distance(at)))
+        .filter(|&(c, d)| d <= CORPSE_NEAR && rt.would_raise(spell, caster, c))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|c| c.0)
 }
 
 /// What a power attack with `weapon` (None: fists) of `weight` costs
