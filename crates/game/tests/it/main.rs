@@ -115,6 +115,7 @@ mod lod_real;
 mod looted_real;
 mod made_items_real;
 mod magic;
+mod magic_effects_real;
 mod magic_menu;
 mod magic_menu_real;
 mod main_menu_real;

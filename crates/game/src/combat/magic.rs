@@ -941,6 +941,8 @@ impl Combat {
         }
         spell_sound(rt, &c.item, sound_type::RELEASE, player);
         rt.spell_was_cast(player, c.item.id);
+        // A bound weapon comes into this hand.
+        rt.set_cast_hand(Some((player, hand)));
         self.deliver(
             ai,
             scales,
@@ -956,6 +958,7 @@ impl Combat {
                 seconds: None,
             },
         );
+        rt.set_cast_hand(None);
         Ok(CastReport {
             item: c.item.id,
             cost,

@@ -1326,7 +1326,13 @@ impl State {
         let gold = self.gold_form();
         let chest = def.and_then(|f| f.player_inventory);
         let stolen_to = def.and_then(|f| f.stolen_goods);
-        let held = self.inventory(me);
+        // A bound weapon ends here: kept in the chest it would outlast
+        // its spell, and so would its arrows (their script takes them).
+        if all {
+            self.sheathe_bound(me);
+        }
+        let mut held = self.inventory(me);
+        held.items.retain(|&f, _| !self.is_bound_arrow(f));
         let mut taken = Vec::new();
         let mut worn = Vec::new();
         for (&form, &count) in &held.items {

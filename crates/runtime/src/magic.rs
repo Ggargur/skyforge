@@ -118,6 +118,7 @@ use sky_records::{Alch, Ench, Mgef, RecordView, Scrl, Spel};
 
 use crate::actor_values::{HEALTH, HitOutcome, MAGICKA};
 use crate::reanimate::Raised;
+pub use crate::bound::BoundWeapon;
 use crate::scripts::ScriptAttach;
 use crate::state::{Command, State};
 
@@ -833,6 +834,11 @@ pub(crate) struct MagicData {
     /// Whether the effect whose conditions are being checked came from a
     /// dual cast.
     effect_dual: bool,
+    /// The weapons bound spells put in hands ([`crate::bound`]).
+    pub(crate) bound: Vec<BoundWeapon>,
+    /// Who casts with which hand, while the cast goes out
+    /// ([`State::set_cast_hand`]).
+    pub(crate) cast_hand: Option<(GlobalFormId, usize)>,
     /// Seconds until the conditions are checked again.
     recheck_in: f32,
     /// Kept between frames so that a tick allocates nothing.
@@ -860,6 +866,7 @@ impl MagicData {
         self.hands.remove(&id);
         self.poisons.remove(&id);
         self.regen_wait.remove(&id);
+        self.bound.retain(|b| b.actor != id);
     }
 
     /// Drops what was read of `ids` (forms made at play, read again from
@@ -898,6 +905,8 @@ pub struct MagicSnapshot {
     /// The effects (by id) that came from a dual cast, sorted: what
     /// `EffectWasDualCast` tells of them.
     pub dual_effects: Vec<u32>,
+    /// The bound weapons in hands, by their effects' ids.
+    pub bound: Vec<BoundWeapon>,
 }
 
 impl MagicSnapshot {
@@ -914,6 +923,7 @@ impl MagicSnapshot {
             .flat_map(|(_, l)| l.iter().map(|e| e.id))
             .collect();
         self.dual_effects.retain(|id| kept.contains(id));
+        self.bound.retain(|b| kept.contains(&b.effect));
     }
 }
 
@@ -933,6 +943,7 @@ impl MagicData {
             hands,
             poisons,
             dual_effects,
+            bound,
             // Made again from the effects.
             raised: _,
             objects: _,
@@ -947,6 +958,7 @@ impl MagicData {
             // Casting is not saved: nobody holds a cast across a load.
             dual_casting: _,
             effect_dual: _,
+            cast_hand: _,
             recheck_in: _,
             scratch: _,
             // Read from the load order; set by the game.
@@ -975,6 +987,7 @@ impl MagicData {
                 d.sort_unstable();
                 d
             },
+            bound: bound.clone(),
         }
     }
 }
@@ -999,6 +1012,8 @@ impl State {
         m.built.clear();
         m.dual_effects.clear();
         m.dual_casting.clear();
+        m.bound.clear();
+        m.cast_hand = None;
         m.effect_dual = false;
         m.events.clear();
         m.requests.clear();
@@ -1064,6 +1079,13 @@ impl State {
             .iter()
             .copied()
             .filter(|id| seen.contains(id))
+            .collect();
+        // A weapon of an effect that was kept; the inventory has it.
+        self.magic.bound = snap
+            .bound
+            .iter()
+            .copied()
+            .filter(|b| seen.contains(&b.effect))
             .collect();
         self.magic.abilities = snap.abilities.iter().copied().take(MAX_AFFECTED).collect();
         for &(actor, hands) in snap.hands.iter().take(MAX_AFFECTED) {
@@ -2308,6 +2330,13 @@ impl State {
                     limit,
                 });
             }
+            if fresh
+                && def.archetype == archetype::BOUND_WEAPON
+                && let Some(weapon) = def.associated
+            {
+                let id = self.magic.next_id;
+                self.bind_weapon(id, c.target, weapon, c.item.id, c.item.dual_cast);
+            }
             if fresh {
                 if def.hostile() && !hit_sent && def.flags & MGEF_NO_HIT_EVENT == 0 {
                     hit_sent = true;
@@ -2564,10 +2593,24 @@ impl State {
         if !self.magic.active.contains_key(&target) && self.magic.active.len() >= MAX_AFFECTED {
             return false;
         }
+        // A bound weapon in the other hand stays: one can be cast into
+        // each (UESP "Skyrim:Bound Weapon").
+        let other_hand: Vec<u32> = if def.archetype == archetype::BOUND_WEAPON {
+            let left = self.bound_left(target, e.source, false);
+            let mine = self.magic.bound.iter().filter(|b| b.actor == target);
+            mine.filter(|b| !b.both && b.left != left)
+                .map(|b| b.effect)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let list = self.magic.active.entry(target).or_default();
-        let same = list
-            .iter()
-            .position(|o| o.source == e.source && o.index == e.index && o.caster == e.caster);
+        let same = list.iter().position(|o| {
+            o.source == e.source
+                && o.index == e.index
+                && o.caster == e.caster
+                && !other_hand.contains(&o.id)
+        });
         if let Some(i) = same {
             if e.concentration && list[i].concentration {
                 // Kept up: the same effect goes on.
@@ -2611,6 +2654,7 @@ impl State {
         self.magic.built.remove(&e.id);
         self.magic.dual_effects.remove(&e.id);
         self.raise_ended(e.id);
+        self.unbind_weapon(e.id);
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
             o.ended = Some(now);
@@ -2820,6 +2864,7 @@ impl State {
             self.magic.recheck_in = CONDITION_RECHECK;
             self.recheck_conditions();
         }
+        self.check_bound();
         if self.magic.active.is_empty() {
             return;
         }

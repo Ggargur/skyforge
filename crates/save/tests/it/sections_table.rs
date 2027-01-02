@@ -383,6 +383,17 @@ fn full_save() -> SaveGame {
         charges: vec![(f(1), f(17), 20.0)],
         poisons: vec![(f(1), f(18))],
         dual_effects: vec![1],
+        bound: vec![sky_runtime::magic::BoundWeapon {
+            effect: 1,
+            actor: f(1),
+            weapon: f(19),
+            both: true,
+            left: false,
+            items: [Some(f(20)), None],
+            spells: [None, Some(f(16))],
+            shield: Some(f(21)),
+            ammo: None,
+        }],
     };
     // `MARK`
     rt.markers = sky_runtime::markers::MarkerSnapshot {
@@ -711,7 +722,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
     (*b"HARV", 1, 5, 0xc707cec7b25cf739),
     (*b"INVT", 3, 69, 0x99f110501b2dfc77),
-    (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
+    (*b"MAGI", 1, 96, 0xc0498df9d1cbc3c6),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
     (*b"NATV", 1, 25, 0x93fcc5154aa19ee2),
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),

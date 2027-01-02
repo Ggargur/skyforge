@@ -42,6 +42,19 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     });
     // Appended: the effects that came from a dual cast.
     w.list(&m.dual_effects, |w, &id| w.u32(id));
+    // Appended: the bound weapons in hands.
+    w.records(&m.bound, |w, b| {
+        w.u32(b.effect);
+        w.form(b.actor);
+        w.form(b.weapon);
+        w.bool(b.both);
+        w.bool(b.left);
+        for f in [b.items[0], b.items[1], b.spells[0], b.spells[1]] {
+            w.opt_form(f);
+        }
+        w.opt_form(b.shield);
+        w.opt_form(b.ammo);
+    });
 }
 
 /// Reads `MAGI` into `s` (a save without it has no effects on anyone).
@@ -52,6 +65,7 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
 /// twice and a negative charge are refused.
 pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
     let s = &mut save.runtime;
+    use sky_runtime::magic::BoundWeapon;
     use sky_runtime::magic::{ActiveEffect, MAX_AFFECTED, MAX_CHARGES, MAX_EFFECTS};
     let number = |x: f32, what: &str| {
         if x.is_finite() {
@@ -201,6 +215,38 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         .flat_map(|(_, l)| l.iter().map(|e| e.id))
         .collect();
     dual_effects.retain(|id| listed.contains(id));
+    // Appended after the dual casts: a save without it binds nothing.
+    let mut bound = if r.at_end() {
+        Vec::new()
+    } else {
+        r.records_some(|r| {
+            let effect = r.u32()?;
+            let actor = r.form()?;
+            let weapon = r.form()?;
+            let both = r.bool()?;
+            let left = r.bool()?;
+            let mut held = [None; 6];
+            for h in &mut held {
+                *h = r.opt_form()?;
+            }
+            Ok(actor.zip(weapon).map(|(actor, weapon)| BoundWeapon {
+                effect,
+                actor,
+                weapon,
+                both,
+                left,
+                items: [held[0], held[1]],
+                spells: [held[2], held[3]],
+                shield: held[4],
+                ammo: held[5],
+            }))
+        })?
+    };
+    bound.sort_unstable_by_key(|b| b.effect);
+    if bound.windows(2).any(|w| w[0].effect == w[1].effect) {
+        return Err(Error::Corrupt("a bound weapon twice".into()));
+    }
+    bound.retain(|b| listed.contains(&b.effect));
     s.magic = sky_runtime::magic::MagicSnapshot {
         next_id,
         effects,
@@ -209,6 +255,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         charges,
         poisons,
         dual_effects,
+        bound,
     };
     Ok(())
 }

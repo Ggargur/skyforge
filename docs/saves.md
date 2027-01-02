@@ -120,7 +120,8 @@ dropped and reported.
 - the plants harvested, by reference (section `HARV`; a save without it has
   them all whole); see [Items](items.md#harvesting);
 - magic: the effects on actors and their time left, abilities applied, the
-  spells in hands and poisons on weapons (section
+  spells in hands, poisons on weapons and the
+  bound weapons with what they took the place of (section
   `MAGI`); the summoned creatures, their casters and their time left
   (section `SUMN`, the creatures themselves are references made at play; a
   save without it has no summons); shouts: the words of power learned and unlocked, the shout in
