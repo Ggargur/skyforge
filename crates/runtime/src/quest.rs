@@ -286,12 +286,7 @@ impl QuestDef {
                 named: q.full.is_some(),
                 data: q.data.unwrap_or_default(),
                 dialogue_conditions: conds(&q.dialogue_conditions),
-                // TODO(unverified): the story manager has no VM here, so
-                // `GetVMQuestVariable` (629) is left out, as if it passed.
-                story_conditions: conds(&q.story_conditions)
-                    .into_iter()
-                    .filter(|c| c.function != 629)
-                    .collect(),
+                story_conditions: conds(&q.story_conditions),
                 stages: q
                     .stages
                     .iter()

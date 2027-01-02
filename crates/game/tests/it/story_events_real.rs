@@ -77,3 +77,32 @@ fn only_family_of_the_one_struck_is_taken_for_a_relative() {
     assert!(rt.start_quest_with_event(ASSAULT, &assault(JORA)));
     assert_eq!(rt.alias_ref(ASSAULT, RELATIVE), Some(LORTHEIM));
 }
+
+/// Faralda's test at the College: its node asks MG01's script variables,
+/// which the story manager reads without the VM.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_shout_is_heard_by_the_node_that_reads_script_variables() {
+    const MG01: GlobalFormId = GlobalFormId(0x0001_F251);
+    const SHOUT_UPDATE: GlobalFormId = GlobalFormId(0x000B_812E);
+    const UNRELENTING_FORCE: GlobalFormId = GlobalFormId(0x0001_3E09);
+    let Some(mut r) = start(Place::Cell("RiverwoodRiverwoodTrader"), |c| c.fly = true) else {
+        return;
+    };
+    r.wait(2);
+    assert!(rt(&mut r).start_quest(MG01));
+    r.wait(1);
+    let player = rt(&mut r).player();
+    rt(&mut r).spell_was_cast(player, UNRELENTING_FORCE);
+    let heard = |r: &mut Headless| rt(r).quest_story_event(SHOUT_UPDATE).is_some();
+    assert!(!heard(&mut r), "nobody waits for a shout yet");
+    let vm = rt(&mut r).vm_mut();
+    for name in ["::ShoutTrigger_var", "::WaitingForShout_var"] {
+        let on = sky_runtime::form_handle(MG01);
+        let one = sky_papyrus::Value::Int(1);
+        assert!(vm.set_variable(on, "MG01QuestScript", name, one), "{name}");
+    }
+    r.wait(1);
+    rt(&mut r).spell_was_cast(player, UNRELENTING_FORCE);
+    assert!(heard(&mut r));
+}
