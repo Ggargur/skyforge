@@ -267,6 +267,22 @@ fn jail_gives_each_hand_back_the_copy_it_held() {
 }
 
 #[test]
+fn jail_takes_the_stolen_plain_one_and_leaves_the_improved_one() {
+    let (mut rt, faction, [sword, ..]) = arrested();
+    let player = rt.player();
+    // An own one beside the stolen one, in the hand and used.
+    rt.add_item(player, sword, 1);
+    assert!(rt.set_hand(player, 1, Some(sword)));
+    assert!(rt.use_hand_charge(player, 1, sword, 100.0, 30.0));
+    rt.send_player_to_jail(faction, false, false);
+    assert_eq!(rt.item_count(chest(STOLEN_CHEST), sword), 1);
+    assert_eq!(rt.inventory(chest(STOLEN_CHEST)).stolen_count(sword), 1);
+    assert_eq!(rt.item_count(player, sword), 1);
+    assert_eq!(rt.inventory(player).stolen_count(sword), 0);
+    assert_eq!(rt.hand_charge(player, 1, sword, 100.0), 70.0);
+}
+
+#[test]
 fn a_script_that_asks_for_no_inventory_loses_only_the_stolen_goods() {
     let (mut rt, faction, [sword, potion, _]) = arrested();
     let player = rt.player();
