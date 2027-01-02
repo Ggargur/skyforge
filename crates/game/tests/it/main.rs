@@ -186,6 +186,7 @@ mod talk_real;
 mod talking_objects_real;
 mod test_layout;
 mod textures_real;
+mod torch_real;
 mod traps_casting_real;
 mod traps_firing_real;
 mod traps_moving_real;

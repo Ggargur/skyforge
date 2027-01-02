@@ -439,6 +439,20 @@ impl<O: AudioOut> GameAudio<O> {
         }
     }
 
+    /// Starts the sound `id` at `position` and returns its voice, to move
+    /// and stop a loop by; None while its descriptor is still being read.
+    pub fn start_at(&mut self, id: GlobalFormId, position: Vec3) -> Option<VoiceId> {
+        let def = self.bank.sound(id)?;
+        play(
+            &mut self.out,
+            &mut self.bank,
+            &mut self.rng,
+            &def,
+            Some(position),
+            0.0,
+        )
+    }
+
     /// [`play_at`](Self::play_at) for a sound with no place: a menu's.
     pub fn play_ui(&mut self, id: GlobalFormId) {
         if self.start_ui(id).is_none() && self.queued.len() < MAX_QUEUED {
