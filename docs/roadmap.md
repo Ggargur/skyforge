@@ -97,7 +97,7 @@ Open:
 - On from the Jarl's hearing: his orders, the reward and Farengar (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules: perk activation choices, OnHit on objects, TranslateTo, deferred kill, line of sight in conditions (#516)
+- Quest item and script rules: perk activation choices, OnHit on objects, deferred kill, line of sight in conditions (#516)
 - Story events not sent yet (bodies found, hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -110,11 +110,13 @@ Done:
 - All opcodes, scheduler, snapshots
 - Actors, references, actor values, outfits, resets, line of sight, camera shake, effects, scripted controls
 - What a script places has its scripts at once; `Delete` takes away what was made in game
-- Critters appear and can be caught
+- Critters appear, fly and swim, and can be caught
+- `TranslateTo`, `SplineTranslateTo` and `StopTranslation`, saved, with their events
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
-- Critters stay where they appear: no translation, flight from actors or plant nodes (#696)
+- Critters have no wing or fin animation, and fish do not school (#696)
+- Actors are not translated, and a water activator that moves (Blindsighted's flood) is not water to swim in (#516)
 
 ### Physics
 

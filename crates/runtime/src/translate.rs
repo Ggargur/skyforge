@@ -248,7 +248,8 @@ impl State {
             } else {
                 0.0
             },
-            speed: speed.min(MAX_COORD),
+            // `min` would turn a NaN into a speed.
+            speed: if speed > MAX_COORD { MAX_COORD } else { speed },
             // A negative cap "causes unpredictable rotation": none.
             max_turn: max_turn.to_radians().clamp(0.0, MAX_COORD),
             elapsed: 0.0,
