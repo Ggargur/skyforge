@@ -1237,8 +1237,8 @@ impl Runtime {
         // Before anything of an old run goes on.
         self.reset_scripts();
         let due = lock(&self.shared).due_updates();
-        for (handle, script, event) in due {
-            self.vm.send_event_to(handle, &script, event, vec![]);
+        for (handle, event) in due {
+            self.vm.send_event(handle, event, vec![]);
         }
         lock(&self.shared).refresh_script_values(&self.vm);
         let waited = lock(&self.shared).due_activations();

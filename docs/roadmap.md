@@ -93,9 +93,11 @@ Done:
 - In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
 - `MQ104` plays from the Jarl's hall to the dragon's soul and the first shout, from a start set by the console; the walk to the tower was not watched (#288)
 - `MQ104` ends and `MQ105` plays up High Hrothgar's trials to the horn's objective, from a start set by the console; the etched tablets can be read (#288)
+- From the tomb of Ustengrav through the Riverwood inn and Kynesgrove's dragon to `MQ201`'s errand, from starts set by the console (#288)
 
 Open:
 - The Greybeards stay in the courtyard after the trials: a patrol does not lead through a load door (#288)
+- The horn's return to High Hrothgar and the ceremony are not played (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules: perk activation choices, OnHit on objects, deferred kill, line of sight in conditions (#516)
