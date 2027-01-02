@@ -634,6 +634,19 @@ impl Queries for StateQueries<'_> {
     fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
         self.st.relationship_rank(a, b).unwrap_or(0)
     }
+    fn has_association(
+        &mut self,
+        a: GlobalFormId,
+        b: GlobalFormId,
+        association: GlobalFormId,
+    ) -> bool {
+        self.st
+            .bond(a, b)
+            .is_some_and(|r| r.association == Some(association))
+    }
+    fn has_family_relationship(&mut self, a: GlobalFormId, b: GlobalFormId) -> bool {
+        self.st.bond(a, b).is_some_and(|r| r.family)
+    }
     fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
         self.st.friend_hit_count(actor)
     }

@@ -96,7 +96,7 @@ use sky_records::social::{
 use sky_records::{Fact, RecordView};
 
 use crate::inventory::{HAND_LEFT, HAND_RIGHT, MAX_COUNT};
-use crate::state::State;
+use crate::state::{Command, State};
 use sky_world::actors::{ActorRecords, Form};
 
 /// Factions with a bounty, and crimes remembered, at most.
@@ -519,7 +519,7 @@ pub(crate) struct CrimeData {
     /// ([`State::take_murders`]).
     murders: Vec<GlobalFormId>,
     /// Victims of reported murders whose death the story manager has not
-    /// heard of yet (it does in the same frame).
+    /// heard of yet: only those whose `Command::Died` still waits.
     reported_murders: Vec<GlobalFormId>,
     /// The sentence the player serves.
     pub(crate) sentence: Option<Sentence>,
@@ -1147,7 +1147,13 @@ impl State {
         if !self.mod_crime_gold(faction, gold as i32, kind.violent()) {
             return None;
         }
+        // Only while the story manager has yet to hear of the death: a
+        // script's `Kill` is handled before the murder is reported.
         if let (CrimeKind::Murder, Some(v)) = (kind, victim)
+            && self
+                .commands
+                .iter()
+                .any(|c| matches!(c, Command::Died { actor, .. } if *actor == v))
             && self.crime.reported_murders.len() < MAX_CRIME_EVENTS
         {
             self.crime.reported_murders.push(v);

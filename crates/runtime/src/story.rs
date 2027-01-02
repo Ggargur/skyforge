@@ -48,10 +48,13 @@
 //! (the masters hold 576 for the town scene quests the CK shows as 24);
 //! they are divided by 24 and compared with the game clock in hours.
 //!
-//! TODO(unverified): the `O1` event member of events other than `CRFT`
-//! (42 `SCEN` and 5 `QUST` conditions of the masters read it);
-//! `XNAM` is the maximum of running quests when it is not 0 (the flag that
-//! turns it on is not known); //!
+//! The `O1` event member is answered for `CRFT` only: the 42 `SCEN` and
+//! 5 `QUST` conditions of the masters that read it all belong to `CRFT`
+//! quests.
+//!
+//! TODO(unverified): `XNAM` is the maximum of running quests when it is not
+//! 0 (the flag that turns it on is not known).
+//!
 //! # Actor dialogue
 //!
 //! The `ADIA` event ("an NPC initiates a random conversation with another
