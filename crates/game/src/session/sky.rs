@@ -121,7 +121,16 @@ impl<A: AudioOut> Session<A> {
             "sky: climate {}, weather {}, hour {:.2}",
             data.climate.edid, data.weather.edid, self.clock.hour
         );
-        self.sky = Some(Sky::new(data.clone(), self.clock));
+        // The sky left on going in is taken up again, with the weathers
+        // it has read: a new one shows the climate's default until the
+        // weather of the day is read.
+        self.sky = Some(match self.sky_left.take() {
+            Some((left, mut sky)) if left == ws => {
+                sky.resume(self.clock);
+                sky
+            }
+            _ => Sky::new(data.clone(), self.clock),
+        });
         self.sky_assets = Some(Arc::clone(read));
         self.sky_loaded = false;
         self.sky_ws = Some(ws);
@@ -132,6 +141,7 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn leave_sky(&mut self) {
         if let Some(sky) = self.sky.take() {
             self.clock = sky.clock;
+            self.sky_left = self.sky_ws.map(|ws| (ws, sky));
         }
         self.sky_assets = None;
         self.sky_ws = None;

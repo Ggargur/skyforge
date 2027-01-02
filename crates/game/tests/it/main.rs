@@ -208,6 +208,7 @@ mod view_real;
 mod viewer_saves_real;
 mod voices_near_real;
 mod walk_away_real;
+mod weather_door_real;
 mod water;
 mod water_real;
 mod whirlwind_real;
