@@ -57,6 +57,13 @@ impl State {
             return false;
         };
         *held = Some(killer);
+        // It reads as dead by its health, which the scripts ask.
+        if let Some(s) = self
+            .actor_values(actor)
+            .and_then(|v| v.entry(crate::actor_values::HEALTH))
+        {
+            s.damage = -s.maximum().max(0.0);
+        }
         true
     }
 

@@ -1336,6 +1336,8 @@ fn a_deferred_kill_dies_when_it_ends() {
     let player = rt.player();
     call(&mut rt, guard(), "StartDeferredKill", vec![]);
     rt.damage_health(gid(GUARD), Some(player), 1e30);
+    rt.script_kill(gid(GUARD));
+    assert!(!rt.is_bleeding_out(gid(GUARD)));
     assert!(!rt.kill(gid(GUARD), Some(player)));
     assert!(!rt.is_dead(gid(GUARD)));
     assert!(rt.actor_value(gid(GUARD), "health") <= Some(0.0));

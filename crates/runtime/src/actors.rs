@@ -1003,13 +1003,6 @@ impl State {
     /// is off): as [`Self::kill`] otherwise. Returns whether it died now.
     pub fn die(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
         if self.hold_death(actor, killer) {
-            // It reads as dead by its health, which the scripts ask.
-            if let Some(s) = self
-                .actor_values(actor)
-                .and_then(|v| v.entry(crate::actor_values::HEALTH))
-            {
-                s.damage = -s.maximum().max(0.0);
-            }
             return false;
         }
         if !self.set_dead(actor, true) {

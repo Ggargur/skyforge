@@ -433,7 +433,8 @@ impl State {
     /// A form that is not a race changes nothing.
     pub(crate) fn set_player_look(&mut self, look: Look) -> bool {
         let player = self.player;
-        if self.race_info(look.race).is_none() {
+        // Not under a switched race: the gifts moved are that one's.
+        if self.race_switch.race.is_some() || self.race_info(look.race).is_none() {
             return false;
         }
         let was = self.actor_race(player);

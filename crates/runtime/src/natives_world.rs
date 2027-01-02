@@ -449,6 +449,10 @@ impl State {
     /// `Kill`'s rule, the console's `kill` too: one that survives it goes
     /// down instead.
     pub(crate) fn script_kill(&mut self, id: GlobalFormId, killer: Option<GlobalFormId>) {
+        // One held neither dies nor goes down yet.
+        if self.hold_death(id, killer) {
+            return;
+        }
         if !self.kill(id, killer) && !self.is_dead(id).unwrap_or(false) {
             self.go_down(id);
         }
