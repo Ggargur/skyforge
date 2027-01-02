@@ -3883,6 +3883,7 @@ mod tests {
                 flags: 0,
             };
             nav.add(Arc::new(NavMeshData {
+                room: None,
                 id: GlobalFormId(500 + i as u64),
                 vertices: vec![
                     at(x0, -1000.0),

@@ -1407,6 +1407,7 @@ mod tests {
     fn floor() -> NavWorld {
         let mut w = NavWorld::new();
         w.add(Arc::new(NavMeshData {
+            room: None,
             id: GlobalFormId::new(0, 1),
             vertices: vec![
                 Vec3::new(-1000.0, -1000.0, 0.0),

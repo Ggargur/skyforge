@@ -366,3 +366,23 @@ fn one_staggered_while_getting_up_still_draws_soon() {
     }
     panic!("not armed: {}", r.console("ai 91918"));
 }
+
+/// From Warmaidens' upper floor to a foe on the shop floor: the two floors'
+/// navmeshes have no edge link, only a seam at the foot of the stairs.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fighter_upstairs_finds_the_way_down() {
+    let Some(mut r) = warmaidens() else { return };
+    settle(&mut r, ULFBERTH, 90);
+    assert!(feet(&r, ULFBERTH).z > 300.0, "not upstairs");
+    let rt = r.session.runtime().expect("runtime");
+    let below = rt.position(rt.player()).expect("placed")[2];
+    attack(&mut r, ULFBERTH);
+    for _ in 0..30 * SECOND {
+        r.wait(1);
+        if feet(&r, ULFBERTH).z < below + 32.0 {
+            return;
+        }
+    }
+    panic!("still upstairs: {}", r.console("ai d15b0"));
+}

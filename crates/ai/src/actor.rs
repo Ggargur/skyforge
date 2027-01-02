@@ -3340,6 +3340,7 @@ mod tests {
     fn a_step_aside_stays_on_the_navmesh() {
         let mut nav = NavWorld::new();
         nav.add(Arc::new(NavMeshData {
+            room: None,
             id: GlobalFormId(1),
             vertices: vec![Vec3::ZERO, Vec3::X * 300.0, Vec3::Y * 300.0],
             triangles: vec![NavTri {
@@ -3362,6 +3363,7 @@ mod tests {
         let corner = |i: u32| Vec3::new((i / 2) as f32, (i % 2) as f32, 0.0) * 200.0;
         let mut nav = NavWorld::new();
         nav.add(Arc::new(NavMeshData {
+            room: None,
             id: GlobalFormId(1),
             vertices: (0..10).map(corner).collect(),
             triangles: (0..8)

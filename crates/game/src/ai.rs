@@ -3929,6 +3929,7 @@ mod tests {
 
     fn empty_mesh(id: u32) -> Arc<NavMeshData> {
         Arc::new(NavMeshData {
+            room: None,
             id: GlobalFormId::new(0, id),
             vertices: Vec::new(),
             triangles: Vec::new(),

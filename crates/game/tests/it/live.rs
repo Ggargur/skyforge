@@ -209,6 +209,7 @@ fn floor_mesh(id: u32, origin: Vec3, n: u32) -> NavMeshData {
         }
     }
     NavMeshData {
+        room: None,
         id: gid(id),
         vertices,
         triangles,
