@@ -107,16 +107,21 @@ pub(crate) struct Barks {
     /// Actors that turned to run while saying a line of their own: they
     /// cry out when it ends.
     owed_flee: BTreeSet<GlobalFormId>,
+    /// Seconds before the player's deeds are remarked on again
+    /// ([`crate::remarks`]).
+    pub(crate) remark_wait: f32,
 }
 
 impl Barks {
     pub fn clear(&mut self) {
         self.paused.clear();
         self.owed_flee.clear();
+        self.remark_wait = 0.0;
     }
 
     /// Lets `dt` seconds pass.
     pub fn tick(&mut self, dt: f32) {
+        self.remark_wait = (self.remark_wait - dt).max(0.0);
         self.paused.retain(|_, left| {
             *left -= dt;
             *left > 0.0

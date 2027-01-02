@@ -1421,6 +1421,9 @@ fn function(
             Some(s) => b(q.offers_services_now(s)?),
             None => 0.0,
         },
+        // `IsSmallBump`: only the masters' bump remarks ask it, and the
+        // host's bumps are all walk-ins (CK wiki "IsSmallBump").
+        274 => b(on.is_some()),
         314 => match on {
             Some(s) => b(q.is_victim(s)?),
             None => 0.0,

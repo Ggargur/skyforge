@@ -53,3 +53,39 @@ fn the_player_says_as_many_words_as_the_shout_uses() {
         ["_shout01a_", "_shout01b_", "_shout03_"]
     );
 }
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_blade_swung_near_is_remarked_on_once() {
+    let timed = |c: &mut sky_game::session::SessionConfig<FakeAudio>| {
+        c.audio = Some(Box::new(FakeAudio::timed));
+    };
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), timed) else {
+        return;
+    };
+    r.wait(60);
+    let me = r.session.runtime().expect("runtime").player();
+    let who = r.session.ai().expect("ai").driver.ai.actors()[0].reference;
+    assert_ne!(who, me);
+    // Beside her, in her sight.
+    let ai = r.session.ai_mut().expect("ai");
+    let near = ai.driver.ai.actor(who).expect("one").feet();
+    let feet = r.feet();
+    let ai = r.session.ai_mut().expect("ai");
+    ai.driver.ai.teleport(who, feet + (near - feet).normalize_or(glam::Vec3::X) * 120.0);
+    // Their hellos over.
+    r.wait(900);
+    let heard = r.session.audio().expect("audio").out.played.len();
+    let rt = r.session.runtime().expect("runtime");
+    rt.remark_on_player(sky_runtime::remarks::Deed::Swing);
+    rt.remark_on_player(sky_runtime::remarks::Deed::Swing);
+    r.wait(120);
+    // Their hellos are said; the one voice after the two swings is the
+    // remark, whose words `DialogueGenericSwingMelee` shares.
+    let played = &r.session.audio().expect("audio").out.played[heard..];
+    let voices = played
+        .iter()
+        .filter(|(_, p)| p.to_ascii_lowercase().starts_with("sound/voice/"))
+        .count();
+    assert_eq!(voices, 1, "{played:?}");
+}

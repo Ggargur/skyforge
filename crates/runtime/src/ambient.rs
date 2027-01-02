@@ -255,6 +255,9 @@ pub(crate) struct Ambient {
     /// `PKDT` interrupt flags by package (record data; None for one that
     /// cannot be read).
     package_flags: BTreeMap<GlobalFormId, Option<u16>>,
+    /// The actors listed last, for what the player does between looks
+    /// ([`crate::remarks`]).
+    pub(crate) near: Vec<Nearby>,
     /// The pauses of the barks of events ([`crate::barks`]).
     pub(crate) barks: crate::barks::Barks,
 }
@@ -276,6 +279,7 @@ impl Ambient {
         self.speaking.clear();
         self.overrides.clear();
         self.package_flags.clear();
+        self.near.clear();
         self.barks.clear();
     }
 
@@ -452,6 +456,12 @@ impl State {
         // Nobody speaks to the player, or near, while it talks to someone.
         if self.dialogue.with.is_some() {
             return;
+        }
+        let now = &nearby[..nearby.len().min(MAX_ACTORS)];
+        let bumped = crate::remarks::bumped(&self.ambient.near, now);
+        self.ambient.near = now.to_vec();
+        if let Some(actor) = bumped {
+            self.remark_on(crate::remarks::Deed::Bump(actor));
         }
         self.social_update(dt, nearby);
         for n in nearby.iter().take(MAX_ACTORS) {

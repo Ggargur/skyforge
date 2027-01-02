@@ -500,6 +500,7 @@ mod quest_targets;
 pub mod ragdoll;
 mod reanimate;
 pub mod regard;
+pub mod remarks;
 mod runtime;
 mod runtime_items;
 pub mod said_by;

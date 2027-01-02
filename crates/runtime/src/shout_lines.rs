@@ -70,6 +70,9 @@ impl crate::Runtime {
             }
         }
         st.dialogue.shouting = None;
+        if !breath && shouter == st.player {
+            st.remark_on(crate::remarks::Deed::Shout);
+        }
     }
 }
 

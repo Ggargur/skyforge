@@ -99,6 +99,12 @@ pub const SUBTYPE_VOICE_START_SHORT: [u8; 4] = *b"VPSS";
 pub const SUBTYPE_VOICE_START_LONG: [u8; 4] = *b"VPSL";
 pub const SUBTYPE_VOICE_END_SHORT: [u8; 4] = *b"VPES";
 pub const SUBTYPE_VOICE_END_LONG: [u8; 4] = *b"VPEL";
+/// Remarks on what the player does (CK wiki "Misc Tab").
+pub const SUBTYPE_PLAYER_SHOUT: [u8; 4] = *b"PCSH";
+pub const SUBTYPE_BUMP: [u8; 4] = *b"ACAC";
+pub const SUBTYPE_DRAWN_BOW: [u8; 4] = *b"PIRN";
+pub const SUBTYPE_SWING: [u8; 4] = *b"SWMW";
+pub const SUBTYPE_SHOOT_BOW: [u8; 4] = *b"FIWE";
 /// Shared infos: responses other topics reuse through `INFO` `DNAM`.
 pub const SUBTYPE_SHARED_INFO: [u8; 4] = *b"IDAT";
 
