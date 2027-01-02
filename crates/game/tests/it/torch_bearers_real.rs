@@ -40,7 +40,9 @@ fn one_who_carries_a_torch_takes_it_out_at_night_and_puts_it_away() {
     let ai = &r.session.ai().expect("ai").driver;
     let person = |id| {
         ai.animator(id).is_some()
-            && clips(&r.session, id).iter().any(|c| c.contains("actors/character/"))
+            && clips(&r.session, id)
+                .iter()
+                .any(|c| c.contains("actors/character/"))
     };
     let who = (ai.ai.actors().iter())
         .find(|a| a.pose().is_none() && person(a.reference))

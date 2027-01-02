@@ -291,9 +291,7 @@ impl<A: AudioOut> Session<A> {
         let mut lighting = self.lighting.clone();
         // Others' torches stand with the placed lights, the nearest first.
         lighting.points.extend(self.play.bearers.lights());
-        lighting.points = self
-            .selector
-            .select(&lighting.points, self.camera.position);
+        lighting.points = self.selector.select(&lighting.points, self.camera.position);
         // First, so the renderer's limit of lights cannot drop it.
         if let Some(light) = &self.play.torch.flame.light {
             lighting.points.insert(0, *light);

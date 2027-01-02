@@ -2036,7 +2036,10 @@ impl AiDriver {
                 }
             }
             None => {
-                let shield = self.combat.gear(actor).is_some_and(|g| g.shield().is_some());
+                let shield = self
+                    .combat
+                    .gear(actor)
+                    .is_some_and(|g| g.shield().is_some());
                 let left = if shield { HAND_SHIELD } else { 0 };
                 a.set_variable("iLeftHandType", f32::from(left));
                 a.send_event("torchUnequip");

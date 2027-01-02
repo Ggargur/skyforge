@@ -45,8 +45,8 @@ use super::Session;
 use crate::adapt::actor_key;
 use crate::audio::{AudioOut, GameAudio};
 use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
-use crate::travel::SpaceKey;
 use crate::sink::SceneSink;
+use crate::travel::SpaceKey;
 
 /// The id the player's torch is drawn under; others' follow it.
 const DRAW_KEY: u64 = 0xAD << 56;
@@ -325,12 +325,15 @@ impl<A: AudioOut> Session<A> {
         for (&id, b) in &mut bearers.held {
             let actor = ai.driver.ai.actor(id).map(|a| (a.feet(), a.pose()));
             let still = !b.equipped || rt.equipped_item_type(id, HAND_LEFT) == 11;
-            let on_furniture =
-                actor.is_some_and(|a| a.1.is_some_and(|p| p.0 != MarkerUse::Stand));
+            let on_furniture = actor.is_some_and(|a| a.1.is_some_and(|p| p.0 != MarkerUse::Stand));
             let (drawn, free) = ai.driver.combat.torch_hand(id);
             let (Some((feet, _)), true) = (
                 actor,
-                still && !on_furniture && free && !rt.is_dead(id) && !rt.is_disabled(id)
+                still
+                    && !on_furniture
+                    && free
+                    && !rt.is_dead(id)
+                    && !rt.is_disabled(id)
                     && !rt.magic_flags(id).paralyzed,
             ) else {
                 // It is gone from the shown cells, or the hand is taken.
@@ -347,7 +350,8 @@ impl<A: AudioOut> Session<A> {
             if !b.equipped {
                 out.insert(id, b.base);
             }
-            ai.driver.hold_torch(id, Some((drawn, b.told != Some(drawn))));
+            ai.driver
+                .hold_torch(id, Some((drawn, b.told != Some(drawn))));
             b.told = Some(drawn);
             let hand = scene
                 .actor_node_world(&actor_key(id), HAND_NODE)
@@ -439,7 +443,8 @@ impl<A: AudioOut> Session<A> {
                 (b.base, b.equipped) = (base, equipped);
                 continue;
             }
-            let free = (0..MAX_BEARERS as u64).find(|s| bearers.held.values().all(|b| b.slot != *s));
+            let free =
+                (0..MAX_BEARERS as u64).find(|s| bearers.held.values().all(|b| b.slot != *s));
             if let Some(slot) = free {
                 bearers.held.insert(
                     id,
