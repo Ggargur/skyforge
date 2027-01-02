@@ -494,6 +494,7 @@ mod tests {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }
     }
 

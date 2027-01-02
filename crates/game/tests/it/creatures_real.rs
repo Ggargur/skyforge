@@ -193,3 +193,50 @@ fn every_creature_idles_walks_and_turns() {
     );
     assert!(failures.is_empty(), "{} failures", failures.len());
 }
+
+struct NoQueries;
+impl sky_conditions::Queries for NoQueries {}
+
+/// Idles of markers that loop and that `IdleStop` does not end: who
+/// leaves the marker walks, and does not glide along asleep. One struck
+/// down in its idle is not stood up.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn who_leaves_an_idle_marker_gets_up_and_walks() {
+    let Some(d) = data() else { return };
+    let dir = PathBuf::from(std::env::var_os("SKYRIM_DATA").expect("set"));
+    let sources = sky_game::load::Sources::from_data(&dir, None, None).expect("sources");
+    let tree = sky_game::idles::IdleTree::read(&sources.open_world().expect("world"));
+    let projects = vfs_projects(Arc::clone(&d.vfs));
+    let who = sky_conditions::Subjects::default();
+    for (graph, idle) in [
+        ("scrib", "IdleSleepStart"),
+        ("hmdaedra", "readStart"),
+        ("defaultmale", "IdleWounded_01"),
+        ("defaultmale", "OffsetArmsCrossedStart"),
+        ("defaultmale", "idleLooseSweepingStart"),
+    ] {
+        let path = d.projects.keys().find(|k| k.contains(graph));
+        let p = projects(path.expect(graph)).expect(graph);
+        let walk = |a: &mut Animator| {
+            (0..120).for_each(|i| a.update(Vec3::X * i as f32 * 3.0, 0.0, 90.0, None, DT));
+        };
+        let new = || Animator::new(Arc::clone(&p), 0.0);
+        let (mut a, mut free) = (new(), new());
+        assert!(a.would_take(idle) && a.send_event(idle), "{graph} {idle}");
+        (0..60).for_each(|_| a.update(Vec3::ZERO, 0.0, 0.0, None, DT));
+        let stop = tree.stop_event(&a, who, &mut NoQueries);
+        a.play(stop.expect(idle));
+        walk(&mut a);
+        walk(&mut free);
+        assert_eq!(a.states(), free.states(), "{graph} {idle} {stop:?}");
+        if graph == "defaultmale" {
+            for down in ["bleedOutStart", "Ragdoll", "staggerStart"] {
+                let mut a = new();
+                assert!(a.send_event(idle) && a.send_event(down), "{idle} {down}");
+                let stop = tree.stop_event(&a, who, &mut NoQueries);
+                assert_eq!(stop, None, "{idle} {down}");
+            }
+        }
+    }
+}

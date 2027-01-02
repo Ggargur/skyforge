@@ -20,6 +20,9 @@
 //! sibling. A subtree only counts for actors of the behavior graph it
 //! names (`DNAM`, inherited by the nodes that name none).
 //!
+//! An idle of no parent is under no action: only what lists it (an idle
+//! marker, `marker_idles`) plays it.
+//!
 //! A condition whose function `sky-conditions` does not evaluate reads 0
 //! ([`Evaluator::set_unknown_value`]): the actor is not jumping, carrying
 //! a torch or on a mount. Passing them instead (as elsewhere) would enter
@@ -35,6 +38,8 @@ use sky_conditions::{Cond, Evaluator, FurnitureUse, Queries, Subjects};
 use sky_loadorder::GlobalFormId;
 use sky_records::{FormRef, Idle, RecordView};
 use sky_world::World;
+
+use crate::animation::Animator;
 
 /// Deepest idle tree walked (guards against cycles in broken data).
 const MAX_DEPTH: usize = 32;
@@ -161,7 +166,9 @@ impl IdleTree {
                         order.resolve(info.plugin, r.raw()).ok()
                     }
                 };
-                let parent = resolve(v.parent)?;
+                // One of no parent is in no action's walk, but an idle
+                // marker may list it.
+                let parent = resolve(v.parent).unwrap_or(GlobalFormId::NULL);
                 Some((
                     IdleNode {
                         id,
@@ -204,6 +211,32 @@ impl IdleTree {
 
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
+    }
+
+    /// The idle of the `IDLE` form `id`.
+    pub fn node(&self, id: GlobalFormId) -> Option<&IdleNode> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// The event that takes `who`, of graph `anim`, out of an idle: what
+    /// `ActionIdleStop` gives, or `ActionResetGraph` when the graph does
+    /// not take that now: the scrib's and the seeker's have none, and the
+    /// human one's wounded and crossed arms do not hear `IdleStop`. None
+    /// with the weapon out, which a reset would put away, and none after a
+    /// stagger, a fall or bleeding out, which a reset would end.
+    /// TODO(unverified): that the original falls back on the reset.
+    pub fn stop_event(&self, anim: &Animator, who: Subjects, q: &mut dyn Queries) -> Option<&str> {
+        if anim.idle_cut {
+            return None;
+        }
+        let behavior = project_behavior(anim.project());
+        let mut event = |action: &str| {
+            let n = self.pick(self.action(action)?, &behavior, who, q)?;
+            Some(n.event.as_str())
+        };
+        event("ActionIdleStop")
+            .filter(|e| anim.would_take(e))
+            .or_else(|| event("ActionResetGraph").filter(|_| anim.hands_up().is_none()))
     }
 
     /// The children of an idle or action, in order.

@@ -957,7 +957,10 @@ impl Procedure {
                         match m.kind {
                             _ if special && !allow.special => false,
                             MarkerUse::Sit | MarkerUse::Lean => special || allow.furniture,
-                            MarkerUse::Stand => allow.idle_markers,
+                            MarkerUse::Stand => {
+                                let ignored = f.list.as_ref().is_some_and(|l| l.ignored_by_sandbox);
+                                allow.idle_markers && !ignored
+                            }
                             // Only for the night, above.
                             MarkerUse::Sleep => false,
                         }
@@ -1555,6 +1558,7 @@ mod tests {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }
     }
 
@@ -2208,6 +2212,7 @@ mod tests {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         };
         // Facing +x: the front is at x = 1014 (off the floor), the back at 886.
         let go = |bits: u16, from: Vec3| {
