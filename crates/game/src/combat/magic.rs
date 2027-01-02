@@ -1015,6 +1015,7 @@ impl Combat {
             let item = dual.clone().unwrap_or_else(|| Arc::clone(&c.item));
             let cost = cost_of(rt, player, &item, c.purse) * dt;
             // A scroll is read once: its stream goes on while held.
+            // TODO(unverified): how long the original lets it.
             let read = matches!(c.purse, Purse::Scroll(_)) && c.told;
             if !read && !pay(rt, player, c.purse, cost) {
                 // A dual stream that cannot be paid ends in both hands.
