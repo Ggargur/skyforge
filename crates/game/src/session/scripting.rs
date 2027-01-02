@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 
 use sky_runtime::DefaultAction;
+use sky_world::items::ItemSound;
 
 use super::favor;
 use super::furniture::SIT_WAIT;
@@ -21,6 +22,10 @@ use crate::physics::{Mode, PhysicsSink};
 use crate::pick::CollisionRays;
 use crate::scripts::FrameInput;
 use crate::sink::SceneSink;
+
+/// How much farther than what the crosshair is on a stuck arrow may be
+/// and still be the one taken: it stands in what it hit.
+const ARROW_SLACK: f32 = 16.0;
 
 /// The crosshair prompt is picked again at least this often while the
 /// view stands still.
@@ -220,6 +225,19 @@ impl<A: AudioOut> Session<A> {
             self.turn.is_dead() || sc.host.runtime().is_some_and(|rt| rt.is_dead(rt.player()));
         let free_to = !stopped && !waiting && !dead && self.play.teleport.is_none();
         let mut activation = self.play.console_activation.take().filter(|_| free_to);
+        // A stuck arrow under the crosshair, nearer than anything else it
+        // is on, give or take what the arrow stands in.
+        let forward = self.camera.forward();
+        let arrow = self.ai.as_ref().and_then(|ai| {
+            let reach = sc.host.activate_reach();
+            let (id, ammo, at) = ai.driver.combat.arrow_under(origin, forward, reach)?;
+            let other = sc.host.pick_with(origin, forward, scene, collision);
+            other
+                .is_none_or(|(_, d)| at <= d + ARROW_SLACK)
+                .then_some((id, ammo))
+        });
+        let arrow = arrow.filter(|&(_, ammo)| self.world.item_info(ammo).is_some());
+        let mut arrow_taken = false;
         if activation.is_none()
             && let Some(pressed) = self.play.activate.take()
             && !paused
@@ -227,11 +245,27 @@ impl<A: AudioOut> Session<A> {
             && !self.turn.is_dead()
             && !favor::command(&mut sc.host, limits, aim, scene, &self.rig.world)
         {
-            let forward = self.camera.forward();
-            let picked = sc.host.activate_with(origin, forward, scene, collision);
-            activation = picked.map(|a| (a, pressed));
-            if activation.is_none() {
-                eprintln!("activate: nothing in reach");
+            if let Some((id, ammo)) = arrow
+                && let Some(ai) = self.ai.as_mut()
+                && let Some(rt) = sc.host.runtime_mut()
+                && rt.add_item(rt.player(), ammo, 1) > 0
+            {
+                ai.driver.combat.take_arrow(id);
+                arrow_taken = true;
+                // The prompt is picked again at once.
+                self.prompt_view = None;
+                if let Some(audio) = self.audio.as_mut()
+                    && let Some(sound) = self.world.item_sound(ammo, ItemSound::PickUp)
+                {
+                    audio.play_ui(sound);
+                }
+            }
+            if arrow.is_none() {
+                let picked = sc.host.activate_with(origin, forward, scene, collision);
+                activation = picked.map(|a| (a, pressed));
+                if activation.is_none() {
+                    eprintln!("activate: nothing in reach");
+                }
             }
         }
         if let Some((a, pressed)) = activation {
@@ -381,6 +415,10 @@ impl<A: AudioOut> Session<A> {
             let prompt = match order {
                 Some(favor::Aimed::Place(_)) => Some(names.wait_here_text(&self.world).to_owned()),
                 _ => target.map(|p| p.text),
+            };
+            let prompt = match arrow.filter(|_| !arrow_taken) {
+                Some((_, ammo)) => names.activate_text(&self.world, ammo, None, false, None),
+                None => prompt,
             };
             // An actor the crosshair lands on has what its conversation
             // reads built now (its dialogue, its face's morph files), not

@@ -1,8 +1,11 @@
-//! The world filling again on the game's own records: a potion of Bleak
+//! The world filling again on the game's own records: an arrow taken
+//! back, and a potion of Bleak
 //! Falls Barrow that a leveled list stands for. Needs SKYRIM_DATA.
 
+use sky_game::session::{Input, Pointer, PointerButton};
 use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
+use winit::keyboard::KeyCode;
 
 use crate::common::Headless;
 use crate::common::real::{Place, start};
@@ -56,4 +59,61 @@ fn a_leveled_potion_is_rolled_taken_saved_and_lies_there_again_after_a_reset() {
     assert!(!rt.is_held(POTION), "it lies there again");
     assert_eq!(rt.item_count(player, rolled), had + 1, "and is still had");
     assert!(rt.pick_up(POTION, player).is_some_and(|p| p.form == again));
+}
+
+const LONG_BOW: u32 = 0x0003_B562;
+const IRON_ARROW: GlobalFormId = GlobalFormId(0x0001_397D);
+
+fn arrows(r: &mut Headless) -> u32 {
+    let rt = r.session.runtime_mut().expect("runtime");
+    let player = rt.player();
+    rt.item_count(player, IRON_ARROW)
+}
+
+fn button(pressed: bool) -> Input {
+    Input {
+        pointer: vec![Pointer::Button {
+            button: PointerButton::Left,
+            pressed,
+        }],
+        ..Input::default()
+    }
+}
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn an_arrow_shot_into_the_floor_is_taken_back() {
+    let Some(mut r) = start(Place::Cell("WhiterunDragonsreachBasement"), |_| {}) else {
+        return;
+    };
+    r.console(&format!("player.additem {LONG_BOW:08x} 1"));
+    r.console(&format!("player.additem {:08x} 3", IRON_ARROW.0));
+    r.console(&format!("player.equipitem {LONG_BOW:08x}"));
+    r.console(&format!("player.equipitem {:08x}", IRON_ARROW.0));
+    r.wait(30);
+    let ahead = r.feet() + r.session.camera().forward().with_z(0.0).normalize() * 100.0;
+    r.face(ahead);
+    // The first press draws the bow out of its place, the next shoots.
+    r.tap(KeyCode::KeyR);
+    r.wait(120);
+    r.step(&button(true));
+    r.wait(180);
+    r.step(&button(false));
+    r.wait(120);
+    assert_eq!(arrows(&mut r), 2, "one was shot");
+    r.face(ahead);
+    r.wait(30);
+    let prompt = r.session.crosshair_prompt().map(str::to_owned);
+    assert!(
+        prompt.as_deref().is_some_and(|p| p.contains("Iron Arrow")),
+        "{prompt:?}"
+    );
+    r.tap(KeyCode::KeyE);
+    r.wait(10);
+    assert_eq!(arrows(&mut r), 3, "taken back");
+    assert!(
+        r.session
+            .crosshair_prompt()
+            .is_none_or(|p| !p.contains("Arrow"))
+    );
 }

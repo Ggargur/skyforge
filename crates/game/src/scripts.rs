@@ -2333,6 +2333,11 @@ impl ScriptHost {
         pick::first(origin, dir, reach, shown, scene, collision)
     }
 
+    /// How far the activate key reaches.
+    pub fn activate_reach(&self) -> f32 {
+        self.cfg.activate_reach
+    }
+
     /// Sets how far the activate key reaches
     /// ([`HostConfig::activate_reach`]).
     pub fn set_activate_reach(&mut self, reach: f32) {
