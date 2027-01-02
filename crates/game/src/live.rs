@@ -179,6 +179,7 @@ use crate::ai::{
 };
 use crate::animation::{ProjectSource, vfs_projects};
 use crate::doors::{self, Destination};
+use crate::frame_parts::noted;
 use crate::furniture::{MarkerSource, cell_furniture, vfs_markers};
 use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::routes::{Leg, SpaceGraph, explore};
@@ -942,7 +943,7 @@ pub fn ways_toward(world: &World<'_>, space: SpaceKey, graph: &mut SpaceGraph) -
     explore(world, graph, [space], usize::MAX);
     let mut d: Vec<(SpaceKey, u8)> = graph
         .depths(space)
-        .into_iter()
+        .iter()
         .filter(|(s, _)| *s != space)
         .collect();
     d.sort_by_key(|(s, n)| (*n, format!("{s:?}")));
@@ -1628,12 +1629,18 @@ impl LiveAi {
         }
         let starting = host.as_deref().is_some_and(|h| !h.is_running());
         if !starting {
-            self.follow_aliases(world, host.as_deref_mut());
-            self.follow_scenes(world, host.as_deref_mut());
+            noted("ai aliases, scenes", 0, || {
+                self.follow_aliases(world, host.as_deref_mut());
+                self.follow_scenes(world, host.as_deref_mut());
+            });
             self.ask_sent();
-            self.refresh_ways(world, host.as_deref(), here);
+            noted("ai ways", 0, || {
+                self.refresh_ways(world, host.as_deref(), here)
+            });
             for (cell, read) in std::mem::take(&mut self.held) {
-                self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
+                noted("ai cell", 1, || {
+                    self.add_cell(world, cell, read, host.as_deref_mut(), &time, &mut stats);
+                });
             }
             // After its cell, whose floor and furniture they stand on: one
             // read first waits.
@@ -1642,7 +1649,9 @@ impl LiveAi {
                 .partition(|p| self.pending.contains(&p.0));
             self.held_people = early;
             for (cell, read) in people {
-                self.add_people(world, cell, read, host.as_deref_mut(), &time);
+                noted("ai people", 1, || {
+                    self.add_people(world, cell, read, host.as_deref_mut(), &time);
+                });
             }
             self.add_sent(world, host.as_deref_mut(), &time);
             for actor in std::mem::take(&mut self.arrived) {
@@ -1666,20 +1675,26 @@ impl LiveAi {
                 ground_ready,
             );
             if std::mem::take(&mut self.dirty) {
-                stats.visits = self.start_visits(world, host.as_deref_mut());
-                self.recheck(host.as_deref());
+                noted("ai visits", 0, || {
+                    stats.visits = self.start_visits(world, host.as_deref_mut());
+                    self.recheck(host.as_deref());
+                });
             }
-            self.dress_actors(world, host.as_deref_mut());
+            noted("ai dress", 0, || {
+                self.dress_actors(world, host.as_deref_mut())
+            });
             let runtime = host.as_deref_mut().and_then(ScriptHost::runtime_mut);
-            let (_, tick) = self.driver.tick(AiFrame {
-                world,
-                runtime,
-                collision: collision.as_deref_mut(),
-                player,
-                dt,
-                time,
-                ground_ready,
-                ways: Some(&self.ways),
+            let (_, tick) = noted("ai tick", 0, || {
+                self.driver.tick(AiFrame {
+                    world,
+                    runtime,
+                    collision: collision.as_deref_mut(),
+                    player,
+                    dt,
+                    time,
+                    ground_ready,
+                    ways: Some(&self.ways),
+                })
             });
             stats.tick = tick;
             if let Some(w) = collision.as_deref_mut() {
@@ -1694,8 +1709,10 @@ impl LiveAi {
             self.bring_summons(world, host.as_deref_mut(), here, dt);
             self.write_back(world, host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
-            stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
-            self.travel(world, host.as_deref_mut(), &time, dt);
+            noted("ai elsewhere", 0, || {
+                stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
+                self.travel(world, host.as_deref_mut(), &time, dt);
+            });
             self.bound_away(host.as_deref_mut());
         }
         for (key, m, pose) in self.driver.motions() {
