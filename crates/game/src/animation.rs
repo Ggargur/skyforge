@@ -985,7 +985,7 @@ impl Animator {
     }
 
     /// The event of [`RAISED`] for what is out.
-    fn hands_up(&self) -> Option<&'static str> {
+    pub(crate) fn hands_up(&self) -> Option<&'static str> {
         let states = self.states();
         RAISED
             .iter()

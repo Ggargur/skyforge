@@ -7,7 +7,8 @@
 //! `IDLE` names, for actors of the graph it names and when its conditions
 //! pass ("Actors will ignore any animations they can't use"). What it
 //! holds (a broom, a lute) comes from the graph ([`crate::anim_objects`]).
-//! Leaving the marker plays what the idle tree gives `ActionIdleStop`.
+//! Leaving the marker plays what the idle tree gives `ActionIdleStop`, or
+//! `ActionResetGraph` ([`IdleTree::stop_event`]).
 //!
 //! An idle is over when the graph is back in the states it left: a looping
 //! one (sweeping, the lute) never is and goes on until the actor leaves.
@@ -153,12 +154,8 @@ fn stop(anim: &mut Animator, rt: &Runtime, tree: &IdleTree, actor: GlobalFormId)
     if rt.is_dead(actor) {
         return;
     }
-    let behavior = project_behavior(anim.project());
-    let event = tree.action("ActionIdleStop").and_then(|root| {
-        let who = Subjects::subject(Some(actor));
-        rt.with_queries(|q| tree.pick(root, &behavior, who, q))
-            .map(|n| n.event.clone())
-    });
+    let who = Subjects::subject(Some(actor));
+    let event = rt.with_queries(|q| tree.stop_event(anim, who, q).map(str::to_owned));
     if let Some(event) = event {
         anim.play(&event);
     }

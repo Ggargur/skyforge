@@ -289,7 +289,8 @@ its idle time (`IDLT`) between two; "Do Once" (bit 2) plays each once (CK wiki
 [Idle Markers](https://ck.uesp.net/wiki/Idle_Markers); bits from xEdit). Each
 `IDLE` plays its event on actors of the graph it names, when its conditions
 pass, and the graph gives what it holds (broom, book). One that loops goes on
-until the actor leaves, which plays what the idle tree gives `ActionIdleStop`.
+until the actor leaves, which plays what the idle tree gives `ActionIdleStop`,
+or `ActionResetGraph` when the graph does not take that (a sleeping scrib).
 A sandbox does not look at markers "Ignored by Sandbox" (bit 4). Only actors
 near the player play, and none starts an idle in a scene
 (`crates/game/src/marker_idles.rs`, with what is unverified).

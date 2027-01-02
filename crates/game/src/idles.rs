@@ -39,6 +39,8 @@ use sky_loadorder::GlobalFormId;
 use sky_records::{FormRef, Idle, RecordView};
 use sky_world::World;
 
+use crate::animation::Animator;
+
 /// Deepest idle tree walked (guards against cycles in broken data).
 const MAX_DEPTH: usize = 32;
 
@@ -211,12 +213,29 @@ impl IdleTree {
         self.nodes.is_empty()
     }
 
-    /// The children of an idle or action, in order.
     /// The idle of the `IDLE` form `id`.
     pub fn node(&self, id: GlobalFormId) -> Option<&IdleNode> {
         self.nodes.iter().find(|n| n.id == id)
     }
 
+    /// The event that takes `who`, of graph `anim`, out of an idle: what
+    /// `ActionIdleStop` gives, or `ActionResetGraph` when the graph does
+    /// not take that now: the scrib's and the seeker's have none, and the
+    /// human one's wounded and crossed arms do not hear `IdleStop`. None
+    /// with the weapon out, which a reset would put away.
+    /// TODO(unverified): that the original falls back on the reset.
+    pub fn stop_event(&self, anim: &Animator, who: Subjects, q: &mut dyn Queries) -> Option<&str> {
+        let behavior = project_behavior(anim.project());
+        let mut event = |action: &str| {
+            let n = self.pick(self.action(action)?, &behavior, who, q)?;
+            Some(n.event.as_str())
+        };
+        event("ActionIdleStop")
+            .filter(|e| anim.would_take(e))
+            .or_else(|| event("ActionResetGraph").filter(|_| anim.hands_up().is_none()))
+    }
+
+    /// The children of an idle or action, in order.
     pub fn children(&self, parent: GlobalFormId) -> impl Iterator<Item = &IdleNode> + '_ {
         self.children
             .get(&parent)
