@@ -71,7 +71,10 @@ Entry points applied:
 | Mod Percent Blocked | A blocked blow |
 | Mod Bashing Damage | A bash |
 | Mod Power Attack Stamina | The cost of a power attack |
-| Apply Combat Hit Spell | A spell the weapon's hit adds |
+| Apply Combat Hit Spell | A spell the weapon's hit adds (bleeding, paralysis) |
+| Apply Bashing Spell | A spell a bash adds |
+| Calculate My Critical Hit Chance, Calculate My Critical Hit Damage | A weapon's blow or arrow ([Combat](combat.md#critical-hits)) |
+| Mod Target Damage Resistance | The share of the blow the target's armor takes (the mace perks) |
 | Mod Spell Cost, Mod Spell Magnitude, Mod Spell Duration | A cast and its effects |
 | Mod Incoming Spell Magnitude, Mod Incoming Spell Duration | An effect on the one hit |
 | Mod Sneak Attack Mult | A sneak attack |

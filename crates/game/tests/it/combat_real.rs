@@ -1396,6 +1396,53 @@ fn fighting_stance_makes_a_one_handed_power_attack_cheaper() {
     );
 }
 
+/// A critical hit adds the weapon's `CRDT` damage past armor, Bone
+/// Breaker takes 75% off a mace's armor share, and Hack and Slash makes a
+/// war axe's target bleed (its conditions ask `IsUndead`).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn critical_hits_and_the_perks_that_reach_a_blow() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    hardy(&mut f, bandit);
+    let at = f.driver.ai.actor(bandit).expect("bandit").feet();
+    let feet = at - Vec3::X * 70.0;
+    f.player = feet;
+    let swing = |f: &mut Fight| {
+        let b = f
+            .driver
+            .player_attack(&mut f.rt, feet, 0.0, false)
+            .expect("in reach");
+        f.driver.combat.take_blows();
+        b
+    };
+    outfit(&mut f, &[("IronMace", 1)]);
+    let mace = f.driver.combat.gear(me).and_then(|g| g.weapon.as_ref());
+    let bonus = f32::from(mace.expect("the mace").info.crit_damage);
+    assert!(bonus > 0.0);
+    let armor = bandit_armor(&f);
+    let plain = swing(&mut f);
+    assert!(!plain.critical, "no perk, no chance: {plain:?}");
+    let perk = f.rt.find_perk("BoneBreaker90").expect("BoneBreaker90");
+    assert!(f.rt.add_perk(me, perk));
+    f.rt.mod_actor_value(me, "CritChance", 100.0);
+    let b = swing(&mut f);
+    let want = b.raw * (1.0 - armor * 0.25) + bonus;
+    assert!(b.critical && (b.damage - want).abs() < 1e-3, "{b:?} {want}");
+
+    outfit(&mut f, &[("IronWarAxe", 1)]);
+    let perk = f.rt.find_perk("HackAndSlash30").expect("HackAndSlash30");
+    assert!(f.rt.add_perk(me, perk));
+    swing(&mut f);
+    // `PerkBleedingDamage`, 1 a second for 3 s with an iron axe.
+    let bleeding = GlobalFormId::new(0, 0x000C_367A);
+    let on = f.rt.active_effects(bandit);
+    assert!(on.iter().any(|e| e.effect == bleeding), "{on:?}");
+}
+
 /// The player shoots the bandit with a hunting bow and iron arrows: the
 /// draw, the arrow's flight by its `PROJ`, the damage, the arrow spent.
 #[test]
