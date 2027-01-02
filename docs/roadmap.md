@@ -202,10 +202,11 @@ Done:
 - Bound weapons, for their time, gone when put away
 - Reanimation: a corpse fights for its caster, then turns to ash
 - Invisibility and muffle against detection
+- Banishing and commanding summoned creatures
 - The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
 
 Open:
-- Get-up pose matcher, creatures' get-up (#236); detect life, banish and other effects (#129)
+- Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
 - Magic menu follow-ups (#313); runes and the other hazards (#516)
 - NPC casters' cast animation (#329), ritual spells' animation, explosions scripts place around their caster (#602)
 
