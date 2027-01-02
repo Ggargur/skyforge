@@ -188,7 +188,7 @@ fn the_item_lists_take_a_click() {
             name: format!("Dagger {id}"),
             count: 1,
             kind: ItemKind::Weapon,
-            equipped: false,
+            equipped: Default::default(),
             favorite: false,
             stealing: false,
             in_container: kind != ItemMenuKind::Inventory,
@@ -217,6 +217,7 @@ fn the_item_lists_take_a_click() {
             ItemMenuKind::Inventory => ItemMenuEvent::Use {
                 id: 2,
                 in_container: false,
+                left: false,
             },
             ItemMenuKind::Container => ItemMenuEvent::Take { id: 2, count: 1 },
             ItemMenuKind::Barter => ItemMenuEvent::Buy { id: 2, count: 1 },

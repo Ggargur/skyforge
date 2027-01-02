@@ -118,6 +118,17 @@ fn near_and_frames_read_what_is_round_and_what_a_frame_costs() {
     assert!(r.session.console_checked("frames").is_err(), "none yet");
     sky_game::frame_parts::end_frame(std::time::Duration::from_millis(20));
     has(&mut r, "frames 5", "last 1 frames: 50.0 frames a second");
+    assert!(r.session.console_checked("frames parts").is_err(), "off");
+    r.console("frames parts on");
+    sky_game::frame_parts::end_frame(std::time::Duration::from_millis(60));
+    has(
+        &mut r,
+        "frames PARTS",
+        "1 frames, 1 over 25 ms, 1 over 50 ms",
+    );
+    assert!(r.session.console_checked("frames parts maybe").is_err());
+    r.console("frames parts off");
+    assert!(r.session.console_checked("frames parts").is_err(), "off");
     assert_eq!(r.console("slowdisk 2.5"), "cells load up to 2.5 s late");
     for bad in ["slowdisk", "slowdisk -1", "slowdisk 61", "slowdisk NaN"] {
         assert!(r.session.console_checked(bad).is_err(), "{bad}");

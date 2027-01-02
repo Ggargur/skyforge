@@ -19,8 +19,17 @@
 //! - The items go into the item list's `entryList` (cleared and filled in
 //!   place: the list's filter holds the same array), then
 //!   `InventoryLists_mc.InvalidateListData()`. An entry has `text`,
-//!   `count`, `equipState` (0 none, 1 worn), `filterFlag`, `favorite`,
-//!   `enabled` and `isStealing`.
+//!   `count`, `equipState` (the mark, [`EquipMark`]: 1 worn, 2 left hand,
+//!   3 right, 4 both), `filterFlag`, `favorite`, `enabled` and
+//!   `isStealing`.
+//! - A click or Enter sends `ItemSelect` (the player's side of the
+//!   container menu `EquipItem`) with no slot; `AttemptEquip(slot,
+//!   checkOverList)` sends the same with the slot, which the game calls
+//!   for the left hand (slot 1). With `checkOverList` it does so only
+//!   with the cursor over the list. On the container's side it takes the
+//!   thing (seen through the bridge on the base game's movies). In these
+//!   two menus the number after the request id is that slot, not an
+//!   amount.
 //! - `UpdatePlayerInfo(info)` fills the bar (`encumbrance`,
 //!   `maxEncumbrance`, `gold`, `armor`, `damage`, the meters) and
 //!   `UpdateItemCardInfo(card)` the card (`type`, `value`, `weight`,
@@ -70,6 +79,7 @@ use crate::menu::{Menu, UiCall, UiKey, UiMouse, Value};
 mod favorites;
 mod magic;
 pub use favorites::FavoriteEntry;
+use magic::LEFT_SLOT;
 pub use magic::{EquipMark, MagicCard, MagicEntry, MagicSection, MagicWord, section};
 
 const ROOT: &str = "_root.Menu_mc";
@@ -261,7 +271,8 @@ pub struct MenuItem {
     pub name: String,
     pub count: u32,
     pub kind: ItemKind,
-    pub equipped: bool,
+    /// The mark beside it: the hand it is in, or plain when worn.
+    pub equipped: EquipMark,
     pub favorite: bool,
     /// Taking it is stealing (shown in red).
     pub stealing: bool,
@@ -293,6 +304,9 @@ pub enum ItemMenuEvent {
     Use {
         id: u64,
         in_container: bool,
+        /// In the left hand: the right mouse button, or the key bound to
+        /// "LeftEquip".
+        left: bool,
     },
     /// Drop `count` of it into the world.
     Drop {
@@ -634,7 +648,7 @@ impl ItemMenu {
                 obj(vec![
                     ("text", Value::String(it.name.clone())),
                     ("count", num(it.count)),
-                    ("equipState", num(u8::from(it.equipped))),
+                    ("equipState", num(it.equipped.state())),
                     ("filterFlag", num(flag)),
                     ("favorite", it.favorite.into()),
                     ("enabled", true.into()),
@@ -857,9 +871,11 @@ impl ItemMenu {
                         ItemMenuKind::Barter if count == 0 => continue,
                         ItemMenuKind::Barter if it.in_container => ItemMenuEvent::Buy { id, count },
                         ItemMenuKind::Barter => ItemMenuEvent::Sell { id, count },
+                        // The number is the slot here, not an amount.
                         _ => ItemMenuEvent::Use {
                             id,
                             in_container: it.in_container,
+                            left: slot_is_left(&c),
                         },
                     });
                 }
@@ -1126,6 +1142,13 @@ fn amount_arg(v: Option<&Value>) -> u32 {
         Some(Value::Number(n)) if *n >= 1.0 => n.min(f64::from(u32::MAX)) as u32,
         _ => 0,
     }
+}
+
+/// Whether an `ItemSelect` or `EquipItem` names the left hand's slot
+/// (`AttemptEquip` sends it after the request id; a click or Enter sends
+/// none).
+fn slot_is_left(call: &UiCall) -> bool {
+    matches!(call.args.get(1), Some(Value::Number(n)) if *n == LEFT_SLOT)
 }
 
 /// What a `GameDelegate` call means. `GameDelegate.call` sends (name,

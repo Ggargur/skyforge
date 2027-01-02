@@ -164,6 +164,7 @@ the commands.
 | `help`, `state` | the commands; frame, place, feet, facing, health, magicka, stamina, hands, what the crosshair is on, menu, combat, weather, time, the free camera while it is out, and the shot filming a killmove |
 | `near [radius] [kind]` | ours: the references of the loaded cells within `radius` (1000) of the player's feet, nearest first: id, editor id (else the base's), the base's record type (`npc`, `cont`, `door`, ... is the `kind` asked for), distance, on or off (disabled, or gone by its critical stage), 3D loaded or not. 20 lines and how many more (the game's window shows 8 at a time: PageUp) |
 | `frames [n]` | ours: the frame rate over the last `n` frames (at most 300, the default) and the median and worst milliseconds of each part (docs/getting-started.md, "Where a frame goes"), in any build. Frames drawn under the console, where the world stands still, are not counted. Seven lines, which fit the console's window |
+| `frames parts [on\|off]` | ours: for hitches. `on` starts anew; while on, each frame keeps what was taken in (cells, their references and collision, distant land, a base save and each step of the scene's update) and a frame over twice the median is logged. `frames parts` says the frames since, those over 25 ms and 50 ms, and the three worst with what they did. Off, it costs a test of a flag |
 | `report [words]` | ours: writes a [playtest report](#playtest-reports) with the words and answers with its name |
 | `tgm` | the original's god mode (UESP "Skyrim:Console"), the player's: blows, falls, drowning and harmful effects take no health, magicka or stamina from him, casting and stamina acts cost nothing and need nothing left, he is never over-encumbered, arrows are not used up and the voice needs no recovery. A script's `DamageActorValue` on health and `kill` still work; an enchantment's charge is still spent and a lasting drain (a disease's, a vampire's in the sun) still lowers its value while it is on him. Again to end it; a load ends it |
 | `tcl` | the original's (UESP "Skyrim:Console"; CK wiki "ToggleCollision"), the player's only: through walls and floors, no gravity, the movement keys going where he looks, at the speeds he walks and runs. He stays in the world: seen, and in triggers. Again to end it: he stands and falls from where he is (inside a wall or under the ground he may stick or fall for good: `tcl` again). Not saved; a load ends it |
@@ -219,6 +220,7 @@ console's words.
 | `keys <frames> <key>...` | holds the keys (1 to 3600 frames): letters, digits, `space`, `tab`, `esc`, `enter`, `shift`, `ctrl`, `alt`, the arrows, `f1`, `f5`, `f9`, and the mouse buttons `lmb` and `rmb`. Answers once they are up |
 | `wait <frames>` | answers after that many frames of the game (1 to 3600), with no key held |
 | `turn <dx> <dy>` | a mouse motion, in counts: how far it turns the eye is the player's sensitivity |
+| `cursor <x> <y>` | the mouse's cursor at that pixel of the window: a `lmb` or `rmb` hold then clicks there in a menu |
 | `look <path>` | the next presented frame, as a PNG at a full path where no file is. A hidden window presents none, and the request gives up |
 | `stop` | ends the game, as closing the window does (no save of its own) |
 
@@ -251,8 +253,8 @@ The keys named are physical ones, pressed as the player's are: what they do
 follows the bindings, and they reach whatever has the input, a menu too
 (`tilde` opens the console, where letters, digits and `space` type as on a US
 layout). `lmb` and `rmb`
-go the window's own way, so in a menu they click where its cursor is, which no
-request moves yet. A hold counts on under a loading screen,
+go the window's own way, so in a menu they click where its cursor is
+(`cursor`). A hold counts on under a loading screen,
 while the game has let its keys go: after a door, wait for `ready` and hold
 again. A request is at most 4160 bytes. A game
 killed by a signal leaves the socket's file, and the next run replaces it.

@@ -214,6 +214,10 @@ fn requests_are_run_between_frames() {
 
     let yaw = r.session.camera().yaw;
     assert_eq!(c.ask(&mut r, s, "turn 100 0"), "ok turned");
+    assert_eq!(c.ask(&mut r, s, "cursor 300 240"), "ok moved");
+    for bad in ["cursor 1", "cursor -1 0", "cursor NaN 0", "cursor 1e30 0"] {
+        assert!(c.ask(&mut r, s, bad).starts_with("err "), "{bad}");
+    }
     assert!((r.session.camera().yaw - yaw).abs() > 0.01);
 
     for bad in [

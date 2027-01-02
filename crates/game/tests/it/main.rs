@@ -86,6 +86,7 @@ mod hover_shout_real;
 mod hulls_real;
 mod interaction_real;
 mod interrupt_flags_real;
+mod item_hands_real;
 mod item_menus_real;
 mod item_view_real;
 mod jail;

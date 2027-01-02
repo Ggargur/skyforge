@@ -40,7 +40,7 @@ fn items(n: u64) -> Vec<MenuItem> {
             name: format!("Dagger {id:02}"),
             count: 1,
             kind: ItemKind::Weapon,
-            equipped: false,
+            equipped: Default::default(),
             favorite: false,
             stealing: false,
             in_container: false,

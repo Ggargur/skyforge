@@ -74,14 +74,17 @@ use sky_runtime::barter::Vendor;
 use sky_runtime::books::ReadFrom;
 use sky_runtime::magic::{Cast, MagicKind};
 use sky_runtime::{DefaultAction, Runtime};
-use sky_ui::{BarterInfo, ItemMenuEvent, ItemMenuKind, MagicEntry, MenuItem, PlayerInfo, UiLayer};
+use sky_ui::{
+    BarterInfo, EquipMark, ItemKind, ItemMenuEvent, ItemMenuKind, MagicEntry, MenuItem, PlayerInfo,
+    UiLayer,
+};
 use sky_world::World;
 use sky_world::items::ItemType;
 
 use crate::crafting::MadeRecords;
 use crate::favorites;
 use crate::items::{
-    Encumbrance, ItemCatalog, carried_weight, describe_items, gold_of, max_carry_weight,
+    Encumbrance, ItemCatalog, carried_weight, describe_items, gold_of, mark_worn, max_carry_weight,
     menu_items, note_text, player_info, take_from, value_of,
 };
 use crate::magic_menu::{self, MagicTexts};
@@ -879,7 +882,7 @@ impl ItemsView {
             // What a follower wears shows as worn.
             if self.trading_with() == Some(c) {
                 for i in &mut items {
-                    i.equipped = theirs.equipped.contains(&GlobalFormId(i.id));
+                    i.equipped = mark_worn(theirs.equipped.contains(&GlobalFormId(i.id)));
                 }
             }
         }
@@ -906,6 +909,13 @@ impl ItemsView {
     ) {
         let catalog = &mut self.catalog;
         describe_items(catalog, cx.rt, cx.world, cx.names, other, items);
+        // The player's weapons are marked by the hand they are in.
+        for i in items.iter_mut().filter(|i| !i.in_container) {
+            if i.kind == ItemKind::Weapon && i.equipped != EquipMark::None {
+                let form = GlobalFormId(i.id);
+                i.equipped = favorites::item_mark(cx.world, cx.rt, form, ItemType::Weapon);
+            }
+        }
     }
 
     /// What the pickpocket menu lists: what of the victim's may be tried
@@ -951,7 +961,7 @@ impl ItemsView {
             let form = GlobalFormId(i.id);
             let placing = !i.in_container;
             if !placing {
-                i.equipped = p.worn.contains(&form);
+                i.equipped = mark_worn(p.worn.contains(&form));
             }
             let count = if form == gold { i.count } else { 1 };
             let chance = cx.rt.pickpocket_chance(&PickpocketTry {
@@ -960,7 +970,7 @@ impl ItemsView {
                 count,
                 placing,
                 detected,
-                equipped: i.equipped && !placing,
+                equipped: i.equipped != EquipMark::None && !placing,
             });
             i.card.pickpocket_chance = Some(chance);
         }
@@ -1107,7 +1117,11 @@ impl ItemsView {
     ) {
         let me = cx.rt.player();
         match e {
-            ItemMenuEvent::Use { id, in_container } => {
+            ItemMenuEvent::Use {
+                id,
+                in_container,
+                left,
+            } => {
                 let form = GlobalFormId(id);
                 match self.container.filter(|_| kind == ItemMenuKind::Container) {
                     // Nothing is read or used from a person's pockets (in
@@ -1131,7 +1145,12 @@ impl ItemsView {
                     }
                     // The container's item is not the player's to use.
                     _ if in_container => {}
-                    _ => self.use_item(cx, form),
+                    // Weapons go to the hand asked for, as the
+                    // favourites menu puts them.
+                    _ if cx.rt.item_count(me, form) > 0 => {
+                        crate::favorites::activate_item(self, cx, form, Some(left));
+                    }
+                    _ => {}
                 }
             }
             ItemMenuEvent::Drop { id, count } => {
@@ -1610,7 +1629,7 @@ mod tests {
         assert!(items.iter().all(|i| !i.stealing));
         let cuirass = items.iter().find(|i| i.id == iid(CUIRASS).0);
         assert!(
-            cuirass.is_some_and(|i| i.in_container && i.equipped),
+            cuirass.is_some_and(|i| i.in_container && i.equipped != EquipMark::None),
             "worn"
         );
         let send = |view: &mut ItemsView, cx: &mut ItemsContext<'_>, e| {
@@ -1843,10 +1862,12 @@ mod tests {
         let use_it = |id: u32| ItemMenuEvent::Use {
             id: iid(id).0,
             in_container: false,
+            left: false,
         };
         let use_theirs = |id: u32| ItemMenuEvent::Use {
             id: iid(id).0,
             in_container: true,
+            left: false,
         };
         view.menu_event(
             &mut cx,
@@ -1932,6 +1953,7 @@ mod tests {
             ItemMenuEvent::Use {
                 id: iid(SKILL_BOOK).0,
                 in_container: true,
+                left: false,
             },
             &mut step,
         );
