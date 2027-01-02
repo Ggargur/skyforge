@@ -23,12 +23,7 @@ const STATE_EVENTS: [&str; 2] = ["onbeginstate", "onendstate"];
 const NOT_SENT: &[&str] = &[
     "ongrab",
     "onplayerbowshot",
-    "onstoryaddtoplayer",
-    "onstoryassaultactor",
     "onstorycrimegold",
-    "onstoryincreaseskill",
-    "onstorykillactor",
-    "onstoryscript",
     "ontrackedstatsevent",
     "ontranslationalmostcomplete",
     "ontranslationcomplete",
