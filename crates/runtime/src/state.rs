@@ -1361,7 +1361,13 @@ impl State {
         }
         match self.held_roll(id) {
             Some(r) if r.count > 0 => Some(r),
-            kept => self.world.roll_placed(id, kept.map_or(0, |r| r.generation)),
+            kept => {
+                let roll = self.world.roll_placed(id, kept.map_or(0, |r| r.generation));
+                if roll.is_some() {
+                    self.guessed_roll(id);
+                }
+                roll
+            }
         }
     }
 

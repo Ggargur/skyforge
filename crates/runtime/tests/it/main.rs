@@ -43,6 +43,7 @@ mod fall_real;
 mod image_space;
 mod inventory;
 mod item_refs_real;
+mod hunt_fixes;
 mod items;
 mod items_real;
 mod level_decisions;
