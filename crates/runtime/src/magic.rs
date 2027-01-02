@@ -710,6 +710,13 @@ pub enum MagicEvent {
         seconds: f32,
         limit: usize,
     },
+    /// A Spawn Hazard effect reached `target`: the hazard (`HAZD`) stands
+    /// there, `caster`'s own.
+    Hazard {
+        target: GlobalFormId,
+        caster: Option<GlobalFormId>,
+        hazard: GlobalFormId,
+    },
     /// A reanimation raised `corpse`; the caster keeps `limit` summoned
     /// or raised at once.
     Raised {
@@ -2449,6 +2456,15 @@ impl State {
                                 creature,
                                 seconds,
                                 limit,
+                            });
+                        }
+                    }
+                    archetype::SPAWN_HAZARD => {
+                        if let Some(hazard) = def.associated {
+                            self.magic_event(MagicEvent::Hazard {
+                                target: c.target,
+                                caster: c.caster,
+                                hazard,
                             });
                         }
                     }

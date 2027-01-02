@@ -4,7 +4,7 @@
 use sky_game::player::Act;
 use sky_game::session::Input;
 use sky_loadorder::GlobalFormId;
-use sky_runtime::magic::HAND_RIGHT;
+use sky_runtime::magic::{Cast, HAND_RIGHT};
 
 use super::common::Headless;
 use super::common::real::{Place, start};
@@ -62,4 +62,33 @@ fn a_fire_rune_lies_on_the_floor_and_is_kept_by_a_save() {
     r.quickload();
     r.wait(60);
     assert_eq!(lying(&r), 1);
+}
+
+/// Circle of Protection's effect (Spawn Hazard, `MGEF` archetype 40)
+/// leaves its hazard where the caster stands.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_spawn_hazard_effect_leaves_its_hazard_at_the_caster() {
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(30);
+    let rt = r.session.runtime_mut().expect("a runtime");
+    let me = rt.player();
+    // `CircleOfProtection`.
+    let item = rt
+        .magic_item(GlobalFormId::new(0, 0x0005_312D))
+        .expect("the spell");
+    rt.apply_magic(Cast {
+        item: &item,
+        target: me,
+        caster: Some(me),
+        seconds: None,
+        splash: false,
+    });
+    r.wait(5);
+    let feet = r.feet();
+    let combat = &r.session.ai().expect("the AI").driver.combat;
+    let hazard = combat.hazards().next().expect("a hazard");
+    assert!(hazard.at.distance(feet) < 64.0, "{:?} {feet:?}", hazard.at);
 }

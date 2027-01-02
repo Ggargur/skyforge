@@ -291,6 +291,8 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 | Accumulate Magnitude | A ward: builds `WardPower` up to its magnitude (see Wards) |
 | Stagger | Staggers the actor, as strong as the magnitude (the graph's `staggerMagnitude`) |
 | Summon Creature | Brings its creature for the effect's duration (see Summons) |
+| Slow Time | Slows the world, the player less (see Slow Time) |
+| Spawn Hazard | Leaves its hazard where the target stands, the caster's own: only those it fights or that fight it are touched (TODO(unverified): the scaling by magnitude, not done) |
 | Bound Weapon | Puts its weapon in the hand for the effect's duration (see Bound weapons) |
 
 The same effect of the same item from the same caster replaces the one there.

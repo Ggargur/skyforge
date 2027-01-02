@@ -1473,6 +1473,15 @@ impl Combat {
                     corpse,
                     limit,
                 } => self.raised(corpse, caster, limit),
+                MagicEvent::Hazard {
+                    target,
+                    caster,
+                    hazard,
+                } => {
+                    if let Some(spot) = Self::spot_of(ai, scales, player, target) {
+                        self.hazards.add_owned(hazard, spot.feet, caster);
+                    }
+                }
                 MagicEvent::Banish { target } => self.banish(target),
                 MagicEvent::Command {
                     target,
