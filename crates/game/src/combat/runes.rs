@@ -136,11 +136,11 @@ pub(super) fn surface(
     dir: Vec3,
 ) -> Option<(Vec3, Vec3)> {
     let dir = dir.try_normalize()?;
-    let range = (item.range * FEET).min(super::magic::MAX_SPELL_RANGE);
     // A range that is no number reaches nothing.
-    if !(range > 0.0 && from.is_finite()) {
+    if !(item.range > 0.0 && from.is_finite()) {
         return None;
     }
+    let range = (item.range * FEET).min(super::magic::MAX_SPELL_RANGE);
     let hit = collision?.fixed_hit(from, dir, range)?;
     let normal = hit.normal.try_normalize()?;
     let normal = if normal.dot(dir) > 0.0 { -normal } else { normal };
