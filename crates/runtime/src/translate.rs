@@ -23,9 +23,9 @@
 
 use std::sync::Arc;
 
+use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
-use sky_esp::Subrecords;
 
 use crate::natives::{float, form_arg, lock, string, this_ref};
 use crate::runtime::Runtime;
@@ -230,8 +230,8 @@ impl State {
         (tangent, speed, max_turn): (f32, f32, f32),
     ) {
         self.end_translation(id);
-        let actor = id == self.player
-            || self.reference(id).is_some_and(|r| r.signature == *b"ACHR");
+        let actor =
+            id == self.player || self.reference(id).is_some_and(|r| r.signature == *b"ACHR");
         if actor {
             return;
         }
@@ -265,10 +265,7 @@ impl State {
     /// Moves every translating reference on by `seconds` and returns the
     /// events for those that got far enough, which the caller sends at once
     /// (a save keeps them in the VM's queue).
-    pub(crate) fn step_translations(
-        &mut self,
-        seconds: f64,
-    ) -> Vec<(GlobalFormId, &'static str)> {
+    pub(crate) fn step_translations(&mut self, seconds: f64) -> Vec<(GlobalFormId, &'static str)> {
         let mut events = Vec::new();
         let ids: Vec<GlobalFormId> = self.translations.keys().copied().collect();
         for id in ids {
@@ -304,8 +301,8 @@ impl State {
             return;
         };
         // Only a change of cell can change what is attached.
-        let crossed = sky_world::grid_of(old[0], old[1])
-            != sky_world::grid_of(position[0], position[1]);
+        let crossed =
+            sky_world::grid_of(old[0], old[1]) != sky_world::grid_of(position[0], position[1]);
         let attached = crossed.then(|| self.attached_before(id)).flatten();
         if let Some(r) = self.reference(id) {
             r.position = position;

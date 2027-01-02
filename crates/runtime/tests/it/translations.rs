@@ -14,7 +14,11 @@ fn flyer() -> Runtime {
         .func("", "OnTranslationComplete", event(&trace("there")))
         .func("", "OnTranslationFailed", event(&trace("failed")));
     let mut src = MemorySource::default();
-    for s in library().iter().chain(game_scripts().iter()).chain([&lever]) {
+    for s in library()
+        .iter()
+        .chain(game_scripts().iter())
+        .chain([&lever])
+    {
         src.insert(s.name(), s.build());
     }
     Runtime::new(common::world(), src, MemoryLog::default())
@@ -40,9 +44,23 @@ fn a_translation_arrives_on_time_over_a_save_and_says_so_once() {
     rt.run_ops(1_000_000);
     let from = rt.position(made).expect("placed");
     // 300 units at 100 a second, turning a quarter on the way.
-    let args = [from[0] + 300.0, from[1], from[2], 0.0, 0.0, 90.0, 100.0, 0.0];
+    let args = [
+        from[0] + 300.0,
+        from[1],
+        from[2],
+        0.0,
+        0.0,
+        90.0,
+        100.0,
+        0.0,
+    ];
     let lever = ObjRef::new(form_handle(made), "ObjectReference");
-    call(&mut rt, lever, "TranslateTo", args.map(Value::Float).to_vec());
+    call(
+        &mut rt,
+        lever,
+        "TranslateTo",
+        args.map(Value::Float).to_vec(),
+    );
     pass(&mut rt, 15);
     let half = rt.position(made).expect("placed");
     assert!((half[0] - from[0] - 150.0).abs() < 1.0, "{half:?}");
