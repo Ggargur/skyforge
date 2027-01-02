@@ -18,7 +18,10 @@
 //! without (alone, not one of an `OR` run, run on the candidate, "== 1")
 //! narrows the list first: `IsInList` and `GetIsID` name the base forms, and
 //! only an actor has a faction, a race or a voice type (`GetInFaction`,
-//! `GetIsRace`, `GetIsVoiceType`). The conditions then run as usual.
+//! `GetIsRace`, `GetIsVoiceType`), and a relationship with another actor
+//! names the bases it can be (`alias_index.rs`): an actor with no relative
+//! there leaves the ten relative aliases of `WIKill05` nothing to try. The
+//! conditions then run as usual.
 
 use std::collections::HashSet;
 
@@ -53,6 +56,7 @@ impl State {
     /// passes is any of those that would.
     pub(crate) fn loaded_candidates(
         &mut self,
+        quest: GlobalFormId,
         conditions: &[Cond],
         closest: bool,
     ) -> Vec<GlobalFormId> {
@@ -71,6 +75,10 @@ impl State {
                 _ => {}
             }
         }
+        let related = self.relationship_bases(quest, conditions);
+        if related.as_ref().is_some_and(Vec::is_empty) {
+            return Vec::new();
+        }
         let player = self.player;
         let origin = self.reference(player).map(|r| r.position);
         let loaded: Vec<_> = self.loaded_refs.iter().copied().collect();
@@ -83,6 +91,11 @@ impl State {
                 continue;
             };
             if actors_only && r.signature != *b"ACHR" {
+                continue;
+            }
+            if let Some(bases) = &related
+                && !r.base.is_some_and(|b| bases.binary_search(&b).is_ok())
+            {
                 continue;
             }
             if let Some(forms) = &forms

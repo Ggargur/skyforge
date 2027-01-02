@@ -1364,7 +1364,7 @@ impl State {
                     AliasKind::Reference => {
                         let mut c = if a.flags & ALIAS_MATCHING_IN_LOADED_AREA != 0 {
                             let closest = a.flags & ALIAS_MATCHING_CLOSEST != 0;
-                            self.loaded_candidates(&a.conditions, closest)
+                            self.loaded_candidates(quest, &a.conditions, closest)
                         } else {
                             let mut c = vec![self.player];
                             // Only the members of a faction the alias

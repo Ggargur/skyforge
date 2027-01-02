@@ -1127,6 +1127,29 @@ impl State {
         map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba))).copied()
     }
 
+    /// The bases a `RELA` that `keep` takes relates to `base`, either way
+    /// round; with `ranked`, those a script ranked with it too.
+    pub(crate) fn related(
+        &mut self,
+        base: GlobalFormId,
+        keep: impl Fn(&Bond) -> bool,
+        ranked: bool,
+    ) -> Vec<GlobalFormId> {
+        self.ensure_relationships();
+        let other = |&(a, b): &(GlobalFormId, GlobalFormId)| {
+            (a == base).then_some(b).or((b == base).then_some(a))
+        };
+        let records = self.actors.relationships.iter().flatten();
+        let mut out: Vec<_> = records
+            .filter(|(_, bond)| keep(bond))
+            .filter_map(|(pair, _)| other(pair))
+            .collect();
+        if ranked {
+            out.extend(self.followers.ranked().filter_map(|pair| other(&pair)));
+        }
+        out
+    }
+
     /// Reads every `RELA` once (about 100 ms over the vanilla masters);
     /// the first `GetRelationshipRank` would otherwise stall a frame.
     pub fn ensure_relationships(&mut self) {
@@ -1134,7 +1157,7 @@ impl State {
             let world = self.world.clone();
             let order = world.load_order();
             let mut map = HashMap::new();
-            // `ASTP` `DATA`, bit 1: "Family Association" (xEdit).
+            // `ASTP` `DATA`, bit 0: "Family Association" (xEdit).
             let family: HashSet<GlobalFormId> = world
                 .ids_with_signature(*b"ASTP")
                 .into_iter()

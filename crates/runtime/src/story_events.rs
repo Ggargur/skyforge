@@ -270,7 +270,13 @@ impl Runtime {
         let [r1, r2] = e.refs.map(|f| self.activator_value(f));
         let [l1, l2] = e.locations.map(|f| self.activator_value(f));
         let [k1, f1] = [e.keyword, e.form].map(|f| self.activator_value(f));
-        let [v1, v2] = e.values.map(Value::Int);
+        let mut values = e.values;
+        // CK wiki "OnStoryScript - Quest", Notes: a negative value of a
+        // script's event is received as 0.
+        if e.kind == *b"SCPT" {
+            values = values.map(|v| v.max(0));
+        }
+        let [v1, v2] = values.map(Value::Int);
         let (name, args) = match &e.kind {
             b"CLOC" => ("OnStoryChangeLocation", vec![r1, l1, l2]),
             b"SCPT" => ("OnStoryScript", vec![k1, l1, r1, r2, v1, v2]),
