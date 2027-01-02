@@ -1,8 +1,10 @@
 //! The `PROG` section: progression.
 
+use std::collections::BTreeMap;
+
 use sky_loadorder::GlobalFormId;
 
-use sky_runtime::progression::{LevelLocks, ProgressionSnapshot};
+use sky_runtime::progression::{LevelLocks, MAX_LOCKS, PlacedRoll, ProgressionSnapshot};
 
 use crate::SaveGame;
 use crate::codec::{Reader, Writer};
@@ -39,6 +41,18 @@ pub(super) fn write(w: &mut Writer<'_>, save: &SaveGame) {
     w.list(&legendary, |w, &(skill, n)| {
         w.u8(skill);
         w.u8(n);
+    });
+    // Appended: what placed leveled items rolled.
+    let rolls: Vec<_> = p.locks.rolls.iter().collect();
+    w.records(&rolls, |w, (r, roll)| {
+        w.form(**r);
+        w.bool(roll.item.is_some());
+        if let Some(item) = roll.item {
+            w.form(item);
+        }
+        w.u32(roll.count);
+        w.u32(roll.generation);
+        w.bool(roll.pinned);
     });
 }
 
@@ -78,6 +92,35 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
             last = Some(skill);
         }
     }
+    // Appended: a save from before has no rolls.
+    let mut rolls = Vec::new();
+    if !r.at_end() {
+        rolls = r.records_some(|r| {
+            let id = r.form()?;
+            // An item whose plugin is gone leaves the reference to roll
+            // again.
+            let (mut item, mut lost) = (None, false);
+            if r.bool()? {
+                item = r.form()?;
+                lost = item.is_none();
+            }
+            let roll = PlacedRoll {
+                item,
+                count: r.u32()?,
+                generation: r.u32()?,
+                pinned: r.bool()?,
+            };
+            Ok(id.filter(|_| !lost).map(|id| (id, roll)))
+        })?;
+        if rolls.len() > MAX_LOCKS {
+            return Err(Error::Corrupt("too many placed rolls".into()));
+        }
+    }
+    let count = rolls.len();
+    let rolls: BTreeMap<_, _> = rolls.into_iter().collect();
+    if rolls.len() != count {
+        return Err(Error::Corrupt("a placed roll twice".into()));
+    }
     let progression = ProgressionSnapshot {
         level,
         xp,
@@ -85,6 +128,7 @@ pub(super) fn read(r: &mut Reader<'_>, save: &mut SaveGame) -> Result<()> {
         locks: LevelLocks {
             zones: zones.into_iter().collect(),
             references: references.into_iter().collect(),
+            rolls,
         },
         trained,
         legendary,

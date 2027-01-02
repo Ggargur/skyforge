@@ -189,9 +189,17 @@ pub(super) fn marker_pins(
     markers: &MapMarkers,
 ) -> Vec<Pin> {
     let states = rt.map_marker_states(markers.all().iter().map(|m| (m.id, m.flags)));
+    // `sCleared` after the name of a cleared place, as the local map
+    // has it beside its title (TODO(unverified): how the world map's
+    // popup words it).
+    let cleared = rt.cleared_markers();
+    let word = names.and_then(|n| n.setting_texts(world, &["sCleared"]).pop()?);
     let pins = markers.all().iter().zip(states).filter_map(|(m, flags)| {
         let flags = flags?;
-        let name = names.and_then(|n| n.full(world, m.id)).unwrap_or_default();
+        let mut name = names.and_then(|n| n.full(world, m.id)).unwrap_or_default();
+        if let Some(word) = word.as_ref().filter(|_| cleared.contains(&m.id)) {
+            name = format!("{name} ({word})");
+        }
         Some(Pin {
             id: Some(m.id),
             at: m.position.into(),

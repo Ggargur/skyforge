@@ -136,7 +136,7 @@ fn full_save() -> SaveGame {
     use sky_runtime::lockpicking::LockpickSnapshot;
     use sky_runtime::magic::ActiveEffect;
     use sky_runtime::pickpocket::PickpocketSnapshot;
-    use sky_runtime::progression::{LevelLocks, ProgressionSnapshot};
+    use sky_runtime::progression::{LevelLocks, PlacedRoll, ProgressionSnapshot};
     use sky_runtime::{
         ActorValuesSnapshot, InventorySnapshot, ItemsSnapshot, RuntimeSnapshot, SoundPlay,
         WeatherState,
@@ -419,6 +419,19 @@ fn full_save() -> SaveGame {
     let mut locks = LevelLocks::default();
     locks.zones.insert(f(50), 9);
     locks.references.insert(f(51), 6);
+    let taken = PlacedRoll {
+        item: Some(f(52)),
+        count: 3,
+        generation: 1,
+        pinned: true,
+    };
+    // One whose list gave nothing.
+    let nothing = PlacedRoll {
+        item: None,
+        count: 1,
+        ..PlacedRoll::default()
+    };
+    locks.rolls.extend([(f(53), taken), (f(54), nothing)]);
     rt.progression = ProgressionSnapshot {
         level: 7,
         xp: 12.5,
@@ -706,7 +719,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"PIDL", 1, 9, 0x4176c23bf5821977),
     (*b"PLYR", 1, 25, 0x2b14bdcbdb9ea268),
     (*b"PMRK", 1, 17, 0xd7c83dd466fb8595),
-    (*b"PROG", 1, 24, 0xe7bb9d167b164bc6),
+    (*b"PROG", 1, 44, 0xafbca00362295e01),
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
     (*b"PWRS", 1, 13, 0x1667882ddc1be187),
     (*b"QRUN", 1, 19, 0x07ba8c09cc5df6e4),
