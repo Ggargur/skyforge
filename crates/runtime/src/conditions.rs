@@ -1312,9 +1312,8 @@ impl State {
                 // `DLC2SVDeorYrsaScene02` asks `GetIsID` of the very
                 // actor it names, which the player never passes: true of
                 // whoever fills it.
-                let itself = |c: &&Cond| {
-                    c.function == GET_IS_ID && c.params[0] == Param::Form(Some(npc))
-                };
+                let itself =
+                    |c: &&Cond| c.function == GET_IS_ID && c.params[0] == Param::Form(Some(npc));
                 let asked: Vec<Cond> =
                     (a.conditions.iter().filter(|c| !itself(c)).cloned()).collect();
                 let me = self.player;
