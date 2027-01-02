@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use sky_loadorder::GlobalFormId;
 use sky_world::leveling::{CellLeft, LevelLocks};
+use sky_world::placed_rolls::PlacedRoll;
 
 use crate::natives::lock;
 use crate::runtime::Runtime;
@@ -112,6 +113,11 @@ impl State {
         } else {
             Vec::new()
         }
+    }
+
+    /// The roll kept for `id` by a game not attached.
+    pub(crate) fn held_roll(&self, id: GlobalFormId) -> Option<PlacedRoll> {
+        self.level_hold.locks.rolls.get(&id).copied()
     }
 
     pub(crate) fn hold_level_locks(&mut self, locks: LevelLocks) {

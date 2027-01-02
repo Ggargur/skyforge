@@ -498,6 +498,9 @@ impl State {
             s.disabled = true;
             s.enable_parent = None;
         }
+        if self.stays_where_put(r) || self.scripted_record(r) {
+            self.world.leveling().pin_roll(r, true);
+        }
         self.note_enable_flip(r);
         let count = self.give(
             taker,
@@ -642,6 +645,8 @@ impl State {
         if stacks.len() < MAX_HELD || stacks.contains_key(&r) {
             stacks.insert(r, (count, stolen));
         }
+        // What was dropped stays what it is (CK wiki "Cell Reset").
+        self.world.leveling().pin_roll(r, true);
         let popped = std::mem::take(&mut self.crafting.popped);
         self.inventories.dropped.remove(&r);
         if !popped.is_empty() && self.inventories.dropped.len() < MAX_HELD {

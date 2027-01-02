@@ -599,11 +599,7 @@ fn allow_pc_dialogue(st: &mut State, c: &NativeCall<'_>) -> Res {
 fn set_cleared(st: &mut State, c: &NativeCall<'_>) -> Res {
     let loc = this_typed(st, c, "Location")?;
     let on = boolean(c, 0, true);
-    st.actors.cleared.insert(loc, on);
-    st.attach_leveling();
-    if st.level_hold_attached() {
-        st.world.cells_of_location_cleared(loc, on);
-    }
+    st.mark_cleared(loc, on);
     Ok(Value::None)
 }
 

@@ -293,6 +293,8 @@ pub enum SkipReason {
     Decode(String),
     /// An actor (`ACHR`) whose appearance could not be assembled.
     Actor(AppearanceError),
+    /// A leveled item reference whose list gave nothing. Informational.
+    NothingRolled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,7 +342,7 @@ impl CellScene {
     pub fn problems(&self) -> impl Iterator<Item = &Skipped> {
         self.skipped
             .iter()
-            .filter(|s| !matches!(s.reason, SkipReason::NoModel(_)))
+            .filter(|s| !matches!(s.reason, SkipReason::NoModel(_) | SkipReason::NothingRolled))
     }
 }
 
@@ -679,10 +681,22 @@ impl World<'_> {
             scene.skip(reference, None, SkipReason::NoBase);
             return;
         };
-        let Ok(base_id) = self.order.resolve(plugin, name.raw()) else {
+        let Ok(mut base_id) = self.order.resolve(plugin, name.raw()) else {
             scene.skip(reference, None, SkipReason::UnresolvedBase);
             return;
         };
+        // A dummy stands for what its leveled list gives here.
+        if placed.leveled_item.is_some()
+            && let Some(roll) = self.placed_roll(reference)
+        {
+            match roll.item {
+                Some(item) => base_id = item,
+                None => {
+                    scene.skip(reference, Some(base_id), SkipReason::NothingRolled);
+                    return;
+                }
+            }
+        }
         let base = bases
             .entry(base_id)
             .or_insert_with(|| self.load_base(base_id));

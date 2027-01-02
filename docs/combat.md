@@ -508,11 +508,12 @@ here; what the engine does with one is not known.
   draw (3600 units a second for the vanilla arrows) and its gravity factor
   (0.35), up to its range. It hits the first living actor or the first solid
   thing on its way.
-- **After the hit.** An arrow that hits the world stays stuck there for
-  `fAttachedArrowAgeMax` (10 s). One that hits an actor goes to that actor's
-  inventory `iArrowInventoryChance` percent of the time (33) and can be taken
-  back from the body. Going to another space drops the arrows and missiles
-  in the air or stuck.
+- **After the hit.** An arrow that hits the world stays stuck there and the
+  activate key takes it back; the 15 latest at most (UESP "Skyrim:Archery").
+  One that hits an actor goes to that actor's inventory
+  `iArrowInventoryChance` percent of the time (33) and can be taken back
+  from the body. Going to another space or loading drops the arrows and
+  missiles in the air or stuck.
 
 ## The brain
 

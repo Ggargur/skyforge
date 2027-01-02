@@ -2915,6 +2915,11 @@ impl Runtime {
         lock(&self.shared).location_cleared(location)
     }
 
+    /// The map markers of the cleared locations.
+    pub fn cleared_markers(&self) -> Vec<GlobalFormId> {
+        lock(&self.shared).cleared_markers()
+    }
+
     /// Whether the player does not animate on the furniture `furniture`:
     /// its base has the keyword of the default object `AFNP` (xEdit's
     /// `DOBJ`: "Keyword - Activator Furniture No Player"), as levers and

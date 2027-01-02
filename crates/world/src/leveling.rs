@@ -112,6 +112,7 @@ use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::FormRef;
 
+use crate::placed_rolls::PlacedRoll;
 use crate::{CellSpace, World};
 
 /// `ECZN` flag: the zone matches a player below its minimum level.
@@ -300,6 +301,8 @@ impl Zone {
 pub struct LevelLocks {
     pub zones: BTreeMap<GlobalFormId, u16>,
     pub references: BTreeMap<GlobalFormId, u16>,
+    /// What placed leveled item references rolled ([`crate::placed_rolls`]).
+    pub rolls: BTreeMap<GlobalFormId, PlacedRoll>,
 }
 
 /// Where a reference stands, as far as its level goes: what its record
@@ -326,6 +329,9 @@ pub struct Leveling {
     /// Each reference's place, read on first use (record data, so a load
     /// or a new game leaves it right).
     places: Mutex<HashMap<GlobalFormId, LevelPlace>>,
+    /// What placed leveled items are rolled with: of this run of the
+    /// program, as a roll once made is kept.
+    seed: u64,
 }
 
 impl Default for Leveling {
@@ -338,6 +344,9 @@ impl Default for Leveling {
             clock: AtomicU64::new(0),
             by_location: std::sync::OnceLock::new(),
             places: Mutex::default(),
+            seed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64),
         }
     }
 }
@@ -364,6 +373,31 @@ impl Leveling {
     /// Replaces the kept levels (a load or a new game).
     pub fn restore(&self, locks: LevelLocks) {
         *self.lock() = locks;
+    }
+
+    pub(crate) fn roll_seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// What `reference` rolled, if it was asked.
+    pub fn roll(&self, reference: GlobalFormId) -> Option<PlacedRoll> {
+        self.lock().rolls.get(&reference).copied()
+    }
+
+    /// Keeps `roll` for `reference`, while there is room for `most`.
+    pub(crate) fn keep_roll(&self, reference: GlobalFormId, roll: PlacedRoll, most: usize) {
+        let mut locks = self.lock();
+        if locks.rolls.len() < most || locks.rolls.contains_key(&reference) {
+            locks.rolls.insert(reference, roll);
+        }
+    }
+
+    /// `reference` stays the player's (or is let go again): no reset rolls
+    /// it anew while pinned.
+    pub fn pin_roll(&self, reference: GlobalFormId, pinned: bool) {
+        if let Some(r) = self.lock().rolls.get_mut(&reference) {
+            r.pinned = pinned;
+        }
     }
 
     /// The level kept for `reference`, if it was leveled already.
@@ -814,6 +848,18 @@ impl World<'_> {
         for r in kept {
             zones.extend(self.reference_zone(r));
             dropped.push(r);
+        }
+        // Placed leveled items are rolled anew.
+        {
+            let mut locks = self.leveling.lock();
+            for r in &refs {
+                if let Some(roll) = locks.rolls.get_mut(r).filter(|r| !r.pinned && r.count > 0) {
+                    *roll = PlacedRoll {
+                        generation: roll.generation.wrapping_add(1),
+                        ..PlacedRoll::default()
+                    };
+                }
+            }
         }
         // A zone another shown cell is in keeps its level.
         let shown: Vec<GlobalFormId> = self

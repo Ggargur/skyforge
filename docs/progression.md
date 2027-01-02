@@ -311,6 +311,30 @@ faction) was dead as the player left; there is at least one.
 `TODO(unverified)`: the original flags the location as cleared by its own
 rules.
 
+#### Clearing
+
+A location is cleared when all its bosses are dead (CK wiki "Cell Reset";
+the special references of type `Boss` in `LCTN` `LCSR`/`ACSR`), or when a
+script sets it. `IsCleared` and `GetLocationCleared` then answer yes, its
+cells wait the longer time, the world map adds `sCleared` to its marker's
+name and, for a location with `LocTypeClearable`, "Dungeons Cleared" goes
+up. It stays cleared after a reset (UESP "Skyrim:Dungeons").
+`TODO(unverified)`: a disabled boss is not waited for, and the wording on
+the map.
+
+#### Placed objects
+
+A reset also puts back the placed objects of the cell: an item the player
+or a script took lies there again (what was taken stays in the inventory),
+an item moved goes back (other objects are moved back by their own
+scripts, if at all), a lock is locked again and a leveled item is rolled
+anew. What stays: what the player dropped, those a quest alias holds and
+those flagged "No Respawn" (CK wiki "Cell Reset"), and persistent items
+(`TODO(unverified)`: that page exempts none).
+A taken reference with a script of its own or of its base does not lie
+there again (`TODO(unverified)`: the original makes a new copy).
+Enable states do not change.
+
 The game tells the world when it assembles, shows and hides a cell. A
 cell assembled when it is due resets then, before its actors are made:
 
@@ -393,7 +417,8 @@ one of these goes on, the call giving None (`TODO(unverified)`).
 
 What a mistake here would break, and what the pages say of each:
 
-- **Persistent references** reset like the others: no page exempts them,
+- **Persistent references** reset like the others, but for where an item
+  lies ([Placed objects](#placed-objects)): no page exempts them,
   and `OnInit` is "called again when an object is reset" (CK wiki
   "OnInit").
 - **Quest and alias scripts** keep their variables: "Quests and their
