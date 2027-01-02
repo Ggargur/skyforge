@@ -1172,6 +1172,25 @@ impl Ai {
         }
     }
 
+    /// `reference` was staggered off its furniture: outside a fight it
+    /// lets the marker go and its procedure starts over, so it sits down
+    /// again. False when it is on none or fights.
+    /// TODO(unverified): what the game does with a seat staggered out of.
+    pub fn knock_off(&mut self, reference: GlobalFormId) -> bool {
+        let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) else {
+            return false;
+        };
+        let seated = a.pose.is_some_and(|p| p.0 != MarkerUse::Stand);
+        if !seated || a.combat.is_some() {
+            return false;
+        }
+        leave_marker(a, &mut self.furniture);
+        if let Some(p) = a.procedure.as_mut() {
+            p.reel(&mut a.rng);
+        }
+        true
+    }
+
     /// Holds `reference` where it is (`held`) or lets it go on: a held
     /// actor is not ticked, so it neither moves nor changes what it does
     /// (the game holds an actor while it plays an animation that must

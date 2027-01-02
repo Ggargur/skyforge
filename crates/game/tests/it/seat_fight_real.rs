@@ -386,3 +386,40 @@ fn a_fighter_upstairs_finds_the_way_down() {
     }
     panic!("still upstairs: {}", r.console("ai d15b0"));
 }
+
+/// Staggered in her chair with no fight, she lets it go and sits down
+/// again, rather than stand in it while she holds it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_staggered_in_a_chair_lets_it_go_and_sits_again() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    r.console("91918.stagger");
+    r.wait(2);
+    assert!(!posed(&r, UTHGERD), "{:?}", states(&r, UTHGERD));
+    let held = r.console("ai 91918");
+    assert!(held.contains("in use none"), "{held}");
+    settle(&mut r, UTHGERD, 60);
+}
+
+/// The quick exit walks to where its clip ends: no jump in any frame.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_quick_exit_ends_without_a_jump() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    attack(&mut r, UTHGERD);
+    let drawn = |r: &Headless| {
+        let ai = r.session.ai().expect("ai");
+        let placed = ai.driver.animator(UTHGERD).and_then(|a| a.placement());
+        placed.map_or_else(|| feet(r, UTHGERD), |p| p.0)
+    };
+    r.wait(1);
+    let mut last = drawn(&r);
+    for frame in 0..2 * SECOND {
+        r.wait(1);
+        let at = drawn(&r);
+        assert!(at.distance(last) < 12.0, "{} at {frame}", at.distance(last));
+        last = at;
+    }
+}

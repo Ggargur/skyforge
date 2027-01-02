@@ -88,6 +88,9 @@ pub const TRAVEL_SLOWER: u8 = 2;
 pub const FURNITURE_SPECIAL: GlobalFormId = GlobalFormId(0x0006_E9C7);
 /// Seconds a sandboxing actor idles between walks.
 pub const SANDBOX_IDLE: (f32, f32) = (4.0, 14.0);
+/// Seconds before one staggered off its seat looks for one again.
+/// TODO(unverified): the port's own.
+const STAGGERED: (f32, f32) = (3.0, 4.0);
 /// Chance that a sandboxing actor uses a marker rather than walks.
 pub const SANDBOX_USE_CHANCE: f32 = 0.5;
 /// Seconds a sandboxing actor uses a marker.
@@ -747,6 +750,13 @@ impl Procedure {
                 })
             }
         }
+    }
+
+    /// Knocked off its marker: it looks for one again after a while, not
+    /// while it still reels.
+    pub(crate) fn reel(&mut self, rng: &mut Rng) {
+        self.seek_again = true;
+        self.idle(rng, STAGGERED);
     }
 
     /// At a marker's entry: takes it (or, taken meanwhile, waits and

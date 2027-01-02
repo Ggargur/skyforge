@@ -2075,6 +2075,15 @@ impl AiDriver {
             }
             self.player_graph_owed(event);
         }
+        // A stagger takes a graph out of its chair: the seat is let go.
+        let staggered: Vec<GlobalFormId> = self.combat.staggering().collect();
+        for r in staggered {
+            if self.ai.knock_off(r)
+                && let Some(a) = self.animators.get_mut(&r)
+            {
+                a.knocked_off();
+            }
+        }
         self.combat.send_pending(&mut self.animators);
     }
 
