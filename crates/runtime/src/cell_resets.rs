@@ -84,6 +84,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::Handle;
 use sky_world::leveling::{CellLeft, MAX_LOCKS};
@@ -388,6 +389,19 @@ impl State {
             || !self.alias_table.holding(id).is_empty()
     }
 
+    /// Whether the record of `id` or of its base names scripts.
+    fn scripted_record(&mut self, id: GlobalFormId) -> bool {
+        let base = self.reference(id).and_then(|s| s.base);
+        [Some(id), base].into_iter().flatten().any(|of| {
+            let vmad = self.world.with_record(of, |_, body| {
+                Subrecords::new(body.data())
+                    .flatten()
+                    .any(|s| &s.signature.0 == b"VMAD")
+            });
+            vmad.and_then(Result::ok).unwrap_or(false)
+        })
+    }
+
     /// A placed object of a reset cell: a taken item lies there again
     /// (what was taken stays in the inventory), a moved one goes back, a
     /// lock is locked again and a leveled item is what it rolls now.
@@ -402,6 +416,12 @@ impl State {
             return;
         }
         if self.inventories.stacks.contains_key(&id) {
+            return;
+        }
+        // A scripted one stays the inventory's: its scripts are the
+        // item's there (TODO(unverified): the original's new copy).
+        if self.is_held(id) && self.scripted_record(id) {
+            self.world.leveling().pin_roll(id, true);
             return;
         }
         if self.inventories.held.remove(&id).is_some() {

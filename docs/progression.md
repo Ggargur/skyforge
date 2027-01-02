@@ -329,6 +329,8 @@ or a script took lies there again (what was taken stays in the inventory),
 one moved goes back, a lock is locked again and a leveled item is rolled
 anew. What stays: what the player dropped, persistent references, those a
 quest alias holds and those flagged "No Respawn" (CK wiki "Cell Reset").
+A taken reference with a script of its own or of its base does not lie
+there again (`TODO(unverified)`: the original makes a new copy).
 Enable states do not change.
 
 The game tells the world when it assembles, shows and hides a cell. A
