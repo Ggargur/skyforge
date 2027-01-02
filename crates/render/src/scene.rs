@@ -2266,8 +2266,9 @@ impl Scene {
             || self.stats.drawn_pending + self.stats.prefetch_pending > 0;
         self.lap(&mut at, "arrivals", 0);
         let mut uploaded = 0;
-        // What a time is set for is taken in the order it was asked for,
-        // nearest cells first; the rest waits for the next updates.
+        // What a time is set for is taken in the order its loads finished
+        // (asked for nearest cells first); the rest waits for the next
+        // updates.
         let taking = self.take_time.map(|t| (Instant::now(), t));
         let late = |share: u32| taking.is_some_and(|(from, t)| from.elapsed() >= t / share);
         let mut models_taken = 0;

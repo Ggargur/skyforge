@@ -2,12 +2,28 @@
 //! pages turned, taken or closed, and the book drawn with its pages
 //! before the eye.
 
+use sky_loadorder::GlobalFormId;
 use std::sync::Arc;
 
 use super::Session;
 use crate::audio::AudioOut;
 use crate::sink::{RenderSink, SceneSink};
 use sky_runtime::Runtime;
+
+// `Skyrim.esm`'s `ITMBookOpen`, `ITMBookClose`, `ITMBookPageTurnForward`,
+// `ITMBookPageTurnBackward`, `ITMNoteOpen` and `ITMNoteClose`: their editor
+// ids say what they are for. TODO(unverified): that these are what the
+// original plays at these moments.
+const BOOK_OPEN: u32 = 0x0007_EA3E;
+const BOOK_CLOSE: u32 = 0x0007_EA3D;
+const PAGE_ON: u32 = 0x0007_EA3F;
+const PAGE_BACK: u32 = 0x0008_691E;
+const NOTE_OPEN: u32 = 0x000C_7A55;
+const NOTE_CLOSE: u32 = 0x000C_7A56;
+
+fn closed(note: bool) -> u32 {
+    if note { NOTE_CLOSE } else { BOOK_CLOSE }
+}
 
 impl<A: AudioOut> Session<A> {
     /// Reading ([`crate::books`]): opens the book menu on a book asked
@@ -49,6 +65,7 @@ impl<A: AudioOut> Session<A> {
             .map(sky_ui::UiLayer::take_book_events)
             .unwrap_or_default();
         let mut take = false;
+        let mut sounds = Vec::new();
         for e in events {
             match e {
                 BookEvent::Turn(d) if !r.closing && !r.view.note => {
@@ -58,6 +75,7 @@ impl<A: AudioOut> Session<A> {
                         .and_then(|u| u.book_pages())
                         .is_some_and(|p| p.turn(2 * d));
                     if turned {
+                        sounds.push(if d > 0 { PAGE_ON } else { PAGE_BACK });
                         // The leaf carries the spread it turns from.
                         let from = r.shown.take();
                         r.start_turn(if d > 0 { Turn::Forward } else { Turn::Back }, from);
@@ -65,6 +83,7 @@ impl<A: AudioOut> Session<A> {
                 }
                 BookEvent::Take if !r.closing => take = true,
                 BookEvent::Close if !r.closing => {
+                    sounds.push(closed(r.view.note));
                     r.play(BookMotion::Close);
                     r.closing = true;
                 }
@@ -73,12 +92,17 @@ impl<A: AudioOut> Session<A> {
         }
         r.advance(dt);
         let request = r.request;
+        for id in sounds {
+            self.book_sound(id);
+        }
         if take {
             let taken = self.take_book(request);
             eprintln!("book {:08x}: taken: {taken}", request.book.0);
             if let (true, Some(r)) = (taken, self.reading.as_mut()) {
+                let note = r.view.note;
                 r.play(BookMotion::Close);
                 r.closing = true;
+                self.book_sound(closed(note));
             }
         }
         let Some(r) = self.reading.as_mut() else {
@@ -213,7 +237,19 @@ impl<A: AudioOut> Session<A> {
             water: None,
             still: false,
         }]);
+        self.book_sound(if reading.view.note {
+            NOTE_OPEN
+        } else {
+            BOOK_OPEN
+        });
         self.reading = Some(reading);
+    }
+
+    /// A book's own sound, heard as a menu's.
+    fn book_sound(&mut self, id: u32) {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.play_ui(GlobalFormId::new(0, id));
+        }
     }
 
     /// The book menu's Take.

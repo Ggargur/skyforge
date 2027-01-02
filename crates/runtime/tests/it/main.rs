@@ -11,6 +11,7 @@ mod alias_events;
 mod alias_gives;
 mod alias_gives_real;
 mod alias_held;
+mod alias_index_real;
 mod alias_packages;
 mod alias_spells;
 mod ambient;

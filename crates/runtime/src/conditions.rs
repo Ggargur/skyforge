@@ -111,6 +111,12 @@ pub(crate) struct Lookups {
     /// The factions each of those has by its records, and the level its
     /// templates were picked at.
     pub(crate) base_factions: HashMap<GlobalFormId, (u16, Vec<(GlobalFormId, i8)>)>,
+    /// [`State::narrowed_refs`]'s index of the persistent references.
+    pub(crate) ref_index: Option<Arc<crate::alias_index::RefIndex>>,
+    /// No alias candidate list is narrowed (tests compare).
+    pub(crate) scan_all: bool,
+    /// Alias candidates whose match conditions were run.
+    pub(crate) candidates_tried: u64,
     /// Every `LCTN`, in FormID order.
     pub(crate) all_locations: Option<Arc<Vec<GlobalFormId>>>,
     pub(crate) locations: HashMap<GlobalFormId, Arc<LocationLists>>,
@@ -1290,9 +1296,17 @@ impl State {
                 // Fallback: persistent refs carrying the ref type (XLRT)
                 // whose editor location is the location or a descendant.
                 let rt = ref_type?;
-                let persistent = self.persistent_refs();
+                let typed = if self.lookups.scan_all {
+                    self.persistent_refs().to_vec()
+                } else {
+                    self.ref_index()
+                        .ref_type
+                        .get(&rt)
+                        .cloned()
+                        .unwrap_or_default()
+                };
                 let mut more = Vec::new();
-                for &r in persistent.iter() {
+                for r in typed {
                     let Some(state) = self.reference(r) else {
                         continue;
                     };
@@ -1342,7 +1356,10 @@ impl State {
                             // event must not ask everything placed.
                             match needed_factions(&a.conditions) {
                                 Some(f) => c.extend(self.actors_of(&f)),
-                                None => c.extend(self.persistent_refs().iter().copied()),
+                                None => match self.narrowed_refs(quest, &a.conditions) {
+                                    Some(n) => c.extend(n),
+                                    None => c.extend(self.persistent_refs().iter().copied()),
+                                },
                             }
                             c
                         };
@@ -1403,6 +1420,7 @@ impl State {
             if refs && !self.eligible(a.flags, c, &taken, &reserved) {
                 continue;
             }
+            self.lookups.candidates_tried += 1;
             self.filling = true;
             let passes = self.evaluate(quest, &a.conditions, Some(c), None);
             self.filling = false;

@@ -6,9 +6,11 @@ use glam::Vec3;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_ui::UiLayer;
+use sky_world::items::ItemSound;
 
 use super::Session;
 use crate::audio::AudioOut;
+use crate::loose::record_of;
 use crate::sink::SceneSink;
 
 /// A dropped item appears this far ahead of the player's feet and this
@@ -158,6 +160,15 @@ impl<A: AudioOut> Session<A> {
         }
         let step = items.update(&mut cx, self.ui.as_mut());
         let caught = step.caught;
+        // The player's items are heard where he is: no place. Taken with
+        // or without an output, so that nothing waits for one.
+        for (form, act) in items.take_sounds() {
+            if let Some(audio) = self.audio.as_mut()
+                && let Some(id) = world.item_sound(record_of(cx.rt, form), act)
+            {
+                audio.play_ui(id);
+            }
+        }
         for r in step.dropped {
             self.place_dropped(r);
         }
@@ -215,9 +226,10 @@ impl<A: AudioOut> Session<A> {
         let under = Vec3::from(player.position);
         let at = drop_point(&self.rig.world, under, player.angle[2]);
         rt.set_reference_placement(r, at.into(), player.angle);
-        let sound = rt
-            .base_of(r)
-            .and_then(|base| self.world.put_down_sound(rt.base_item(base)));
+        let sound = rt.base_of(r).and_then(|base| {
+            self.world
+                .item_sound(record_of(rt, base), ItemSound::PutDown)
+        });
         let shown = sc.host.drop_in(r);
         if let (Some(a), Some(sound)) = (self.audio.as_mut(), sound) {
             a.play_at(sound, at);

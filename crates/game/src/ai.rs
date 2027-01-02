@@ -49,7 +49,7 @@ use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
-use crate::routes::walk_by;
+use crate::routes::{Depths, walk_by};
 use crate::sight::{Eye, Looked};
 use crate::stream::grid_of;
 use crate::travel::SpaceKey;
@@ -953,13 +953,13 @@ pub struct Ways {
     /// For a place's space: how many doors each space is from it
     /// ([`crate::routes::SpaceGraph::depths`]). A door into a space
     /// nearer the place than this one leads toward it.
-    pub toward: HashMap<SpaceKey, HashMap<SpaceKey, u8>>,
+    pub toward: HashMap<SpaceKey, Depths>,
 }
 
 impl Ways {
     /// How many doors `from` is from `space` (unknown: as far as can be).
     fn depth(&self, space: SpaceKey, from: Option<SpaceKey>) -> u8 {
-        from.and_then(|f| self.toward.get(&space)?.get(&f).copied())
+        from.and_then(|f| self.toward.get(&space)?.get(f))
             .unwrap_or(u8::MAX)
     }
 
@@ -3292,7 +3292,8 @@ impl AiDriver {
             // Near actors update every frame, so what they raised is new.
             if near && a.feet().distance(player) <= FOOTSTEP_DISTANCE {
                 let first = self.footsteps.len();
-                for e in anim.raised_events().filter(|e| is_foot_event(e)) {
+                let stroke = |e: &&str| is_foot_event(e) || swim_sound(e).is_some();
+                for e in anim.raised_events().filter(stroke) {
                     // Blended clips raise the same trigger each.
                     let again = self.footsteps[first..].iter().any(|s| s.event == e);
                     if !again && self.footsteps.len() < MAX_FOOTSTEPS {
@@ -4122,16 +4123,16 @@ mod tests {
         assert!(ways.door_to(hall, None, None).is_none());
         // The hall is one door from the worldspace, which is one from here.
         ways.toward
-            .insert(hall, HashMap::from([(hall, 0), (ws, 1), (other, 2)]));
+            .insert(hall, Depths::from([(hall, 0), (ws, 1), (other, 2)]));
         assert_eq!(ways.door_to(hall, None, None), Some(&out));
         assert!(ways.leads_toward(ws, hall));
         assert!(!ways.leads_toward(other, hall));
         // From a space nearer the hall than the worldspace, the door out
         // to it leads away.
         ways.here = Some(SpaceKey::Interior(GlobalFormId::new(0, 0x902)));
-        ways.toward
-            .get_mut(&hall)
-            .map(|d| d.insert(ways.here.unwrap(), 1));
+        let beside = ways.here.unwrap();
+        let depths = [(hall, 0), (ws, 1), (other, 2), (beside, 1)];
+        ways.toward.insert(hall, Depths::from(depths));
         assert!(ways.door_to(hall, None, None).is_none());
         assert!(!ways.leads_toward(ws, hall));
     }

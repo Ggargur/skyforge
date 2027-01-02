@@ -97,6 +97,8 @@ pub struct UpdateStats {
 /// The original's default `fUpdateBudgetMS` (Papyrus INI section):
 /// 1.2 ms of script time per frame.
 pub const DEFAULT_UPDATE_BUDGET: Duration = Duration::from_micros(1200);
+/// Slow native calls kept between two takes ([`Vm::take_slow_natives`]).
+pub const SLOW_NATIVES_KEPT: usize = 64;
 
 /// Tunables. Defaults are documented choices, not verified values.
 #[derive(Clone, Debug)]
@@ -214,6 +216,9 @@ pub struct Vm {
     /// First function of each class: a class's functions are contiguous.
     pub(crate) fn_base: Vec<FnId>,
     natives: HashMap<(String, String), NativeFn>,
+    /// [`Vm::time_natives`]: the time a call is kept from, and those kept.
+    natives_over: Option<Duration>,
+    slow_natives: Vec<(String, Duration)>,
     pub(crate) instances: Vec<Instance>,
     pub(crate) objects: BTreeMap<Handle, ObjectEntry>,
     pub(crate) stacks: BTreeMap<StackId, Stack>,
@@ -244,6 +249,8 @@ impl Vm {
             functions: Vec::new(),
             fn_base: Vec::new(),
             natives: HashMap::new(),
+            natives_over: None,
+            slow_natives: Vec::new(),
             instances: Vec::new(),
             objects: BTreeMap::new(),
             stacks: BTreeMap::new(),
@@ -437,6 +444,22 @@ impl Vm {
     ) {
         self.natives
             .insert((lower(class), lower(name)), Box::new(f));
+    }
+
+    /// Keeps each native call of `over` or longer for
+    /// [`Vm::take_slow_natives`]; None, the start, times nothing. A native
+    /// runs to its end whatever the budget: this finds those that hitch.
+    pub fn time_natives(&mut self, over: Option<Duration>) {
+        self.natives_over = over;
+        if over.is_none() {
+            self.slow_natives.clear();
+        }
+    }
+
+    /// The calls kept since last asked (`Class.Function` and the time), the
+    /// first [`SLOW_NATIVES_KEPT`] of them.
+    pub fn take_slow_natives(&mut self) -> Vec<(String, Duration)> {
+        std::mem::take(&mut self.slow_natives)
     }
 
     pub fn is_native_bound(&self, class: &str, name: &str) -> bool {
@@ -1320,7 +1343,15 @@ impl Vm {
                 class: &class,
                 name: &func.name,
             };
+            let timed = self.natives_over.map(|over| (over, Instant::now()));
             let result = self.natives.get_mut(&key).map(|f| f(&mut call));
+            if let Some((over, start)) = timed
+                && self.slow_natives.len() < SLOW_NATIVES_KEPT
+                && start.elapsed() >= over
+            {
+                self.slow_natives
+                    .push((format!("{class}.{}", func.name), start.elapsed()));
+            }
             return match result {
                 Some(NativeResult::Return(v)) => {
                     self.write_dest(st, dest, v);
