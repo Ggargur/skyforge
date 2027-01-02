@@ -86,6 +86,7 @@ Done:
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to Gerdur's errand and into her house
 - The errand in Whiterun: the news from Helgen opens the gate, Irileth comes with her sword out and the Jarl hears of Riverwood (`MQ102` 110)
+- In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
 
 Open:
 - On from the Jarl's hearing: his orders, the reward and Farengar (#288)
