@@ -56,10 +56,10 @@ fn a_later_base_tells_the_keys_the_game_holds_and_the_switches_on() {
         let session = &mut r.session;
         session.step(1.0, input, &mut r.scene, &mut NoRender);
     };
-    // W stays down past the five minutes a base waits for at most, and
-    // past the three the one before it is then kept.
+    // W stays down past the quarter hour a base waits for at most, and
+    // past the three minutes the one before it is then kept.
     step(&mut r, &Input::press(KeyCode::KeyW));
-    for _ in 0..500 {
+    for _ in 0..1200 {
         step(&mut r, &Input::default());
     }
     r.tap(REPORT_KEY);
