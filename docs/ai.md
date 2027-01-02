@@ -181,7 +181,9 @@ the way to it nor where it gave up) or a patrol that does not repeat reaches
 the end of its chain; a package of another procedure, whose end is not told
 apart, ends when it is changed (unverified). "Once" holds while the actor is
 run: one whose cell unloads and loads again starts, and may end, its package
-again. A patrol is not followed through a load door. Each runs the package's
+again. A patrol whose start is in another space walks to the load door toward
+it, as a travel does; along its chain a marker behind a door is not followed.
+Each runs the package's
 [fragment](scripting.md#triggers-and-package-fragments) first.
 
 ### Packages from quest aliases

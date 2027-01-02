@@ -124,6 +124,7 @@ mod magic_effects_real;
 mod magic_menu;
 mod magic_menu_real;
 mod main_menu_real;
+mod malborn_real;
 mod map_markers;
 mod mare_real;
 mod marker_idles_real;

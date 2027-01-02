@@ -875,6 +875,12 @@ impl<A: AudioOut> Session<A> {
                 }
                 Step::Ended(line) => rt.dialogue_line_ended(&line),
                 Step::Topics => {
+                    // The last line's end may bring more to say first.
+                    let next = rt.dialogue_follow_up(speaker);
+                    if !next.is_empty() {
+                        talk.conversation.say(dialogue::spoken(rt, names, next));
+                        continue;
+                    }
                     talk.choices = rt.dialogue_topics(speaker);
                     let topics = dialogue::menu_topics(rt, names, &talk.choices);
                     eprintln!(

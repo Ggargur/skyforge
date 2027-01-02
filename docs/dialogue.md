@@ -6,7 +6,9 @@ state and dialogue conditions and their own, random groups prefer what was said 
 ago, and the player's list is
 the top-level topics of the running quests' branches with a valid response, by quest and
 topic priority. Links, invisible continues and one folded
-rumours line are followed.
+rumours line are followed. An invisible continue whose linked topic has nothing to say
+yet waits for the line's end fragment and is chosen then (`MQ201`'s Malborn: the
+fragment sets the stage the next response asks for).
 
 A response with "Hours Until Reset" is not said again by that speaker for that time, and a
 Say Once one without them never again by that speaker; another speaker may (saved, section
