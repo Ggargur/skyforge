@@ -500,6 +500,30 @@ How it runs:
 in (the pose matcher); the front clip (`MT_GetUpFromFront`) and the back
 clip blend here.
 
+## Runes
+
+A rune spell is one whose `PROJ` is a lobber with an alternate trigger and a
+proximity (in the masters: nine rune projectiles, 150 units, and no other).
+It lies where the aim meets what never moves, a floor or a wall, within its
+`SPIT` range in feet (20: UESP "Skyrim:Fire Rune"); with no surface there
+the player casts and pays nothing. It is drawn as the `PROJ`'s model and, on
+the surface, the decal of its texture set (`DecalRuneFire`, 169 units). One rune a caster: a new one replaces it.
+
+It goes off as the `PROJ`'s `EXPL` (radius 320 units) when an enemy comes
+within the proximity, or when a spell flies into it. Those the explosion
+reaches also get the spell's effects, its caster excepted
+(TODO(unverified)). The caster's summons and, for the player's, its
+followers do not set it off (UESP "Skyrim:Rune (effect)"). An enemy is one that fights the caster or is
+fought by it, and for the player also one that attacks it on sight
+(TODO(unverified): the original's test).
+
+An NPC that knows a rune counts it among its hostile spells and lays it at
+its foe's feet.
+
+Runes are saved (section `RUNE`) and left behind by a load door
+(TODO(unverified)). Not done: the runes placed in dungeons (`PGRE`), the
+Rune Master and Light Foot perks, and shouts setting them off.
+
 ## Wards
 
 A ward's effect (Accumulate Magnitude on `WardPower`) builds from 0 to its

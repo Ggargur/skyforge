@@ -460,6 +460,18 @@ pub struct ProjectileInfo {
     pub explosion: Option<GlobalFormId>,
     /// `DATA` flag: it bursts into that explosion.
     pub explodes: bool,
+    /// How near a target must be for an alternate trigger (0: none).
+    pub proximity: f32,
+    /// The `TXST` of its mark on the surface (a rune's circle).
+    pub decal: Option<GlobalFormId>,
+}
+
+impl ProjectileInfo {
+    /// A lobber that waits for someone to come near: a rune (CK wiki
+    /// "Projectile": lobbers are "used for runes").
+    pub fn lays_rune(&self) -> bool {
+        self.kind == 2 && self.proximity.is_finite() && self.proximity > 0.0
+    }
 }
 
 /// An `HDPT`, reduced.
@@ -2256,6 +2268,8 @@ impl World<'_> {
                         light: resolve(d.light),
                         explosion: resolve(d.explosion),
                         explodes: d.flags & sky_records::ranged::PROJ_EXPLOSION != 0,
+                        proximity: d.proximity,
+                        decal: resolve(d.decal),
                     })
                 }
                 b"CSTY" => Form::CombatStyle(decode::<sky_records::Csty>(body)?.style()),

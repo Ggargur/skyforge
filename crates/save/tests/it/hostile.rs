@@ -1323,6 +1323,13 @@ fn world_state() -> sky_save::WorldState {
             caster: gid(BOSS),
             left: 31.5,
         }],
+        runes: vec![sky_save::RuneState {
+            caster: gid(BOSS),
+            spell: gid(LEVER),
+            dual: true,
+            at: [1.0, 2.0, 3.0],
+            normal: [0.0, 0.0, 1.0],
+        }],
         flights: vec![sky_ai::FlightMemory {
             reference: gid(BOSS),
             state: sky_ai::FlierState {
