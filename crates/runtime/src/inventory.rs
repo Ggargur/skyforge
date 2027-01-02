@@ -845,6 +845,10 @@ impl State {
         if hand > HAND_RIGHT {
             return 0;
         }
+        // A torch the game had it take out is before what else it wears.
+        if hand == HAND_LEFT && self.torches_out.contains_key(&actor) {
+            return 11;
+        }
         if let Some(f) = self.hands_of(actor)[hand] {
             let record = self.base_item(f);
             match self.world.form(record) {

@@ -289,11 +289,13 @@ impl<A: AudioOut> Session<A> {
     /// What the frame draws (see [`FrameView`]).
     pub(super) fn frame_view(&mut self, dt: f32, fade: f32) -> FrameView {
         let mut lighting = self.lighting.clone();
+        // Others' torches stand with the placed lights, the nearest first.
+        lighting.points.extend(self.play.bearers.lights());
         lighting.points = self
             .selector
-            .select(&self.lighting.points, self.camera.position);
+            .select(&lighting.points, self.camera.position);
         // First, so the renderer's limit of lights cannot drop it.
-        if let Some(light) = &self.play.torch.light {
+        if let Some(light) = &self.play.torch.flame.light {
             lighting.points.insert(0, *light);
         }
         self.light_time += f64::from(dt);

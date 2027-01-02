@@ -618,7 +618,7 @@ impl Subjects {
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
     1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72,
-    73, 74, 75, 77, 80, 84, 101, 102, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159,
+    73, 74, 75, 77, 80, 84, 101, 102, 103, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159,
     161, 182, 185, 214, 249, 250, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 353,
     354, 359, 360, 362, 365, 372, 375, 376, 391, 402, 403, 407, 426, 430, 448, 453, 454, 459, 491,
     497, 499, 500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567,
@@ -1246,6 +1246,12 @@ fn function(
         102 => match on {
             // CK wiki "IsTorchOut": a carried light is equipped (type 11).
             Some(s) => b(q.equipped_item_type(s, 0)? == 11.0),
+            None => 0.0,
+        },
+        // CK wiki "IsShieldOut": a shield is in the left hand (type 10),
+        // which a torch there is not.
+        103 => match on {
+            Some(s) => b(q.equipped_item_type(s, 0)? == 10.0),
             None => 0.0,
         },
         597 => match on {

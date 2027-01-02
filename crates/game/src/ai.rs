@@ -47,7 +47,7 @@ use crate::door_use::{DoorUse, InnerDoor, race_opens_doors};
 use crate::flight::{AIR_MARKER, GROUND_REACH, MAX_PATROL_LEGS, Patrols, Route};
 use crate::idles::{FurnitureAsk, IdleTree, project_behavior};
 use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
-use crate::player_graph::{PlayerAct, PlayerFrame, PlayerGraph};
+use crate::player_graph::{HAND_SHIELD, HAND_TORCH, PlayerAct, PlayerFrame, PlayerGraph};
 use crate::root_motion::Offset;
 use crate::routes::{Depths, walk_by};
 use crate::sight::{Eye, Looked};
@@ -2016,6 +2016,31 @@ impl AiDriver {
             }
         } else if let Some(a) = self.animators.get_mut(&actor) {
             a.send_event(event);
+        }
+    }
+
+    /// `actor` has a torch in its left hand, its weapons out or away
+    /// (`anew`: its graph has not been told yet), or `None`: no longer.
+    pub fn hold_torch(&mut self, actor: GlobalFormId, torch: Option<(bool, bool)>) {
+        let Some(a) = self.animators.get_mut(&actor) else {
+            return;
+        };
+        match torch {
+            Some((drawn, anew)) => {
+                a.set_variable("iLeftHandType", f32::from(HAND_TORCH));
+                // `torchForceEquip` (`IDLE`) sends it with the weapons
+                // away; the root behavior takes it under `bIsInMT`.
+                if anew && !drawn {
+                    a.set_variable("bIsInMT", 1.0);
+                    a.send_event("torchEquip");
+                }
+            }
+            None => {
+                let shield = self.combat.gear(actor).is_some_and(|g| g.shield().is_some());
+                let left = if shield { HAND_SHIELD } else { 0 };
+                a.set_variable("iLeftHandType", f32::from(left));
+                a.send_event("torchUnequip");
+            }
         }
     }
 

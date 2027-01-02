@@ -877,6 +877,12 @@ impl Gear {
         self.shield()
     }
 
+    /// Whether the left hand is free for a torch beside what it holds
+    /// (`ranged`: its bow): no shield, second weapon or weapon of both.
+    pub fn left_free(&self, ranged: bool) -> bool {
+        self.graph_hands(ranged).left == 0
+    }
+
     /// Whether it has a bow or crossbow and ammunition that fits it.
     pub fn can_shoot(&self) -> bool {
         match (&self.ranged, &self.ammo) {
@@ -2116,6 +2122,18 @@ impl Combat {
             .collect();
         out.sort_unstable();
         out
+    }
+
+    /// Whether `actor`'s weapons are out, and whether its left hand is
+    /// free for a torch.
+    pub fn torch_hand(&self, actor: GlobalFormId) -> (bool, bool) {
+        match self.fighters.get(&actor) {
+            Some(f) if f.phase != Phase::Calm => {
+                let gear = self.gear.get(&actor);
+                (f.drawn, gear.is_none_or(|g| g.left_free(f.ranged)))
+            }
+            _ => (false, true),
+        }
     }
 
     /// Actors fighting now.

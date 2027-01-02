@@ -1313,6 +1313,7 @@ impl<A: AudioOut> Session<A> {
             self.update_player_body((dt, real), paused, scene)
         });
         self.update_torch(world_dt, scene);
+        self.update_bearers(world_dt, scene);
         self.draw_splash(world_dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for
