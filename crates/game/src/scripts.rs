@@ -2230,7 +2230,11 @@ impl ScriptHost {
     /// door that swings open, while it is shown.
     pub fn sound_load_door(&mut self, door: GlobalFormId) {
         let shown = (self.table.entries.get(&door)).is_some_and(|e| e.shown.is_some());
-        if shown && self.table.door_swings.len() < MAX_DOOR_SWINGS {
+        // Two through it in one frame are one.
+        if shown
+            && self.table.door_swings.len() < MAX_DOOR_SWINGS
+            && !self.table.door_swings.contains(&(door, true))
+        {
             self.table.door_swings.push((door, true));
         }
     }
