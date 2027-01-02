@@ -637,6 +637,19 @@ impl Queries for StateQueries<'_> {
     fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
         self.st.relationship_rank(a, b).unwrap_or(0)
     }
+    fn has_association(
+        &mut self,
+        a: GlobalFormId,
+        b: GlobalFormId,
+        association: GlobalFormId,
+    ) -> bool {
+        self.st
+            .bond(a, b)
+            .is_some_and(|r| r.association == Some(association))
+    }
+    fn has_family_relationship(&mut self, a: GlobalFormId, b: GlobalFormId) -> bool {
+        self.st.bond(a, b).is_some_and(|r| r.family)
+    }
     fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
         self.st.friend_hit_count(actor)
     }
@@ -1351,7 +1364,7 @@ impl State {
                     AliasKind::Reference => {
                         let mut c = if a.flags & ALIAS_MATCHING_IN_LOADED_AREA != 0 {
                             let closest = a.flags & ALIAS_MATCHING_CLOSEST != 0;
-                            self.loaded_candidates(&a.conditions, closest)
+                            self.loaded_candidates(quest, &a.conditions, closest)
                         } else {
                             let mut c = vec![self.player];
                             // Only the members of a faction the alias
@@ -1393,6 +1406,14 @@ impl State {
                     (AliasKind::Reference, b'R') | (AliasKind::Location, b'L')
                 );
                 let m = ev.member(member).filter(|_| fits)?;
+                // The one a kill event names dead is the victim, and the
+                // masters' victim aliases mostly lack "allow dead"
+                // (`WIKill02`, `MGSuspensionQuest`).
+                if event == crate::story_events::EVENT_KILL && member == *b"R1" {
+                    let mut victim = a.clone();
+                    victim.flags |= ALIAS_ALLOW_DEAD;
+                    return self.pick(quest, &victim, &[m]);
+                }
                 self.pick(quest, a, &[m])
             }
         }

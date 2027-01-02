@@ -257,6 +257,23 @@ pub trait Queries {
         let _ = (a, b);
         0
     }
+    /// `HasAssociationType`: a relationship of the two has the type (CK
+    /// wiki "HasAssociationType").
+    fn has_association(
+        &mut self,
+        a: GlobalFormId,
+        b: GlobalFormId,
+        association: GlobalFormId,
+    ) -> bool {
+        let _ = (a, b, association);
+        false
+    }
+    /// `HasFamilyRelationship`: a relationship of the two has a family
+    /// association type (CK wiki "HasFamilyRelationship").
+    fn has_family_relationship(&mut self, a: GlobalFormId, b: GlobalFormId) -> bool {
+        let _ = (a, b);
+        false
+    }
     /// `GetFriendHit`: the friendly blows the player has dealt `actor`.
     fn friend_hits(&mut self, actor: GlobalFormId) -> u32 {
         let _ = actor;
@@ -619,12 +636,12 @@ impl Subjects {
 pub const IMPLEMENTED: &[u16] = &[
     1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72,
     73, 74, 75, 77, 80, 84, 101, 102, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159,
-    161, 182, 185, 214, 249, 250, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 353,
-    354, 359, 360, 362, 365, 372, 375, 376, 391, 402, 403, 407, 426, 430, 448, 453, 454, 459, 491,
-    497, 499, 500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567,
-    569, 574, 576, 579, 580, 584, 590, 597, 605, 606, 610, 612, 613, 614, 627, 629, 630, 631, 635,
-    638, 639, 640, 641, 650, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701,
-    703, 707, 713, 715, 720, 721, 722, 724, 730, 734,
+    161, 182, 185, 214, 249, 250, 255, 258, 259, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313,
+    314, 353, 354, 359, 360, 362, 365, 372, 375, 376, 391, 402, 403, 407, 426, 430, 448, 453, 454,
+    459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565,
+    566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 605, 606, 610, 612, 613, 614, 627, 629, 630,
+    631, 635, 638, 639, 640, 641, 650, 651, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697,
+    698, 700, 701, 703, 707, 713, 715, 720, 721, 722, 724, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -1127,6 +1144,19 @@ fn function(
         288 => on_ref(q, &|q, s| q.friend_hits(s) as f32),
         403 => match (on, reference(p1, q)) {
             (Some(s), Some(r)) => q.relationship_rank(s, r) as f32,
+            _ => 0.0,
+        },
+        258 => b(match (on, reference(p1, q), form(p2)) {
+            (Some(s), Some(r), Some(t)) => q.has_association(s, r, t),
+            _ => false,
+        }),
+        259 => b(match (on, reference(p1, q)) {
+            (Some(s), Some(r)) => q.has_family_relationship(s, r),
+            _ => false,
+        }),
+        // GetKeywordDataForCurrentLocation: 0 with no location (CK wiki).
+        651 => match (on.and_then(|s| q.current_location(s)), form(p1)) {
+            (Some(l), Some(k)) => q.keyword_data(l, k),
             _ => 0.0,
         },
         426 => b(match (on.and_then(|s| q.voice_type(s)), form(p1)) {

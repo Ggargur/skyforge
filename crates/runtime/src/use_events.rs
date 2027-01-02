@@ -56,6 +56,7 @@ impl Runtime {
     /// `caster` has cast `spell` (see the module docs). Not for what a
     /// script casts.
     pub fn spell_was_cast(&mut self, caster: GlobalFormId, spell: GlobalFormId) {
+        lock(&self.shared).story_cast(caster, spell);
         let spell = self.activator_value(Some(spell));
         self.send_to_actor(caster, "OnSpellCast", vec![spell]);
     }

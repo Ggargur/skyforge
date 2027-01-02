@@ -98,6 +98,11 @@ impl FollowersData {
         self.ranks.get(&(a.min(b), a.max(b))).map(|&r| i32::from(r))
     }
 
+    /// The pairs of bases a script has ranked.
+    pub(crate) fn ranked(&self) -> impl Iterator<Item = (GlobalFormId, GlobalFormId)> {
+        self.ranks.keys().copied()
+    }
+
     pub(crate) fn snapshot(&self) -> FollowersSnapshot {
         FollowersSnapshot {
             ranks: self.ranks.iter().map(|(&(a, b), &r)| (a, b, r)).collect(),
@@ -125,6 +130,13 @@ impl FollowersData {
 
 impl State {
     fn set_relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId, rank: i32) {
+        let old = self.relationship_rank(a, b).unwrap_or(0);
+        self.put_relationship_rank(a, b, rank);
+        let new = self.relationship_rank(a, b).unwrap_or(0);
+        self.story_relationship([a, b], old, new);
+    }
+
+    fn put_relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId, rank: i32) {
         let (Some(a), Some(b)) = (self.npc_base(a), self.npc_base(b)) else {
             return;
         };

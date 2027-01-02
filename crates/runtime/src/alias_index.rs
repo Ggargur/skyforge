@@ -7,6 +7,13 @@
 //! the only references that can pass, from what a reference's record says
 //! and nothing changes: its base (`GetIsID`, `IsInList`), its location ref
 //! types (`HasRefType`), its editor location (`GetIsEditorLocAlias`).
+//! A relationship with another actor names them too (`HasFamilyRelationship`,
+//! `HasAssociationType`, and a `GetRelationshipRank` that an acquaintance,
+//! rank 0, fails): only one a `RELA` or a script's rank relates to that actor
+//! can pass. The relative, friend and enemy aliases of the story manager's
+//! quests are such (`WIKill01` has 22). Such a condition may be one of an `OR`
+//! run when every other of the run is one too.
+//!
 //! `GetGlobalValue` asks nothing of the candidate, whatever it compares
 //! with: when a lone one fails, none passes. The list is only shortened and
 //! keeps its FormID order, so the candidate taken is the one the full list
@@ -16,17 +23,21 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use sky_conditions::{Cond, Param};
+use sky_conditions::{Against, Cond, Param};
 use sky_loadorder::GlobalFormId;
 
 use crate::alias_area::required;
 use crate::state::State;
+use sky_records::condition::{Operator, RunOn};
 use sky_records::quest::AliasKind;
 
 const GET_IS_ID: u16 = 72;
 const GET_GLOBAL_VALUE: u16 = 74;
 const GET_RANDOM_PERCENT: u16 = 77;
+const HAS_ASSOCIATION_TYPE: u16 = 258;
+const HAS_FAMILY_RELATIONSHIP: u16 = 259;
 const IS_IN_LIST: u16 = 372;
+const GET_RELATIONSHIP_RANK: u16 = 403;
 const HAS_REF_TYPE: u16 = 561;
 const GET_IS_EDITOR_LOC_ALIAS: u16 = 567;
 
@@ -114,7 +125,76 @@ impl State {
                 best = Some(found);
             }
         }
+        if let Some(bases) = self.relationship_bases(quest, conditions) {
+            let found = self.refs_of_forms(&bases);
+            if best.as_ref().is_none_or(|b| found.len() < b.len()) {
+                best = Some(found);
+            }
+        }
         best
+    }
+
+    /// The bases a candidate must be one of for the relationships
+    /// `conditions` of `quest` ask for (the `OR` run that leaves the fewest);
+    /// None when no run asks for one.
+    pub(crate) fn relationship_bases(
+        &mut self,
+        quest: GlobalFormId,
+        conditions: &[Cond],
+    ) -> Option<Vec<GlobalFormId>> {
+        if self.lookups.scan_all {
+            return None;
+        }
+        let runs = conditions.split_inclusive(|c| !c.or);
+        runs.filter_map(|run| {
+            let mut bases = Vec::new();
+            for c in run {
+                bases.extend(self.related_bases(quest, c)?);
+            }
+            bases.sort_unstable();
+            bases.dedup();
+            Some(bases)
+        })
+        .min_by_key(Vec::len)
+    }
+
+    /// The bases of the actors that could pass `c`, when it asks the
+    /// candidate for a relationship with another actor.
+    fn related_bases(&mut self, quest: GlobalFormId, c: &Cond) -> Option<Vec<GlobalFormId>> {
+        let wanted = match c.function {
+            HAS_ASSOCIATION_TYPE | HAS_FAMILY_RELATIONSHIP => {
+                c.operator == Some(Operator::Equal) && c.against == Against::Float(1.0)
+            }
+            GET_RELATIONSHIP_RANK => match (c.operator, &c.against) {
+                (Some(op), &Against::Float(x)) => !op.compare(0.0, x),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !wanted || c.run_on != RunOn::Subject || c.swap_subject_target {
+            return None;
+        }
+        let other = match c.params[0] {
+            Param::Form(f) => f,
+            Param::Alias(a) => u32::try_from(a)
+                .ok()
+                .and_then(|a| self.alias_slot(quest, a))
+                .and_then(|s| self.aliases.get(s))
+                .filter(|a| a.kind == AliasKind::Reference)
+                .and_then(|a| a.filled),
+            _ => return None,
+        };
+        // No actor there: nothing is related to it, and none passes.
+        let Some(base) = other.and_then(|o| self.npc_base(o)) else {
+            return Some(Vec::new());
+        };
+        Some(match (c.function, &c.params[1]) {
+            (GET_RELATIONSHIP_RANK, _) => self.related(base, |_| true, true),
+            (HAS_FAMILY_RELATIONSHIP, _) => self.related(base, |b| b.family, false),
+            (_, &Param::Form(Some(t))) => self.related(base, |b| b.association == Some(t), false),
+            // A null association type: left to the condition.
+            _ => return None,
+        })
     }
 
     /// The persistent references that are one of `forms` or have it as

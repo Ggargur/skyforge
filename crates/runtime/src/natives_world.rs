@@ -432,11 +432,16 @@ fn trap_soul(st: &mut State, c: &NativeCall<'_>) -> Res {
 ///
 /// `Actor.psc` documents `KillSilent` as "Kills this actor without a kill
 /// event with the killer being the guilty party". TODO(unverified): that
-/// reads as the Story Manager's kill event and kill credit (neither is
-/// modelled), not the script events, which go out as for `Kill`.
+/// reads as the Story Manager's kill event, which it does not send (and
+/// kill credit, not modelled), not the script events, which go out as for
+/// `Kill`.
 fn kill(st: &mut State, c: &NativeCall<'_>) -> Res {
     let id = this_actor(st, c)?;
+    let alive = st.is_dead(id) != Some(true);
     st.script_kill(id, form_arg(c, 0));
+    if c.name.eq_ignore_ascii_case("KillSilent") && alive && st.is_dead(id) == Some(true) {
+        st.story.silent.insert(id);
+    }
     Ok(Value::None)
 }
 
