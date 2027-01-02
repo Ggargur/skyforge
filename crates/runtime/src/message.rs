@@ -41,7 +41,7 @@ use crate::state::{Message, State};
 /// game left behind matches no question of the one that replaced it.
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
 
-fn ticket() -> u64 {
+pub(crate) fn ticket() -> u64 {
     NEXT_TICKET.fetch_add(1, Ordering::Relaxed)
 }
 
@@ -245,6 +245,9 @@ impl Runtime {
     /// refusal first). The script's
     /// `Show` returns. False when nothing waits on `ticket`.
     pub fn answer_message(&mut self, ticket: u64, position: Option<usize>) -> bool {
+        if self.answer_choice(ticket, position) {
+            return true;
+        }
         let (stack, value) = {
             let mut st = lock(&self.shared);
             let Some(i) = st

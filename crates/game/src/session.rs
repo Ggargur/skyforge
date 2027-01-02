@@ -31,6 +31,7 @@
 
 mod ai;
 mod audio;
+mod bodies;
 mod books;
 mod carts;
 mod console;
@@ -644,6 +645,8 @@ pub struct Session<A: AudioOut> {
     /// How many of those lines had the player himself as speaker, since the
     /// session began: the tests over the game's data want none.
     player_lines: u32,
+    /// Who is looking around a body ([`bodies`]).
+    searches: Vec<bodies::Search>,
     /// The actors whose face or head the dialogue moves now.
     face_keys: std::collections::HashSet<String>,
     /// The `fFavorRequest*` settings, read once.
@@ -1029,6 +1032,7 @@ impl<A: AudioOut> Session<A> {
             favor_limits: None,
             scripted: Vec::new(),
             player_lines: 0,
+            searches: Vec::new(),
             face_keys: Default::default(),
             items: Default::default(),
             rest: None,

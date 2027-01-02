@@ -34,12 +34,13 @@ use std::sync::Arc;
 
 use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{NativeCall, Value};
+use sky_papyrus::{Handle, NativeCall, Value};
 use sky_records::destructible::{Destructible, destructible, stage_flags};
-use sky_records::field::Bounds;
+use sky_records::field::{Bounds, decode_bounds};
 
 use crate::Runtime;
 use crate::created::Blast;
+use crate::handle::{alias_handle, form_handle};
 use crate::natives::{Native, float, form_arg, lock, this_ref};
 use crate::state::State;
 
@@ -77,6 +78,8 @@ pub(crate) struct Destruction {
     defs: HashMap<GlobalFormId, Option<Arc<Def>>>,
     /// The loaded references that can break, and their `XSCL`.
     loaded: BTreeMap<GlobalFormId, f32>,
+    /// The loaded references whose own scripts hear of hits.
+    heeding: BTreeSet<GlobalFormId>,
     /// Those at a stage that damages itself.
     burning: BTreeSet<GlobalFormId>,
     /// Stage changes whose event is to be sent: reference, old, new.
@@ -156,6 +159,7 @@ impl State {
 
     pub(crate) fn breakable_unloaded(&mut self, id: GlobalFormId) {
         self.destruction.loaded.remove(&id);
+        self.destruction.heeding.remove(&id);
     }
 
     pub(crate) fn forget_wreck(&mut self, id: GlobalFormId) {
@@ -163,6 +167,7 @@ impl State {
         d.wrecks.remove(&id);
         d.causes.retain(|&k, &mut v| k != id && v != id);
         d.loaded.remove(&id);
+        d.heeding.remove(&id);
         d.burning.remove(&id);
         d.changed.retain(|c| c.0 != id);
     }
@@ -354,16 +359,45 @@ impl Runtime {
         }
     }
 
-    /// The loaded things a blow can still do something to.
+    /// Notes whether the scripts of the reference `id`, just attached,
+    /// hear of blows and spells (`OnHit`, `OnMagicEffectApply`).
+    pub(crate) fn note_heeding(&mut self, id: GlobalFormId) {
+        let heeds = self.heeds(form_handle(id));
+        let mut st = lock(&self.shared);
+        if heeds && st.reference(id).is_some_and(|r| r.signature == *b"REFR") {
+            st.destruction.heeding.insert(id);
+        }
+    }
+
+    fn heeds(&self, handle: Handle) -> bool {
+        ["OnHit", "OnMagicEffectApply"]
+            .iter()
+            .any(|event| self.vm.handles_event(handle, event))
+    }
+
+    /// The loaded things a blow or a spell can still do something to:
+    /// those that break, and those whose own scripts, or their aliases',
+    /// hear of it.
     pub fn breakables(&self) -> Vec<Breakable> {
         let mut st = lock(&self.shared);
-        if st.destruction.loaded.is_empty() {
+        let mut heard: Vec<_> = st.destruction.heeding.iter().copied().collect();
+        // Aliases fill and empty while their references stay loaded.
+        for (i, slot) in st.aliases.iter().enumerate() {
+            if let Some(id) = slot.filled
+                && st.loaded_refs.contains(&id)
+                && self.heeds(alias_handle(i))
+            {
+                heard.push(id);
+            }
+        }
+        if st.destruction.loaded.is_empty() && heard.is_empty() {
             return Vec::new();
         }
         let ids: Vec<_> = (st.destruction.loaded.iter())
             .map(|(&id, &scale)| (id, scale))
             .collect();
-        ids.into_iter()
+        let mut out: Vec<_> = ids
+            .into_iter()
             .filter_map(|(id, scale)| {
                 if st.is_disabled(id) {
                     return None;
@@ -384,7 +418,43 @@ impl Runtime {
                     guarded: next.flags & stage_flags::IGNORE_EXTERNAL != 0,
                 })
             })
-            .collect()
+            .collect();
+        heard.sort_unstable();
+        heard.dedup();
+        for id in heard {
+            // One broken to its last stage is done with.
+            let broken = st.breaks(id).is_some_and(|def| {
+                let passed = st.destruction.wrecks.get(&id).map_or(0, |w| w.reached);
+                def.data.health > 0 && usize::from(passed) >= def.data.stages.len()
+            });
+            if out.iter().any(|b| b.id == id) || st.is_disabled(id) || broken {
+                continue;
+            }
+            let scale = st.placed_scale(id);
+            let Some(r) = st.reference(id).filter(|r| r.signature == *b"REFR") else {
+                continue;
+            };
+            let (position, angle, base) = (r.position, r.angle, r.base);
+            let bounds = base.and_then(|base| {
+                st.world.with_record(base, |_, body| {
+                    let sub = Subrecords::new(body.data())
+                        .filter_map(Result::ok)
+                        .find(|s| &s.signature.0 == b"OBND")?;
+                    decode_bounds(sub.data).ok()
+                })
+            });
+            out.push(Breakable {
+                id,
+                bounds: bounds.and_then(Result::ok).flatten().unwrap_or_default(),
+                position,
+                angle,
+                scale,
+                // Nothing to break: an arrow goes on to stick where it
+                // would.
+                guarded: true,
+            });
+        }
+        out
     }
 
     /// The model `id` has taken by the damage done to it.

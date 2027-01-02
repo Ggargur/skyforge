@@ -418,9 +418,11 @@
 //!   global variable; quest text display globals are not modelled.
 
 mod activate_parents;
+pub use activate_choices::{Choice, ChoiceBox};
 pub use activate_parents::{MAX_DELAYED, check_left};
 pub use critters::{MAX_SCALE, check_scale};
 pub use deleting::MAX_DELETING;
+mod activate_choices;
 mod activation;
 pub mod actor_values;
 mod actors;
@@ -436,6 +438,7 @@ mod attach_events;
 pub mod barks;
 pub mod barter;
 pub mod bleedout;
+pub mod bodies;
 pub mod books;
 mod bound;
 pub mod breath;
@@ -503,6 +506,7 @@ mod quest_targets;
 pub mod ragdoll;
 mod reanimate;
 pub mod regard;
+pub mod remarks;
 mod runtime;
 mod runtime_items;
 pub mod said_by;
@@ -511,6 +515,7 @@ pub mod scenes;
 pub mod script_effects;
 mod script_values;
 pub mod scripts;
+mod shout_lines;
 pub mod shouts;
 pub mod sight;
 pub mod smithing;

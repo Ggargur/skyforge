@@ -100,8 +100,9 @@ Open:
 - The horn's return to High Hrothgar and the ceremony are not played (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules: perk activation choices, OnHit on objects, deferred kill, line of sight in conditions (#516)
-- Story events not sent yet (bodies found, hellos) (#516)
+- Quest item and script rules: deferred kill, `SetRace` for actors, line of sight in conditions (#516)
+- Feeding and eating bodies play no animation, and no body counts as eaten (#516)
+- Story events not sent yet (hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)
@@ -115,6 +116,8 @@ Done:
 - What a script places has its scripts at once; `Delete` takes away what was made in game
 - Critters appear, fly and swim, and can be caught
 - `TranslateTo`, `SplineTranslateTo` and `StopTranslation`, saved, with their events
+- Perks add their choices to an activation (#516, #131)
+- `OnHit` and `OnMagicEffectApply` for objects that do not break (#516)
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
@@ -243,11 +246,13 @@ Done:
 - Greetings, idle chatter, combat and detection barks, scenes (looping lines, repeats, turned heads)
 - Which line is said: reset hours and Say Once for each speaker, blocking lines as hellos, exclusive branches
 - Talking activators are talked to; objects and markers speak in scenes
+- Shout words spoken; remarks on shouts, bumps, drawn bows, swings and shots; fresh bodies found and searched
 
 Open:
 - Social conversations, other barks (#234); scene starters and repeat conditions, yield lines (#240, #279)
 - A blocking line that saying would use up, or whose script may close its choices, is not called out as a hello (#516)
 - `Say` on an object as another actor; hellos of talking activators (#516)
+- Remarks on things knocked about, held or stolen from; noises made; bodies dead before a load are not found (#516)
 
 ### Survival Mode
 

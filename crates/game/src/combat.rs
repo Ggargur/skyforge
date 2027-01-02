@@ -5525,6 +5525,11 @@ impl Combat {
         Ok(())
     }
 
+    /// Whether the player has a bow drawn or is drawing it.
+    pub fn player_drawing(&self) -> bool {
+        self.player.draw.is_some()
+    }
+
     /// The player looses from `from` along `dir`: one arrow leaves its
     /// inventory and flies with the power of the draw. A bow loosed
     /// before the arrow is nocked, or a crossbow before it is loaded
@@ -5579,6 +5584,7 @@ impl Combat {
         rt.end_ethereal(player);
         let left = rt.item_count(player, ammo.form);
         let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
+        rt.remark_on_player(sky_runtime::remarks::Deed::Shoot);
         Ok(Shot {
             power,
             raw,

@@ -117,6 +117,20 @@ Vanilla NPCs have perks too. Bandits have `crNerfDamage05`, which halves
 their weapon damage, and guards have `CWGuardExtraDamageToPlayer`, which adds
 a quarter against the player.
 
+### Choices on an activation
+
+The "Activate" entry point with "Add Activate Choice" (12 perks of the
+masters: the blood of "Discerning the Transmundane", feeding, eating
+bodies, briar hearts) is `crates/runtime/src/activate_choices.rs`, whose
+module docs cite the sources. The player's activation asks for the choices
+whose conditions hold, script variables among them: "Run Immediately" ones
+run at once; a lone choice that replaces the default gives the prompt its
+label; several are asked in a message box (`take_choice_box`, answered by
+`answer_message`). The box is not saved: a load closes it.
+
+No body counts as eaten and `GetVampireFeed` answers 0, and the feeding
+animations the fragments ask for are not played (#516).
+
 ## Detection and sneaking
 
 Every running actor senses the player on its own timer

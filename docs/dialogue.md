@@ -307,6 +307,20 @@ Measured on the five masters' 7447 packages: 4470 allow hellos and 3985 idle cha
 (1109 of 1243), eating (424 of 431) and sleeping (351 of 365) mostly allow hellos, travelling
 less (1001 of 2488), and of the opening's 209 `MQ101` packages 66 and 3.
 
+### Shout words, remarks and bodies
+
+The words of a shout are dialogue ([`shout_lines.rs`](../crates/runtime/src/shout_lines.rs)): one
+word as the shout goes (`VPSS`), or the first at the inhale (`VPSL`) and the rest as it goes (`VPES`,
+`VPEL`), said one after the other. The player's voice is its race's for its sex.
+
+[`remarks.rs`](../crates/runtime/src/remarks.rs) has someone near and calm comment on a shout, a
+bump, a drawn bow pointed at it, a swing or a shot, then nothing for
+`fCommentOnPlayerActionsTimer` seconds.
+
+[`bodies.rs`](../crates/runtime/src/bodies.rs): a person who sees a fresh corpse of a person sends
+the story event `DEAD`; with "Greet corpse behavior" it says a `NOTI` line, walks to the body and
+looks around for a while. The bodies not found yet and the searches are not saved.
+
 ### Barks of events
 
 Lines said because something happened ([`barks.rs`](../crates/runtime/src/barks.rs)), through the
