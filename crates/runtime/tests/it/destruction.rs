@@ -157,7 +157,8 @@ fn a_capped_stage_takes_a_second_blow() {
     let mut rt = booted();
     let web = gid(REFS);
     assert_eq!(rt.destruction_stage(web), -1);
-    assert_eq!(rt.breakables().len(), 3, "not what has no health");
+    // The one with no health too: its script has `OnHit`.
+    assert_eq!(rt.breakables().len(), 4);
     assert_eq!(rt.breakables()[0].scale, 2.0);
     blow(&mut rt, REFS, 500.0);
     assert_eq!(rt.destruction_stage(web), 1);

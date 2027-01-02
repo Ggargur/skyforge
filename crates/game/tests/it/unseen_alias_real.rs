@@ -196,3 +196,23 @@ fn one_a_script_moves_while_away_goes_back_to_where_she_is_sent() {
     r.until("her moved", 60, |s, _| far(s.ai()) > 1000.0);
     r.until("her at the marker again", 60, |s, _| far(s.ai()) < 256.0);
 }
+
+/// The scene at Kynesgrove starts while the cells of one who travels there
+/// still load, Iddra on her mark but not yet run: her greeting package is
+/// not done by that, and she comes and says it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn iddra_greets_a_player_who_travels_to_kynesgrove() {
+    let Some(mut r) = sent(MQ106, 50) else { return };
+    assert!(rt(&mut r).set_stage(MQ106, 55));
+    let road = marker(&mut r, ROAD);
+    r.until("her on the road", 60, |s, _| {
+        s.ai()
+            .and_then(|ai| ai.offstage(IDDRA))
+            .is_some_and(|w| w.at.distance(road) < 256.0)
+    });
+    go_to(&mut r, ROAD, Vec3::new(0.0, -600.0, 30.0));
+    // The talk itself wants the menus; that she comes to speak is the
+    // greeting package run.
+    r.until("her coming to speak", 60, |s, _| s.greeter() == Some(IDDRA));
+}
