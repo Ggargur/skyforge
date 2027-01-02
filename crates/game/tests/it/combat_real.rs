@@ -1655,8 +1655,8 @@ fn the_player_dies_to_a_bandit_on_legendary() {
     assert!(f.rt.is_dead(me), "the player died");
     assert!(!f.rt.is_bleeding_out(me));
     assert_eq!(blows.last().map(|b| b.outcome), Some(HitOutcome::Killed));
-    // The bandit's perk halves its 9 damage: 100 health at 3 x 4.5 (or
-    // 9 for a power attack), eight blows at most.
+    // The bandit's perk halves its 12 damage: 100 health at 3 x 6 (or
+    // 12 for a power attack), eight blows at most.
     assert_eq!(perk_damage(&f, bandit, me), 0.5);
     assert!(blows.len() <= 8, "{} blows", blows.len());
     for _ in 0..(10.0 / DT) as usize {

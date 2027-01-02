@@ -1119,32 +1119,32 @@ attack twice that.
 
 | Hit | Raw | Dealt |
 |---|---|---|
-| Guard on bandit | 10 | 8.96 |
-| Bandit on guard | 4.5 | 3.50 |
-| Guard power attack | 20 | 17.91 |
-| Bandit on guard, blocked with a shield | 4.5 | 1.68 |
+| Guard on bandit | 16 | 14.33 |
+| Bandit on guard | 6 | 4.66 |
+| Guard power attack | 32 | 28.66 |
+| Bandit on guard, blocked with a shield | 6 | 2.24 |
 | Guard bash | 1.28 | 1.14 |
 | Player punch on bandit | 4 | 3.58 |
 | Player iron sword on bandit | 7.7 | 6.90 |
-| Bandit on player's iron shield | 4.5 | 2.10 |
-| Bandit power attack on player's iron shield | 9 | 5.66 |
+| Bandit on player's iron shield | 6 | 2.80 |
+| Bandit power attack on player's iron shield | 12 | 7.54 |
 | Player shield bash | 1.3 | 1.16 |
 | Player hunting bow and iron arrow, full draw | 16.13 | 14.44 |
-| Guard Imperial bow and steel arrow on player | 29.09 | 29.09 |
-| Bandit on player, Legendary | 4.5 | 13.5 |
-| Bandit power attack on player, Legendary | 9 | 27 |
+| Guard Imperial bow and steel arrow on player | 45.13 | 45.13 |
+| Bandit on player, Legendary | 6 | 18 |
+| Bandit power attack on player, Legendary | 12 | 36 |
 
 The player's arrow covers 3006 units in 0.82 s. The guard's graph plays
 `bow_drawlight`, `bow_idledrawn` and `bow_release`; its shield block plays
 `shd_blockidle` and its bash `shd_blockbash`. On Legendary the bandit kills
-the player in three blows and then leaves combat.
+the player (five blows in one run) and then leaves combat.
 
 All 54 `AMMO` and 236 `PROJ` records of the vanilla masters decode.
 
 The guard and the bandit fight by their combat styles. The guard's has
 offensive 0.5 and defensive 0.24, the bandit's offensive 0.32 and defensive
 0.11. Both circle (0.73) and fall back (0.42), and each style's tactics match
-its numbers. In a two-minute fight there were 35 blows, both ways, and one of
+its numbers. In one fight there were 17 blows, both ways, before one of
 them died.
 
 The bandit's sword on the guard (an `ActorTypeNPC`) picks from the vanilla

@@ -363,7 +363,7 @@ With the vanilla masters:
 | Shield Wall (rank 1) | Blocked share × 1.1 |
 | Novice Destruction | Flames costs half |
 | Backstab, Deadly Aim, Assassin's Blade | Sneak attacks × 6, × 3, × 15 |
-| Stealth (rank 1) | Sneak skill 15 counts as 35 |
+| Stealth (rank 1) | Sneak skill 15 counts as 36 (16, and 20 of the perk) |
 | Sneak attack on the Embershard bandit, iron dagger, Backstab and Armsman | 4 × 1.1 × 1.2 × 6 = 31.68, less armor |
 | A punch on a Falkreath guard | Assault, 40 bounty with `CrimeFactionFalkreath` |
 | The guard's arrest line | "You have committed crimes against Skyrim and her people. What say you in your defense?" |
