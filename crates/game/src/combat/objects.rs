@@ -25,7 +25,7 @@ use sky_physics::CollisionWorld;
 use sky_records::field::Bounds;
 use sky_runtime::Runtime;
 use sky_runtime::destruction::{Breakable, ObjectHit};
-use sky_runtime::magic::MagicItem;
+use sky_runtime::magic::{HAND_LEFT, MagicItem};
 use sky_world::Transform;
 
 use super::{Combat, Swing, in_reach};
@@ -33,6 +33,8 @@ use crate::adapt::model_matrix;
 
 /// Where a swing comes from over the feet.
 const CHEST: f32 = 90.0;
+/// How far under the feet a bashed torch still passes.
+const UNDERFOOT: f32 = 32.0;
 /// How far past the end of a spell's way a thing's collision is still
 /// met: the way often ends on that very surface, give or take a rounding.
 const SURFACE: f32 = 1.0;
@@ -111,6 +113,21 @@ impl<'a> Things<'a> {
             .filter(|t| t.spelled(world, from, to))
             .map(|t| t.id)
             .collect()
+    }
+
+    /// What a torch bashed `reach` ahead of one at `feet` facing `yaw`
+    /// passes through, from its chest ahead and down to the ground
+    /// there: oil pools and gas have no solid collision, so it is met as
+    /// a spell would meet it.
+    pub(super) fn swept(&self, feet: Vec3, yaw: f32, reach: f32) -> Vec<GlobalFormId> {
+        let chest = feet + Vec3::Z * CHEST;
+        let ahead = Vec3::new(yaw.cos(), yaw.sin(), 0.0) * reach;
+        let mut met = self.touched(chest, chest + ahead);
+        // A puddle lies a little under the feet's own height.
+        met.extend(self.touched(chest, feet + ahead - Vec3::Z * UNDERFOOT));
+        met.sort_unstable();
+        met.dedup();
+        met
     }
 
     /// The first thing on the way from `from` to `to`, how far along, and
@@ -220,6 +237,12 @@ impl OnThings {
     }
 }
 
+/// The torch in `actor`'s left hand.
+pub(super) fn torch_held(rt: &Runtime, actor: GlobalFormId) -> Option<GlobalFormId> {
+    let held = rt.equipped_item_type(actor, HAND_LEFT) == 11;
+    held.then(|| rt.hands_of(actor)[HAND_LEFT]).flatten()
+}
+
 impl Combat {
     /// The spell `item` of `caster` met the thing `id`.
     pub(super) fn spell_on_thing(
@@ -248,7 +271,10 @@ impl Combat {
     ) {
         let player = rt.player();
         let blows = if bash {
-            vec![self.bash_raw(rt, player)]
+            // The torch is what hits with it: the oil's and the gas's
+            // scripts look for it (`TrapGasOnHit` lists `Torch01`).
+            let (damage, source) = self.bash_raw(rt, player);
+            vec![(damage, torch_held(rt, player).or(source))]
         } else {
             let mult = self.attack_info(rt, player, swing, power).damage_mult;
             hands

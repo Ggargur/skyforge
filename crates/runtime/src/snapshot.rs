@@ -515,6 +515,8 @@ impl Runtime {
             player_swimming: _,
             breath_held,
             torch_burned,
+            // Not saved: the game asks again.
+            torches_out: _,
             harvested,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
@@ -667,6 +669,10 @@ impl Runtime {
             world: _,
             // The playtest recorder's, of this run alone.
             stages_set: _,
+            // Copied out of the VM again by the next refresh.
+            script_values: _,
+            // A cache of records, rebuilt on demand.
+            item_scripts: _,
         } = &mut *guard;
         let barter = barter.snapshot();
         let books = books.snapshot();
@@ -1444,6 +1450,7 @@ impl Runtime {
         st.restore_teammates(&snap.teammates);
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.torch_burned = crate::torch::check(snap.torch).map_or(0.0, |()| snap.torch);
+        st.torches_out.clear();
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.shake = None;
@@ -1468,6 +1475,7 @@ impl Runtime {
         // Off the frame, as on a new game.
         st.warm_magic();
         st.warm_story();
+        st.refresh_script_values(&self.vm);
         // Script objects of effects that are gone are dropped after the
         // usual while.
         let now = st.clock_real;

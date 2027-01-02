@@ -407,6 +407,7 @@ impl State {
     pub(crate) fn warm_story(&mut self) {
         self.story_tree();
         self.social_settings();
+        self.warm_script_values();
         // An alias may ask every placed reference: a new game has read
         // them all by now, a loaded one has not. The index reads each.
         self.ref_index();

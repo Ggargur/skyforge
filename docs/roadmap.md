@@ -83,6 +83,8 @@ Done:
 - Movable statics that animate at a script's word, as the hall that falls in on Helgen's keep (#642)
 - The story manager's change of location, sent for the player (#514)
 - The story manager hears of kills, assaults, crafting, levels, skills, items, casts, arrests and jail (#516)
+- Quest variables in the conditions of perks, spells and story nodes; six more condition functions; random "find matching" aliases (#516)
+- Scripts run on items that never lay in the world: crafted, bought, given, as a Hearthfire house part (#516)
 - Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
@@ -95,7 +97,7 @@ Open:
 - On from the Jarl's hearing: his orders, the reward and Farengar (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules, alias filling (#516)
+- Quest item and script rules: perk activation choices, OnHit on objects, TranslateTo, deferred kill, line of sight in conditions (#516)
 - Story events not sent yet (bodies found, hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -174,7 +176,7 @@ Done:
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); detection rules (#131, #493)
-- The sprinting power attack (Critical Charge), the power bash (Disarming Bash) and the torch bash's perk (#516)
+- The sprinting power attack (Critical Charge) and the power bash (Disarming Bash) (#516)
 - The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 - From Warmaidens' upper floor a fighter finds no way down to its foe (#659)
@@ -187,12 +189,12 @@ Done:
 - Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
 - Harvesting plants, nests, egg sacs and coin purses, with its look, theft and regrowth
 - The player holds a torch: flame, light, sound, and it burns down
+- Others take torches out at night outdoors, and a torch bash burns and lights oil
 - Scripts give, take and count the very item a reference names
 
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
-- Torches in others' hands, the torch bash and setting alight, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
-- Scripts on an item's base for copies that never lay in the world (#516)
+- Others' torches indoors in the dark, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
 
 ### Magic
 
@@ -200,10 +202,13 @@ Done:
 - Spells, enchantments, staves, poisons, scrolls, potions, resistances, effect scripts, NPC casters
 - Shouts (with Whirlwind Sprint), wards, summons, dual casting, ragdoll pushes, projectiles, impacts
 - Bound weapons, for their time, gone when put away
+- Reanimation: a corpse fights for its caster, then turns to ash
+- Invisibility and muffle against detection
+- Banishing and commanding summoned creatures
 - The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
 
 Open:
-- Get-up pose matcher, creatures' get-up (#236); reanimation, invisibility, detect life, banish and other effects (#129)
+- Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
 - Magic menu follow-ups (#313); runes and the other hazards (#516)
 - NPC casters' cast animation (#329), ritual spells' animation, explosions scripts place around their caster (#602)
 

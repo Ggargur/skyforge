@@ -127,3 +127,37 @@ fn the_index_gives_what_every_reference_gives() {
     assert_eq!(indexed.refused_quests(), whole.refused_quests());
     assert!(few < all / 2, "{few} of {all}");
 }
+
+/// `BQ01` (the innkeeper's bounty on bandits) from Whiterun, and
+/// `JailQuest`: a location alias that asks for the hold of a marker is
+/// filled, and in that hold.
+#[test]
+#[ignore]
+fn a_location_alias_finds_a_place_in_the_same_hold() {
+    const WHITERUN: GlobalFormId = GlobalFormId(0x18A56);
+    const WHITERUN_HOLD: GlobalFormId = GlobalFormId(0x16772);
+    let Some(dir) = std::env::var_os("SKYRIM_DATA").map(PathBuf::from) else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let world = Arc::new(World::open(&dir, &MASTERS).expect("world"));
+    let vfs = sky_vfs::Vfs::builder()
+        .archives(ARCHIVES.iter().map(|n| dir.join(n)).filter(|p| p.exists()))
+        .build()
+        .expect("vfs");
+    let mut rt = Runtime::new(world, Archives(vfs), MemoryLog::default());
+    rt.start_new_game().expect("startup");
+    for (kind, member, quest, alias) in [(b"CLOC", 1, 0x95125, 6), (b"JAIL", 0, 0x10D9F4, 6)] {
+        let mut e = StoryEvent::new(*kind);
+        e.locations[member] = Some(WHITERUN);
+        let quest = GlobalFormId(quest);
+        // A camp drawn whose boss another quest reserves refuses it.
+        let started = (0..20).any(|_| rt.start_quest_with_event(quest, &e));
+        assert!(started, "{quest:?}");
+        let mut at = rt.alias_location(quest, alias);
+        while at.is_some_and(|l| l != WHITERUN_HOLD) {
+            at = at.and_then(|l| rt.location_lists(l)?.parent);
+        }
+        assert_eq!(at, Some(WHITERUN_HOLD), "{quest:?}");
+    }
+}

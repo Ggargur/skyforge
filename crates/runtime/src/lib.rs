@@ -107,10 +107,15 @@
 //!   manager event being processed ([`story`]) and fails without one or
 //!   when the event is of another kind. An alias with `ALFI` also forces its reference into the named alias.
 //! - Find matching reference searches the player and every persistent,
-//!   non-deleted reference in FormID order ("in loaded area": the player
-//!   only, as nothing is loaded); find matching location searches every
-//!   `LCTN`. An alias without conditions is left empty for scripts.
-//!   "Closest" picks the smallest squared distance to the player. A
+//!   non-deleted reference ("in loaded area": the player only, as nothing
+//!   is loaded); find matching location searches every `LCTN`. One of
+//!   those that match is taken at random; with "closest" the smallest
+//!   squared distance to the player. An alias without conditions is left
+//!   empty for scripts. The match conditions of a specific reference and
+//!   of an external alias are asked of what fills it, those of a unique
+//!   actor and a created reference of the player (CK wiki "Quest Alias
+//!   Tab"); a location alias reference's of each candidate, and a specific
+//!   location's not at all (TODO(unverified)). A
 //!   reference is skipped when it is dead (without "allow dead"), disabled
 //!   (without "allow disabled"), destroyed (without "allow destroyed"),
 //!   already in an alias of the quest (without "allow reuse"), or
@@ -133,7 +138,9 @@
 //! - Conditions use `sky-conditions`; functions it does not evaluate pass
 //!   and are counted ([`Runtime::unknown_condition_functions`]).
 //!   `GetVMQuestVariable` reads 0 when the variable cannot be read (the
-//!   quest's script is not attached yet). A reference's current location
+//!   quest's script is not attached yet); where no VM is to hand (perks,
+//!   spells, story nodes) it reads the value copied out around the script
+//!   run (`script_values.rs`). A reference's current location
 //!   is that of the cell it is in now (`GetCurrentLocation` too, and the
 //!   reference alias location fill); `Location.IsChild` is a strict
 //!   descendant test. `GetIsChild` is the race `DATA` flag `0x4`,
@@ -298,7 +305,7 @@
 //!   what the game's AI reports ([`Runtime::set_combat_target`]);
 //!   `StartCombat`/`StopCombat` are queued for it
 //!   ([`Runtime::take_combat_requests`]).
-//! - A stub, until commands exist: `IsCommandedActor` is always false.
+//! - `IsCommandedActor` is true of the raised only, not of summons.
 //!   `SetCrimeFaction` is stored per actor
 //!   ([`RefInfo::crime_faction`]; `None` clears it, a non-faction is
 //!   ignored) over the base's own (`CRIF`); bounties, crimes and their
@@ -458,6 +465,7 @@ mod forms;
 mod handle;
 pub mod image_space;
 pub mod inventory;
+mod item_scripts;
 pub mod items;
 mod level_hold;
 pub mod load_screens;
@@ -486,6 +494,7 @@ pub mod quest;
 mod quest_objects;
 mod quest_targets;
 pub mod ragdoll;
+mod reanimate;
 pub mod regard;
 mod runtime;
 mod runtime_items;
@@ -493,6 +502,7 @@ pub mod said_by;
 pub mod scene_idles;
 pub mod scenes;
 pub mod script_effects;
+mod script_values;
 pub mod scripts;
 pub mod shouts;
 pub mod sight;

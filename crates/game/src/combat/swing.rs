@@ -254,6 +254,7 @@ impl Combat {
             0.0
         };
         let cost = rt.spend_stamina(player, full);
+        rt.break_invisibility(player);
         if !bash {
             let reach = self.swing_reach(rt, player, swing);
             let target = Self::player_target(ai, rt, feet, yaw, reach);
@@ -340,6 +341,13 @@ impl Combat {
             Some(a) => things.between(feet, a.feet()),
             None => things.in_reach(feet, yaw, reach),
         };
+        // A torch bash sets alight what its flame passes through.
+        if bash && objects::torch_held(rt, player).is_some() {
+            let swept = things.swept(feet, yaw, reach);
+            for other in swept.into_iter().filter(|&t| Some(t) != thing) {
+                self.strike_thing(rt, other, (swing, power, bash), hands);
+            }
+        }
         if let Some(thing) = thing {
             self.strike_thing(rt, thing, (swing, power, bash), hands);
             return None;

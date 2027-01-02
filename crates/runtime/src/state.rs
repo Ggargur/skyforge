@@ -319,6 +319,9 @@ pub(crate) struct State {
     pub(crate) breath_held: f32,
     /// Seconds the player's torch has burned (`torch.rs`).
     pub(crate) torch_burned: f32,
+    /// Who the game has take a torch out, and which (`torch.rs`). Not
+    /// saved: the game asks again.
+    pub(crate) torches_out: std::collections::BTreeMap<GlobalFormId, GlobalFormId>,
     /// The plants harvested since their cell last reset
     /// ([`crate::harvest`]).
     pub(crate) harvested: std::collections::BTreeSet<GlobalFormId>,
@@ -495,6 +498,10 @@ pub(crate) struct State {
     pub(crate) speech: crate::speech::SpeechData,
     /// What the player made and learned crafting (`crafting.rs`).
     pub(crate) crafting: crate::crafting::CraftingData,
+    /// Script variables for conditions without a VM.
+    pub(crate) script_values: crate::script_values::ScriptValues,
+    /// Which item records have scripts, as asked.
+    pub(crate) item_scripts: HashMap<GlobalFormId, bool>,
     /// The books the player has read (`books.rs`).
     pub(crate) books: crate::books::BooksData,
     /// What scripts took from the player (`player_controls.rs`).
@@ -629,6 +636,8 @@ impl State {
             pickpocket: Default::default(),
             speech: Default::default(),
             crafting: Default::default(),
+            script_values: Default::default(),
+            item_scripts: Default::default(),
             books: Default::default(),
             controls: Default::default(),
             imads: Default::default(),
@@ -654,6 +663,7 @@ impl State {
             player_swimming: false,
             breath_held: 0.0,
             torch_burned: 0.0,
+            torches_out: Default::default(),
             harvested: Default::default(),
             triggers: Default::default(),
             progression: Default::default(),
