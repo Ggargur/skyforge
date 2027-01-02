@@ -1223,6 +1223,7 @@ fn walled_floor() -> NavMeshData {
         }
     }
     NavMeshData {
+        room: None,
         id: fx::gid(0x930),
         vertices,
         triangles,

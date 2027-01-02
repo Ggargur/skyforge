@@ -326,10 +326,16 @@ An NPC's swing follows the player's rules (#305):
   `IsExitingInteractionQuick` (chairs, beds; a wall or a counter has none).
   TODO(unverified): that the original calls a fight a hurry, and whether
   creatures leave their furniture so too (ours keep the plain exit). The
-  human graph is up before the chair's quick clip is over, so the actor is
-  put where the clip ends, not inside the chair. The tree picks the bed's
+  human graph is up before the chair's quick clip is over, so the actor goes
+  the rest of the clip's way in a quarter second (TODO(unverified): the
+  time), free to draw meanwhile, not left inside the chair. The tree picks the bed's
   quick exit for coffins and altars too, but their states do not take it:
   those leave by the plain one.
+- A stagger takes a graph out of its chair: outside a fight the actor lets
+  the seat go and looks for one again some seconds later.
+  TODO(unverified): what the original does then.
+- One found while still sitting down finishes first: the bar counter's
+  enter states take no exit event (seen in the game's graph).
 - An exit that will not end (its event taken by nothing, or cut off by a
   stagger) ends once the graph stands or has its weapon or hands up, 0.5 s
   after it was asked for: the graph is not started over. TODO(unverified):
@@ -672,10 +678,16 @@ killer. When the killer stands on the landscape (within 8 units of it), the
 victim is set on the landscape under its place (looked for within 35 units
 of the killer's height): the pair's clips are made for flat ground, and on a
 14 degree hill the victim stood some 20 units in the ground or over it
-(measured here). Indoors, for a killer on a stair, a rock or a floor, and
-where something fixed (a walkway, a porch) lies more than 8 units over the
-land at the victim's place, it keeps the height the clip gives. TODO(unverified): what the original does on
-uneven ground; the offsets are not scaled with the actors, and no source
+(measured here). Off the land, the navmesh says what is floor: where it has
+the victim's place more than 10 units over or under the killer's floor (a
+stair, a slope of a house), the victim is set on what lies there, if that is
+within 24 units of the navmesh and 70 of the killer's height; the killer
+stands within 24 units of its floor too (a stair's navmesh runs 17 units off
+its steps in Warmaidens). A place up to 22 units off a navmesh's edge counts
+as on it. On a level floor, off the navmesh, on a rock, and
+where something fixed lies more than 8 units over the land, it keeps the
+height the clip gives. TODO(unverified): what the original does on uneven
+ground, and these figures; the offsets are not scaled with the actors, and no source
 says whether the original scales them.
 
 Most paired events are global wildcards of the behavior graphs: a plain send

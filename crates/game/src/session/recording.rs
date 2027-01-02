@@ -78,6 +78,10 @@ impl<A: AudioOut> Session<A> {
     /// A load: the play so far was another game's.
     pub(super) fn restart_recording(&mut self) {
         if let Some(r) = self.recording.as_mut() {
+            // Deaths are what players report.
+            if r.dead {
+                r.recorder.keep_death();
+            }
             r.recorder.restart();
             (r.place, r.menu, r.dead) = (None, "none", false);
         }
@@ -146,8 +150,20 @@ impl<A: AudioOut> Session<A> {
         });
         // An arrival hitches already: a base goes unnoticed there.
         if r.recorder.wants_base(arrived) {
-            self.record_base();
+            // One after the first also waits out a fight.
+            let first = !r.recorder.has_base();
+            let fighting = !first && !arrived && self.in_fight();
+            match self.recording.as_mut() {
+                Some(r) if fighting => r.recorder.base_later(),
+                _ => self.record_base(),
+            }
         }
+    }
+
+    /// Whether somebody fights the player.
+    fn in_fight(&self) -> bool {
+        let (ai, rt) = (self.ai.as_ref(), self.runtime());
+        ai.zip(rt).is_some_and(|(ai, rt)| ai.in_combat(rt))
     }
 
     /// A loading screen, or a trip under way, has the player waiting: how

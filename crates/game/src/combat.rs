@@ -149,7 +149,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use glam::{Vec2, Vec3};
-use sky_ai::{Ai, Order, Rng};
+use sky_ai::{Ai, NavWorld, Order, Rng};
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_physics::Gait;
@@ -2303,6 +2303,12 @@ impl Combat {
     }
 
     /// Staggers a running actor, as a blow does.
+    /// Who is owed a stagger at the next [`Combat::send_pending`].
+    pub(crate) fn staggering(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
+        let owed = self.fighters.iter().filter(|(_, f)| f.stagger_owed);
+        owed.map(|(id, _)| *id)
+    }
+
     pub fn stagger_actor(&mut self, actor: GlobalFormId) {
         if actor == GlobalFormId::new(0, crate::player_body::PLAYER_REF) {
             self.stagger_player(actor, None);
@@ -2511,7 +2517,7 @@ impl Combat {
         scales: &HashMap<GlobalFormId, f32>,
         rt: &mut Runtime,
         player: Vec3,
-        collision: Option<&CollisionWorld>,
+        (collision, nav): (Option<&CollisionWorld>, &NavWorld),
         dt: f32,
     ) {
         let t0 = Instant::now();
@@ -2584,7 +2590,7 @@ impl Combat {
             ai,
             animators,
             scales,
-            (rt, collision),
+            (rt, collision, nav),
             (player_id, player),
             dt,
         );
@@ -5130,7 +5136,7 @@ impl Combat {
         ai: &mut Ai,
         animators: &mut HashMap<GlobalFormId, Animator>,
         scales: &HashMap<GlobalFormId, f32>,
-        (rt, collision): (&mut Runtime, Option<&CollisionWorld>),
+        (rt, collision, nav): (&mut Runtime, Option<&CollisionWorld>, &NavWorld),
         player: (GlobalFormId, Vec3),
         dt: f32,
     ) {
@@ -5142,7 +5148,8 @@ impl Combat {
         let mut held = None;
         // Where the pair puts the victim of a killer at `feet`, set on
         // the landscape when the killer stands on it and nothing else is
-        // to stand on there.
+        // to stand on there; off the land, on the stairs or floor there
+        // (see [`killmove::ON_FLOOR`]).
         let place = |feet: Vec3, yaw, k: &killmove::Killmove| {
             let (at, face) = killmove::align(feet, yaw, &k.pairing);
             let land = |p: Vec3| collision?.terrain_height(p, killmove::LAND_REACH);
@@ -5154,7 +5161,23 @@ impl Combat {
                     collision.and_then(|c| c.fixed_ground_below(from, 2.0 * killmove::LAND_REACH));
                 top.is_none_or(|top| top - z <= killmove::ON_LAND)
             };
-            let ground = land(spot).filter(|z| on_land && bare(z));
+            // The walkable floor at `p`: its mesh stops short of the edges
+            // of a stair, so one just off it counts.
+            let floor = |p: Vec3| {
+                let (_, on) = nav.locate(p)?;
+                (on.truncate().distance(p.truncate()) <= killmove::BESIDE).then_some(on.z)
+            };
+            let near = |a: f32, b: f32| (a - b).abs() <= killmove::ON_FLOOR;
+            let stair = || {
+                let mine = floor(feet).filter(|&z| near(z, feet.z))?;
+                // On flat floor the pair's height is right as it is.
+                let under = floor(spot).filter(|&z| (z - mine).abs() > killmove::LEVEL)?;
+                let from = spot.with_z(under + killmove::LAND_REACH);
+                let top = collision?.fixed_ground_below(from, 2.0 * killmove::LAND_REACH)?;
+                (near(top, under) && (top - feet.z).abs() <= killmove::PAIRED_DISTANCE)
+                    .then_some(top)
+            };
+            let ground = land(spot).filter(|z| on_land && bare(z)).or_else(stair);
             let at = ground.map_or(at, |z| at.with_z(z + k.pairing.offset.z));
             (at, face)
         };

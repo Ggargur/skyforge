@@ -99,6 +99,23 @@ fn a_report_of_a_short_stretch_plays_again_to_about_the_same_place() {
         (again, out)
     };
     let folder = reports.join(name);
+
+    // Cut off while the walk forward is held, the replay lets go of it.
+    let whole = std::fs::read_to_string(folder.join("input.txt")).expect("input");
+    let held = format!("K {} 1", scan_code(KeyCode::KeyW).expect("a scan code"));
+    let from = whole
+        .lines()
+        .position(|l| l.contains(&held))
+        .expect("pressed");
+    let cut: Vec<&str> = whole.lines().take(from + 20).collect();
+    std::fs::write(folder.join("input.txt"), cut.join("\n")).expect("written");
+    let (mut cut, _) = replay(&folder, false);
+    cut.wait(30);
+    let stopped = cut.feet();
+    cut.wait(60);
+    assert!(cut.feet().distance(stopped) < 4.0, "walks on");
+    std::fs::write(folder.join("input.txt"), whole).expect("written");
+
     let (again, out) = replay(&folder, false);
     eprintln!("replay: {out:?}");
     assert!(

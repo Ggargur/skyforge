@@ -63,6 +63,7 @@ fn grid(id: u32, origin: Vec3, w: u32, h: u32, size: f32, blocked: &[(u32, u32)]
     }
     connect(&mut triangles);
     NavMeshData {
+        room: None,
         id: gid(id),
         vertices,
         triangles,
@@ -290,6 +291,7 @@ fn funnel_keeps_the_corner_of_a_turn() {
 /// A mesh of the given vertices with one triangle per index triple.
 fn raw_mesh(id: u32, vertices: Vec<Vec3>, tris: &[[u32; 3]]) -> NavMeshData {
     NavMeshData {
+        room: None,
         id: gid(id),
         vertices,
         triangles: tris
