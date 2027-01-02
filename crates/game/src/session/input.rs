@@ -499,10 +499,7 @@ impl<A: AudioOut> Session<A> {
         // Dawnguard's character key opens the beast's perk tree instead.
         let menu = matches!(
             action,
-            KeyAction::Inventory
-                | KeyAction::Skills
-                | KeyAction::Map
-                | KeyAction::Tween
+            KeyAction::Inventory | KeyAction::Skills | KeyAction::Map | KeyAction::Tween
         );
         let magic = matches!(
             action,
