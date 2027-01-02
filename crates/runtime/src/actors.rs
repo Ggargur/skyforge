@@ -980,6 +980,7 @@ impl State {
             return false;
         }
         self.soul_trap(actor);
+        self.note_boss_death(actor);
         // The dead cast nothing and get up no more: one thrown down lies
         // there as the corpse.
         self.magic.dual_casting.remove(&actor);

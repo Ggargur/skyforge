@@ -52,6 +52,14 @@ and on placed references the owner (`XOWN`), the owner's faction rank
 carried `LIGH`) to an `ItemInfo`: kind, value, weight, damage, armor and
 whether the player may carry it.
 
+## Placed leveled items
+
+A placed reference with `XLIB` has a dummy base and is the item its list
+gives (CK wiki "LeveledItem"), `XCNT` times asked. It is rolled the first
+time it is asked for, at its encounter zone's level, and kept in `PROG`
+until its cell resets (`sky_world::placed_rolls`). `TODO(unverified)`: the
+use of `XCNT`, and which form is taken when the list gives several.
+
 ## Leveled lists
 
 A container's `CNTO` and an NPC's inventory and outfit name items or leveled

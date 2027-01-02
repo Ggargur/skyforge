@@ -115,8 +115,12 @@
 //! (UESP). Arrows ([`archery::Arrow`]) hit the first living actor or wall
 //! on their way; one that hits an actor goes to its inventory
 //! `iArrowInventoryChance` percent of the time (33), to be taken back
-//! from the body; one that hits the world stays there for
-//! `fAttachedArrowAgeMax` seconds (10).
+//! from the body; one that hits the world stays there and is taken back
+//! with the activate key, the 15 latest at most (UESP "Skyrim:Archery").
+//! A save keeps none of them, nor does leaving the space
+//! (TODO(unverified): how long the original keeps them). The setting
+//! `fAttachedArrowAgeMax` (10 s) is taken to be of the arrows drawn on a
+//! body, which are not drawn here (TODO(unverified)).
 //!
 //! An archer with no line to its foe (one ray, of the same budget)
 //! comes closer instead of shooting at the wall.
@@ -1385,8 +1389,6 @@ pub struct CombatConfig {
     /// `iArrowInventoryChance` as a share: how often an arrow that hit
     /// an actor can be taken back from it.
     pub arrow_recovery: f32,
-    /// `fAttachedArrowAgeMax`: seconds an arrow stays where it stuck.
-    pub stuck_time: f32,
     /// `fArmorRatingMax` − 1 and `fArmorRatingPCMax` − 1: what skill at
     /// 100 adds to an armor piece's rating, for an NPC and for the player.
     pub armor_skill: (f32, f32),
@@ -1477,7 +1479,6 @@ impl Default for CombatConfig {
             difficulty_settings: DifficultySettings::default(),
             npc_spread: 4f32.to_radians(),
             arrow_recovery: 0.33,
-            stuck_time: 10.0,
             armor_skill: (NPC_ARMOR_SKILL, PLAYER_ARMOR_SKILL),
             damage_skill: (DAMAGE_SKILL, PLAYER_DAMAGE_SKILL),
             detection: Default::default(),
@@ -1579,7 +1580,6 @@ impl CombatConfig {
             },
             npc_spread: or(18, d.npc_spread.to_degrees()).min(90.0).to_radians(),
             arrow_recovery: chance,
-            stuck_time: or(19, d.stuck_time).min(600.0),
             armor_skill: (
                 (or(33, d.armor_skill.0 + 1.0) - 1.0).max(0.0),
                 (or(34, d.armor_skill.1 + 1.0) - 1.0).max(0.0),
@@ -1697,6 +1697,15 @@ struct Stealth {
     /// Seconds hidden near someone towards the next Sneak experience.
     hidden_for: f32,
 }
+
+/// Arrows stuck in the world at most (UESP "Skyrim:Archery": "Only 15
+/// missed arrows or bolts can be present at once").
+const MAX_STUCK: usize = 15;
+
+/// How much of a stuck arrow stands out, and how near the crosshair's
+/// ray must pass it (TODO(unverified): the original's pick of an arrow).
+const ARROW_LENGTH: f32 = 60.0;
+const ARROW_GRAB: f32 = 10.0;
 
 /// The arrows in flight and stuck in the world.
 #[derive(Debug, Default)]
@@ -2305,6 +2314,33 @@ impl Combat {
         match self.fighters.get(&id) {
             Some(f) => f.ranged,
             None => self.gear.get(&id).is_some_and(|g| g.ranged.is_some()),
+        }
+    }
+
+    /// The stuck arrow the ray from `origin` along `dir` (a unit vector)
+    /// meets within `reach`: its draw id, its `AMMO` and how far along
+    /// the ray.
+    pub fn arrow_under(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        reach: f32,
+    ) -> Option<(u64, GlobalFormId, f32)> {
+        let stuck = (self.arrows.list.iter()).filter(|a| a.stuck.is_some() && a.spell.is_none());
+        let met = stuck.filter_map(|a| {
+            let tail = a.position - a.direction() * ARROW_LENGTH;
+            let along = archery::ray_passes(origin, dir, tail, a.position, ARROW_GRAB)?;
+            (along <= reach).then_some((a.id, a.ammo, along))
+        });
+        met.min_by(|a, b| a.2.total_cmp(&b.2))
+    }
+
+    /// The stuck arrow `id` is taken: it is gone from the world.
+    pub fn take_arrow(&mut self, id: u64) {
+        let before = self.arrows.list.len();
+        self.arrows.list.retain(|a| a.id != id || a.stuck.is_none());
+        if self.arrows.list.len() < before {
+            self.arrows.drop_id(id);
         }
     }
 
@@ -4230,11 +4266,7 @@ impl Combat {
         for mut a in list {
             if let Some(stuck) = &mut a.stuck {
                 *stuck += dt;
-                if *stuck < self.config.stuck_time {
-                    keep.push(a);
-                } else {
-                    self.arrows.drop_id(a.id);
-                }
+                keep.push(a);
                 continue;
             }
             let (from, to) = a.step(dt);
@@ -4404,6 +4436,15 @@ impl Combat {
         // Arrows loosed meanwhile (none today) stay.
         keep.append(&mut self.arrows.list);
         self.arrows.list = keep;
+        let stuck = self.arrows.list.iter().filter(|a| a.stuck.is_some());
+        let over = stuck.count().saturating_sub(MAX_STUCK);
+        for _ in 0..over {
+            let Some(i) = self.arrows.list.iter().position(|a| a.stuck.is_some()) else {
+                break;
+            };
+            let old = self.arrows.list.remove(i);
+            self.arrows.drop_id(old.id);
+        }
     }
 
     /// A swing of `attacker` at `target`: lands when within reach.

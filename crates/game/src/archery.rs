@@ -111,6 +111,19 @@ impl Flight {
     }
 }
 
+/// How far along the ray from `origin` (along the unit `dir`) it passes
+/// within `near` of the segment from `a` to `b`; None when it does not.
+pub fn ray_passes(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, near: f32) -> Option<f32> {
+    // The segment is short: its points are tried every few units.
+    const STEPS: u8 = 12;
+    let along = (0..=STEPS).filter_map(|i| {
+        let p = a.lerp(b, f32::from(i) / f32::from(STEPS));
+        let t = (p - origin).dot(dir);
+        (t >= 0.0 && (origin + dir * t).distance(p) <= near).then_some(t)
+    });
+    along.min_by(f32::total_cmp)
+}
+
 /// An arrow or bolt in flight, or stuck where it landed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arrow {
