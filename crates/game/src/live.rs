@@ -841,6 +841,32 @@ pub(crate) fn ragdoll_feet(
     lying_feet(&|p| floor_under(nav, world, p), pelvis, low)
 }
 
+/// How far from its reference a corpse must lie for the reference to
+/// follow (ours: nearer ones are left, so that a body placed dead is not
+/// written to saves for settling).
+const CORPSE_MOVED: f32 = 128.0;
+
+/// The reference of the dead `id`, whose ragdoll came to rest, goes to
+/// where the body lies: `GetDistance`, packages and `MoveTo` look there.
+/// A dragon killed on the wing lands thousands of units from where it
+/// died, and `dragonActorSCRIPT` gives the soul to a player near it.
+pub(crate) fn corpse_lies(
+    rt: &mut Runtime,
+    world: &CollisionWorld,
+    nav: Option<&NavWorld>,
+    id: GlobalFormId,
+) {
+    if !rt.is_dead(id) {
+        return;
+    }
+    let (Some(at), Some(feet)) = (rt.placement(id), ragdoll_feet(world, nav, id)) else {
+        return;
+    };
+    if feet.is_finite() && Vec3::from_array(at.position).distance(feet) > CORPSE_MOVED {
+        rt.set_reference_placement(id, feet.to_array(), at.angle);
+    }
+}
+
 /// [`room_near`] the feet of the one of `id` who gets up there with the
 /// capsule `cfg`, over the game's navmeshes and collision.
 fn standing_room(

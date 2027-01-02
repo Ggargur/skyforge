@@ -151,7 +151,12 @@ impl Runtime {
 
     /// `taker` picks up the placed item `r` (see [`crate::items`]).
     pub fn pick_up(&mut self, r: GlobalFormId, taker: GlobalFormId) -> Option<PickedUp> {
-        lock(&self.shared).pick_up(r, taker)
+        let mut st = lock(&self.shared);
+        let picked = st.pick_up(r, taker)?;
+        if taker == st.player {
+            st.story_picked_up(picked.form, picked.stolen > 0);
+        }
+        Some(picked)
     }
 
     /// `holder` drops `count` of `form`; the reference standing for them
@@ -162,7 +167,12 @@ impl Runtime {
         form: GlobalFormId,
         count: u32,
     ) -> Option<GlobalFormId> {
-        lock(&self.shared).drop_item(holder, form, count)
+        let mut st = lock(&self.shared);
+        let item = st.drop_item(holder, form, count)?;
+        if holder == st.player {
+            st.story_dropped(item, form);
+        }
+        Some(item)
     }
 
     /// New references to `form` at `at` (`PlaceAtMe`).
@@ -184,7 +194,12 @@ impl Runtime {
         form: GlobalFormId,
         count: u32,
     ) -> u32 {
-        lock(&self.shared).transfer(from, to, form, count)
+        let mut st = lock(&self.shared);
+        let moved = st.transfer(from, to, form, count);
+        if moved > 0 {
+            st.story_moved(from, to, form, false);
+        }
+        moved
     }
 
     /// Like [`Runtime::transfer`], the items marked stolen on the way
@@ -196,7 +211,12 @@ impl Runtime {
         form: GlobalFormId,
         count: u32,
     ) -> u32 {
-        lock(&self.shared).transfer_stolen(from, to, form, count)
+        let mut st = lock(&self.shared);
+        let moved = st.transfer_stolen(from, to, form, count);
+        if moved > 0 {
+            st.story_moved(from, to, form, true);
+        }
+        moved
     }
 
     /// Whom taking from `r` steals from, when `taker` is the player and

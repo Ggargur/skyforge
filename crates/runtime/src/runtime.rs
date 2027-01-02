@@ -824,6 +824,7 @@ impl Runtime {
                     self.send_event(actor, "OnRaceSwitchComplete", vec![]);
                 }
                 Command::Died { actor, killer } => {
+                    lock(&self.shared).story_killed(actor, killer);
                     let arg = self.activator_value(killer);
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
                     self.send_event(actor, "OnDeath", vec![arg]);
@@ -1054,23 +1055,6 @@ impl Runtime {
             self.attach_scripts(alias_handle(i), Some(class), scripts, true);
         }
         self.tell_story(q);
-    }
-
-    /// `OnStoryChangeLocation` to the scripts of a quest a change of
-    /// location started (CK wiki "OnStoryChangeLocation - Quest").
-    /// TODO(unverified): where it comes among `OnInit` and the start-up
-    /// stage's fragments.
-    fn tell_story(&mut self, q: GlobalFormId) {
-        let Some(event) = lock(&self.shared).story.events.get(&q).cloned() else {
-            return;
-        };
-        if event.kind != crate::story::EVENT_CHANGE_LOCATION {
-            return;
-        }
-        let args = [event.refs[0], event.locations[0], event.locations[1]]
-            .map(|f| self.activator_value(f));
-        self.vm
-            .send_event(form_handle(q), "OnStoryChangeLocation", args.to_vec());
     }
 
     /// Take the results of finished fragments, stop quests whose last
@@ -2062,6 +2046,21 @@ impl Runtime {
     /// Advances the effects on every actor.
     pub fn tick_magic(&mut self, dt: f32) {
         lock(&self.shared).tick_magic(dt)
+    }
+
+    /// Whether `ammo` is a bound bow's arrow.
+    pub fn is_bound_arrow(&mut self, ammo: GlobalFormId) -> bool {
+        lock(&self.shared).is_bound_arrow(ammo)
+    }
+
+    /// Which hand `actor`'s cast goes out from; `None` once it has gone.
+    pub fn set_cast_hand(&mut self, cast: Option<(GlobalFormId, usize)>) {
+        lock(&self.shared).set_cast_hand(cast);
+    }
+
+    /// `actor` put its weapons away: its bound ones are dispelled.
+    pub fn sheathe_bound(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).sheathe_bound(actor)
     }
 
     // ---------------------------------------------------------- shouts

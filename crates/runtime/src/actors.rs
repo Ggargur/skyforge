@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::actors::RACE_CANT_OPEN_DOORS;
 
@@ -71,6 +72,15 @@ pub(crate) struct Traits {
 /// Actors a script obliges to land somewhere, at most.
 pub const MAX_FORCED_LANDINGS: usize = 1 << 10;
 
+/// What a `RELA` says of two actors: its rank code, its association type
+/// and whether that is a family one.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bond {
+    rank: u8,
+    pub(crate) association: Option<GlobalFormId>,
+    pub(crate) family: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ActorData {
     pub(crate) states: HashMap<GlobalFormId, ActorState>,
@@ -82,8 +92,8 @@ pub(crate) struct ActorData {
     /// Faction to (other faction to reaction): `XNAM` rows, then runtime
     /// changes.
     pub(crate) reactions: HashMap<GlobalFormId, HashMap<GlobalFormId, u32>>,
-    /// `RELA` ranks by (parent, child), built on first use.
-    pub(crate) relationships: Option<HashMap<(GlobalFormId, GlobalFormId), u8>>,
+    /// The `RELA` records by (parent, child), built on first use.
+    pub(crate) relationships: Option<HashMap<(GlobalFormId, GlobalFormId), Bond>>,
     /// What each actor's base gave it when last read
     /// ([`State::actor_facts`]).
     pub(crate) traits: HashMap<GlobalFormId, Traits>,
@@ -1104,10 +1114,40 @@ impl State {
         if let Some(rank) = self.followers.rank(ba, bb) {
             return Some(rank);
         }
+        let code = self.bond(a, b)?.rank;
+        Some((4 - i32::from(code)).clamp(-4, 4))
+    }
+
+    /// The `RELA` of the two actors' bases, in either direction. A rank a
+    /// script set changes nothing of what it says here.
+    pub(crate) fn bond(&mut self, a: GlobalFormId, b: GlobalFormId) -> Option<Bond> {
+        let (ba, bb) = (self.npc_base(a)?, self.npc_base(b)?);
         self.ensure_relationships();
         let map = self.actors.relationships.as_ref()?;
-        let code = map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba)));
-        code.map(|&c| (4 - i32::from(c)).clamp(-4, 4))
+        map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba))).copied()
+    }
+
+    /// The bases a `RELA` that `keep` takes relates to `base`, either way
+    /// round; with `ranked`, those a script ranked with it too.
+    pub(crate) fn related(
+        &mut self,
+        base: GlobalFormId,
+        keep: impl Fn(&Bond) -> bool,
+        ranked: bool,
+    ) -> Vec<GlobalFormId> {
+        self.ensure_relationships();
+        let other = |&(a, b): &(GlobalFormId, GlobalFormId)| {
+            (a == base).then_some(b).or((b == base).then_some(a))
+        };
+        let records = self.actors.relationships.iter().flatten();
+        let mut out: Vec<_> = records
+            .filter(|(_, bond)| keep(bond))
+            .filter_map(|(pair, _)| other(pair))
+            .collect();
+        if ranked {
+            out.extend(self.followers.ranked().filter_map(|pair| other(&pair)));
+        }
+        out
     }
 
     /// Reads every `RELA` once (about 100 ms over the vanilla masters);
@@ -1117,14 +1157,35 @@ impl State {
             let world = self.world.clone();
             let order = world.load_order();
             let mut map = HashMap::new();
+            // `ASTP` `DATA`, bit 0: "Family Association" (xEdit).
+            let family: HashSet<GlobalFormId> = world
+                .ids_with_signature(*b"ASTP")
+                .into_iter()
+                .filter(|&id| {
+                    let flagged = world.with_record(id, |_, body| {
+                        Subrecords::new(body.data())
+                            .filter_map(Result::ok)
+                            .any(|s| {
+                                s.signature.0 == *b"DATA"
+                                    && s.data.first().is_some_and(|f| f & 1 != 0)
+                            })
+                    });
+                    flagged.is_some_and(|r| r.unwrap_or(false))
+                })
+                .collect();
             for id in world.ids_with_signature(*b"RELA") {
                 let row = world.with_record(id, |info, body| {
                     let r = Rela::decode(body, info.localized).ok()?;
                     let res = |f: Option<sky_records::FormRef>| f?.resolve(order, info.plugin).ok();
-                    Some((res(r.parent)?, res(r.child)?, r.rank?))
+                    let association = res(r.association);
+                    Some((res(r.parent)?, res(r.child)?, r.rank?, association))
                 });
-                if let Some(Ok(Some((p, c, rank)))) = row {
-                    map.entry((p, c)).or_insert(rank);
+                if let Some(Ok(Some((p, c, rank, association)))) = row {
+                    map.entry((p, c)).or_insert(Bond {
+                        rank,
+                        association,
+                        family: association.is_some_and(|a| family.contains(&a)),
+                    });
                 }
             }
             self.actors.relationships = Some(map);

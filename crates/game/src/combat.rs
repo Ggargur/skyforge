@@ -4385,6 +4385,7 @@ impl Combat {
                     }
                     // Now and then the arrow can be taken back from it.
                     if blow.outcome != HitOutcome::Ignored
+                        && !rt.is_bound_arrow(a.ammo)
                         && self.rng.range(0.0, 1.0) < self.config.arrow_recovery
                     {
                         rt.add_item(target, a.ammo, 1);
@@ -5755,6 +5756,7 @@ impl Combat {
             let witnesses = self.witnesses(rt);
             if !begun {
                 rt.note_assaulted(victim);
+                rt.story_assault(victim);
                 self.report_assault(rt, victim, &witnesses);
             } else if self.unreported.contains(&victim) {
                 self.report_assault(rt, victim, &witnesses);

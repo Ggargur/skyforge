@@ -454,6 +454,15 @@ location. What the original does to pick the pair is not documented
 node), how many rounds each node did, and the event of each running quest (saved in `STMG`,
 see [saves](saves.md)).
 
+### What the player does
+
+Kills, assaults, crafting, levels, skills, items taken and let go, casts, arrests, jail, escapes,
+relationship ranks and words learned also go to the manager
+([`story_events.rs`](../crates/runtime/src/story_events.rs), whose docs give each event's data,
+when it is sent and what is not), and the quests they start get their `OnStory...` event. An
+event whose kind has no root node costs nothing. A kill's victim fills an alias that does not
+"allow dead": the masters' victim aliases mostly do not (`WIKill02`, `MGSuspensionQuest`).
+
 ### Change of location
 
 The player's change of location, the one `OnLocationChange` hears of
@@ -476,11 +485,12 @@ each time. TODO(unverified): when the original deletes what an alias made.
 Sources: the Creation Kit wiki (Story Manager, SM Event Node, Scenes, Actor Dialogue Event,
 Change Location Event) and
 UESP (`SMEN`, `SMBN`, `SMQN`). Not verified (`TODO(unverified)` in the code): the numbers of
-the `O1` event member (read by 42 scene and 5 quest conditions), the `XNAM` field, the other
-events of the game (only `ADIA`, `SCPT` and `CLOC` are sent), and which conditions are checked again after the
+the `XNAM` field,
+the events not sent (`DEAD`, `AHEL` and those no master has a quest for), and which conditions are checked again after the
 start. The `GetEventData` function numbers follow the masters (1 is only used with a form list,
 3 only with a keyword) and the editor's order: `GetIsID`, `IsInList`, `GetValue`, `HasKeyword`.
-The reset time is stored as the editor's hours times 24 (576 is the 24 hours of the town scene
+`O1` is answered for `CRFT` only: the 42 scene and 5 quest conditions of the masters that read
+it all belong to `CRFT` quests. The reset time is stored as the editor's hours times 24 (576 is the 24 hours of the town scene
 quests).
 
 Measured on the real masters (the ignored test `dialogue_real`; the pairs of actors are picked by

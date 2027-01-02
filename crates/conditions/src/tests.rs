@@ -879,6 +879,19 @@ fn a_dead_count_nobody_knows_is_unknown() {
 const PLAYER: u32 = 0x14;
 
 #[test]
+fn keyword_data_of_the_current_location() {
+    let (location, keyword) = (g(0x30), g(0x31));
+    let mut m = Mock::default();
+    let list = [c(651, EQ, 1.0).p1(0x31)];
+    // No location, and one with no data: 0.
+    assert!(!eval(&mut m, Some(ACTOR), &list));
+    m.current.insert(g(ACTOR), location);
+    assert!(!eval(&mut m, Some(ACTOR), &list));
+    m.keyword_data.insert((location, keyword), 1.0);
+    assert!(eval(&mut m, Some(ACTOR), &list));
+}
+
+#[test]
 fn dialogue_functions() {
     let (voice, other_voice, list) = (g(0x10), g(0x11), g(0x12));
     let (spell, perk, package, race) = (g(0x20), g(0x21), g(0x22), g(0x23));

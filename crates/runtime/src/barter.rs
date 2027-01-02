@@ -729,6 +729,9 @@ impl State {
         let moved = self.transfer(chest, player, form, n);
         let paid = self.transfer(player, chest, gold, moved * each);
         self.award_speech(info.value.max(0) as f32 * moved as f32);
+        if moved > 0 {
+            self.story_bought(vendor.actor, chest, form);
+        }
         Trade::Done {
             count: moved,
             gold: paid,
