@@ -422,7 +422,12 @@ impl Runtime {
         heard.sort_unstable();
         heard.dedup();
         for id in heard {
-            if out.iter().any(|b| b.id == id) || st.is_disabled(id) {
+            // One broken to its last stage is done with.
+            let broken = st.breaks(id).is_some_and(|def| {
+                let passed = st.destruction.wrecks.get(&id).map_or(0, |w| w.reached);
+                def.data.health > 0 && usize::from(passed) >= def.data.stages.len()
+            });
+            if out.iter().any(|b| b.id == id) || st.is_disabled(id) || broken {
                 continue;
             }
             let scale = st.placed_scale(id);
