@@ -905,7 +905,9 @@ fn truncated_subrecord_data_never_panics() {
                 let bytes = rec(sig, 1, &[sub(&ssg, &full[..n])]);
                 let r = decode(&body(&bytes), false);
                 let old_layout = matches!((sig, &ssg), (b"CELL", b"XCLL") | (b"CELL", b"XCLC"))
-                    && matches!(n, 8 | 40 | 64);
+                    && matches!(n, 8 | 40 | 64)
+                    // LE's `CRDT`.
+                    || (sig, &ssg) == (b"WEAP", b"CRDT") && n == 16;
                 assert!(r.is_err() || old_layout, "{sig:?} {ssg:?} len {n}");
             }
             // And one byte too many is an error as well.
