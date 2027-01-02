@@ -434,6 +434,7 @@ pub mod barks;
 pub mod barter;
 pub mod bleedout;
 pub mod books;
+mod bound;
 pub mod breath;
 pub mod cell_resets;
 pub mod character;

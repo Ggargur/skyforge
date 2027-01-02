@@ -89,6 +89,7 @@ Done:
 - Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to Gerdur's errand and into her house
 - The errand in Whiterun: the news from Helgen opens the gate, Irileth comes with her sword out and the Jarl hears of Riverwood (`MQ102` 110)
 - In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
+- `MQ104` plays from the Jarl's hall to the dragon's soul and the first shout, from a start set by the console; the walk to the tower was not watched (#288)
 
 Open:
 - On from the Jarl's hearing: his orders, the reward and Farengar (#288)
@@ -198,10 +199,11 @@ Open:
 Done:
 - Spells, enchantments, staves, poisons, scrolls, potions, resistances, effect scripts, NPC casters
 - Shouts (with Whirlwind Sprint), wards, summons, dual casting, ragdoll pushes, projectiles, impacts
+- Bound weapons, for their time, gone when put away
 - The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
 
 Open:
-- Get-up pose matcher, creatures' get-up (#236); bound weapons, reanimation, invisibility and other effects (#129)
+- Get-up pose matcher, creatures' get-up (#236); reanimation, invisibility, detect life, banish and other effects (#129)
 - Magic menu follow-ups (#313); runes and the other hazards (#516)
 - NPC casters' cast animation (#329), ritual spells' animation, explosions scripts place around their caster (#602)
 

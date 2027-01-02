@@ -291,6 +291,7 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 | Accumulate Magnitude | A ward: builds `WardPower` up to its magnitude (see Wards) |
 | Stagger | Staggers the actor, as strong as the magnitude (the graph's `staggerMagnitude`) |
 | Summon Creature | Brings its creature for the effect's duration (see Summons) |
+| Bound Weapon | Puts its weapon in the hand for the effect's duration (see Bound weapons) |
 
 The same effect of the same item from the same caster replaces the one there.
 An actor that dies loses its effects. Abilities, such as a Nord's frost
@@ -333,6 +334,12 @@ own sequences ([Scripting](scripting.md)). Not done: any message on screen
 shouting up to it casts and the seconds the voice then needs. The player uses
 a word once it has learned it (`TeachWord`) and unlocked it (`UnlockWord`),
 and only the leading words of a shout in order. An NPC uses every word.
+Learning a word also gives the player its shout. The scripts that teach the
+words of the dragon shouts (the word walls, `MQ104`) add none, only the
+werewolf's add his howl, yet a word unlocked can be shouted (UESP
+"Skyrim:Dragon Shouts"). A word of more than one `SHOU` brings the first in
+load order: the words of Marked for Death are also in shouts of Dawnguard's
+dragons, which come after it (TODO(unverified): the original's choice).
 
 The shout key held for less than `fShoutTime1` (0.2 s) shouts one word, for
 that long two, for `fShoutTime2` (0.9 s) three, as far as the shouter's words
@@ -512,6 +519,30 @@ setting of `Skyrim.esm` is named for it. The direction is where the caster
 stands, not the path of a projectile or the middle of a blast. A spell with
 nobody to blame, or from the holder's own spot, is taken by the ward.
 
+## Bound weapons
+
+A Bound Weapon effect puts its associated `WEAP` in the caster's hand for
+the effect's duration (UESP
+[Skyrim:Bound Weapon](https://en.uesp.net/wiki/Skyrim:Bound_Weapon)): the
+hand that cast it (the left for a dual cast), or both for the bow and the
+battleaxe. One-handed ones can be cast into each hand. The bow's 100 arrows
+come and go by the effect's script (`BoundBowEffectScript`); one that was
+shot is neither picked up nor found on a body. The weapons' records are not
+playable, so no menu lists them.
+
+- **Its end.** The time runs out, the effect is dispelled, the holder dies,
+  the player puts the weapons away (the key, a swim, a seat), another
+  weapon or spell takes its hand, or everything is taken from the holder
+  (jail, `RemoveAllItems`). The weapon is taken out of the inventory.
+- **What was held.** What the hands held at the cast (the spell itself, a
+  shield, the arrows in place of the bound ones) comes back, unless something
+  else took the hand or other arrows were put on since. TODO(unverified): that the original does.
+- **Saves, cells.** The entry is saved with the effect (a tail of `MAGI`) and
+  the weapon with the inventory. Both go with the holder through a change of
+  cell; a deleted or reset actor loses them.
+
+NPCs' brains cast no bound weapon; one a script casts on them lasts its time.
+
 ## Summons
 
 A summon spell lands where the aim meets the world. Its creature (the
@@ -585,7 +616,8 @@ gets no more updates. See
 
 ## Saves
 
-Section `MAGI`: the effects on actors with their time left, the abilities
+Section `MAGI`: the effects on actors with their time left, the bound weapons in
+hands, the abilities
 applied, the spells in hands, the charge weapons have used and the poisons
 on weapons. Section `SUMN`: the summoned creatures, their casters and
 their time left (see Summons). Section `SHOU`: the words learned and unlocked, the shout in each

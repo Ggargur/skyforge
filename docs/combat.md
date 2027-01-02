@@ -1115,6 +1115,13 @@ A corpse is picked, looted and named where its ragdoll lies: the crosshair's
 ray is cast against the ragdoll's bodies. Only the moving ragdoll's actor is
 posed again: the others keep their palette.
 
+A corpse's reference goes with its body: when the ragdoll comes to rest more
+than 128 units from it (the threshold is ours), the reference is put on the
+floor under the pelvis, so that `GetDistance`, packages and `MoveTo` find the
+body. A dragon killed on the wing lands thousands of units from where it died,
+and the game's scripts give its soul to a player near it (`dragonActorSCRIPT`,
+`MQ104DragonScript`, both asking `GetDistance`).
+
 A save keeps each ragdoll's pose (see [Saves](saves.md)): after a load the
 corpse lies as it fell, whatever pose it died in or blow it took.
 

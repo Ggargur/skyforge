@@ -4385,6 +4385,7 @@ impl Combat {
                     }
                     // Now and then the arrow can be taken back from it.
                     if blow.outcome != HitOutcome::Ignored
+                        && !rt.is_bound_arrow(a.ammo)
                         && self.rng.range(0.0, 1.0) < self.config.arrow_recovery
                     {
                         rt.add_item(target, a.ammo, 1);

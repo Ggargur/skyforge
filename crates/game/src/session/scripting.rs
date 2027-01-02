@@ -191,6 +191,12 @@ impl<A: AudioOut> Session<A> {
         // Simulated clutter and triggers report to the scene and scripts.
         let poses = self.rig.sync(scene);
         sc.host.bodies_moved(&poses);
+        let nav = self.ai.as_ref().map(|a| &a.driver.nav);
+        for id in self.rig.take_rested() {
+            if let Some(rt) = sc.host.runtime_mut() {
+                crate::live::corpse_lies(rt, &self.rig.world, nav, id);
+            }
+        }
         let events = self.rig.take_trigger_events();
         sc.host.trigger_events(&events);
         sc.host.tick_triggers(if paused { 0.0 } else { dt });
@@ -240,6 +246,7 @@ impl<A: AudioOut> Session<A> {
         let arrow = arrow.filter(|&(_, ammo)| {
             let info = self.world.item_info(ammo);
             info.is_some_and(|i| i.playable)
+                && !(sc.host.runtime_mut()).is_some_and(|rt| rt.is_bound_arrow(ammo))
         });
         let mut arrow_taken = false;
         if activation.is_none()

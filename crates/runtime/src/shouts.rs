@@ -303,16 +303,39 @@ impl State {
         self.shout_def(id)
     }
 
-    /// `Game.TeachWord`: true when the player did not know it.
+    /// `Game.TeachWord`: true when the player did not know it. The player
+    /// also has the word's shout from then on.
     pub fn teach_word(&mut self, word: GlobalFormId) -> bool {
-        let new = self.form_type(word) == "WordOfPower"
-            && self.shouts.known.len() < MAX_SHOUT_ENTRIES
-            && self.shouts.known.insert(word);
+        if self.form_type(word) != "WordOfPower" {
+            return false;
+        }
+        let new = self.shouts.known.len() < MAX_SHOUT_ENTRIES && self.shouts.known.insert(word);
         if new {
             self.increment_stat("Words Of Power Learned", 1);
             self.story_word(word);
         }
+        if self.shouts.known.contains(&word)
+            && let Some(shout) = self.shout_of_word(word)
+        {
+            self.add_shout(self.player, shout);
+        }
         new
+    }
+
+    /// The shout `word` is a word of. Of the game's scripts only the
+    /// werewolf's add a shout to the player, his howl; those that teach
+    /// the words of the dragon shouts add none, yet a word unlocked can be
+    /// shouted (UESP "Skyrim:Dragon Shouts"). The
+    /// three words of Marked for Death are also in shouts of Dawnguard's
+    /// dragons, its own `SHOU` coming first in load order.
+    /// TODO(unverified): how the original picks it.
+    fn shout_of_word(&mut self, word: GlobalFormId) -> Option<GlobalFormId> {
+        let mut ids = self.world.ids_with_signature(*b"SHOU");
+        ids.sort_unstable();
+        ids.into_iter().find(|&id| {
+            self.shout_def(id)
+                .is_some_and(|d| d.words.iter().any(|w| w.word == Some(word)))
+        })
     }
 
     /// The music type played as a word is learnt, `MUSSpecialWordOfPower`:

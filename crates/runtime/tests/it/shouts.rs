@@ -176,9 +176,10 @@ fn scripts_teach_unlock_equip_and_time_the_voice() {
         Value::Bool(true)
     ));
     let shout = form(uf, "Shout");
+    // Had since the word was taught.
     assert!(matches!(
         call(&mut rt, actor(p), "AddShout", vec![shout.clone()]),
-        Value::Bool(true)
+        Value::Bool(false)
     ));
     call(&mut rt, actor(p), "EquipShout", vec![shout.clone()]);
     assert_eq!(rt.equipped_shout(p), Some(uf));
