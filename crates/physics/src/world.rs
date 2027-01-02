@@ -717,6 +717,8 @@ pub struct CollisionWorld {
     /// Actors whose severed head a loaded save did not have
     /// ([`CollisionWorld::take_dropped_heads`]).
     dropped_heads: Vec<u64>,
+    /// A load posed the ragdolls anew ([`CollisionWorld::take_reposed`]).
+    reposed: bool,
     /// Where models are read from (the skeletons, read here).
     source: ModelSource,
 }
@@ -1043,6 +1045,7 @@ impl CollisionWorld {
             ragdoll_falls: Vec::new(),
             restored_heads: Vec::new(),
             dropped_heads: Vec::new(),
+            reposed: false,
         }
     }
 

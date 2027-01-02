@@ -382,6 +382,9 @@ fn leaving_the_jail_gives_the_bounty_back_with_the_escape_gold() {
     let lifetime = rt.query_stat("Total Lifetime Bounty");
     assert!(rt.escape_jail());
     assert!(!rt.escape_jail() && rt.sentence().is_none());
+    let law = sky_papyrus::ObjRef::new(sky_runtime::form_handle(faction), "Faction");
+    let infamy = crate::common::call(&mut rt, law, "GetInfamy", vec![]);
+    assert_eq!(infamy.to_int(), 380, "counted once (#696)");
     // The escape's gold is new; the rest was counted as it came.
     assert_eq!(rt.query_stat("Total Lifetime Bounty"), lifetime + 100);
     assert_eq!(rt.query_stat("Largest Bounty"), 380);

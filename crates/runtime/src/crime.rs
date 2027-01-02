@@ -1509,13 +1509,15 @@ impl State {
             .unwrap_or(self.crime.settings)
             .of(CrimeKind::Escape);
         self.increment_stat("Jail Escapes", 1);
-        self.mod_crime_gold(s.faction, s.bounty.violent as i32, true);
-        self.mod_crime_gold(
-            s.faction,
-            s.bounty.nonviolent.saturating_add(gold) as i32,
-            false,
-        );
-        // The old bounty was counted as it came; only the escape is new.
+        self.mod_crime_gold(s.faction, gold as i32, false);
+        // The old bounty goes back as it was: it was counted, in the
+        // infamy too, as it came; only the escape is new.
+        let owed = self.crime.bounties.entry(s.faction).or_default();
+        owed.violent = owed
+            .violent
+            .saturating_add(s.bounty.violent)
+            .min(MAX_BOUNTY);
+        owed.nonviolent = (owed.nonviolent.saturating_add(s.bounty.nonviolent)).min(MAX_BOUNTY);
         self.count_bounty(s.faction, gold);
         self.push_crime_event(CrimeEvent::Escaped {
             faction: s.faction,

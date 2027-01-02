@@ -619,7 +619,8 @@ fn load_info(st: &mut State, id: GlobalFormId) -> Option<InfoDef> {
     let world = st.world.clone();
     let order = world.load_order();
     let def = world.with_record(id, |info, body| {
-        if info.signature.0 != *b"INFO" {
+        // A line a plugin deletes (header flag 0x20) is none.
+        if info.signature.0 != *b"INFO" || info.flags & 0x20 != 0 {
             return Ok(None);
         }
         let i = Info::decode(body, info.localized)?;

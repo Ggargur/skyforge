@@ -366,3 +366,42 @@ fn one_staggered_while_getting_up_still_draws_soon() {
     }
     panic!("not armed: {}", r.console("ai 91918"));
 }
+
+/// A killmove on the seated player takes him off the chair (#696, entry
+/// 17), and neither his shout key nor the weapon's does anything inside
+/// it (entry 16).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_killmove_takes_the_player_off_the_chair() {
+    let me = GlobalFormId(0x14);
+    let seated = |r: &Headless| {
+        let ai = r.session.ai().expect("ai");
+        ai.driver.ai.furniture.seat_of(GlobalFormId(0x14)).is_some()
+    };
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    attack(&mut r, UTHGERD);
+    r.wait(5 * SECOND);
+    r.session.sit(GlobalFormId(0));
+    r.wait(5 * SECOND);
+    assert!(seated(&r), "he sits");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let player = rt.player();
+    let shout = rt.find_shout("UnrelentingForceShout").expect("SHOU");
+    for w in &shout.words {
+        assert!(rt.unlock_word(w.word.expect("a word")));
+    }
+    assert!(rt.equip_shout(player, shout.id));
+    r.console("tgm");
+    let said = r.console(&format!("{:08x}.killmove player", UTHGERD.0));
+    eprintln!("{said:?}");
+    r.wait(2);
+    assert!(!seated(&r), "still on the chair in the pair: {said:?}");
+    r.step(&sky_game::session::Input {
+        acts: vec![sky_game::player::Act::Shout],
+        ..Default::default()
+    });
+    let ai = r.session.ai().expect("ai");
+    assert!(ai.driver.combat.killmoves().iter().any(|k| k.victim == me));
+    assert_eq!(ai.driver.combat.player_shouting(), None);
+}

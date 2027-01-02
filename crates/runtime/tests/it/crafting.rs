@@ -1581,3 +1581,20 @@ fn an_infinite_actor_value_is_saved_finite() {
     });
     assert!(values.into_iter().all(f32::is_finite));
 }
+
+/// Enchanting a stolen sword does not make it honest (#696, entry 6).
+#[test]
+fn a_stolen_sword_stays_stolen_when_the_player_enchants_it() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.set_actor_value(me, "enchanting", 15.0);
+    rt.add_item(me, g(FIRE_SWORD), 1);
+    let fire = rt.disenchant(g(FIRE_SWORD)).expect("learned");
+    rt.add_item(g(CHEST), g(SWORD), 1);
+    rt.transfer_stolen(g(CHEST), me, g(SWORD), 1);
+    rt.add_item(me, g(PETTY_FILLED), 1);
+    let new = rt
+        .enchant(g(SWORD), &[fire], g(PETTY_FILLED), 1.0, "")
+        .expect("enchanted");
+    assert_eq!(rt.inventory(me).stolen_count(new), 1);
+}
