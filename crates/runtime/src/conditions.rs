@@ -1506,8 +1506,9 @@ impl State {
         let mut order = std::borrow::Cow::Borrowed(candidates);
         if matches!(a.fill, AliasFill::FindMatching { .. })
             && a.flags & ALIAS_MATCHING_CLOSEST == 0
-            && candidates.len() > 1
         {
+            // Drawn even with nothing to order, so that the fills that
+            // follow draw the same whoever narrowed this one.
             let seed = self.next_random();
             order.to_mut().sort_by_cached_key(|&c| drawn(seed, c));
         }

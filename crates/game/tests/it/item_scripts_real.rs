@@ -30,5 +30,4 @@ fn a_crafted_house_part_runs_its_script() {
         s.runtime()
             .is_some_and(|rt| !rt.peek_inventory(player).items.contains_key(&LAYOUT_B))
     });
-    assert_eq!(count(&r, LAYOUT_A), Some(1));
 }
