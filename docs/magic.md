@@ -555,7 +555,7 @@ stays for the effect's duration:
   runs back to within `fSummonedCreatureMinFollowDist` (250);
 - it goes when its time is up, when its caster dies, or
   `fSummonedCreatureFadeOutSeconds` (1.5) after it dies;
-- a caster has one summon at a time, or as many as its "Mod Commanded
+- a caster has one summon (or raised corpse) at a time, or as many as its "Mod Commanded
   Actor Limit" perks make of that (Twin Souls adds one for conjuration
   spells: two); the next beyond the limit sends the oldest away.
 
@@ -570,6 +570,28 @@ taken out of the game; a save written right after a load, before they are
 back, keeps them. The summons of the game left behind go before a load
 puts the loaded one's in. A save from before the section has no
 summons.
+
+## Reanimation
+
+A Reanimate effect reaches only a corpse, up to the level of its magnitude
+(UESP [Skyrim:Reanimate](https://en.uesp.net/wiki/Skyrim:Reanimate)); the
+`MGEF`'s conditions (`MagicNoReanimate`) apply, and a beheaded body or one
+with an ash pile stays down. The spell goes to the corpse the aim passes
+within 40 units of, at once (TODO(unverified): the original flies its
+projectile).
+
+- The raised one stands where it lay, with full health (TODO(unverified)),
+  and is the caster's summon: it counts against the same limit, follows
+  and fights as one, and `IsCommandedActor` is true of it.
+- It dies again when the effect ends: its time is up, it is dispelled, the
+  caster raises or summons beyond the limit, or the caster dies. The
+  spells' second effect runs `ReanimateAshPile`, which turns it to ash
+  then; Dead Thrall has none and leaves a body.
+- All of it is the effect on the corpse, saved in `MAGI`: a load takes the
+  raised up again from there. `SUMN` leaves them out. A deleted or reset
+  actor loses the effect.
+
+It does not follow its caster through a load door. NPCs' brains raise none.
 
 ## Enchanted weapons, staves and poisons
 
