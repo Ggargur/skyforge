@@ -1,6 +1,6 @@
 //! Disarmed by the Disarm effect (a shout's, the Disarming Bash's): a
-//! drawn weapon falls into the world, to be picked up; the other of a
-//! dual wielder goes back to the inventory, and a bound one stays (UESP
+//! drawn weapon falls into the world, to be picked up; the player's other
+//! hand's goes back to the inventory, and a bound one stays (UESP
 //! "Skyrim:Disarm"). An NPC takes its next weapon or fights with its
 //! fists, and picks the fallen one up if it is still beside it
 //! `fCombatAcquireWeaponDisarmedTime` (2 s) later.
