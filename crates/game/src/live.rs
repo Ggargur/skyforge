@@ -1778,7 +1778,7 @@ impl LiveAi {
         }
         scene.set_held_objects(&self.driver.held_objects(world));
         for (key, hand) in self.driver.take_weapon_changes() {
-            scene.set_actor_weapon_drawn(&key, hand);
+            scene.set_actor_weapon_drawn(key, hand);
         }
         for id in self.driver.combat.take_arrows_gone() {
             if !self.spell_fx.missile_gone(id, scene) {

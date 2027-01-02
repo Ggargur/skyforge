@@ -999,7 +999,7 @@ fn renders_a_drawn_weapon_and_a_swing() {
             scene.set_actor_motion(key, m, pose);
         }
         for (key, drawn) in f.driver.take_weapon_changes() {
-            scene.set_actor_weapon_drawn(&key, drawn);
+            scene.set_actor_weapon_drawn(key, drawn);
         }
         scene.update(&mut renderer, 0);
         assert!(scene.wait_idle(&mut renderer, Duration::from_secs(60)));
