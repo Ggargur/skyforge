@@ -295,7 +295,7 @@ impl State {
             return None;
         }
         let cell = self.parent_cell(r)?;
-        self.cell_owner(cell).map(|o| (o, None))
+        self.cell_owner(cell)
     }
 
     /// A script gives the reference `r` to `owner` (an `NPC_` or a
@@ -310,8 +310,8 @@ impl State {
         s.owner_set = true;
     }
 
-    /// `XOWN` of `cell`, read once.
-    fn cell_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
+    /// `XOWN` of `cell` with its `XRNK`, read once.
+    fn cell_owner(&mut self, cell: GlobalFormId) -> Option<(GlobalFormId, Option<i32>)> {
         if let Some(o) = self.inventories.cell_owners.get(&cell) {
             return *o;
         }
@@ -323,11 +323,12 @@ impl State {
                     return None;
                 }
                 let c = sky_records::Cell::decode(body, info.localized).ok()?;
-                c.owner?.resolve(order, info.plugin).ok()
+                let owner = c.owner?.resolve(order, info.plugin).ok()?;
+                Some((owner, c.owner_rank))
             })
             .and_then(Result::ok)
             .flatten()
-            .filter(|o| *o != GlobalFormId::NULL);
+            .filter(|o| o.0 != GlobalFormId::NULL);
         if self.inventories.cell_owners.len() < MAX_HOLDERS {
             self.inventories.cell_owners.insert(cell, owner);
         }
