@@ -229,3 +229,28 @@ fn arngeir_walks_from_his_chair_to_the_player() {
     assert!(away > 150.0, "he walked up: {away}");
     assert!(longest < 100.0, "a step of {longest}");
 }
+
+/// At High Hrothgar the Greybeards' scene is on, waiting for the talk
+/// Arngeir's greeting opens: a scene with nothing for him to do does not
+/// keep him from it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn arngeir_greets_the_player_while_his_scene_waits() {
+    let arngeir = GlobalFormId::new(0, 0x08_86B3);
+    let Some(mut r) = start(Place::Cell("HighHrothgar"), |c| {
+        c.ui.on = true;
+        c.audio = Some(Box::new(FakeAudio::timed));
+    }) else {
+        return;
+    };
+    // The climb done and the door passed.
+    // (20 is set by the trigger at the door, where the player starts.)
+    for stage in [5, 10, 15] {
+        r.console(&format!("setstage MQ105 {stage}"));
+        r.wait(30);
+    }
+    // By the mark his package has him wait at (`MQ105ArngeirMarker1a`): he
+    // may be there already, and comes to a player within 750 of him.
+    r.console("player.moveto 000649BE 0 -350 0");
+    r.until_talked_to(arngeir);
+}

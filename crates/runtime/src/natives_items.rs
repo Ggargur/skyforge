@@ -222,6 +222,7 @@ fn drop_object(st: &mut State, c: &NativeCall<'_>) -> Res {
     };
     st.fill_inventory(holder);
     let r = st.drop_item(holder, form, count_arg(c, 1));
+    st.made.extend(r);
     Ok(ref_value(st, r))
 }
 
@@ -233,6 +234,7 @@ fn place_at_me(st: &mut State, c: &NativeCall<'_>) -> Res {
         return Ok(Value::None);
     };
     let r = st.place_at(form, at, count_arg(c, 1).max(1), boolean(c, 3, false));
+    st.made.extend(r);
     Ok(ref_value(st, r))
 }
 

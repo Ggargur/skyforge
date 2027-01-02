@@ -92,9 +92,10 @@ Done:
 - The errand in Whiterun: the news from Helgen opens the gate, Irileth comes with her sword out and the Jarl hears of Riverwood (`MQ102` 110)
 - In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
 - `MQ104` plays from the Jarl's hall to the dragon's soul and the first shout, from a start set by the console; the walk to the tower was not watched (#288)
+- `MQ104` ends and `MQ105` plays up High Hrothgar's trials to the horn's objective, from a start set by the console; the etched tablets can be read (#288)
 
 Open:
-- On from the Jarl's hearing: his orders, the reward and Farengar (#288)
+- The Greybeards stay in the courtyard after the trials: a patrol does not lead through a load door (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules: perk activation choices, OnHit on objects, TranslateTo, deferred kill, line of sight in conditions (#516)
@@ -109,9 +110,12 @@ Open:
 Done:
 - All opcodes, scheduler, snapshots
 - Actors, references, actor values, outfits, resets, line of sight, camera shake, effects, scripted controls
+- What a script places has its scripts at once; `Delete` takes away what was made in game
+- Critters appear and can be caught
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
+- Critters stay where they appear: no translation, flight from actors or plant nodes (#696)
 
 ### Physics
 

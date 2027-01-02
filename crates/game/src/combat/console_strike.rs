@@ -137,7 +137,7 @@ impl Combat {
         if target == player && rt.god() {
             return Err("the player is in god mode");
         }
-        if rt.is_ghost(target)
+        if rt.is_untouchable(target)
             || rt.is_invulnerable(target)
             || !super::may_be_killed(
                 rt.is_essential(target),

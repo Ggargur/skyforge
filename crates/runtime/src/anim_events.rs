@@ -259,6 +259,18 @@ impl AnimEvents {
         self.registrations.retain(|r| r.owner != owner);
     }
 
+    /// Of `gone`, those that registered for events or are watched for
+    /// them. A registration on one of `gone` whose graph is gone too does
+    /// not count: no event can come.
+    pub(crate) fn held_of(&self, gone: &std::collections::HashSet<Handle>) -> Vec<Handle> {
+        (self.registrations.iter())
+            .map(|r| (r, crate::handle::form_handle(r.sender)))
+            .filter(|(r, s)| self.graphs.contains_key(&r.sender) || !gone.contains(s))
+            .flat_map(|(r, s)| [r.owner, s])
+            .filter(|h| gone.contains(h))
+            .collect()
+    }
+
     /// Whether anything waits on the events of `sender`.
     pub(crate) fn wants(&self, sender: GlobalFormId) -> bool {
         self.registrations.iter().any(|r| r.sender == sender)

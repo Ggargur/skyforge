@@ -84,6 +84,11 @@ impl PlayerTurn {
         self.drawn
     }
 
+    /// A loaded save's weapons, out or away.
+    pub fn set_drawn(&mut self, drawn: bool) {
+        self.drawn = drawn;
+    }
+
     /// The weapons go away (sitting down on furniture).
     pub fn sheathe(&mut self) {
         self.drawn = false;

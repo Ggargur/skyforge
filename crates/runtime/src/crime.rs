@@ -544,8 +544,9 @@ pub(crate) struct CrimeData {
     trespassing: bool,
     /// The guard that asks for the player's arrest now.
     arresting: Option<GlobalFormId>,
-    /// Whether being in a cell is a trespass, as its record says.
-    cells: HashMap<GlobalFormId, bool>,
+    /// Who owns each interior asked about, unless public, as its record
+    /// says.
+    cells: HashMap<GlobalFormId, Option<GlobalFormId>>,
     /// The cells scripts made public or private (`Cell.SetPublic`).
     publics: BTreeMap<GlobalFormId, bool>,
 }
@@ -589,7 +590,7 @@ impl CrimeData {
             detects: _,
             trespassing: _,
             arresting: _,
-            // Records again; the player's factions may have changed.
+            // Records again.
             cells: _,
             publics,
         } = self;
@@ -855,14 +856,34 @@ impl State {
     /// `Cell.SetPublic` made of it), and the owner is neither the
     /// player nor a faction it is in. Read once a cell.
     pub fn private_cell(&mut self, cell: GlobalFormId) -> bool {
-        if let Some(t) = self.crime.cells.get(&cell) {
-            return *t;
+        let owner = match self.crime.cells.get(&cell) {
+            Some(o) => *o,
+            None => {
+                let owner = self.private_owner(cell);
+                if self.crime.cells.len() < MAX_DETECTIONS {
+                    self.crime.cells.insert(cell, owner);
+                }
+                owner
+            }
+        };
+        // Membership is asked every time: the player joins and leaves.
+        match owner {
+            None => false,
+            Some(o) if o == self.player_base => false,
+            Some(o) if self.form_type(o) == "Faction" => {
+                self.faction_rank(self.player, o).is_none_or(|r| r < 0)
+            }
+            Some(_) => true,
         }
+    }
+
+    /// Who owns interior `cell`, unless it is public. Read once a cell.
+    fn private_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
         // What a script set stands for the record's public area flag.
         let set = self.crime.publics.get(&cell).copied();
         let world = self.world.clone();
         let order = world.load_order();
-        let owner = world
+        world
             .with_record(cell, |info, body| {
                 if info.signature.0 != *b"CELL" {
                     return None;
@@ -877,20 +898,7 @@ impl State {
                 c.owner?.resolve(order, info.plugin).ok()
             })
             .and_then(Result::ok)
-            .flatten();
-        let player = self.player;
-        let trespass = match owner {
-            None => false,
-            Some(o) if o == self.player_base => false,
-            Some(o) if self.form_type(o) == "Faction" => {
-                self.faction_rank(player, o).is_none_or(|r| r < 0)
-            }
-            Some(_) => true,
-        };
-        if self.crime.cells.len() < MAX_DETECTIONS {
-            self.crime.cells.insert(cell, trespass);
-        }
-        trespass
+            .flatten()
     }
 
     // ----------------------------------------------------------- bounty
@@ -1215,6 +1223,10 @@ impl State {
                 *part = part.saturating_sub(gold);
             }
             self.push_crime_event(CrimeEvent::WitnessesGone { faction, gold });
+            // With nothing left owed the arrest resisted is over.
+            if self.crime_gold(faction).total() == 0 {
+                self.crime.resisting.remove(&faction);
+            }
         }
     }
 

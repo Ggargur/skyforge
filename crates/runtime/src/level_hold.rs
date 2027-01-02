@@ -33,6 +33,9 @@ pub(crate) struct LevelHold {
     /// clobber the one swapped in.
     detached: bool,
     locks: LevelLocks,
+    /// Leveled references read with no roll kept before this game got the
+    /// world: at the level of the game then there, read again on attach.
+    guessed: Vec<GlobalFormId>,
     left: BTreeMap<GlobalFormId, CellLeft>,
     flagged: BTreeMap<GlobalFormId, bool>,
 }
@@ -51,6 +54,13 @@ impl State {
         lv.restore(held.locks);
         lv.restore_cells(held.left, held.flagged);
         lv.set_clock(self.clock_game);
+        for id in held.guessed {
+            let roll = self.world.placed_roll(id);
+            if let (Some(Some(r)), Some(roll)) = (self.refs.get_mut(&id), roll) {
+                r.base = roll.item;
+                r.item_count = Some(roll.count);
+            }
+        }
         // Read by a load at the levels of the game it replaces: again
         // where this one's differ, not at its first change of location.
         if self.lookups.persistent_actors.is_some() {
@@ -76,6 +86,7 @@ impl State {
             locks: lv.locks(),
             left: lv.cells(),
             flagged: lv.flagged_cells(),
+            guessed: Vec::new(),
         };
     }
 
@@ -113,6 +124,11 @@ impl State {
         } else {
             Vec::new()
         }
+    }
+
+    /// Notes `id` as rolled before the world was this game's.
+    pub(crate) fn guessed_roll(&mut self, id: GlobalFormId) {
+        self.level_hold.guessed.push(id);
     }
 
     /// The roll kept for `id` by a game not attached.

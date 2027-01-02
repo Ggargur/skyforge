@@ -2096,6 +2096,46 @@ impl Combat {
     }
 }
 
+impl Combat {
+    /// A blow about to kill `target`: what of the weapon's enchantment
+    /// traps a soul goes on it first, while it still lives for that
+    /// (UESP "Skyrim:Soul Trap (effect)": "the killing blow will fill
+    /// the gem"; `magicSoulTrapFXScript` has a case for an enchantment
+    /// landing with the death). The charge is spent, and the rest is
+    /// refused the dead, by [`Combat::weapon_magic`] after the blow.
+    pub(super) fn trap_before_death(
+        &mut self,
+        rt: &mut Runtime,
+        attacker: GlobalFormId,
+        target: GlobalFormId,
+        weapon: Option<GlobalFormId>,
+        hand: usize,
+    ) {
+        let held = (self.gear.get(&attacker)).and_then(|g| g.held(weapon).cloned());
+        let Some(w) = held.filter(|w| w.info.animation_type != sky_world::actors::ANIM_STAFF)
+        else {
+            return;
+        };
+        let Some((item, charge)) = self.spells.enchantment(rt, &w) else {
+            return;
+        };
+        let cost = item.base_cost()
+            * enchanting_discount(rt.actor_value(attacker, "enchanting").unwrap_or(0.0));
+        if attacker == rt.player() && rt.hand_charge(attacker, hand, w.form, charge) < cost {
+            return;
+        }
+        let mut traps = (*item).clone();
+        traps.effects.retain(|e| {
+            e.def.archetype == archetype::SOUL_TRAP
+                || (e.def.scripts.iter())
+                    .any(|s| s.name.eq_ignore_ascii_case("magicSoulTrapFXScript"))
+        });
+        if !traps.effects.is_empty() {
+            self.touch(rt, attacker, target, &traps, None, false);
+        }
+    }
+}
+
 /// The nearest corpse the aim from `from` along `dir` passes, within
 /// `range` and with no wall before it.
 fn corpse_along(

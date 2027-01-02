@@ -467,9 +467,8 @@ fn auto_state_on_begin_state_is_queued_on_attach() {
 }
 
 #[test]
-fn child_empty_state_beats_parent_state_function() {
-    // UNVERIFIED rule pinned here: per class (child first), current state
-    // then empty state, then the parent.
+fn a_parent_state_function_beats_a_childs_empty_state_one() {
+    // CK wiki "States (Papyrus)", "How Functions Are Picked".
     let parent = Script::new("P")
         .auto_state("X")
         .func("X", "Who", method(&note("parent X")))
@@ -482,7 +481,7 @@ fn child_empty_state_beats_parent_state_function() {
     let me = vm.attach(Handle(1), "C2").expect("attach");
     vm.call_method(me, "Who", vec![]);
     vm.run_ops(1000);
-    assert_eq!(*notes.lock().unwrap(), ["child empty"]);
+    assert_eq!(*notes.lock().unwrap(), ["parent X"]);
 }
 
 #[test]

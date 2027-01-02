@@ -37,6 +37,10 @@
 //! its position it shows there ([`ScriptHost::visit`]) and runs. What
 //! [`LiveAi::away`] lists is rebuilt from the runtime whenever a cell
 //! loads or a script moves the actor, so a script always wins.
+//! A body that lies in a cell other than the one it is read with is away
+//! too: it is shown with the cell it lies in, and nothing runs it.
+//! Not done: one never read this game (a non-persistent actor of a
+//! cell not visited since the load) is not brought back.
 //!
 //! # Actors brought in
 //!
@@ -2527,7 +2531,13 @@ impl LiveAi {
                 continue;
             };
             let now = space_now(world, rt, id);
-            if now.is_some() && now != a.home {
+            // A body that lies in another cell of its space is shown with
+            // that one, as a visitor ([`LiveAi::start_visits`]).
+            let lies_away = rt.is_dead(id)
+                && now.zip(rt.placement(id)).is_some_and(|(space, p)| {
+                    cell_at(world, space, Vec3::from(p.position)).is_some_and(|c| c != cell)
+                });
+            if now.is_some() && (now != a.home || lies_away) {
                 // The runtime has it elsewhere (moved before, by the AI or
                 // a script): away.
                 let Some(space) = now else { continue };
@@ -2845,14 +2855,25 @@ impl LiveAi {
                 // in has no entry in the host: it visits too. So does a
                 // visitor that stopped (disabled) and may run again, or
                 // one a load left in the host.
-                (w.out || self.visiting.contains(id) || !h.is_listed(**id) || h.is_visitor(**id))
+                // A body is shown where it lies, whatever lists it.
+                (w.out
+                    || self.visiting.contains(id)
+                    || !h.is_listed(**id)
+                    || h.is_visitor(**id)
+                    || h.runtime().is_some_and(|rt| rt.is_dead(**id)))
                     && self.driver.ai.actor(**id).is_none()
                     && !self.trips.contains_key(id)
             })
             .filter_map(|(&id, w)| {
                 let mut w = *w;
+                // A body lies where the runtime has it: a script may have
+                // moved it since, to another space too.
+                if let Some(rt) = h.runtime().filter(|rt| rt.is_dead(id)) {
+                    if let Some((space, p)) = space_now(world, rt, id).zip(rt.placement(id)) {
+                        (w.space, w.at, w.yaw) = (space, Vec3::from(p.position), yaw_of(p.angle));
+                    }
                 // A visitor goes on from where it got to.
-                if self.visiting.contains(&id)
+                } else if self.visiting.contains(&id)
                     && let Some(p) = h.runtime().and_then(|rt| rt.placement(id))
                 {
                     (w.at, w.yaw) = (Vec3::from(p.position), yaw_of(p.angle));
@@ -2863,7 +2884,15 @@ impl LiveAi {
             .collect();
         let mut started = 0;
         for (id, w, cell, key) in visits {
-            if h.runtime().is_some_and(|rt| still(rt, id)) {
+            // A body is shown where it lies, with nothing to run.
+            let body = h
+                .runtime()
+                .is_some_and(|rt| rt.is_dead(id) && rt.is_shown(id));
+            if body {
+                if h.is_visitor(id) {
+                    continue;
+                }
+            } else if h.runtime().is_some_and(|rt| still(rt, id)) {
                 continue;
             }
             let Some(k) = self.known.get(&id) else {
@@ -2904,6 +2933,13 @@ impl LiveAi {
                 rt.set_reference_location(id, w.at.to_array(), angle_of_yaw(w.yaw), cell);
             }
             if !h.visit(key, r) {
+                continue;
+            }
+            if body {
+                self.unseen.remove(&id);
+                if let Some(a) = self.away.get_mut(&id) {
+                    (a.space, a.at, a.yaw, a.cell) = (w.space, w.at, w.yaw, Some(cell));
+                }
                 continue;
             }
             spec.feet = w.at;

@@ -80,6 +80,7 @@ fn place_actor_at_me(st: &mut State, c: &NativeCall<'_>) -> Res {
     let at = this_ref(st, c)?;
     let base = form_arg(c, 0).filter(|&b| st.form_type(b) == "ActorBase");
     let placed = base.and_then(|b| st.place_at(b, at, 1, false));
+    st.made.extend(placed);
     Ok(placed.map_or(Value::None, |r| st.form_value(r)))
 }
 

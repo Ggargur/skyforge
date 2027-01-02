@@ -591,6 +591,9 @@ fn full_save() -> SaveGame {
     };
     // `BRTH`
     rt.breath = 17.5;
+    // `DELE`
+    rt.deleting = vec![f(45)];
+    rt.scales = vec![(f(46), 0.5)];
     // `TRCH`
     rt.torch = 90.5;
     // `HARV`
@@ -649,6 +652,8 @@ fn full_save() -> SaveGame {
             yaw: 1.25,
             pitch: -0.5,
             flying: false,
+            drawn: false,
+            third_person: false,
         }),
         runtime: rt,
         world: world_state(),
@@ -715,6 +720,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
+    (*b"DELE", 1, 14, 0x7e581804c3348fd9),
     (*b"DLOG", 1, 46, 0xcfdd0840772559e1),
     (*b"DSTR", 1, 18, 0x906a436446ecb03e),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
@@ -728,7 +734,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
     (*b"PHYS", 1, 59, 0xf2e0198dab40d162),
     (*b"PIDL", 1, 9, 0x4176c23bf5821977),
-    (*b"PLYR", 1, 25, 0x2b14bdcbdb9ea268),
+    (*b"PLYR", 1, 27, 0xe22350a11b3a3aa8),
     (*b"PMRK", 1, 17, 0xd7c83dd466fb8595),
     (*b"PROG", 1, 44, 0xafbca00362295e01),
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),

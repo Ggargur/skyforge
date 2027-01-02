@@ -2269,7 +2269,7 @@ impl State {
                 if def.hostile()
                     && !hit_sent
                     && def.flags & MGEF_NO_HIT_EVENT == 0
-                    && !self.is_ghost(c.target).unwrap_or(false)
+                    && !self.is_untouchable(c.target)
                 {
                     hit_sent = true;
                     self.commands.push_back(Command::Hit {
