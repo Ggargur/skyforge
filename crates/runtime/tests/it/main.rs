@@ -39,6 +39,7 @@ mod doors;
 mod events_census;
 mod fall;
 mod fall_real;
+mod hunt_0102;
 mod image_space;
 mod inventory;
 mod item_refs_real;
