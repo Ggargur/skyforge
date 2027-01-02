@@ -1127,6 +1127,23 @@ impl State {
         map.get(&(ba, bb)).or_else(|| map.get(&(bb, ba))).copied()
     }
 
+    /// `GetLowestRelationshipRank`: the lowest rank of those the actor has
+    /// with anyone, 0 when it has none (CK wiki
+    /// "GetLowestRelationshipRank").
+    pub(crate) fn lowest_relationship_rank(&mut self, actor: GlobalFormId) -> i32 {
+        let Some(base) = self.npc_base(actor) else {
+            return 0;
+        };
+        let lowest = self.related(base, |_| true, true).into_iter().map(|other| {
+            self.followers.rank(base, other).unwrap_or_else(|| {
+                let map = self.actors.relationships.as_ref();
+                let bond = map.and_then(|m| m.get(&(base, other)).or(m.get(&(other, base))));
+                bond.map_or(0, |b| (4 - i32::from(b.rank)).clamp(-4, 4))
+            })
+        });
+        lowest.min().unwrap_or(0)
+    }
+
     /// The bases a `RELA` that `keep` takes relates to `base`, either way
     /// round; with `ranked`, those a script ranked with it too.
     pub(crate) fn related(

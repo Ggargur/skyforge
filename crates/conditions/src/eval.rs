@@ -552,6 +552,26 @@ pub trait Queries {
     fn in_friend_state_with_player(&mut self, actor: GlobalFormId) -> Option<bool> {
         None
     }
+    /// `IsSpellTarget`: whether an effect of `item` (a spell,
+    /// enchantment, potion or ingredient) is on `actor`. None: unknown.
+    fn is_spell_target(&mut self, actor: GlobalFormId, item: GlobalFormId) -> Option<bool> {
+        None
+    }
+    /// The form type of a base object as `GetIsObjectType` numbers them.
+    /// None: unknown.
+    fn object_type(&mut self, base: GlobalFormId) -> Option<i32> {
+        None
+    }
+    /// The living references of `ref_type` placed in `location`. None:
+    /// unknown.
+    fn ref_type_alive(&mut self, location: GlobalFormId, ref_type: GlobalFormId) -> Option<usize> {
+        None
+    }
+    /// The lowest relationship rank the actor has with anyone, 0 with no
+    /// relationship. None: unknown.
+    fn lowest_relationship_rank(&mut self, actor: GlobalFormId) -> Option<i32> {
+        None
+    }
     /// `GetVMScriptVariable`: a variable (as stored, e.g. `::Done_var`)
     /// of a script attached to `reference`, as a number. None: no such
     /// variable or no VM.
@@ -635,13 +655,14 @@ impl Subjects {
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
     1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72,
-    73, 74, 75, 77, 80, 84, 101, 102, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159,
-    161, 182, 185, 214, 249, 250, 255, 258, 259, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313,
-    314, 353, 354, 359, 360, 362, 365, 372, 375, 376, 391, 402, 403, 407, 426, 430, 448, 453, 454,
-    459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565,
-    566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 605, 606, 610, 612, 613, 614, 627, 629, 630,
-    631, 635, 638, 639, 640, 641, 650, 651, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697,
-    698, 700, 701, 703, 707, 713, 715, 720, 721, 722, 724, 730, 734,
+    73, 74, 75, 77, 80, 84, 101, 102, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152,
+    159, 161, 181, 182, 185, 214, 223, 249, 250, 255, 258, 259, 263, 264, 266, 277, 286, 288,
+    289, 300, 310, 313, 314, 353, 354, 359, 360, 362, 365, 372, 375, 376, 391, 402, 403, 407,
+    426, 430, 432, 448, 453, 454, 459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518, 543,
+    550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 601,
+    605, 606, 610, 612, 613, 614, 616, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 651,
+    654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715,
+    720, 721, 722, 724, 726, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -788,6 +809,26 @@ fn reference(p: &Param, q: &mut dyn Queries) -> Option<GlobalFormId> {
         Param::Alias(a) => q.alias_ref(*a),
         _ => form(p),
     }
+}
+
+/// "Actor" among the form types `GetIsObjectType` takes (xEdit's
+/// `wbFormTypeEnum`).
+const OBJECT_TYPE_ACTOR: i32 = 13;
+
+/// `location` or the nearest parent of it that has `keyword`.
+fn with_keyword(
+    q: &mut dyn Queries,
+    location: GlobalFormId,
+    keyword: GlobalFormId,
+) -> Option<GlobalFormId> {
+    let mut cur = location;
+    for _ in 0..MAX_LOCATION_DEPTH {
+        if q.has_keyword(cur, keyword) {
+            return Some(cur);
+        }
+        cur = q.parent_location(cur)?;
+    }
+    None
 }
 
 /// `GetInCurrentLoc` and its alias form.
@@ -1381,6 +1422,48 @@ fn function(
             Some(s) => b(q.in_friend_state_with_player(s)?),
             None => 0.0,
         },
+        // DoesNotExist: nothing to run on (CK wiki "DoesNotExist").
+        726 => b(on.is_none()),
+        223 => match (on, form(p1)) {
+            (Some(s), Some(item)) => b(q.is_spell_target(s, item)?),
+            _ => 0.0,
+        },
+        // GetIsObjectType: the class of the reference's base, or of the
+        // form itself where the subject is no reference.
+        432 => match on {
+            Some(s) if q.is_actor(s) => b(number(p1) == OBJECT_TYPE_ACTOR),
+            Some(s) => {
+                let base = q.base_object(s).unwrap_or(s);
+                b(q.object_type(base)? == number(p1))
+            }
+            None => 0.0,
+        },
+        601 => match (q.alias_location(number(p1)), form(p2)) {
+            (Some(l), Some(t)) => q.ref_type_alive(l, t)? as f32,
+            _ => 0.0,
+        },
+        616 => match on {
+            Some(s) => q.lowest_relationship_rank(s)? as f32,
+            None => 0.0,
+        },
+        // HasSameEditorLocAsRefAlias: one editor location, or (with the
+        // keyword) both within one location that has it (CK wiki
+        // "HasSameEditorLocAsRef").
+        181 => {
+            let other = q.alias_ref(number(p1));
+            let mine = on.and_then(|s| q.editor_location(s));
+            let theirs = other.and_then(|r| q.editor_location(r));
+            b(match (mine, theirs) {
+                (Some(m), Some(t)) => {
+                    m == t
+                        || form(p2).is_some_and(|k| {
+                            let around = with_keyword(q, m, k);
+                            within(q, Some(t), around)
+                        })
+                }
+                _ => false,
+            })
+        }
         // GetVMScriptVariable: parameter 1 is the reference whose
         // script is read (the subject when empty).
         // TODO(unverified): the parameter order is the function table's.

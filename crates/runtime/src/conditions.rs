@@ -179,6 +179,18 @@ impl StateQueries<'_> {
     }
 }
 
+/// The number `GetIsObjectType` has for the records of a type (xEdit's
+/// `wbFormTypeEnum`; only what can be placed, carried or cast).
+fn object_type(sig: &[u8; 4]) -> Option<i32> {
+    const TYPES: [&[u8]; 23] = [
+        b"ACTI", b"ARMO", b"BOOK", b"CONT", b"DOOR", b"INGR", b"LIGH", b"MISC", b"STAT", b"GRAS",
+        b"TREE", b"", b"WEAP", b"NPC_", b"LVLN", b"SPEL", b"ENCH", b"ALCH", b"LVLI", b"KEYM",
+        b"AMMO", b"FLOR", b"FURN",
+    ];
+    let i = TYPES.iter().position(|t| *t == sig.as_slice())?;
+    i32::try_from(i).ok()
+}
+
 /// The name of the actor value with index `value` (condition parameters
 /// carry the index).
 pub(crate) fn actor_value_name(value: i32) -> Option<&'static str> {
@@ -633,6 +645,20 @@ impl Queries for StateQueries<'_> {
     }
     fn relationship_rank(&mut self, a: GlobalFormId, b: GlobalFormId) -> i32 {
         self.st.relationship_rank(a, b).unwrap_or(0)
+    }
+    fn lowest_relationship_rank(&mut self, actor: GlobalFormId) -> Option<i32> {
+        Some(self.st.lowest_relationship_rank(actor))
+    }
+    fn is_spell_target(&mut self, actor: GlobalFormId, item: GlobalFormId) -> Option<bool> {
+        let effects = self.st.active_effects(actor);
+        Some(effects.iter().any(|e| e.source == item))
+    }
+    fn object_type(&mut self, base: GlobalFormId) -> Option<i32> {
+        let found = self.st.world.with_record(base, |info, _| info.signature);
+        object_type(&found?.ok()?.0)
+    }
+    fn ref_type_alive(&mut self, location: GlobalFormId, ref_type: GlobalFormId) -> Option<usize> {
+        Some(self.st.ref_type_alive(location, ref_type))
     }
     fn has_association(
         &mut self,
