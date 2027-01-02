@@ -222,7 +222,7 @@ impl Combat {
                 drew: false,
             };
             match act.deed {
-                Deed::Shout(_) => {
+                Deed::Shout(shout) => {
                     if rt.voice_recovery(id) > 0.0
                         || (act.hold_when_blocked && self.in_the_way(ai, rt, player, id, act, at))
                     {
@@ -230,6 +230,8 @@ impl Combat {
                     }
                     u.left = NPC_SHOUT_AIM;
                     u.step = Step::Breath;
+                    let words = rt.shout_words(id, shout);
+                    rt.say_shout(id, shout, words, true);
                     self.spells.owe(id, "shoutStart");
                 }
                 // The line is asked for next frame.

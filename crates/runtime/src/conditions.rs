@@ -732,7 +732,11 @@ impl Queries for StateQueries<'_> {
         Some(self.st.is_item_equipped(actor, item))
     }
     fn shout_equipped(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> Option<bool> {
-        Some(self.st.equipped_shout(actor) == Some(shout))
+        // The shout whose words are chosen counts as in the slot.
+        Some(match self.st.dialogue.shouting {
+            Some((who, said)) if who == actor => said == shout,
+            _ => self.st.equipped_shout(actor) == Some(shout),
+        })
     }
     fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
         self.st.offers_services_now(actor)

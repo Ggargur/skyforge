@@ -508,6 +508,7 @@ pub mod scenes;
 pub mod script_effects;
 mod script_values;
 pub mod scripts;
+mod shout_lines;
 pub mod shouts;
 pub mod sight;
 pub mod smithing;

@@ -194,6 +194,11 @@ impl Conversation {
         }
     }
 
+    /// `lines` are said after what is being said and waits to be.
+    pub fn append(&mut self, lines: Vec<Spoken>) {
+        self.queue.extend(lines);
+    }
+
     /// The player leaves: `lines` (the goodbye) are said, then the menu
     /// closes. Ignored when already leaving: the goodbye being said is
     /// not started over.

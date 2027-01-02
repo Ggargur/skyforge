@@ -459,7 +459,8 @@ impl State {
                 continue;
             }
             let room = self.ambient.speaking.len() < MAX_LINES
-                && !self.ambient.speaking.contains(&n.actor);
+                && !self.ambient.speaking.contains(&n.actor)
+                && !self.dialogue.speaks_a_shout(n.actor);
             let mut own = match self.ambient.actors.remove(&n.actor) {
                 Some(o) => o,
                 None => {

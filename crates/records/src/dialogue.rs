@@ -94,6 +94,11 @@ pub const SUBTYPE_MURDER_NC: [u8; 4] = *b"MUNC";
 pub const SUBTYPE_STEAL_NC: [u8; 4] = *b"STFN";
 pub const SUBTYPE_TRESPASS_NC: [u8; 4] = *b"TRAN";
 pub const SUBTYPE_PICKPOCKET_NC: [u8; 4] = *b"PICN";
+/// The words of a shout (CK wiki "Combat Tab").
+pub const SUBTYPE_VOICE_START_SHORT: [u8; 4] = *b"VPSS";
+pub const SUBTYPE_VOICE_START_LONG: [u8; 4] = *b"VPSL";
+pub const SUBTYPE_VOICE_END_SHORT: [u8; 4] = *b"VPES";
+pub const SUBTYPE_VOICE_END_LONG: [u8; 4] = *b"VPEL";
 /// Shared infos: responses other topics reuse through `INFO` `DNAM`.
 pub const SUBTYPE_SHARED_INFO: [u8; 4] = *b"IDAT";
 

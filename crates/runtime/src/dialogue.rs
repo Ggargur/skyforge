@@ -283,6 +283,11 @@ pub(crate) struct Dialogue {
     /// The victim of the crime whose lines are being chosen
     /// (`IsActorAVictim`).
     pub(crate) crime_victim: Option<GlobalFormId>,
+    /// The shout of each request for its words.
+    pub(crate) shout_requests: BTreeMap<u32, GlobalFormId>,
+    /// The shouter and shout whose words are being chosen
+    /// (`GetEquippedShout`).
+    pub(crate) shouting: Option<(GlobalFormId, GlobalFormId)>,
     /// What is known of the speakers without the game's state, by
     /// reference (the cache is per speaker, `SpeakerCache`).
     speakers: HashMap<GlobalFormId, SpeakerCache>,
@@ -308,6 +313,8 @@ pub(crate) enum SayFor {
     Ambient(GlobalFormId),
     /// A package's `Say` procedure.
     Package,
+    /// The words of a shout.
+    Shout,
 }
 
 /// How the host stages a line a scene has an actor say (all off for a
@@ -323,6 +330,9 @@ pub struct SayStage {
     /// `Say`'s `abSpeakInPlayersHead`: the voice is heard wherever the
     /// speaker is.
     pub in_head: bool,
+    /// A shout's words: the host says them after those of the same
+    /// shout already sounding, and over anything else the speaker says.
+    pub shout: bool,
     /// The speaker has just died and this is its last line: the host does
     /// not cut it for the speaker being dead.
     pub dying: bool,
@@ -391,6 +401,8 @@ impl Dialogue {
             fragment_targets: _,
             victim_requests: _,
             crime_victim: _,
+            shout_requests: _,
+            shouting: _,
             // The host's, asked again from what runs.
             opening: _,
             conversation: _,
@@ -430,6 +442,8 @@ impl Dialogue {
         self.fragment_targets.clear();
         self.victim_requests.clear();
         self.crime_victim = None;
+        self.shout_requests.clear();
+        self.shouting = None;
         self.speakers.clear();
     }
 
@@ -455,6 +469,13 @@ impl Dialogue {
             self.say_targets.remove(&id);
             self.victim_requests.remove(&id);
         }
+    }
+
+    /// `actor` is saying the words of a shout.
+    pub(crate) fn speaks_a_shout(&self, actor: GlobalFormId) -> bool {
+        self.say_speakers
+            .iter()
+            .any(|(id, &s)| s == actor && self.say_for.get(id) == Some(&SayFor::Shout))
     }
 
     /// The line of `request` is no more said to anyone.
@@ -738,6 +759,17 @@ impl State {
         if self.npc_base(actor).is_none() {
             let base = self.talking_activator(actor)?;
             return self.voice_in(base, *b"VNAM", 0);
+        }
+        // The player sounds as its race and sex do, whatever its record
+        // names (`MaleEvenToned`, for a woman too): the list
+        // `VoicesPlayer`, which the shout words are conditioned on, is
+        // the playable races' `VTCK`.
+        if actor == self.player
+            && let Some(race) = self.actor_race(actor)
+            && let female = self.actor_is_female(actor).unwrap_or(false)
+            && let Some(v) = self.voice_of(race, female)
+        {
+            return Some(v);
         }
         if let Some(v) = self.actor_facts(actor).and_then(|f| f.voice) {
             return Some(v);
@@ -1898,6 +1930,11 @@ impl crate::Runtime {
                     .victim_requests
                     .remove(&r.id)
                     .then_some(r.speaker);
+                st.dialogue.shouting = st
+                    .dialogue
+                    .shout_requests
+                    .remove(&r.id)
+                    .map(|shout| (r.speaker, shout));
                 let mut lines = match st.valid_info(r.topic, r.speaker, Some(&self.vm)) {
                     Some(i) => st.say_info(r.topic, i, r.speaker, Some(&self.vm)),
                     None => Vec::new(),
@@ -1916,6 +1953,7 @@ impl crate::Runtime {
                 }
             }
             st.dialogue.crime_victim = None;
+            st.dialogue.shouting = None;
             // A scripted line does not change the player's list.
             st.dialogue.links = links;
             st.dialogue.walk_away = walk_away;
@@ -1941,7 +1979,7 @@ impl crate::Runtime {
             match st.dialogue.say_for.remove(&id) {
                 Some(SayFor::Scene) => st.scene_line_over(id),
                 Some(SayFor::Ambient(a)) => st.ambient_line_over(a),
-                Some(SayFor::Package) | None => {}
+                Some(SayFor::Package | SayFor::Shout) | None => {}
             }
             st.dialogue.say_waiting.remove(&id)
         };

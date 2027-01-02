@@ -532,6 +532,7 @@ impl Spells {
                     told: false,
                 },
             );
+            rt.say_shout(id, s.shout, s.words, true);
             self.owe(id, "shoutStart");
             return true;
         }
