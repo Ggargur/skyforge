@@ -682,6 +682,11 @@ An actor asked to sit again while its getting-up animation is still fading
 out waits for the fade to end, at most 1 s. Otherwise the furniture state
 machine would resume in its exit state.
 
+One who fights or flees leaves by the idle picked under
+`IsExitingInteractionQuick` ([Combat](combat.md)).
+`seat_fight_real` follows a fight from a chair, a bed, the counter, a wall
+and a forge.
+
 **Markers that ask a keyword.** A marker entry's `FNMK` names a keyword.
 Such a marker takes only an actor that has it (on itself or its race), and
 an actor that has it takes no other marker of that furniture
