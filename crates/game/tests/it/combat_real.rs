@@ -1347,6 +1347,28 @@ fn the_player_fights_a_bandit_with_sword_and_shield() {
     assert_eq!(b.kind, BlowKind::Bash);
     assert!((b.raw - raw).abs() < 1e-3 && (b.damage - raw * (1.0 - armor)).abs() < 1e-3);
     assert!((f.rt.actor_value(me, "Stamina").unwrap() - (stamina - 35.0)).abs() < 1e-3);
+    // With `PowerBashPerk`, the key held: three times the damage, for
+    // `fStaminaPowerBashBase`.
+    assert!(f.rt.add_perk(me, GlobalFormId::new(0, 0x05_8f67)));
+    f.rt.restore_actor_value(me, "Stamina", 1000.0);
+    let to = f.driver.ai.actor(bandit).expect("bandit").feet() - f.player;
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, f.player, to.y.atan2(to.x), true)
+        .expect("in bash reach");
+    f.driver.combat.take_blows();
+    assert!(b.power && (b.raw - 3.0 * raw).abs() < 1e-3, "{b:?}");
+    assert!((f.rt.actor_value(me, "Stamina").unwrap() - (stamina - 55.0)).abs() < 1e-3);
+    f.rt.restore_actor_value(me, "Stamina", 1000.0);
+    f.rt.remove_perk(me, GlobalFormId::new(0, 0x05_8f67));
+    let stamina = f.rt.actor_value(me, "Stamina").unwrap();
+    let b = f
+        .driver
+        .player_attack(&mut f.rt, f.player, to.y.atan2(to.x), true);
+    assert!(b.is_none_or(|b| !b.power));
+    f.driver.combat.take_blows();
+    f.rt.restore_actor_value(me, "Stamina", 1000.0);
+    assert!(stamina > 0.0);
     assert_eq!(
         f.driver.combat.fighter(bandit).expect("fighter").phase,
         Phase::Staggered

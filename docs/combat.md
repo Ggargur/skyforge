@@ -189,7 +189,7 @@ documented), and a power attack is the dual power attack.
 | Block cap | 70% |
 | Bash damage | `base × (min + Block/100 × (max − min))`; base is half the shield's rating, or the weapon's damage |
 | Power attack stamina | `40 + 2 × weapon weight` |
-| Bash stamina | 35 |
+| Bash stamina | 35; a power bash (`PowerBashPerk`, the attack key held while blocking) 55 and three times the damage (UESP "Skyrim:Block") |
 | Sprint stamina | `7 × (1 + 0.02 × worn weight)` a second (CK wiki "Category:Settings"; UESP "Skyrim:Stamina") |
 | Blocked blow stamina | a quarter of the incoming damage (`fStaminaBlockDmgMult`, plus `fStaminaBlockBase`, 0) |
 | Difficulty | damage the player deals ×2, 1.5, 1, 0.75, 0.5, 0.25 and takes ×0.5, 0.75, 1, 1.5, 2, 3 from Novice to Legendary |

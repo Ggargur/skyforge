@@ -175,6 +175,7 @@ pub enum PlayerAct {
         power: bool,
     },
     Bash,
+    PowerBash,
     Block(bool),
     /// Start drawing the bow (or crossbow).
     BowDraw {
@@ -406,6 +407,7 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
         })],
         PlayerAct::Attack { swing, power } => vec![Cmd::Event(attack_event(swing, power, stance))],
         PlayerAct::Bash => vec![Cmd::Event("bashStart")],
+        PlayerAct::PowerBash => vec![Cmd::Event("bashPowerStart")],
         PlayerAct::Block(true) => vec![Cmd::Var("iWantBlock", 1.0), Cmd::Event("blockStart")],
         PlayerAct::Block(false) => vec![Cmd::Var("iWantBlock", 0.0), Cmd::Event("blockStop")],
         PlayerAct::BowDraw { crossbow } => vec![Cmd::Event(if crossbow {

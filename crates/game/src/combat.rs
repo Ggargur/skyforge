@@ -32,6 +32,9 @@
 //!   `base × (min + Block / 100 × (max − min))`, where `base` is half the
 //!   shield's armor rating or the weapon's damage, and `min`..`max` is
 //!   0.05..0.25 for NPCs and 0.1..0.25 for the player ([`BashSettings`]).
+//!   With `PowerBashPerk` and the key held, the player's is a power bash:
+//!   three times the damage for `fStaminaPowerBashBase` (55). NPCs make
+//!   none.
 //!   Power bashes need a perk and are not done.
 //! - A power attack costs `40 + 2 × weight` stamina; without stamina it is
 //!   a normal attack.
@@ -498,6 +501,8 @@ pub fn shield_block(s: &BlockSettings, rating: f32, block_skill: f32, power: boo
 pub struct BashSettings {
     /// `fStaminaBashBase`: what a bash costs.
     pub stamina: f32,
+    /// `fStaminaPowerBashBase`: what a power bash costs (55).
+    pub power_stamina: f32,
     /// `fCombatBashReach`, in units.
     pub reach: f32,
     /// `fShieldBashMin`..`fShieldBashMax`: an NPC's shield bash.
@@ -514,6 +519,7 @@ impl Default for BashSettings {
     fn default() -> Self {
         BashSettings {
             stamina: 35.0,
+            power_stamina: 55.0,
             reach: 141.0,
             shield: (0.05, 0.25),
             shield_pc: (0.1, 0.25),
@@ -1564,6 +1570,7 @@ impl CombatConfig {
                 "fDamageSkillMax",
                 "fDamagePCSkillMin",
                 "fDamagePCSkillMax",
+                "fStaminaPowerBashBase",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -1587,6 +1594,7 @@ impl CombatConfig {
             },
             bash: BashSettings {
                 stamina: or(8, d.bash.stamina),
+                power_stamina: or(48, d.bash.power_stamina),
                 reach: v[9].filter(|r| *r > 0.0).unwrap_or(d.bash.reach),
                 shield: pair(10, d.bash.shield),
                 shield_pc: pair(12, d.bash.shield_pc),
