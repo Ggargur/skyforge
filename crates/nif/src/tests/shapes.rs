@@ -221,3 +221,33 @@ fn legacy_bslod_tri_shape_and_data() {
     assert_eq!(m[0].colors[0], [255, 0, 0, 255]);
     assert_eq!(m[0].indices, vec![0, 1, 2]);
 }
+
+/// The 3D index alternate textures name shapes by: geometry in the order
+/// the traversal first reaches it (a shape under two nodes counts once,
+/// the children of a node in their order, not block order), then the
+/// unreachable ones; particle systems count (even one that does not
+/// decode), nodes do not.
+#[test]
+fn shape_blocks_count_each_geometry_once_in_traversal_order() {
+    let mut b = NifBuilder::new();
+    let mut w = W::new();
+    // 0 root -> [3, 5, 1]; 1 node -> [2, 3]; 2, 3 shapes; 4 unreachable
+    // shape; 5 a particle system.
+    w.node(-1, &[3, 5, 1]);
+    b.block("NiNode", w.take());
+    let mut w = W::new();
+    w.node(-1, &[2, 3]);
+    b.block("NiNode", w.take());
+    b.block("BSTriShape", triangle_shape(-1).take());
+    b.block("BSTriShape", triangle_shape(-1).take());
+    b.block("BSTriShape", triangle_shape(-1).take());
+    b.block("NiParticleSystem", vec![0; 4]);
+    let nif = Nif::parse(&b.build()).unwrap();
+    assert_eq!(nif.shape_blocks(), [3, 5, 2, 4]);
+    let meshes: Vec<u32> = nif.meshes().map(|m| m.unwrap().block).collect();
+    assert_eq!(
+        meshes,
+        [3, 2, 3, 4],
+        "meshes repeat a shape per path, skip particles"
+    );
+}

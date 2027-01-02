@@ -3,6 +3,8 @@ name = "sky-game"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
+# Depends on sky-ui, which has git dependencies.
+publish = false
 description = "Glue between the world model and the renderer: cell scenes to draw instances and lighting, plus the skyforge-viewer"
 
 [lib]
@@ -12,6 +14,12 @@ name = "sky_game"
 name = "skyforge-viewer"
 path = "src/main.rs"
 
+[features]
+# Sound output through the system's audio device (cpal); without it the
+# viewer mixes into the null backend.
+default = ["audio-device"]
+audio-device = ["sky-audio/device"]
+
 [dependencies]
 sky-esp = { path = "../esp" }
 sky-loadorder = { path = "../loadorder" }
@@ -19,13 +27,37 @@ sky-records = { path = "../records" }
 sky-world = { path = "../world" }
 sky-render = { path = "../render" }
 sky-vfs = { path = "../vfs" }
+sky-launcher = { path = "../launcher", default-features = false }
+sky-dds = { path = "../dds", features = ["decode"] }
+sky-papyrus = { path = "../papyrus" }
+sky-runtime = { path = "../runtime" }
+sky-physics = { path = "../physics" }
+sky-ai = { path = "../ai" }
+sky-nif = { path = "../nif" }
+sky-hkx = { path = "../hkx" }
+sky-conditions = { path = "../conditions" }
+sky-audio = { path = "../audio" }
+sky-save = { path = "../save" }
+sky-ui = { path = "../ui" }
+sky-ctl = { path = "../ctl" }
+png = "0.18"
 wgpu = "30.0.2"
 winit = "0.30.13"
 glam = "0.34.3"
 pollster = "0.4"
 anyhow = "1"
+# The local time of a save, for its card.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 
 [dev-dependencies]
+cpu-time = { workspace = true }
+sky-hkx = { path = "../hkx", features = ["writer"] }
 png = "0.18"
-sky-nif = { path = "../nif" }
+sky-tri = { path = "../tri" }
+sky-esp = { path = "../esp", features = ["testutil"] }
+sky-world = { path = "../world", features = ["testutil"] }
+sky-papyrus = { path = "../papyrus", features = ["testutil"] }
+sky-physics = { path = "../physics", features = ["testutil"] }
+sky-dds = { path = "../dds", features = ["decode"] }
+tempfile = "3"

@@ -7,6 +7,7 @@
 //! The whole index is built in one pass into a single hash map, so lookups
 //! are one hash probe and never touch the filesystem to resolve case.
 
+mod data;
 mod path;
 
 use std::borrow::Cow;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use sky_bsa::Archive;
 
+pub use data::{DEFAULT_ARCHIVES, DataView, parse_ini_archives, vanilla_archive_names};
 pub use path::normalize_path;
 
 /// Errors produced by the VFS.
@@ -38,6 +40,10 @@ pub enum VfsError {
         #[source]
         source: std::io::Error,
     },
+    /// None of the archives of the vanilla archive list exist in the Data
+    /// roots (the first root is named).
+    #[error("no vanilla archives from the archive list found in {0}")]
+    NoVanillaArchives(PathBuf),
 }
 
 /// Result alias for VFS operations.
@@ -97,32 +103,140 @@ impl VfsBuilder {
         self
     }
 
+    /// Add several loose roots in priority order (last wins).
+    #[must_use]
+    pub fn loose_dirs<I, P>(mut self, paths: I) -> Self
+    where
+        I: IntoIterator<Item = P>,
+        P: AsRef<Path>,
+    {
+        self.loose
+            .extend(paths.into_iter().map(|p| p.as_ref().to_path_buf()));
+        self
+    }
+
+    /// The layers in priority order, lowest first: every archive in the
+    /// order added, then every loose root in the order added.
+    pub fn layers(&self) -> Vec<Layer> {
+        let archives = self.archives.iter().cloned().map(Layer::Archive);
+        archives
+            .chain(self.loose.iter().cloned().map(Layer::Loose))
+            .collect()
+    }
+
+    /// Visits every path each layer provides as `(layer, path, entry)`,
+    /// lowest layer first (layers numbered as in [`layers`](Self::layers)),
+    /// in the order [`build`](Self::build) inserts them: the last visit of
+    /// a path is its winner. Opened archives are handed to `keep`.
+    fn scan(
+        &self,
+        mut keep: impl FnMut(PathBuf, Archive),
+        mut visit: impl FnMut(usize, String, Entry),
+    ) -> Result<()> {
+        for (i, path) in self.archives.iter().enumerate() {
+            let archive = Archive::open(path).map_err(|source| VfsError::Archive {
+                path: path.clone(),
+                source,
+            })?;
+            for f in archive.files() {
+                visit(i, normalize_path(f.path()), Entry::Archive(i));
+            }
+            keep(path.clone(), archive);
+        }
+        let n = self.archives.len();
+        for (j, root) in self.loose.iter().enumerate() {
+            walk_loose(root, root, &mut |key, entry| visit(n + j, key, entry))?;
+        }
+        Ok(())
+    }
+
     /// Open the archives, walk the loose directories and build the index.
     pub fn build(self) -> Result<Vfs> {
         let mut mounted = Vec::with_capacity(self.archives.len());
         let mut index: HashMap<String, Entry> = HashMap::new();
-        for (i, path) in self.archives.into_iter().enumerate() {
-            let archive = Archive::open(&path).map_err(|source| VfsError::Archive {
-                path: path.clone(),
-                source,
-            })?;
-            index.reserve(archive.len());
-            for f in archive.files() {
-                index.insert(normalize_path(f.path()), Entry::Archive(i));
-            }
-            mounted.push(MountedArchive { path, archive });
-        }
-        for root in &self.loose {
-            walk_loose(root, root, &mut index)?;
-        }
+        self.scan(
+            |path, archive| mounted.push(MountedArchive { path, archive }),
+            |_, key, entry| {
+                index.insert(key, entry);
+            },
+        )?;
         Ok(Vfs {
             archives: mounted,
             index,
         })
     }
+
+    /// Every layer that provides each path, from the same scan as
+    /// [`build`](Self::build): the last provider of a path is the one the
+    /// built [`Vfs`] serves. Used to show conflicts.
+    pub fn providers(&self) -> Result<Providers> {
+        let mut by_path: HashMap<String, Vec<usize>> = HashMap::new();
+        self.scan(
+            |_, _| {},
+            |layer, key, _| {
+                let list = by_path.entry(key).or_default();
+                // A layer lists a path once even when it holds it twice
+                // (names differing by case).
+                if list.last() != Some(&layer) {
+                    list.push(layer);
+                }
+            },
+        )?;
+        Ok(Providers {
+            layers: self.layers(),
+            by_path,
+        })
+    }
 }
 
-fn walk_loose(root: &Path, dir: &Path, index: &mut HashMap<String, Entry>) -> Result<()> {
+/// One source of files in a [`VfsBuilder`]: an archive or a loose root.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Layer {
+    /// The archive at this path.
+    Archive(PathBuf),
+    /// The loose root at this path.
+    Loose(PathBuf),
+}
+
+/// For each path, every [`Layer`] that provides it, lowest priority first.
+#[derive(Debug, Clone, Default)]
+pub struct Providers {
+    layers: Vec<Layer>,
+    by_path: HashMap<String, Vec<usize>>,
+}
+
+impl Providers {
+    /// The layers, indexed by the numbers [`of`](Self::of) returns.
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    /// Indices into [`layers`](Self::layers) of the layers providing
+    /// `path`, lowest priority first; the last one wins. Empty when no
+    /// layer has it.
+    pub fn of(&self, path: &str) -> &[usize] {
+        self.by_path
+            .get(&normalize_path(path))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Number of unique paths.
+    pub fn len(&self) -> usize {
+        self.by_path.len()
+    }
+
+    /// True when no layer provides anything.
+    pub fn is_empty(&self) -> bool {
+        self.by_path.is_empty()
+    }
+
+    /// Every (normalized) path with its providers, in unspecified order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &[usize])> {
+        self.by_path.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
+    }
+}
+
+fn walk_loose(root: &Path, dir: &Path, visit: &mut impl FnMut(String, Entry)) -> Result<()> {
     let io = |source| VfsError::Io {
         path: dir.to_path_buf(),
         source,
@@ -137,7 +251,7 @@ fn walk_loose(root: &Path, dir: &Path, index: &mut HashMap<String, Entry>) -> Re
         let p = e.path();
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
-            walk_loose(root, &p, index)?;
+            walk_loose(root, &p, visit)?;
             continue;
         }
         // Follow symlinks to files only (directory symlinks could loop).
@@ -148,7 +262,7 @@ fn walk_loose(root: &Path, dir: &Path, index: &mut HashMap<String, Entry>) -> Re
         }
         if let Ok(rel) = p.strip_prefix(root) {
             let key = normalize_path(&rel.to_string_lossy());
-            index.insert(key, Entry::Loose(p));
+            visit(key, Entry::Loose(p));
         }
     }
     Ok(())

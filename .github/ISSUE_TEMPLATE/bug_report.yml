@@ -1,0 +1,77 @@
+name: Bug report
+description: Something crashes, looks wrong or behaves differently from the original game
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not attach game files. Screenshots are fine.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what the original game does instead.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Viewer command
+      description: The exact command line, with your Data path shortened.
+      render: sh
+      placeholder: skyforge-viewer --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Cell or worldspace, and coordinates or a landmark if you have them.
+      placeholder: Tamriel 4,-3, by the Whiterun stables
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Rendering
+        - Actors and animation
+        - Physics
+        - Scripts
+        - AI
+        - Combat
+        - Audio
+        - UI
+        - Saves
+        - Loading and data files
+        - Optimiser
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Mods
+      description: Your plugins.txt if you passed --plugins. Write "vanilla" otherwise.
+      render: text
+      value: vanilla
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: OS, GPU and driver.
+      placeholder: Linux, RX 9060 XT, Mesa 26.2 (radv)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Skyforge commit
+      description: Output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: The viewer's output around the problem. For script problems, the --papyrus-log file.
+      render: text

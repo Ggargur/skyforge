@@ -87,10 +87,22 @@ impl W {
         translation: Vec3,
         scale: f32,
     ) -> &mut Self {
+        self.av_object_rotated(name, extra, translation, crate::math::IDENTITY33, scale)
+    }
+
+    /// [`W::av_object`] with a rotation matrix.
+    pub fn av_object_rotated(
+        &mut self,
+        name: i32,
+        extra: &[i32],
+        translation: Vec3,
+        rotation: crate::math::Matrix33,
+        scale: f32,
+    ) -> &mut Self {
         self.object_net(name, extra)
             .u32(14)
             .vec3(translation)
-            .mat33(crate::math::IDENTITY33)
+            .mat33(rotation)
             .f32(scale)
             .i32(-1)
     }

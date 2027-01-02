@@ -1,9 +1,27 @@
-# Skyforge — clean-room reimplementation of the Skyrim SE engine
+# Skyforge — independent reimplementation of the Skyrim SE engine
+
+[![CI](https://github.com/Ggargur/skyforge/actions/workflows/ci.yml/badge.svg)](https://github.com/Ggargur/skyforge/actions/workflows/ci.yml)
 
 An open-source Rust engine that runs Skyrim Special Edition using the game data
 you own, in the spirit of OpenMW. It is **not** a decompilation: no Bethesda
-code is copied or disassembled. Behaviour is rebuilt from publicly documented
-file formats (UESP, xEdit, nif.xml) and from observing the original game.
+code is copied, and the project does not disassemble the game's executable.
+Behaviour is rebuilt from publicly documented file formats (UESP, xEdit,
+nif.xml), from the game's data files, from observing the original game and from
+facts that modders have published about the engine. See
+[the source policy](docs/clean-room.md).
+
+Skyforge ships no game data. You need a legal copy of Skyrim Special Edition.
+
+## Status
+
+Skyforge is not playable yet. The viewer loads the vanilla masters, streams
+interiors and exteriors without loading screens, and runs the game's own
+Papyrus scripts, NPC packages, physics, sound and HUD. You can walk through
+Skyrim, open doors, talk, fight with sword, shield and bow, pick things up,
+loot chests and bodies, steal, use the inventory, trade with merchants, die
+and save. There is no
+main quest progress yet. The [roadmap](docs/roadmap.md)
+has the details.
 
 ## Goals
 
@@ -14,71 +32,57 @@ file formats (UESP, xEdit, nif.xml) and from observing the original game.
 | No plugin limit | FormIDs are remapped into an internal 32-bit-per-plugin global id space; the 254 full / 4096 light caps do not exist |
 | Same gameplay | Formats and record semantics follow the original; optimisations never change observable behaviour |
 | Faster loading | Memory-mapped archives, parallel plugin parsing, lazy record decoding, asset streaming instead of load screens |
-| Leaner assets | Offline optimiser (later phase): BC7 textures, mesh optimisation, deduplicated archives |
+| Leaner assets | Offline optimiser: BC7 textures, mesh optimisation, deduplicated archives |
 
-## Workspace
+## Quick start
 
-| Crate | Role |
+```sh
+# Linux only: ALSA headers for sound output (Debian/Ubuntu shown)
+sudo apt-get install libasound2-dev
+
+cargo run --release -p sky-game --bin skyforge-viewer -- \
+    --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
+```
+
+Leave out `--worldspace` and `--at` to start at the game's main menu.
+
+WASD to walk, hold a mouse button to look, E to activate, F to fly, J for the
+journal, Esc to save, load or quit. [Getting started](docs/getting-started.md) covers the requirements,
+every flag and every key.
+
+## Documentation
+
+| Page | What it covers |
 |---|---|
-| `sky-esp` | Plugin (ESM/ESP/ESL) parser: header, groups, records, subrecords, compressed records |
-| `sky-bsa` | BSA v104/v105 archive reader (zlib + LZ4) |
-| `sky-loadorder` | `plugins.txt`, master resolution, FormID → global id mapping without limits |
-| `sky-vfs` | Virtual filesystem: loose files over archives, archive priority by load order |
-| `sky-nif` | NIF mesh parser (SSE 20.2.0.7 / BS 100): scene graph, BSTriShape packed vertices, skinning, shader properties |
-| `sky-dds` | DDS texture reader (BC1–BC7, DX10, cubemaps, volumes), optional RGBA8 decode |
-| `sky-records` | Zero-copy typed record views with byte-exact round trip; localized string tables |
-| `sky-world` | Whole-load-order record index (parallel, override-aware) and interior cell assembly into placed instances and lights |
-| `sky-optimise` | Offline texture recompression into a cache BSA, gated by per-mip PSNR (`skyforge-optimise` CLI) |
-| `sky-render` | wgpu renderer: mesh packing, BSLightingShader materials, compressed texture upload, background asset streaming |
-| `sky-game` | Glue between world and renderer: cell scene to instances, XCLL/LIGH lighting, spawn point; the `skyforge-viewer` CLI |
+| [Getting started](docs/getting-started.md) | Requirements, building, running the viewer, flags, controls |
+| [Architecture](docs/architecture.md) | The crates, how they depend on each other, threading rules |
+| [Rendering](docs/rendering.md) | Renderer, cells, terrain, sky and weather, water, distant LOD, fog |
+| [Actors](docs/actors.md) | NPC assembly, faces, skinning, behavior graphs, corpses |
+| [Physics](docs/physics.md) | Collision, the player controller, clutter, joints, triggers |
+| [Scripting](docs/scripting.md) | Papyrus VM, the game-state runtime, scripts in the viewer, activation |
+| [Load doors](docs/load-doors.md) | Travelling between spaces without loading screens |
+| [AI](docs/ai.md) | Navmeshes, packages, procedures, furniture, travel between cells |
+| [Combat](docs/combat.md) | Actor values, weapons, shields, bows, dual wielding, damage, combat styles, killmoves, ragdolls |
+| [Perks, stealth and crime](docs/perks-and-crime.md) | Perk entry points, detection, sneak attacks, bounties, guards and arrests |
+| [Progression](docs/progression.md) | Skill experience, levels and level-ups, perk trees and the skills menu, encounter zones and leveled things |
+| [Magic](docs/magic.md) | Spells, enchantments, staves, effects on actors, resistances, NPCs that cast |
+| [Dialogue](docs/dialogue.md) | Topics, responses, voice lines, the dialogue menu |
+| [Crafting](docs/crafting.md) | Smithing and improving, alchemy, enchanting, soul trap |
+| [Items](docs/items.md) | Pickups, containers, leveled lists, theft, lockpicking, pickpocketing, carry weight, barter, books, the inventory, container, barter, lockpicking and book menus |
+| [Audio](docs/audio.md) | Decoders, mixer, reverb, ambience, weather, music, footsteps |
+| [Saves](docs/saves.md) | The save format, what is saved, quicksave and autosave |
+| [UI](docs/ui.md) | The vanilla Scaleform menus through Ruffle, interface translations |
+| [Optimiser](docs/optimiser.md) | The offline texture optimiser |
+| [Launcher](docs/launcher.md) | Instances, profiles, mods and conflicts with `skyforge-launcher` (a window, or commands); starting the game on an instance and watching its log |
+| [Testing](docs/testing.md) | Test conventions, real-data tests, CI |
+| [Source policy](docs/clean-room.md) | What sources are allowed and why |
+| [Roadmap](docs/roadmap.md) | What is done, what is in progress, what is next |
 
-## Renderer
+To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-`sky-render` uses **wgpu 30.0.2**, **winit 0.30.13** (latest stable; 0.31 is
-still in beta) and **glam 0.34.3**. Vulkan on Linux, DX12/Vulkan on Windows.
+## License
 
-```sh
-cargo run --release -p sky-game --bin skyforge-viewer -- \
-    --data "<Skyrim>/Data" --mesh meshes/clutter/barrel01.nif
-# or placed instances: one `model-path m0..m15` (column-major) per line
-cargo run --release -p sky-game --bin skyforge-viewer -- --data "<Skyrim>/Data" --instances placed.txt
-```
+GPL-3.0-or-later. See [LICENSE](LICENSE).
 
-Interior cells (five masters, plus the active plugins of `--plugins plugins.txt`;
-archives and loose files mounted like the game does; the window opens at once
-and the log prints time to first frame and to all resident):
-
-```sh
-cargo run --release -p sky-game --bin skyforge-viewer -- \
-    --data "<Skyrim>/Data" --cell WhiterunBanneredMare
-```
-
-The camera spawns at the first `XMarkerHeading`/`COCMarkerHeading`, else the
-centre of the placed references. Initially-disabled references are hidden;
-enable-parent logic needs the script phase. Cell fog (XCLL near/far, colours, power, max) is drawn in every pass and the clear colour is the far fog colour; the formula is documented on `sky_render::Fog`.
-
-WASD to move, Space/C up and down, Shift to go faster, hold a mouse button to look
-around, L toggles a torch light, Esc quits. Meshes and textures load on worker
-threads and appear when they are ready, so the frame loop never waits on IO.
-The GPU test (`tests/headless.rs`) is `#[ignore]` and runs only locally:
-`SKYRIM_DATA=... cargo test -p sky-render --release --test headless -- --ignored`;
-the cell renders are `cargo test -p sky-game --release --test cells -- --ignored --nocapture`.
-
-## Roadmap
-
-1. ~~Data layer~~: esp, bsa, loadorder, vfs
-2. ~~Asset formats~~: NIF meshes, DDS textures, typed records, texture optimiser
-3. **Renderer** (current) (wgpu), cell/worldspace streaming, terrain
-4. Papyrus VM (PEX bytecode), AI packages, combat, physics (Havok replacement)
-5. Audio, UI (Scaleform replacement), save games
-6. Asset optimiser, SKSE compatibility layer
-
-## Conventions (all crates)
-
-- **Test-driven**: write a failing test first, then the minimum code, then refactor.
-- Unit tests build **synthetic binary fixtures in code**; no copyrighted data in the repo.
-- Integration tests against real game data read the `SKYRIM_DATA` env var
-  (path to `Data/`) and are `#[ignore]` so CI runs without the game:
-  `SKYRIM_DATA=... cargo test -- --ignored`
-- Errors via `thiserror`, no `unwrap()` in library code, no `unsafe` except mmap.
-- Parsers are zero-copy where practical (`&[u8]` borrowed from an mmap).
+Skyforge is not affiliated with or endorsed by Bethesda Softworks or ZeniMax
+Media. Skyrim is a trademark of its owner.

@@ -9,6 +9,7 @@ use sky_loadorder::{GlobalFormId, LoadOrder, PluginInfo};
 
 use super::*;
 use crate::items::GmstValue;
+use crate::world::{CellLighting, CellLightingExtra, inherit};
 
 fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
     let mut v = sig.to_vec();
@@ -115,6 +116,40 @@ fn weap_core_fields_and_unknown_kept() {
     assert_eq!(w.unknown[0].data, &[1, 2, 3]);
     assert_eq!(w.subrecords().len(), 8);
     assert_eq!(w.subrecords_raw(), b.data());
+}
+
+/// The iron sword's and the steel shield's impact fields: what their
+/// blows and bashes do, and what a blow on them is when they block.
+#[test]
+fn weapon_and_shield_impact_fields() {
+    let w = rec(
+        b"WEAP",
+        0x12EB7,
+        &[
+            sub(b"BIDS", &0x183FFu32.to_le_bytes()),
+            sub(b"BAMT", &0x774C2u32.to_le_bytes()),
+            sub(b"INAM", &0x13CACu32.to_le_bytes()),
+        ],
+    );
+    let b = body(&w);
+    let w = Weap::decode(&b, false).unwrap();
+    assert_eq!(w.impacts, Some(FormRef(0x13CAC)));
+    assert_eq!(w.bash_impacts, Some(FormRef(0x183FF)));
+    assert_eq!(w.block_material, Some(FormRef(0x774C2)));
+    assert_eq!(w.subrecords_raw(), b.data());
+    let a = rec(
+        b"ARMO",
+        0x13955,
+        &[
+            sub(b"BIDS", &0x1BA9Du32.to_le_bytes()),
+            sub(b"BAMT", &0x16978u32.to_le_bytes()),
+        ],
+    );
+    let b = body(&a);
+    let a = Armo::decode(&b, false).unwrap();
+    assert_eq!(a.bash_impacts, Some(FormRef(0x1BA9D)));
+    assert_eq!(a.block_material, Some(FormRef(0x16978)));
+    assert_eq!(a.subrecords_raw(), b.data());
 }
 
 #[test]
@@ -306,6 +341,44 @@ fn glob_kywd_txst() {
 }
 
 #[test]
+fn a_book_says_what_it_teaches_and_what_it_is_drawn_as() {
+    let data = |flags: u8, teaches: u32| {
+        let mut bk = vec![flags, 0, 0, 0];
+        bk.extend(teaches.to_le_bytes());
+        bk.extend(50u32.to_le_bytes());
+        bk.extend(f(1.0));
+        bk
+    };
+    let skill = rec(
+        b"BOOK",
+        6,
+        &[
+            sub(b"DATA", &data(0x01, 20)),
+            sub(b"INAM", &0x0001_53D4u32.to_le_bytes()),
+            sub(b"CNAM", &zs("A card")),
+        ],
+    );
+    let b = Book::decode(&body(&skill), false).unwrap();
+    // Actor value 20 is Destruction.
+    assert_eq!(b.data.unwrap().teaches(), BookTeaches::Skill(20));
+    assert_eq!(b.inventory_art, Some(FormRef(0x0001_53D4)));
+    assert_eq!(b.description, Some(LString::Inline("A card".into())));
+    assert!(!b.data.unwrap().cant_be_taken());
+    let tome = rec(b"BOOK", 7, &[sub(b"DATA", &data(0x04, 0x0001_2FD0))]);
+    let b = Book::decode(&body(&tome), false).unwrap();
+    assert_eq!(
+        b.data.unwrap().teaches(),
+        BookTeaches::Spell(FormRef(0x0001_2FD0))
+    );
+    // A skill flag with no skill (-1) teaches nothing; flag 2 is "can't
+    // be taken".
+    let odd = rec(b"BOOK", 8, &[sub(b"DATA", &data(0x03, u32::MAX))]);
+    let b = Book::decode(&body(&odd), false).unwrap();
+    assert_eq!(b.data.unwrap().teaches(), BookTeaches::Nothing);
+    assert!(b.data.unwrap().cant_be_taken());
+}
+
+#[test]
 fn armo_alch_book_ingr() {
     let mut bod2 = 0x4u32.to_le_bytes().to_vec();
     bod2.extend(1u32.to_le_bytes());
@@ -364,6 +437,8 @@ fn armo_alch_book_ingr() {
     assert_eq!(b.data.unwrap().book_type, 255);
     assert_eq!(b.data.unwrap().value, 30);
     assert_eq!(b.text, Some(LString::Inline("text".into())));
+    assert_eq!(b.data.unwrap().teaches(), BookTeaches::Nothing);
+    assert_eq!(b.inventory_art, None);
 
     let mut ienit = 7i32.to_le_bytes().to_vec();
     ienit.extend(0u32.to_le_bytes());
@@ -433,6 +508,25 @@ fn cell_data_and_xclc_keep_their_length() {
     assert!(Cell::decode(&body(&bad), false).is_err());
     let bad = rec(b"CELL", 2, &[sub(b"XCLC", &[0; 9])]);
     assert!(Cell::decode(&body(&bad), false).is_err());
+}
+
+/// `XCLC` land flags: the low byte hides quadrants (bit n, quadrant n);
+/// the other three bytes are left-over garbage in vanilla (`0x24be0c`).
+#[test]
+fn xclc_low_byte_hides_land_quadrants() {
+    let grid = |flags: Option<u32>| world::CellGrid { x: 5, y: -3, flags };
+    assert_eq!(grid(None).hidden_quadrants(), [false; 4]);
+    assert_eq!(grid(Some(0)).hidden_quadrants(), [false; 4]);
+    assert_eq!(
+        grid(Some(0x0024_be0c)).hidden_quadrants(),
+        [false, false, true, true]
+    );
+    assert_eq!(
+        grid(Some(0x0053_d405)).hidden_quadrants(),
+        [true, false, true, false]
+    );
+    assert_eq!(grid(Some(0x0053_d400)).hidden_quadrants(), [false; 4]);
+    assert_eq!(grid(Some(0xf)).hidden_quadrants(), [true; 4]);
 }
 
 #[test]
@@ -516,7 +610,7 @@ fn race_cell_refr_stat_ligh() {
             sub(b"DATA", &data),
             sub(b"XESP", &xesp),
             sub(b"XTEL", &xtel),
-            sub(b"XLOC", &[9; 4]),
+            sub(b"XLRT", &[9; 4]),
         ],
     );
     let rb = body(&refr);
@@ -528,7 +622,8 @@ fn race_cell_refr_stat_ligh() {
     assert_eq!(r.placement.unwrap().rotation[2], 1.5);
     assert_eq!(r.enable_parent.unwrap().parent, FormRef(0x77));
     assert_eq!(r.teleport.unwrap().rotation, [4.0, 5.0, 6.0]);
-    assert_eq!(r.unknown.len(), 1);
+    assert!(r.unknown.is_empty());
+    assert_eq!(r.location_ref_types, vec![FormRef(0x0909_0909)]);
     let achr = rec(b"ACHR", 4, &[sub(b"NAME", &1u32.to_le_bytes())]);
     assert!(Achr::decode(&body(&achr), false).is_ok());
 
@@ -560,7 +655,7 @@ fn race_cell_refr_stat_ligh() {
 fn dispatch_by_signature() {
     let b = rec(b"STAT", 1, &[]);
     assert!(matches!(decode(&body(&b), false), Ok(Some(Typed::Stat(_)))));
-    let b = rec(b"DIAL", 1, &[]);
+    let b = rec(b"SMBN", 1, &[]);
     assert!(matches!(decode(&body(&b), false), Ok(None)));
 }
 
@@ -593,6 +688,74 @@ fn oversized_subrecord_round_trips_via_xxxx() {
 }
 
 #[test]
+fn xtel_decodes_both_sizes_and_round_trips_byte_exact() {
+    let xtel = |extra: Option<u32>| {
+        let mut d = 0x0001_2345u32.to_le_bytes().to_vec();
+        for x in [5000.0f32, -9000.5, 10.25, 0.0, -0.5, 3.0] {
+            d.extend(f(x));
+        }
+        d.extend(world::XTEL_NO_ALARM.to_le_bytes());
+        if let Some(e) = extra {
+            d.extend(e.to_le_bytes());
+        }
+        d
+    };
+    for extra in [None, Some(0x0000_0ABC)] {
+        let bytes = rec(
+            b"REFR",
+            7,
+            &[
+                sub(b"NAME", &0x55u32.to_le_bytes()),
+                sub(b"XTEL", &xtel(extra)),
+                sub(b"DATA", &[0; 24]),
+            ],
+        );
+        let b = body(&bytes);
+        let r = Refr::decode(&b, false).unwrap();
+        assert_eq!(r.subrecords_raw(), b.data(), "byte-exact round trip");
+        let t = r.0.teleport.expect("teleport");
+        assert_eq!(t.destination, FormRef(0x0001_2345));
+        assert_eq!(t.position, [5000.0, -9000.5, 10.25]);
+        assert_eq!(t.rotation, [0.0, -0.5, 3.0]);
+        assert_eq!(t.flags, world::XTEL_NO_ALARM);
+        assert_eq!(t.extra, extra.map(FormRef));
+        assert!(r.0.unknown.is_empty());
+    }
+    // Any other size is an error, not a silent misread.
+    let bad = rec(b"REFR", 7, &[sub(b"XTEL", &[0; 40])]);
+    assert!(Refr::decode(&body(&bad), false).is_err());
+}
+
+#[test]
+fn xprm_and_xtri_decode_a_primitive() {
+    let mut xprm = Vec::new();
+    for x in [64.0f32, 32.0, 16.0, 0.5, 0.25, 1.0, 0.0] {
+        xprm.extend(f(x));
+    }
+    xprm.extend(1u32.to_le_bytes());
+    let bytes = rec(
+        b"REFR",
+        7,
+        &[
+            sub(b"NAME", &0x55u32.to_le_bytes()),
+            sub(b"XPRM", &xprm),
+            sub(b"XTRI", &15u32.to_le_bytes()),
+            sub(b"DATA", &[0; 24]),
+        ],
+    );
+    let b = body(&bytes);
+    let r = Refr::decode(&b, false).unwrap();
+    assert_eq!(r.subrecords_raw(), b.data(), "byte-exact round trip");
+    let p = r.0.primitive.expect("primitive");
+    assert_eq!(p.half_extents, [64.0, 32.0, 16.0]);
+    assert_eq!(p.kind, world::PrimitiveKind::Box);
+    assert_eq!(r.0.collision_layer, Some(15));
+    assert!(r.0.unknown.is_empty());
+    let bad = rec(b"REFR", 7, &[sub(b"XPRM", &[0; 28])]);
+    assert!(Refr::decode(&body(&bad), false).is_err());
+}
+
+#[test]
 fn every_type_round_trips() {
     let samples: Vec<(&[u8; 4], Vec<Vec<u8>>)> = vec![
         (
@@ -613,6 +776,81 @@ fn every_type_round_trips() {
     ];
     for (sig, subs) in samples {
         assert_round_trip(&rec(sig, 1, &subs));
+    }
+}
+
+#[test]
+fn a_cell_takes_from_its_lighting_template_what_its_flags_name() {
+    let words = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
+    // A template's DATA: colours 0x11.., near 128, far 2000, rotation,
+    // fade 1, clip 3000, power 2, 32 unused bytes, far colour, fog max,
+    // light fade, 4 unused.
+    let mut data = words(&[0x11, 0x12, 0x13]);
+    data.extend([f(128.0), f(2000.0)].concat());
+    data.extend(words(&[180, 5]));
+    data.extend([f(1.0), f(3000.0), f(2.0)].concat());
+    data.extend([0; 32]);
+    data.extend(words(&[0x14]));
+    data.extend([f(0.5), f(10.0), f(20.0)].concat());
+    data.extend([0; 4]);
+    let dalc = words(&[1, 2, 3, 4, 5, 6, 0, 0]);
+    let r = rec(b"LGTM", 1, &[sub(b"DATA", &data), sub(b"DALC", &dalc)]);
+    let body_ = body(&r);
+    let t = LightingTemplate::decode(&body_, false).unwrap();
+    assert_eq!(t.directional_ambient, Some([1, 2, 3, 4, 5, 6]));
+    let own = |inherits| CellLighting {
+        ambient: 0xaa,
+        directional: 0xbb,
+        ambient_cube: Some([9; 6]),
+        extra: Some(CellLightingExtra {
+            specular: 0x77,
+            inherits,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // Each bit alone takes its own fields and nothing else.
+    type Take = fn(&mut CellLighting);
+    let cases: [(u32, Take); 12] = [
+        (0, |_| {}),
+        (inherit::AMBIENT, |l| {
+            (l.ambient, l.ambient_cube) = (0x11, Some([1, 2, 3, 4, 5, 6]));
+        }),
+        (inherit::DIRECTIONAL, |l| l.directional = 0x12),
+        (inherit::FOG_COLOR, |l| {
+            l.fog_near_color = 0x13;
+            l.extra.as_mut().unwrap().fog_far_color = 0x14;
+        }),
+        (inherit::FOG_NEAR, |l| l.fog_near = 128.0),
+        (inherit::FOG_FAR, |l| l.fog_far = 2000.0),
+        (inherit::DIRECTIONAL_ROTATION, |l| {
+            (l.directional_rot_xy, l.directional_rot_z) = (180, 5);
+        }),
+        (inherit::DIRECTIONAL_FADE, |l| l.directional_fade = 1.0),
+        (inherit::CLIP_DISTANCE, |l| l.fog_clip_distance = 3000.0),
+        (inherit::FOG_POWER, |l| l.fog_power = 2.0),
+        (inherit::FOG_MAX, |l| {
+            l.extra.as_mut().unwrap().fog_max = 0.5
+        }),
+        (inherit::LIGHT_FADE, |l| {
+            let e = l.extra.as_mut().unwrap();
+            (e.light_fade_begin, e.light_fade_end) = (10.0, 20.0);
+        }),
+    ];
+    for (bit, take) in cases {
+        let (mut got, mut want) = (own(bit), own(bit));
+        got.inherit(&t);
+        take(&mut want);
+        assert_eq!(got, want, "flag {bit:#x}");
+    }
+    // The short layouts of older templates, and hostile sizes.
+    for n in [64, 72, 92] {
+        let r = rec(b"LGTM", 1, &[sub(b"DATA", &data[..n])]);
+        assert!(LightingTemplate::decode(&body(&r), false).is_ok(), "{n}");
+    }
+    for bad in [sub(b"DATA", &data[..40]), sub(b"DALC", &dalc[..20])] {
+        let r = rec(b"LGTM", 1, &[bad]);
+        assert!(LightingTemplate::decode(&body(&r), false).is_err());
     }
 }
 
@@ -710,4 +948,153 @@ fn form_refs_resolve_through_load_order() {
         GlobalFormId::new(1, 0x800)
     );
     assert!(FormRef(0).is_null());
+}
+
+#[path = "land_tests.rs"]
+mod land_tests;
+
+#[test]
+fn containers_keys_and_soul_gems_decode() {
+    let mut data = vec![crate::items::CONT_RESPAWNS];
+    data.extend(f(30.0));
+    let bytes = rec(
+        b"CONT",
+        2,
+        &[
+            sub(b"EDID", &zs("Chest")),
+            sub(
+                b"CNTO",
+                &[le(&[0x10]), (-2i32).to_le_bytes().to_vec()].concat(),
+            ),
+            sub(b"COED", &[0; 12]),
+            sub(b"CNTO", &le(&[0x11, 3])),
+            sub(b"DATA", &data),
+            sub(b"SNAM", &le(&[0x20])),
+        ],
+    );
+    let b = body(&bytes);
+    let c = Cont::decode(&b, false).unwrap();
+    assert_eq!(c.subrecords_raw(), b.data());
+    assert_eq!(c.items, vec![(FormRef(0x10), -2), (FormRef(0x11), 3)]);
+    assert_eq!(c.flags, Some(crate::items::CONT_RESPAWNS));
+    assert_eq!(c.weight, Some(30.0));
+    assert_eq!(c.open_sound, Some(FormRef(0x20)));
+    assert_eq!(c.unknown.len(), 1, "COED stays raw");
+    let bad = rec(b"CONT", 2, &[sub(b"CNTO", &[0; 7])]);
+    assert!(Cont::decode(&body(&bad), false).is_err());
+
+    let vw = [5u32.to_le_bytes(), f(0.5)].concat();
+    let k = rec(b"KEYM", 3, &[sub(b"DATA", &vw)]);
+    let kb = body(&k);
+    let key = Keym::decode(&kb, false).unwrap();
+    assert_eq!(key.data.map(|d| (d.value, d.weight)), Some((5, 0.5)));
+    let g = rec(
+        b"SLGM",
+        4,
+        &[sub(b"DATA", &vw), sub(b"SOUL", &[2]), sub(b"SLCP", &[3])],
+    );
+    let gb = body(&g);
+    let gem = Slgm::decode(&gb, false).unwrap();
+    assert_eq!((gem.soul, gem.capacity), (Some(2), Some(3)));
+    for bytes in [bytes, k, g] {
+        assert_round_trip(&bytes);
+    }
+}
+
+#[test]
+fn placed_items_keep_owner_and_count() {
+    let bytes = rec(
+        b"REFR",
+        5,
+        &[
+            sub(b"NAME", &le(&[0x55])),
+            sub(b"XOWN", &le(&[0x1234, 0, 0])),
+            sub(b"XRNK", &2i32.to_le_bytes()),
+            sub(b"XCNT", &12i32.to_le_bytes()),
+        ],
+    );
+    let b = body(&bytes);
+    let r = Refr::decode(&b, false).unwrap();
+    assert_eq!(r.subrecords_raw(), b.data());
+    assert_eq!(r.0.owner, Some(FormRef(0x1234)));
+    assert_eq!(r.0.owner_rank, Some(2));
+    assert_eq!(r.0.item_count, Some(12));
+    let four = rec(b"REFR", 5, &[sub(b"XOWN", &le(&[0x9]))]);
+    assert_eq!(
+        Refr::decode(&body(&four), false).unwrap().0.owner,
+        Some(FormRef(0x9))
+    );
+}
+
+#[test]
+fn placed_references_keep_their_emittance() {
+    // Warmaiden's (`WRHouseBlackSmith01`, 00022E47): `XEMI` names the
+    // region `FXLightRegionInvertWindowWhiterun` (0008277B).
+    let bytes = rec(
+        b"REFR",
+        0x22e47,
+        &[sub(b"NAME", &le(&[0x22e46])), sub(b"XEMI", &le(&[0x8277b]))],
+    );
+    let b = body(&bytes);
+    let r = Refr::decode(&b, false).unwrap();
+    assert_eq!(r.subrecords_raw(), b.data());
+    assert_eq!(r.0.emittance, Some(FormRef(0x8277b)));
+    let none = rec(b"REFR", 5, &[sub(b"NAME", &le(&[0x55]))]);
+    assert_eq!(Refr::decode(&body(&none), false).unwrap().0.emittance, None);
+}
+
+/// A Dark Elf corpse's ragdoll pose (00002FB40), its first two bodies:
+/// the root (pelvis) at the reference and the left thigh hung from it.
+#[test]
+fn achr_reads_its_ragdoll_pose() {
+    let entry = |part: u8, pos: [f32; 3], rot: [f32; 3]| {
+        let mut e = vec![part, 0, 0, 0];
+        for v in pos.iter().chain(&rot) {
+            e.extend(v.to_le_bytes());
+        }
+        e
+    };
+    let mut xrgd = entry(2, [0.0; 3], [1.332, -0.038, 0.094]);
+    xrgd.extend(entry(8, [-6.654, 0.01, -0.005], [2.887, -0.165, -3.032]));
+    let bytes = rec(
+        b"ACHR",
+        0x2fb40,
+        &[sub(b"NAME", &le(&[0x1a768])), sub(b"XRGD", &xrgd)],
+    );
+    let b = body(&bytes);
+    let a = Achr::decode(&b, false).unwrap();
+    assert_eq!(a.subrecords_raw(), b.data());
+    let bones = &a.0.ragdoll;
+    assert_eq!(bones.len(), 2);
+    assert_eq!(bones[0].part, 2);
+    assert_eq!(bones[0].rotation, [1.332, -0.038, 0.094]);
+    assert_eq!(bones[1].part, 8);
+    assert_eq!(bones[1].position, [-6.654, 0.01, -0.005]);
+    // Only whole entries: a broken pose is dropped, the reference kept.
+    let bad = rec(
+        b"ACHR",
+        1,
+        &[sub(b"NAME", &le(&[0x55])), sub(b"XRGD", &xrgd[..30])],
+    );
+    let a = Achr::decode(&body(&bad), false).unwrap();
+    assert!(a.0.ragdoll.is_empty());
+    assert_eq!(a.0.base, Some(FormRef(0x55)));
+    assert!(crate::world::decode_ragdoll(&xrgd[..30]).is_err());
+    let none = rec(b"ACHR", 2, &[sub(b"NAME", &le(&[0x55]))]);
+    assert!(
+        Achr::decode(&body(&none), false)
+            .unwrap()
+            .0
+            .ragdoll
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_placed_actor_reads_its_horse() {
+    let bytes = rec(b"ACHR", 0x2bfa2, &[sub(b"XHOR", &le(&[0x654e1]))]);
+    let b = body(&bytes);
+    let a = Achr::decode(&b, false).unwrap();
+    assert_eq!(a.0.horse.map(|h| h.raw()), Some(0x654e1));
+    assert_eq!(a.subrecords_raw(), b.data());
 }

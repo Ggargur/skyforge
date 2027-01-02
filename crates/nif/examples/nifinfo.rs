@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         h.num_blocks(),
         nif.root_refs()
     );
-    for v in nif.walk() {
+    for v in nif.walk_with_roots() {
         let name = v.block.av_object().and_then(|a| a.name()).unwrap_or("");
         println!(
             "{:indent$}[{}] {} {name}",
@@ -58,6 +58,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     for (i, b) in nif.blocks().iter().enumerate() {
+        if let Block::Sequence(s) = b {
+            println!(
+                "[{i}] NiControllerSequence {:?}: {} blocks, cycle {}, freq {}, {}..{}, text keys {:?}",
+                s.name,
+                s.blocks.len(),
+                s.cycle_type,
+                s.frequency,
+                s.start_time,
+                s.stop_time,
+                s.text_keys
+            );
+            for c in &s.blocks {
+                println!(
+                    "    node {:?} controller {:?} id {:?}",
+                    c.node_name, c.controller_type, c.controller_id
+                );
+            }
+        }
         if let Block::SkinPartition(p) = b {
             println!(
                 "[{i}] NiSkinPartition: {} vertices (size {}, desc {:#018x})",
@@ -83,12 +101,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for m in nif.meshes() {
         let m = m?;
         println!(
-            "mesh [{}] {:?}: {} verts, {} tris",
+            "mesh [{}] {:?}: {} verts, {} tris, shader {:?}",
             m.block,
             m.name,
             m.positions.len(),
-            m.indices.len() / 3
+            m.indices.len() / 3,
+            m.shader_property.and_then(|i| nif.type_name(i))
         );
+        if let Some(s) = nif.get_ref::<sky_nif::BSLightingShaderProperty>(m.shader_property) {
+            let tex = nif
+                .get_ref::<sky_nif::BSShaderTextureSet>(s.texture_set)
+                .and_then(|t| t.textures.first().cloned())
+                .unwrap_or_default();
+            println!(
+                "  lit type {} f1 {:#010x} f2 {:#010x} alpha {} diffuse {tex}",
+                s.shader_type, s.shader_flags1, s.shader_flags2, s.alpha
+            );
+        }
+        if let Some(a) = nif.get_ref::<sky_nif::NiAlphaProperty>(m.alpha_property) {
+            println!(
+                "  NiAlphaProperty {:#06x} threshold {}",
+                a.flags, a.threshold
+            );
+        }
+        if !m.colors.is_empty() {
+            // Vertex alpha values and how many vertices carry each.
+            let mut hist = std::collections::BTreeMap::new();
+            for c in &m.colors {
+                *hist.entry(c[3]).or_insert(0u32) += 1;
+            }
+            let shown: Vec<String> = hist.iter().map(|(a, n)| format!("{a}:{n}")).collect();
+            println!("  vertex alpha {}", shown.join(" "));
+        }
     }
     Ok(())
 }

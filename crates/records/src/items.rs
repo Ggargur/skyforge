@@ -166,6 +166,8 @@ pub struct Txst<'a> {
     /// TX00..TX07 texture paths.
     pub textures: [Option<Cow<'a, str>>; 8],
     pub flags: Option<u16>,
+    /// `DODT`: the decal's size and look, for a decal's texture set.
+    pub decal: Option<crate::sound::DecalData>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -179,6 +181,7 @@ impl<'a> RecordView<'a> for Txst<'a> {
                 b"EDID" => v.edid = text(d),
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
                 b"DNAM" => v.flags = Some(parse(d, |c| c.u16())?),
+                b"DODT" => v.decal = Some(parse(d, crate::sound::DecalData::read)?),
                 [b'T', b'X', b'0', n @ b'0'..=b'7'] => {
                     v.textures[usize::from(n - b'0')] = Some(text(d));
                 }
@@ -242,6 +245,20 @@ pub struct Weap<'a> {
     pub data: Option<WeaponData>,
     pub stats: Option<WeaponStats>,
     pub crit: Option<WeaponCrit>,
+    /// `EITM`: its enchantment (`ENCH`).
+    pub enchantment: Option<FormRef>,
+    /// `EAMT`: the charge it holds.
+    pub enchantment_amount: Option<u16>,
+    /// `CNAM`: the weapon it is made from (an enchanted variant's plain
+    /// one), which smithing improves it as.
+    pub template: Option<FormRef>,
+    /// `INAM`: what its blows (a bow's: its arrows') do to each material
+    /// (`IPDS`).
+    pub impacts: Option<FormRef>,
+    /// `BIDS`: what its bashes do to each material (`IPDS`).
+    pub bash_impacts: Option<FormRef>,
+    /// `BAMT`: the material a blow on it is, when it blocks (`MATT`).
+    pub block_material: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -260,6 +277,12 @@ impl<'a> RecordView<'a> for Weap<'a> {
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"MODL" => v.model = Some(text(d)),
                 b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
+                b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
+                b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
+                b"CNAM" => v.template = Some(parse(d, |c| c.form())?),
+                b"INAM" => v.impacts = Some(parse(d, |c| c.form())?),
+                b"BIDS" => v.bash_impacts = Some(parse(d, |c| c.form())?),
+                b"BAMT" => v.block_material = Some(parse(d, |c| c.form())?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         Ok(WeaponData {
@@ -346,6 +369,32 @@ pub struct ArmorBody {
     pub armor_type: u32,
 }
 
+impl ArmorBody {
+    /// Decodes `BOD2` (slots, armor type) or the older `BODT` (slots,
+    /// a flags byte and three unused bytes, then the armor type when the
+    /// field is 12 bytes; 8-byte `BODT`s have none, read as 0). Vanilla
+    /// still carries `BODT` on some addons: the decapitation caps
+    /// (`DecapitatedNeckAA`, slot 51) have no `BOD2`.
+    pub(crate) fn decode(sig: &[u8; 4], d: &[u8]) -> Result<ArmorBody, ErrorKind> {
+        parse(d, |c| {
+            let slots = c.u32()?;
+            if sig == b"BODT" {
+                c.skip(4)?;
+                if c.remaining() == 0 {
+                    return Ok(ArmorBody {
+                        slots,
+                        armor_type: 0,
+                    });
+                }
+            }
+            Ok(ArmorBody {
+                slots,
+                armor_type: c.u32()?,
+            })
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArmorData {
     pub value: i32,
@@ -366,6 +415,20 @@ pub struct Armo<'a> {
     pub data: Option<ArmorData>,
     /// DNAM armor rating, stored x100.
     pub armor_rating: Option<i32>,
+    /// `MODL`: armor addons (`ARMA`), in file order (each after its
+    /// `INDX`).
+    pub addons: Vec<FormRef>,
+    /// `TNAM`: template armor.
+    pub template: Option<FormRef>,
+    /// `EITM`: its enchantment (`ENCH`).
+    pub enchantment: Option<FormRef>,
+    /// `EAMT`: enchantment amount (unused by apparel).
+    pub enchantment_amount: Option<u16>,
+    /// `BIDS`: what a bash with it (a shield) does to each material
+    /// (`IPDS`).
+    pub bash_impacts: Option<FormRef>,
+    /// `BAMT`: the material a blow on it is, when it blocks (`MATT`).
+    pub block_material: Option<FormRef>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -384,14 +447,9 @@ impl<'a> RecordView<'a> for Armo<'a> {
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DESC" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"RNAM" => v.race = Some(parse(d, |c| c.form())?),
-                b"BOD2" => {
-                    v.body = Some(parse(d, |c| {
-                        Ok(ArmorBody {
-                            slots: c.u32()?,
-                            armor_type: c.u32()?,
-                        })
-                    })?)
-                }
+                b"BOD2" => v.body = Some(ArmorBody::decode(b"BOD2", d)?),
+                // The older form; a `BOD2` wins.
+                b"BODT" if v.body.is_none() => v.body = Some(ArmorBody::decode(b"BODT", d)?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         Ok(ArmorData {
@@ -401,6 +459,12 @@ impl<'a> RecordView<'a> for Armo<'a> {
                     })?)
                 }
                 b"DNAM" => v.armor_rating = Some(parse(d, |c| c.i32())?),
+                b"MODL" => v.addons.push(parse(d, |c| c.form())?),
+                b"TNAM" => v.template = Some(parse(d, |c| c.form())?),
+                b"EITM" => v.enchantment = Some(parse(d, |c| c.form())?),
+                b"EAMT" => v.enchantment_amount = Some(parse(d, |c| c.u16())?),
+                b"BIDS" => v.bash_impacts = Some(parse(d, |c| c.form())?),
+                b"BAMT" => v.block_material = Some(parse(d, |c| c.form())?),
                 _ => return Ok(false),
             }
             Ok(true)
@@ -475,6 +539,44 @@ pub struct BookData {
     pub weight: f32,
 }
 
+/// What a book teaches the first time it is read ([`BookData::teaches`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookTeaches {
+    /// Nothing (a plain book or a note).
+    Nothing,
+    /// One level in a skill: the actor value index (`OneHanded` is 6).
+    Skill(u32),
+    /// The spell (`SPEL`), as a FormID local to the record's plugin.
+    Spell(FormRef),
+}
+
+impl BookData {
+    /// `DATA` flag 0x01: reading it teaches a skill.
+    pub const TEACHES_SKILL: u8 = 0x01;
+    /// `DATA` flag 0x02: it cannot be taken (read where it lies).
+    pub const CANT_BE_TAKEN: u8 = 0x02;
+    /// `DATA` flag 0x04: reading it teaches a spell (a spell tome).
+    pub const TEACHES_SPELL: u8 = 0x04;
+
+    /// What the book teaches. A flag with no skill or spell (`-1`, 0)
+    /// teaches nothing; with both flags set the spell wins.
+    pub fn teaches(&self) -> BookTeaches {
+        let none = self.teaches == u32::MAX;
+        if self.flags & Self::TEACHES_SPELL != 0 && !none && self.teaches != 0 {
+            BookTeaches::Spell(FormRef(self.teaches))
+        } else if self.flags & Self::TEACHES_SKILL != 0 && !none {
+            BookTeaches::Skill(self.teaches)
+        } else {
+            BookTeaches::Nothing
+        }
+    }
+
+    /// The player cannot take it: it is read where it lies.
+    pub fn cant_be_taken(&self) -> bool {
+        self.flags & Self::CANT_BE_TAKEN != 0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Book<'a> {
     pub form_id: u32,
@@ -485,6 +587,11 @@ pub struct Book<'a> {
     /// Book text (DESC, a .DLSTRINGS entry).
     pub text: Option<LString<'a>>,
     pub data: Option<BookData>,
+    /// `INAM`: the static (`STAT`) drawn while it is read, its
+    /// "inventory art" (a book that opens, or a note).
+    pub inventory_art: Option<FormRef>,
+    /// `CNAM`: the item card's description (a .DLSTRINGS entry).
+    pub description: Option<LString<'a>>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -502,6 +609,8 @@ impl<'a> RecordView<'a> for Book<'a> {
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DESC" => v.text = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
+                b"INAM" => v.inventory_art = Some(parse(d, |c| c.form())?),
+                b"CNAM" => v.description = Some(decode_lstring(d, loc, StringTable::DlStrings)?),
                 b"DATA" => {
                     v.data = Some(parse(d, |c| {
                         let (flags, book_type) = (c.u8()?, c.u8()?);
@@ -562,6 +671,144 @@ impl<'a> RecordView<'a> for Misc<'a> {
                 b"OBND" => v.bounds = Some(decode_bounds(d)?),
                 b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
                 b"DATA" => v.data = Some(value_weight(d)?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `KEYM`: a key.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Keym<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub model: Option<Cow<'a, str>>,
+    pub keywords: Keywords,
+    pub data: Option<ValueWeight>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Keym<'a> {
+    const SIGNATURE: [u8; 4] = *b"KEYM";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Keym, b"KEYM", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
+                return Ok(true);
+            }
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"OBND" => v.bounds = Some(decode_bounds(d)?),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"DATA" => v.data = Some(value_weight(d)?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `SLGM` record header flag: the gem holds the soul of a person (xEdit
+/// "Can Hold NPC Soul", UESP "Mod File Format/SLGM").
+pub const SLGM_HOLDS_NPC: u32 = 0x2_0000;
+
+/// `SLGM`: a soul gem.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Slgm<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub model: Option<Cow<'a, str>>,
+    pub keywords: Keywords,
+    pub data: Option<ValueWeight>,
+    /// `SOUL`: the soul it holds (0 none .. 5 grand).
+    pub soul: Option<u8>,
+    /// `SLCP`: the largest soul it takes.
+    pub capacity: Option<u8>,
+    /// `NAM0`: the gem it becomes when filled (an empty gem names its
+    /// filled form).
+    pub linked: Option<FormRef>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Slgm<'a> {
+    const SIGNATURE: [u8; 4] = *b"SLGM";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Slgm, b"SLGM", body, v, |sig, d| {
+            if v.keywords.handle(sig, d)? {
+                return Ok(true);
+            }
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"OBND" => v.bounds = Some(decode_bounds(d)?),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"DATA" => v.data = Some(value_weight(d)?),
+                b"SOUL" => v.soul = Some(parse(d, |c| c.u8())?),
+                b"SLCP" => v.capacity = Some(parse(d, |c| c.u8())?),
+                b"NAM0" => v.linked = Some(parse(d, |c| c.form())?),
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// `CONT` `DATA` flag: the container's contents come back when its cell
+/// resets (UESP "Respawns").
+pub const CONT_RESPAWNS: u8 = 0x02;
+
+/// `CONT`: a container and what it starts with.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Cont<'a> {
+    pub form_id: u32,
+    pub edid: Cow<'a, str>,
+    pub bounds: Option<Bounds>,
+    pub full: Option<LString<'a>>,
+    pub model: Option<Cow<'a, str>>,
+    /// `CNTO`: item (or leveled item) and count, in file order.
+    pub items: Vec<(FormRef, i32)>,
+    /// `DATA` flags ([`CONT_RESPAWNS`]).
+    pub flags: Option<u8>,
+    /// `DATA` weight.
+    pub weight: Option<f32>,
+    /// `SNAM`, `QNAM`: open and close sounds.
+    pub open_sound: Option<FormRef>,
+    pub close_sound: Option<FormRef>,
+    pub subrecords: Vec<Subrecord<'a>>,
+    pub unknown: Vec<Unknown<'a>>,
+}
+
+impl<'a> RecordView<'a> for Cont<'a> {
+    const SIGNATURE: [u8; 4] = *b"CONT";
+    view_accessors!();
+    fn decode(body: &'a RecordBody<'_>, loc: bool) -> Result<Self> {
+        decode_with!(Cont, b"CONT", body, v, |sig, d| {
+            match sig {
+                b"EDID" => v.edid = text(d),
+                b"OBND" => v.bounds = Some(decode_bounds(d)?),
+                b"FULL" => v.full = Some(decode_lstring(d, loc, StringTable::Strings)?),
+                b"MODL" => v.model = Some(text(d)),
+                b"CNTO" => {
+                    check_size(d, &[8])?;
+                    v.items.push(parse(d, |c| Ok((c.form()?, c.i32()?)))?);
+                }
+                b"DATA" => {
+                    check_size(d, &[5])?;
+                    let (flags, weight) = parse(d, |c| Ok((c.u8()?, c.f32()?)))?;
+                    v.flags = Some(flags);
+                    v.weight = Some(weight);
+                }
+                b"SNAM" => v.open_sound = Some(parse(d, |c| c.form())?),
+                b"QNAM" => v.close_sound = Some(parse(d, |c| c.form())?),
                 _ => return Ok(false),
             }
             Ok(true)

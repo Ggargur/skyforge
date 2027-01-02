@@ -11,5 +11,5 @@ pub use formid::GlobalFormId;
 pub use order::{Issue, LoadOrder, PluginInfo, Report};
 pub use text::{
     IMPLICIT_PLUGINS, PluginEntry, implicit_plugins, merge_order, parse_loadorder_txt,
-    parse_plugins_txt,
+    parse_plugins_txt, read_ccc,
 };

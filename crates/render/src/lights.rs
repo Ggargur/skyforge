@@ -71,6 +71,68 @@ pub struct PointLight {
     pub radius: f32,
     /// Falloff exponent (LIGH `DATA`, 1 = linear).
     pub falloff: f32,
+    /// How its strength changes over time; `color` is at full strength.
+    pub flicker: Option<Flicker>,
+    /// The source whose colour the light takes, and the strength that
+    /// colour is scaled by (negative for a negative light). `color` is
+    /// what the source last gave.
+    pub emittance: Option<(u64, f32)>,
+}
+
+/// Knots of a flicker's noise in one of its cycles.
+const FLICKER_KNOTS: u64 = 8;
+
+/// A light that flickers or pulses (LIGH `DATA`'s effect).
+///
+/// From the Creation Kit wiki "Light": "Period" is the time of a complete
+/// cycle and "Intensity Amplitude" how far the light can dim below its
+/// fade. TODO(unverified): the shape of the dimming is not public. A pulse
+/// is a raised cosine here; a flicker goes smoothly between eight random
+/// depths a cycle, and repeats each cycle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flicker {
+    /// Seconds of one cycle, above 0.
+    pub period: f32,
+    /// The most it dims, as a part of the light's full strength (0..1).
+    pub depth: f32,
+    /// Pulses instead of flickering.
+    pub pulse: bool,
+    /// Which light it is: sets where in its cycle it starts, and a
+    /// flicker's depths, so two lights do not move in step.
+    pub seed: u64,
+}
+
+impl Flicker {
+    /// The part of the full strength the light has `time` seconds in.
+    pub fn factor(&self, time: f64) -> f32 {
+        let start = f64::from(noise(self.seed));
+        let cycle = (time / f64::from(self.period) + start).rem_euclid(1.0) as f32;
+        let wave = if self.pulse {
+            0.5 - 0.5 * (cycle * std::f32::consts::TAU).cos()
+        } else {
+            let at = cycle * FLICKER_KNOTS as f32;
+            let knot = |k: u64| noise(self.seed ^ ((k % FLICKER_KNOTS + 1) << 32));
+            let t = at.fract() * at.fract() * (3.0 - 2.0 * at.fract());
+            let a = knot(at as u64);
+            a + (knot(at as u64 + 1) - a) * t
+        };
+        let dim = self.depth * wave;
+        if dim.is_finite() {
+            1.0 - dim.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+}
+
+/// A number in 0..1 for `n`, unlike that of its neighbours: the finaliser of
+/// SplitMix64. (One multiplication is not enough: a flicker's knots, a fixed
+/// step apart, would alternate between two depths.)
+fn noise(n: u64) -> f32 {
+    let mut z = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1 << 24) as f32
 }
 
 /// Distance fog (cell `XCLL`).
@@ -144,7 +206,14 @@ pub struct Lighting {
     pub sun_direction: Vec3,
     pub sun_color: Vec3,
     pub ambient: Vec3,
+    /// Directional ambient, e.g. a weather's `DALC`, in the records' order
+    /// +X, -X, +Y, -Y, +Z, -Z, each named for the way its light travels: a
+    /// face turned to +Z takes the `-Z` colour. When set, the shaders blend
+    /// the colours by the squared normal instead of using the flat `ambient`.
+    pub ambient_cube: Option<[Vec3; 6]>,
     pub points: Vec<PointLight>,
+    /// The place's image space, grading the finished frame (none: as is).
+    pub image_space: Option<crate::grade::ColorGrade>,
 }
 
 impl Default for Lighting {
@@ -154,8 +223,10 @@ impl Default for Lighting {
             sun_direction: Vec3::new(-0.4, 0.5, -0.75).normalize(),
             sun_color: Vec3::new(1.0, 0.95, 0.85),
             ambient: Vec3::splat(0.35),
+            ambient_cube: None,
             points: Vec::new(),
             fog: None,
+            image_space: None,
         }
     }
 }
@@ -183,15 +254,68 @@ pub struct FrameUniform {
     pub fog_near: [f32; 4],
     /// rgb far colour, w far distance.
     pub fog_far: [f32; 4],
-    /// x power, y max, z 1 when fog is on.
+    /// x power, y max, z 1 when fog is on, w the height of the water
+    /// surface over the eye when `counts.w` is 1.
     pub fog_params: [f32; 4],
     /// x: number of valid point lights; y: 1 when shading is linear
-    /// (vertex colours are then linearised in the shader).
+    /// (vertex colours are then linearised in the shader); z: 1 when
+    /// `ambient_cube` is valid; w: 1 when the eye is under water (see
+    /// [`FrameUniform::under_water`]), 2 for its view model
+    /// ([`FrameUniform::uncovered`]).
     pub counts: [u32; 4],
+    /// Directional ambient as [`Lighting::ambient_cube`] (rgb, w unused).
+    pub ambient_cube: [[f32; 4]; 6],
     pub points: [PointLightRaw; MAX_POINT_LIGHTS],
 }
 
+impl FrameUniform {
+    /// The uniform for an eye under the water surface at height
+    /// `surface`: the fog counts only the part of each view ray below the
+    /// surface (`apply_fog` in `shader.wgsl`), so what lies above the
+    /// water is fogged by its way through the water alone.
+    pub fn under_water(mut self, surface: f32) -> FrameUniform {
+        self.counts[3] = 1;
+        self.fog_params[3] = surface;
+        self
+    }
+
+    /// For the view model under water (`counts.w` 2): fogged as the rest,
+    /// but the surface mirrors nothing of it (`through_surface` in
+    /// `shader.wgsl`).
+    pub fn uncovered(mut self) -> FrameUniform {
+        if self.counts[3] != 0 {
+            self.counts[3] = 2;
+        }
+        self
+    }
+}
+
+/// The part of the straight line from `eye` to `point` below the water
+/// surface at height `surface`, for an eye under it: the whole distance
+/// for a point under the surface too, else the distance to where the
+/// line crosses it. CPU twin of the fog distance of `apply_fog`.
+pub fn distance_under_water(eye: Vec3, point: Vec3, surface: f32) -> f32 {
+    let d = eye.distance(point);
+    if point.z <= surface || point.z <= eye.z {
+        return d;
+    }
+    d * ((surface - eye.z) / (point.z - eye.z)).clamp(0.0, 1.0)
+}
+
 impl Lighting {
+    /// The light on an upward face: the ambient cube's -Z colour, else the
+    /// flat ambient.
+    pub fn ambient_up(&self) -> Vec3 {
+        self.ambient_cube.map_or(self.ambient, |c| c[5])
+    }
+
+    /// The light the water's body colour is lit with: the ambient on an
+    /// upward face plus half the sun (`fs_water` in `water.wgsl`), at most
+    /// white.
+    pub fn water_light(&self) -> Vec3 {
+        (self.ambient_up() + self.sun_color * 0.5).min(Vec3::ONE)
+    }
+
     /// Builds the uniform; when there are too many point lights the ones
     /// nearest to `eye` win.
     pub fn uniform(&self, view_proj: Mat4, eye: Vec3, space: ShadingSpace) -> FrameUniform {
@@ -217,6 +341,12 @@ impl Lighting {
             ),
             None => ([0.0; 4], [0.0; 4], [0.0; 4]),
         };
+        let mut ambient_cube = [[0.0; 4]; 6];
+        if let Some(cube) = &self.ambient_cube {
+            for (slot, c) in ambient_cube.iter_mut().zip(cube) {
+                *slot = space.color(*c).extend(0.0).to_array();
+            }
+        }
         let to_sun = (-self.sun_direction).normalize_or(Vec3::Z);
         FrameUniform {
             view_proj: view_proj.to_cols_array_2d(),
@@ -230,9 +360,10 @@ impl Lighting {
             counts: [
                 lights.len() as u32,
                 u32::from(space == ShadingSpace::Linear),
-                0,
+                u32::from(self.ambient_cube.is_some()),
                 0,
             ],
+            ambient_cube,
             points,
         }
     }
@@ -286,6 +417,61 @@ mod tests {
     }
 
     #[test]
+    fn the_water_is_lit_by_the_ambient_from_above_and_half_the_sun() {
+        let mut l = Lighting {
+            ambient: Vec3::splat(0.2),
+            sun_color: Vec3::new(0.8, 0.4, 0.0),
+            ..Lighting::default()
+        };
+        assert!(
+            (l.water_light() - Vec3::new(0.6, 0.4, 0.2))
+                .abs()
+                .max_element()
+                < 1e-6
+        );
+        // The ambient cube's -Z colour wins when there is one.
+        let mut cube = [Vec3::ZERO; 6];
+        cube[5] = Vec3::splat(0.5);
+        l.ambient_cube = Some(cube);
+        assert_eq!(l.ambient_up(), Vec3::splat(0.5));
+        // Never brighter than white.
+        l.sun_color = Vec3::splat(3.0);
+        assert_eq!(l.water_light(), Vec3::ONE);
+    }
+
+    #[test]
+    fn under_water_marks_the_uniform_with_the_surface_height() {
+        let l = Lighting::default();
+        let dry = l.uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!((dry.counts[3], dry.fog_params[3]), (0, 0.0));
+        let wet = dry.under_water(-12.5);
+        assert_eq!((wet.counts[3], wet.fog_params[3]), (1, -12.5));
+        // Nothing else changes.
+        assert_eq!(wet.fog_params[..3], dry.fog_params[..3]);
+        assert_eq!(wet.counts[..3], dry.counts[..3]);
+    }
+
+    #[test]
+    fn fog_counts_only_the_way_through_the_water() {
+        let eye = Vec3::new(0.0, 0.0, -100.0);
+        // A point under the surface: the whole way.
+        assert_eq!(
+            distance_under_water(eye, Vec3::new(300.0, 0.0, -500.0), 0.0),
+            { eye.distance(Vec3::new(300.0, 0.0, -500.0)) }
+        );
+        // Straight up through the surface 100 above the eye: only that.
+        let up = distance_under_water(eye, Vec3::new(0.0, 0.0, 5000.0), 0.0);
+        assert!((up - 100.0).abs() < 1e-3);
+        // A slanted ray crosses the surface part of the way along.
+        let p = Vec3::new(400.0, 0.0, 200.0);
+        let d = distance_under_water(eye, p, 0.0);
+        assert!((d - eye.distance(p) / 3.0).abs() < 1e-3);
+        // Level with the eye or below it never leaves the water.
+        let level = Vec3::new(900.0, 0.0, -100.0);
+        assert_eq!(distance_under_water(eye, level, 0.0), 900.0);
+    }
+
+    #[test]
     fn uniform_carries_fog() {
         let f = super::Fog {
             near: 1.0,
@@ -310,11 +496,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ambient_cube_is_packed_and_flagged() {
+        let mut l = Lighting::default();
+        let off = l.uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!(off.counts[2], 0);
+        l.ambient_cube = Some([
+            Vec3::new(0.1, 0.0, 0.0),
+            Vec3::new(0.2, 0.0, 0.0),
+            Vec3::new(0.3, 0.0, 0.0),
+            Vec3::new(0.4, 0.0, 0.0),
+            Vec3::new(0.5, 0.0, 0.0),
+            Vec3::new(0.6, 0.0, 0.0),
+        ]);
+        let u = l.uniform(Mat4::IDENTITY, Vec3::ZERO, ShadingSpace::Gamma);
+        assert_eq!(u.counts[2], 1);
+        assert_eq!(u.ambient_cube[0][0], 0.1);
+        assert_eq!(u.ambient_cube[5][0], 0.6);
+    }
+
+    #[test]
     fn uniform_size_is_16_byte_multiple() {
         assert_eq!(size_of::<FrameUniform>() % 16, 0);
         assert_eq!(
             size_of::<FrameUniform>(),
-            64 + 8 * 16 + MAX_POINT_LIGHTS * 32
+            64 + 8 * 16 + 6 * 16 + MAX_POINT_LIGHTS * 32
         );
     }
 
@@ -359,6 +564,8 @@ mod tests {
                 color: Vec3::new(1.0, 0.5, 0.0),
                 radius: 1.0,
                 falloff: 1.0,
+                flicker: None,
+                emittance: None,
             }],
             ..Lighting::default()
         };
@@ -388,6 +595,8 @@ mod tests {
                 color: Vec3::ONE,
                 radius: 10.0,
                 falloff: 1.0,
+                flicker: None,
+                emittance: None,
             })
             .collect();
         let l = Lighting {
@@ -433,8 +642,10 @@ impl LightSelector {
     /// Chooses up to 16 of `all` for a camera at `eye`.
     pub fn select(&mut self, all: &[PointLight], eye: Vec3) -> Vec<PointLight> {
         let score = |i: usize| all[i].position.distance(eye) - all[i].radius;
-        self.selected.retain(|&i| i < all.len());
-        let mut order: Vec<usize> = (0..all.len()).collect();
+        // A light its emittance source has turned off takes no slot.
+        let lit = |i: usize| all[i].color != Vec3::ZERO;
+        self.selected.retain(|&i| i < all.len() && lit(i));
+        let mut order: Vec<usize> = (0..all.len()).filter(|&i| lit(i)).collect();
         order.sort_by(|&a, &b| score(a).total_cmp(&score(b)));
         for i in order {
             if self.selected.contains(&i) {
@@ -465,6 +676,70 @@ impl LightSelector {
 }
 
 #[cfg(test)]
+mod flicker_tests {
+    use super::*;
+
+    #[test]
+    fn a_light_dims_within_its_depth_and_repeats_each_period() {
+        for pulse in [false, true] {
+            let f = Flicker {
+                period: 3.0,
+                depth: 0.4,
+                pulse,
+                seed: 7,
+            };
+            let values: Vec<f32> = (0..300).map(|i| f.factor(f64::from(i) * 0.01)).collect();
+            assert!(values.iter().all(|v| (0.6..=1.0).contains(v)), "{values:?}");
+            let low = values.iter().copied().fold(1.0, f32::min);
+            let high = values.iter().copied().fold(0.0, f32::max);
+            assert!(high - low > 0.1, "pulse {pulse}: {low}..{high}");
+            // No jumps: it moves smoothly from frame to frame.
+            assert!(values.windows(2).all(|w| (w[0] - w[1]).abs() < 0.03));
+            assert!((f.factor(0.7) - f.factor(3.7)).abs() < 1e-4);
+            let other = Flicker { seed: 8, ..f };
+            assert!((f.factor(0.0) - other.factor(0.0)).abs() > 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_flicker_is_no_regular_beat() {
+        // Local ids of the first three plugins, as `GlobalFormId` packs them.
+        for seed in [7, 0x1_A2B3, 0xD_0B1F, 1 << 32 | 0x1234, 2 << 32 | 0x4F00] {
+            let f = Flicker {
+                period: 1.0,
+                depth: 1.0,
+                pulse: false,
+                seed,
+            };
+            // Two knots on, it is somewhere else than where it was.
+            let apart = (0..100)
+                .map(|i| f64::from(i) * 0.01)
+                .map(|t| (f.factor(t) - f.factor(t + 0.25)).abs())
+                .fold(0.0, f32::max);
+            assert!(apart > 0.2, "seed {seed:#x}: {apart}");
+        }
+    }
+
+    #[test]
+    fn hostile_numbers_keep_the_light_between_dark_and_full() {
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e30, f32::MIN_POSITIVE] {
+            for pulse in [false, true] {
+                let f = Flicker {
+                    period: bad,
+                    depth: bad,
+                    pulse,
+                    seed: u64::MAX,
+                };
+                for time in [0.0, 1e12, f64::NAN] {
+                    let v = f.factor(time);
+                    assert!((0.0..=1.0).contains(&v), "{bad} {time}: {v}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod selector_tests {
     use super::*;
 
@@ -475,6 +750,8 @@ mod selector_tests {
                 color: Vec3::ONE,
                 radius: 0.0,
                 falloff: 1.0,
+                flicker: None,
+                emittance: None,
             })
             .collect()
     }
@@ -487,6 +764,15 @@ mod selector_tests {
         let got = s.select(&all, Vec3::ZERO);
         assert_eq!(got.len(), MAX_POINT_LIGHTS);
         assert!(got.iter().all(|l| l.position.x <= 1500.0));
+    }
+
+    #[test]
+    fn a_light_that_is_dark_takes_no_slot() {
+        let mut all = lights(&[0.0, 100.0]);
+        let mut s = LightSelector::new(50.0);
+        assert_eq!(s.select(&all, Vec3::ZERO).len(), 2);
+        all[0].color = Vec3::ZERO;
+        assert_eq!(s.select(&all, Vec3::ZERO), [all[1]]);
     }
 
     #[test]

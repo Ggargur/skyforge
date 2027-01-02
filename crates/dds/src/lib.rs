@@ -4,6 +4,8 @@
 
 #[cfg(feature = "decode")]
 mod decode;
+#[cfg(feature = "decode")]
+pub use decode::decode_surface;
 
 use thiserror::Error;
 

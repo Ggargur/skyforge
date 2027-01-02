@@ -10,4 +10,54 @@ license = "GPL-3.0-or-later"
 thiserror = "2"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 lz4_flex = "0.11"
+# The hasher of the tables looked up thousands of times a frame: faster
+# than std's SipHash on small keys, and seeded at random, so a mod cannot
+# choose ids ahead of time that collide ("minimally DoS-resistant", its
+# documentation says).
+foldhash = "0.2"
 memmap2 = "0.9"
+# Tests only: time limits are on the CPU time of the test's thread, which a
+# busy machine does not change (docs/testing.md).
+cpu-time = "1"
+
+# One build for everything a developer runs: the synthetic tests, the
+# real-data tests and the viewer. Our crates are optimised a little, their
+# dependencies once and fully.
+[profile.dev]
+opt-level = 1
+# A backtrace keeps its files and lines. Types and variables were four fifths
+# of every test binary.
+debug = "line-tables-only"
+
+# Most of the engine below the game is optimised fully too: the tests that play
+# the game spend much of their time there, above all in sky-world, sky-esp and
+# sky-records and in the standard library's generic code, which is compiled into
+# the crate that uses it. Left out are sky-runtime and sky-save, because most
+# changes touch one of them and would wait longer for the build, and sky-audio,
+# sky-dds, sky-render, sky-tri and sky-ui, where those tests spend next to no
+# time.
+[profile.dev.package]
+sky-ai = { opt-level = 3 }
+sky-bsa = { opt-level = 3 }
+sky-conditions = { opt-level = 3 }
+sky-esp = { opt-level = 3 }
+sky-hkx = { opt-level = 3 }
+sky-loadorder = { opt-level = 3 }
+sky-nif = { opt-level = 3 }
+sky-papyrus = { opt-level = 3 }
+sky-pex = { opt-level = 3 }
+sky-physics = { opt-level = 3 }
+sky-records = { opt-level = 3 }
+sky-vfs = { opt-level = 3 }
+sky-world = { opt-level = 3 }
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+debug-assertions = false
+overflow-checks = false
+
+# clap checks a command's definition only with debug assertions on: without
+# them a bad `requires` in a binary's arguments goes unnoticed.
+[profile.dev.package.clap_builder]
+debug-assertions = true
