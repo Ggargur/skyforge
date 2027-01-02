@@ -88,7 +88,7 @@ pub struct PlayerSwing {
     pub power: bool,
     pub bash: bool,
     /// The event of an attack made out of a sprint
-    /// ([`Combat::sprint_attack`]).
+    /// (`Combat::sprint_attack`).
     pub sprint: Option<&'static str>,
     /// The first hit frame passed.
     pub hit: bool,
