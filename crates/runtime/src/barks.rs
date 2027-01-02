@@ -27,8 +27,8 @@
 //! TODO(unverified): that the flag works the same between others, for
 //! friends by faction, and for the player's teammates. "Package Flags"'s
 //! "Reaction to player actions"
-//! and "Greet corpse behavior" gate lines not done here (a weapon swung,
-//! a thing knocked over, `NoticeCorpse`).
+//! and "Greet corpse behavior" gate the lines of [`crate::remarks`] and
+//! [`crate::bodies`].
 //!
 //! The lines go through the path of the ambient ones
 //! ([`crate::Runtime::take_say_requests`]): the first valid response of the
@@ -107,16 +107,21 @@ pub(crate) struct Barks {
     /// Actors that turned to run while saying a line of their own: they
     /// cry out when it ends.
     owed_flee: BTreeSet<GlobalFormId>,
+    /// Seconds before the player's deeds are remarked on again
+    /// ([`crate::remarks`]).
+    pub(crate) remark_wait: f32,
 }
 
 impl Barks {
     pub fn clear(&mut self) {
         self.paused.clear();
         self.owed_flee.clear();
+        self.remark_wait = 0.0;
     }
 
     /// Lets `dt` seconds pass.
     pub fn tick(&mut self, dt: f32) {
+        self.remark_wait = (self.remark_wait - dt).max(0.0);
         self.paused.retain(|_, left| {
             *left -= dt;
             *left > 0.0
@@ -190,19 +195,7 @@ impl State {
         subtypes: &[[u8; 4]],
         dying: bool,
     ) -> bool {
-        if actor == self.player || self.npc_base(actor).is_none() || self.dialogue.with.is_some() {
-            return false;
-        }
-        if !dying && self.is_dead(actor) == Some(true) {
-            return false;
-        }
-        let amb = &self.ambient;
-        if amb.speaking.len() >= MAX_LINES
-            || amb.speaking.contains(&actor)
-            || self.dialogue.speaks_a_line(actor)
-            || (!dying && amb.barks.paused.contains_key(&actor))
-            || amb.barks.waiting() >= MAX_PAUSED
-        {
+        if !self.may_bark(actor, dying) {
             return false;
         }
         let Some((topic, _)) = subtypes
@@ -217,6 +210,34 @@ impl State {
             }
             return false;
         };
+        self.queue_bark(actor, topic, None, dying)
+    }
+
+    /// Whether `actor` is free to bark now.
+    pub(crate) fn may_bark(&mut self, actor: GlobalFormId, dying: bool) -> bool {
+        if actor == self.player || self.npc_base(actor).is_none() || self.dialogue.with.is_some() {
+            return false;
+        }
+        if !dying && self.is_dead(actor) == Some(true) {
+            return false;
+        }
+        let amb = &self.ambient;
+        amb.speaking.len() < MAX_LINES
+            && !amb.speaking.contains(&actor)
+            && !self.dialogue.speaks_a_line(actor)
+            && (dying || !amb.barks.paused.contains_key(&actor))
+            && amb.barks.waiting() < MAX_PAUSED
+    }
+
+    /// Asks for a bark of `topic`: the response `info`, or the first valid
+    /// one when the line is taken.
+    pub(crate) fn queue_bark(
+        &mut self,
+        actor: GlobalFormId,
+        topic: GlobalFormId,
+        info: Option<GlobalFormId>,
+        dying: bool,
+    ) -> bool {
         let stage = SayStage {
             dying,
             ..SayStage::default()
@@ -226,6 +247,9 @@ impl State {
             .is_none()
         {
             return false;
+        }
+        if let Some(r) = self.dialogue.say_requests.last_mut() {
+            r.info = info;
         }
         let pause = self.ambient_timers().attack.0;
         self.ambient.speaking.insert(actor);
