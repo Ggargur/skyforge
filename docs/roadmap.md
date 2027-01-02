@@ -44,7 +44,7 @@ Open:
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
 - Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes and a scene at rest is looked over for its assets only in turns, so recording the passes is the largest part of the renderer's left; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
-- Hitches on new land: the scene's uploads have a time a frame and far cells come one a frame; the story manager's quest starts, the AI's intake and the walk over instances while loading still hitch (#602)
+- Hitches on new land: the scene's uploads have a time a frame, far cells come one a frame, and alias fills and the AI's ways through doors are cheap; quest starts (up to about 15 ms), the AI's tick over a new cell's actors, the crosshair's pick and the walk over instances while loading can still hitch (#602)
 
 ### Sky, weather and water
 
