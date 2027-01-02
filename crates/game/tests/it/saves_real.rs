@@ -447,6 +447,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
         torch,
         deleting,
         scales,
+        translations,
     } = a;
     let sky_papyrus::VmSnapshot {
         arrays,
@@ -600,6 +601,7 @@ fn runtime_diff(a: &RuntimeSnapshot, b: &RuntimeSnapshot) -> Vec<String> {
     }
     one("deleting", deleting, &b.deleting, &mut o);
     one("scales", scales, &b.scales, &mut o);
+    one("translations", translations, &b.translations, &mut o);
     if torch.to_bits() != b.torch.to_bits() {
         o.push("torch".into());
     }
