@@ -81,7 +81,8 @@ put into a container or planted, put on, taken off, eaten, drunk or put on
 a weapon. Dropped, it is heard where it falls. The record's sounds are
 `YNAM` (up), `ZNAM` (down) and an `ALCH`'s `ENIT` use sound; without its
 own, the default object for its kind (`DOBJ` `PUSW`, `PDSW`, `PUSA`...:
-weapon records name none). Equipping sounds as picking up, unequipping as
+weapon records name none). One enchanted at play sounds as its base, a
+brewed potion or poison as `RestoreHealth01` (TODO(unverified)). Equipping sounds as picking up, unequipping as
 putting down (TODO(unverified)). An ingredient eaten, buying and selling
 are silent. Books and notes sound as they open and close, books as a page
 turns (`ITMBookOpen` and its kin, by their editor ids). What scripts and

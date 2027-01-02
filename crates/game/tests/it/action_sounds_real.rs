@@ -159,3 +159,50 @@ fn a_dropped_sword_is_heard() {
         "{heard:?}"
     );
 }
+
+/// What the player made has no record of its own: an enchanted sword put
+/// on sounds as its base, a brewed potion drunk as a potion.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn made_items_are_heard() {
+    use sky_loadorder::GlobalFormId;
+    const SWORD: GlobalFormId = GlobalFormId(0x0001_2EB7);
+    const GRAND_SOUL: GlobalFormId = GlobalFormId(0x0002_E4FF);
+    const WHEAT: GlobalFormId = GlobalFormId(0x0004_B0BA);
+    const BLUE_FLOWER: GlobalFormId = GlobalFormId(0x0007_7E1C);
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    r.wait(60);
+    let weapons = r.session.world().ids_with_signature(*b"WEAP");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    let ench = (weapons.into_iter())
+        .find_map(|w| {
+            rt.add_item(me, w, 1);
+            let e = rt.disenchant(w);
+            rt.remove_item(me, w, 1);
+            e.ok().filter(|&e| rt.enchantment_fits(e, SWORD))
+        })
+        .expect("an enchantment for a sword");
+    for item in [SWORD, GRAND_SOUL, WHEAT, BLUE_FLOWER] {
+        rt.add_item(me, item, 1);
+    }
+    let sword = rt
+        .enchant(SWORD, &[ench], GRAND_SOUL, 1.0, "")
+        .expect("enchanted");
+    let (potion, _) = rt.mix(&[WHEAT, BLUE_FLOWER]).expect("brewed");
+    for (key, item) in [sword, potion].into_iter().enumerate() {
+        assert!(rt.toggle_favorite(item));
+        assert!(rt.assign_hotkey(item, key as u8));
+    }
+    r.wait(60);
+    for (key, sound) in [(KeyCode::Digit1, "up"), (KeyCode::Digit2, "potion")] {
+        let from = asked(&r);
+        r.tap(key);
+        r.wait(60);
+        let heard = played(&r, from);
+        let found = |p: &String| p.contains("itm") && p.contains(sound);
+        assert!(heard.iter().any(found), "{sound}: {heard:?}");
+    }
+}

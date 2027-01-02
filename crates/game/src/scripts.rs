@@ -2248,8 +2248,10 @@ impl ScriptHost {
         (rt.take_heard_activations().into_iter())
             .filter_map(|id| {
                 let at = Vec3::from(rt.position(id)?);
-                let entry = self.table.entries.get(&id);
-                let door = entry.filter(|e| e.door);
+                // In a cell that is loaded: an interior elsewhere has places
+                // of the same numbers.
+                let entry = self.table.entries.get(&id)?;
+                let door = Some(entry).filter(|e| e.door);
                 // A door that leads nowhere swings, and is heard so.
                 if door.is_some_and(|e| e.teleport.is_none()) {
                     return None;

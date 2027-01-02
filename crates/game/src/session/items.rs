@@ -10,6 +10,7 @@ use sky_world::items::ItemSound;
 
 use super::Session;
 use crate::audio::AudioOut;
+use crate::loose::record_of;
 use crate::sink::SceneSink;
 
 /// A dropped item appears this far ahead of the player's feet and this
@@ -163,7 +164,7 @@ impl<A: AudioOut> Session<A> {
         // or without an output, so that nothing waits for one.
         for (form, act) in items.take_sounds() {
             if let Some(audio) = self.audio.as_mut()
-                && let Some(id) = world.item_sound(form, act)
+                && let Some(id) = world.item_sound(record_of(cx.rt, form), act)
             {
                 audio.play_ui(id);
             }
@@ -227,7 +228,7 @@ impl<A: AudioOut> Session<A> {
         rt.set_reference_placement(r, at.into(), player.angle);
         let sound = rt.base_of(r).and_then(|base| {
             self.world
-                .item_sound(rt.base_item(base), ItemSound::PutDown)
+                .item_sound(record_of(rt, base), ItemSound::PutDown)
         });
         let shown = sc.host.drop_in(r);
         if let (Some(a), Some(sound)) = (self.audio.as_mut(), sound) {
