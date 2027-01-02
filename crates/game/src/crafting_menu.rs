@@ -306,6 +306,8 @@ pub enum Ask {
 #[derive(Debug, Clone)]
 pub struct CraftingSession {
     pub bench: Bench,
+    /// The bench's reference, for the story manager.
+    pub at: GlobalFormId,
     /// The bench's keywords: its recipes'.
     pub keywords: Vec<GlobalFormId>,
     /// The lines of the last view, by item id.
@@ -448,6 +450,7 @@ impl CraftingSession {
     pub fn new(bench: Bench, keywords: Vec<GlobalFormId>) -> CraftingSession {
         CraftingSession {
             bench,
+            at: GlobalFormId::NULL,
             keywords,
             lines: Vec::new(),
             ingredients: Vec::new(),
@@ -873,7 +876,8 @@ impl CraftingSession {
             }
             CraftingEvent::Craft => match self.bench {
                 Bench::Alchemy => {
-                    if cx.rt.mix(&self.ingredients).is_some() {
+                    if let Some((potion, _)) = cx.rt.mix(&self.ingredients) {
+                        cx.rt.story_crafted(self.at, potion);
                         self.ingredients.clear();
                     }
                 }
@@ -1026,11 +1030,15 @@ impl CraftingSession {
             Line::Recipe(r) => {
                 if cx.rt.craft(&r) == 0 {
                     out.push(cx.texts.lack_create.clone());
+                } else {
+                    cx.rt.story_crafted(self.at, r.created);
                 }
             }
             Line::Improve(f) => match cx.rt.can_temper(&self.keywords, f) {
                 Ok(_) => {
-                    cx.rt.temper(&self.keywords, f);
+                    if cx.rt.temper(&self.keywords, f).is_some() {
+                        cx.rt.story_crafted(self.at, f);
+                    }
                 }
                 Err(TemperBlock::Components | TemperBlock::NoRecipe) => {
                     out.push(cx.texts.lack_improve.clone())
