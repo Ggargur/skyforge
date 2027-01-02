@@ -298,7 +298,7 @@
 //!   what the game's AI reports ([`Runtime::set_combat_target`]);
 //!   `StartCombat`/`StopCombat` are queued for it
 //!   ([`Runtime::take_combat_requests`]).
-//! - A stub, until commands exist: `IsCommandedActor` is always false.
+//! - `IsCommandedActor` is true of the raised only, not of summons.
 //!   `SetCrimeFaction` is stored per actor
 //!   ([`RefInfo::crime_faction`]; `None` clears it, a non-faction is
 //!   ignored) over the base's own (`CRIF`); bounties, crimes and their
@@ -463,6 +463,7 @@ pub mod load_screens;
 pub mod location_events;
 pub mod lockpicking;
 pub mod magic;
+mod reanimate;
 pub mod markers;
 mod message;
 mod natives;

@@ -20,6 +20,11 @@
 //!   Commanded Actor Limit" entry point, `limit`). A new one
 //!   beyond the limit sends the oldest away.
 //!
+//! A raised corpse (a Reanimate effect, `sky_runtime`) is one of these
+//! too, with the same limit, but its time is its effect's: it is not
+//! saved with the summons, it leaves the list when the effect does, and
+//! to send it away is to end the effect (it dies), never to delete it.
+//!
 //! TODO(unverified): the follow distances are the game settings'
 //! names; how the original picks the creature's foe is not documented.
 
@@ -43,6 +48,8 @@ pub struct Summoned {
     pub caster: GlobalFormId,
     /// Seconds it has left.
     pub left: f32,
+    /// A raised corpse, not a creature made for the summon.
+    pub raised: bool,
 }
 
 impl Combat {
@@ -63,16 +70,7 @@ impl Combat {
         seconds: f32,
         limit: usize,
     ) {
-        let mine: Vec<GlobalFormId> = self
-            .summoned
-            .iter()
-            .filter(|s| s.caster == caster)
-            .map(|s| s.creature)
-            .collect();
-        let over = (mine.len() + 1).saturating_sub(limit.max(1));
-        for old in mine.into_iter().take(over) {
-            self.dismiss(old);
-        }
+        self.make_room(caster, limit);
         if self.summoned.len() >= MAX_SUMMONED {
             // No room to keep track of it: it goes, so that the host
             // takes its reference out of the game.
@@ -88,7 +86,60 @@ impl Combat {
             creature,
             caster,
             left,
+            raised: false,
         });
+    }
+
+    /// The caster's oldest go until one more fits `limit`.
+    fn make_room(&mut self, caster: GlobalFormId, limit: usize) {
+        let mine: Vec<GlobalFormId> = self
+            .summoned
+            .iter()
+            .filter(|s| s.caster == caster)
+            .map(|s| s.creature)
+            .collect();
+        let over = (mine.len() + 1).saturating_sub(limit.max(1));
+        for old in mine.into_iter().take(over) {
+            self.dismiss(old);
+        }
+    }
+
+    /// A reanimation raised `corpse` for `caster`, who keeps `limit`.
+    pub(super) fn raised(&mut self, corpse: GlobalFormId, caster: GlobalFormId, limit: usize) {
+        self.summoned.retain(|s| s.creature != corpse);
+        self.make_room(caster, limit);
+        // It starts over: whom it fought alive is not its foe now.
+        self.fighters.remove(&corpse);
+        self.push_raised(corpse, caster);
+    }
+
+    fn push_raised(&mut self, creature: GlobalFormId, caster: GlobalFormId) {
+        if self.summoned.len() >= MAX_SUMMONED {
+            self.released.push(creature);
+            return;
+        }
+        self.summoned.push(Summoned {
+            creature,
+            caster,
+            left: 0.0,
+            raised: true,
+        });
+    }
+
+    /// Ends the effects of the raised sent away, and brings the list to
+    /// what the effects say (a load has only those).
+    pub(super) fn sync_raised(&mut self, rt: &mut Runtime) {
+        for id in std::mem::take(&mut self.released) {
+            rt.end_reanimation(id);
+        }
+        self.summoned
+            .retain(|s| !s.raised || rt.raised_by(s.creature) == Some(s.caster));
+        for (id, caster) in rt.raised() {
+            if self.summoner(id).is_none() {
+                self.fighters.remove(&id);
+                self.push_raised(id, caster);
+            }
+        }
     }
 
     /// The creatures summoned and at their caster's side.
@@ -106,15 +157,25 @@ impl Combat {
     /// not taken yet: all go now (a load, [`Combat::loaded`]).
     pub fn drop_summons(&mut self) -> Vec<GlobalFormId> {
         let mut gone = std::mem::take(&mut self.dismissed);
-        gone.extend(self.summoned.drain(..).map(|s| s.creature));
+        // The raised are not deleted: their effects say what they are.
+        self.released.clear();
+        gone.extend(
+            self.summoned
+                .drain(..)
+                .filter(|s| !s.raised)
+                .map(|s| s.creature),
+        );
         gone
     }
 
     /// `creature` goes now.
     pub fn dismiss(&mut self, creature: GlobalFormId) {
-        let before = self.summoned.len();
-        self.summoned.retain(|s| s.creature != creature);
-        if self.summoned.len() < before && self.dismissed.len() < MAX_SUMMONED {
+        let Some(i) = self.summoned.iter().position(|s| s.creature == creature) else {
+            return;
+        };
+        if self.summoned.remove(i).raised {
+            self.released.push(creature);
+        } else if self.dismissed.len() < MAX_SUMMONED {
             self.dismissed.push(creature);
         }
     }
@@ -132,6 +193,12 @@ impl Combat {
     pub(crate) fn age_summons(&mut self, rt: &Runtime, dt: f32) {
         let mut gone = Vec::new();
         for s in &mut self.summoned {
+            if s.raised {
+                if rt.is_dead(s.caster) || rt.is_disabled(s.caster) || rt.is_disabled(s.creature) {
+                    gone.push(s.creature);
+                }
+                continue;
+            }
             if rt.is_dead(s.creature) {
                 s.left = s.left.min(FADE_OUT);
             }

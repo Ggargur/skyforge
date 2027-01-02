@@ -1850,6 +1850,8 @@ pub struct Combat {
     summoned: Vec<summon::Summoned>,
     /// Summoned creatures that went, for the host.
     dismissed: Vec<GlobalFormId>,
+    /// Raised ones sent away, whose effects are to end.
+    released: Vec<GlobalFormId>,
     /// Spells that reached an actor, and those that went off somewhere,
     /// for the host to show.
     spell_hits: Vec<SpellHit>,
@@ -1905,6 +1907,7 @@ impl Combat {
             decapitated: Vec::new(),
             summoned: Vec::new(),
             dismissed: Vec::new(),
+            released: Vec::new(),
             last_time: std::time::Duration::ZERO,
         }
     }
@@ -2394,6 +2397,7 @@ impl Combat {
         // are brought back by the host ([`Combat::summoned`]).
         self.summoned.clear();
         self.dismissed.clear();
+        self.released.clear();
         // Whoever was casting starts over: its cast is not saved. What
         // anyone had detected is sensed again. A foe kept for when one
         // gets up from bleeding out is the old game's: the save says

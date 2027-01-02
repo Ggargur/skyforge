@@ -1239,6 +1239,8 @@ impl LiveAi {
             .combat
             .summons()
             .iter()
+            // (The raised are their effects' to save.)
+            .filter(|s| !s.raised)
             .map(|s| sky_save::SummonState {
                 creature: s.creature,
                 caster: s.caster,

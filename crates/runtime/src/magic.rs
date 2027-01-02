@@ -70,6 +70,7 @@
 //!   (UESP "Skyrim:Ward"). TODO(unverified): that the 90 is the whole
 //!   arc and not the half on each side; the direction is where the caster
 //!   stands, not the path of a projectile or the middle of a blast.
+//! - **Reanimate**: on a corpse only, see [`crate::reanimate`].
 //! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
@@ -116,6 +117,7 @@ use sky_records::magic::{
 use sky_records::{Alch, Ench, Mgef, RecordView, Scrl, Spel};
 
 use crate::actor_values::{HEALTH, HitOutcome, MAGICKA};
+use crate::reanimate::Raised;
 use crate::scripts::ScriptAttach;
 use crate::state::{Command, State};
 
@@ -379,6 +381,7 @@ impl EffectDef {
                 | archetype::FRENZY
                 | archetype::TURN_UNDEAD
                 | archetype::RALLY
+                | archetype::REANIMATE
         )
     }
 }
@@ -692,6 +695,13 @@ pub enum MagicEvent {
         seconds: f32,
         limit: usize,
     },
+    /// A reanimation raised `corpse`; the caster keeps `limit` summoned
+    /// or raised at once.
+    Raised {
+        caster: GlobalFormId,
+        corpse: GlobalFormId,
+        limit: usize,
+    },
     /// `target`'s ward took more than it had left and broke.
     WardBroken { target: GlobalFormId },
     /// `target`'s ward took `absorbed` of a spell's damage.
@@ -790,6 +800,9 @@ pub(crate) struct MagicData {
     /// Effects by target.
     pub(crate) active: HashMap<GlobalFormId, Vec<ActiveEffect>>,
     pub(crate) next_id: u32,
+    /// The raised, by actor: an index of the Reanimate effects in
+    /// `active` ([`crate::reanimate`]).
+    pub(crate) raised: BTreeMap<GlobalFormId, Raised>,
     /// Actors whose abilities were applied.
     pub(crate) abilities: HashSet<GlobalFormId>,
     /// The spells in an actor's hands: left, right.
@@ -842,6 +855,7 @@ impl MagicData {
             self.dual_effects.remove(&e.id);
         }
         self.dual_casting.remove(&id);
+        self.raised.remove(&id);
         self.abilities.remove(&id);
         self.hands.remove(&id);
         self.poisons.remove(&id);
@@ -920,6 +934,7 @@ impl MagicData {
             poisons,
             dual_effects,
             // Made again from the effects.
+            raised: _,
             objects: _,
             // Dealt with within the frame.
             to_start: _,
@@ -976,6 +991,7 @@ impl State {
         m.hands.clear();
         m.poisons.clear();
         m.objects.clear();
+        m.raised.clear();
         m.to_start.clear();
         m.to_finish.clear();
         m.ended.clear();
@@ -1013,6 +1029,14 @@ impl State {
                 };
                 seen.insert(e.id);
                 last = last.max(e.id);
+                if def.archetype == archetype::REANIMATE
+                    && *target != self.player
+                    && let Some(caster) = e.caster
+                {
+                    let effect = e.id;
+                    let raised = Raised { effect, caster };
+                    self.magic.raised.insert(*target, raised);
+                }
                 if !def.scripts.is_empty() {
                     self.magic.objects.insert(
                         e.id,
@@ -2132,7 +2156,9 @@ impl State {
     /// Puts the effects of an item on a target (see the module docs).
     pub fn apply_magic(&mut self, c: Cast<'_>) -> Applied {
         let mut out = Applied::default();
-        if !self.is_living_kind(c.target) || self.reference(c.target).is_some_and(|r| r.dead) {
+        let reanimates = |e: &ItemEffect| e.def.archetype == archetype::REANIMATE;
+        let mut dead = self.reference(c.target).is_some_and(|r| r.dead);
+        if !self.is_living_kind(c.target) || dead && !c.item.effects.iter().any(reanimates) {
             return out;
         }
         let ability = c.item.kind == MagicKind::Spell && c.item.spell_type == spell_type::ABILITY;
@@ -2147,6 +2173,14 @@ impl State {
                 continue;
             }
             let def = &e.def;
+            // Only a reanimation touches the dead, and only them.
+            let raises = reanimates(e);
+            if dead && !raises
+                || raises && (c.caster.is_none() || !self.can_be_raised(c.target))
+            {
+                out.kept_off += 1;
+                continue;
+            }
             // An ability's effect that is on the actor stays as it is.
             if ability
                 && self.active_effects(c.target).iter().any(|o| {
@@ -2262,6 +2296,17 @@ impl State {
             if fresh && def.archetype == archetype::ACCUMULATE_MAGNITUDE {
                 // A new ward: what it built is what it has.
                 self.magic.built.insert(self.magic.next_id, magnitude);
+            }
+            if fresh && raises && let Some(caster) = c.caster {
+                // The effects after this one are on the living.
+                dead = false;
+                self.raise(c.target, caster, self.magic.next_id);
+                let limit = self.summon_limit(caster, c.item.id);
+                self.magic_event(MagicEvent::Raised {
+                    caster,
+                    corpse: c.target,
+                    limit,
+                });
             }
             if fresh {
                 if def.hostile() && !hit_sent && def.flags & MGEF_NO_HIT_EVENT == 0 {
@@ -2565,6 +2610,7 @@ impl State {
         // its cast.
         self.magic.built.remove(&e.id);
         self.magic.dual_effects.remove(&e.id);
+        self.raise_ended(e.id);
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
             o.ended = Some(now);
