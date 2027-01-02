@@ -2436,9 +2436,7 @@ impl AiDriver {
         // that walked in, or was made at play, was never in the records.
         let was = self.read.insert(c.cell, keep.clone()).unwrap_or_default();
         self.drop_actors(|a| {
-            a.cell == Some(c.cell)
-                && was.contains(&a.reference)
-                && !keep.contains(&a.reference)
+            a.cell == Some(c.cell) && was.contains(&a.reference) && !keep.contains(&a.reference)
         });
         for a in c.actors {
             let (reference, weight) = (a.spec.reference, a.recipe.as_ref().map(|r| r.weight));

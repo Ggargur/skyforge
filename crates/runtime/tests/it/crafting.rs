@@ -1575,10 +1575,15 @@ fn an_infinite_actor_value_is_saved_finite() {
     let me = rt.player();
     rt.set_actor_value(me, "health", f32::INFINITY);
     let snap = rt.snapshot();
-    let mine = snap.actor_values.iter().find(|a| a.id == me).expect("saved");
-    let values = mine.values.iter().flat_map(|(_, s)| {
-        [s.base, s.permanent, s.temporary, s.damage]
-    });
+    let mine = snap
+        .actor_values
+        .iter()
+        .find(|a| a.id == me)
+        .expect("saved");
+    let values = mine
+        .values
+        .iter()
+        .flat_map(|(_, s)| [s.base, s.permanent, s.temporary, s.damage]);
     assert!(values.into_iter().all(f32::is_finite));
 }
 

@@ -932,7 +932,10 @@ impl Runtime {
                 } = v;
                 ActorValuesSnapshot {
                     id,
-                    values: values.iter().map(|(n, s)| (n.clone(), s.storable())).collect(),
+                    values: values
+                        .iter()
+                        .map(|(n, s)| (n.clone(), s.storable()))
+                        .collect(),
                     bleeding_out: *bleeding_out,
                     bleedout_default: *bleedout_default,
                     no_bleedout_recovery: *no_bleedout_recovery,

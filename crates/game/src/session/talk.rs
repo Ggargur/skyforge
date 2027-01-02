@@ -753,9 +753,8 @@ impl<A: AudioOut> Session<A> {
                 .is_some_and(|at| out_of_range(feet, at) && feet.distance(at) > talk.reach);
         // Drawn into a fight it was not in when the talk began (a guard's
         // arrest is a talk of its own). TODO(unverified): the original.
-        let drawn = !talk.fought
-            && rt.combat_target(speaker).is_some()
-            && rt.arresting() != Some(speaker);
+        let drawn =
+            !talk.fought && rt.combat_target(speaker).is_some() && rt.arresting() != Some(speaker);
         if away || died || drawn {
             if !talk.conversation.is_leaving() {
                 eprintln!(

@@ -506,7 +506,10 @@ mod tests {
         steps.extend(c.update(60.0));
         let ended = |s: &Step| matches!(s, Step::Ended(l) if *l == line(3, false));
         assert!(steps.iter().any(ended), "{steps:?}");
-        assert_eq!(steps.iter().filter(|s| matches!(s, Step::Ended(_))).count(), 1);
+        assert_eq!(
+            steps.iter().filter(|s| matches!(s, Step::Ended(_))).count(),
+            1
+        );
     }
 
     #[test]
