@@ -200,10 +200,11 @@ Open:
 Done:
 - Skill experience, levels and level-up, perk trees and their sky, legendary skills, trainers, the tween menu
 - Encounter zones, leveled content at the player's level, cells and references resetting with their scripts
+- Placed leveled items; a reset puts taken items and locks back; a location is cleared when its bosses are dead
 
 Open:
 - Sky's skill order, trainers and zone follow-ups (#200); view inside a perk tree unchecked (#525)
-- Cell reset rules, clearing dungeons (#228, #248)
+- Cell reset rules (#228); a cell without a marked location still counts as cleared when its hostiles are dead (#516)
 
 ### Dialogue
 

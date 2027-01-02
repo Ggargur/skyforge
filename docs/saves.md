@@ -147,7 +147,8 @@ dropped and reported.
   experience; see [Items](items.md#barter);
 - progression: the player's level, experience and perk points, and the
   levels kept by encounter zones and leveled references, the trainings
-  taken at this level and the times each skill was made legendary
+  taken at this level, the times each skill was made legendary and what
+  placed leveled items rolled
   (section `PROG`; a save from before the last two loads with 0 and none);
   a save without it loads at level 1 with nothing kept; see
   [Progression](progression.md);
