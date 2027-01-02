@@ -423,6 +423,7 @@ mod alias_packages;
 pub mod ambient;
 pub mod anim_events;
 mod attach_events;
+mod bound;
 pub mod barks;
 pub mod barter;
 pub mod bleedout;

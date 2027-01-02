@@ -383,6 +383,17 @@ fn full_save() -> SaveGame {
         charges: vec![(f(1), f(17), 20.0)],
         poisons: vec![(f(1), f(18))],
         dual_effects: vec![1],
+        bound: vec![sky_runtime::magic::BoundWeapon {
+            effect: 1,
+            actor: f(1),
+            weapon: f(19),
+            both: true,
+            left: false,
+            items: [Some(f(20)), None],
+            spells: [None, Some(f(16))],
+            shield: Some(f(21)),
+            ammo: None,
+        }],
     };
     // `MARK`
     rt.markers = sky_runtime::markers::MarkerSnapshot {

@@ -113,6 +113,7 @@ mod locomotion_real;
 mod lod_real;
 mod looted_real;
 mod made_items_real;
+mod magic_effects_real;
 mod magic;
 mod magic_menu;
 mod magic_menu_real;

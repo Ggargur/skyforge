@@ -2064,6 +2064,11 @@ impl Runtime {
         lock(&self.shared).tick_magic(dt)
     }
 
+    /// [`State::sheathe_bound`].
+    pub fn sheathe_bound(&mut self, actor: GlobalFormId) {
+        lock(&self.shared).sheathe_bound(actor)
+    }
+
     // ---------------------------------------------------------- shouts
 
     /// The `SHOU` `id` ([`crate::shouts`]).
