@@ -1167,6 +1167,15 @@ impl Runtime {
         st.player_unplaced = false;
         st.in_flight.clear();
         st.lookups.created = snap.created_refs;
+        // Before the references: what a leveled one is comes from the
+        // rolls, not from what the game left behind had rolled.
+        let mut rolled: Vec<_> = st.level_locks().rolls.into_keys().collect();
+        rolled.extend(snap.progression.locks.rolls.keys());
+        for id in rolled {
+            st.refs.remove(&id);
+            st.ref_baseline.remove(&id);
+        }
+        st.hold_level_locks(snap.progression.locks.clone());
         for r in &snap.refs {
             if r.id.plugin_index() == CREATED_PLUGIN {
                 let actor = r.signature == *b"ACHR";

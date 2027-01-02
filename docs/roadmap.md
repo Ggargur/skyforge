@@ -157,6 +157,7 @@ Done:
 - Sprinting and blocking cost stamina, with a pause when it runs short
 - Worn weight and `SpeedMult` slow everybody; the player is staggered as others are
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
+- Arrows stuck in the world are taken back with the activate key
 - Weapon skill adds far more to others' blows and arrows than to the player's, and the player's Sneak counts as 10 + 0.4 x skill, by the game's settings
 - A fight on sight asks for a free line to the enemy
 - The player's critical hits by the weapon and the perks; maces ignore armor, axes cause bleeding, bash perks cast their spell
@@ -206,10 +207,11 @@ Open:
 Done:
 - Skill experience, levels and level-up, perk trees and their sky, legendary skills, trainers, the tween menu
 - Encounter zones, leveled content at the player's level, cells and references resetting with their scripts
+- Placed leveled items; a reset puts taken items and locks back; a location is cleared when its bosses are dead
 
 Open:
 - Sky's skill order, trainers and zone follow-ups (#200); view inside a perk tree unchecked (#525)
-- Cell reset rules, clearing dungeons (#228, #248)
+- Cell reset rules (#228); a cell without a marked location still counts as cleared when its hostiles are dead (#516)
 
 ### Dialogue
 

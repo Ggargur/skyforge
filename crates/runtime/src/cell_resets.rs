@@ -84,16 +84,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::Handle;
 use sky_world::leveling::{CellLeft, MAX_LOCKS};
 
+use crate::conditions::CREATED_PLUGIN;
 use crate::handle::form_handle;
 use crate::natives::lock;
 use crate::regard::attacks_on_sight;
 use crate::runtime::Runtime;
 use crate::state::State;
 use crate::teammates::WAITING;
+
+/// The record flag of a persistent reference (xEdit, `REFR` record flags).
+const PERSISTENT: u32 = 0x400;
 
 /// The most references kept that wait for their `OnReset`.
 pub const MAX_RESET_EVENTS: usize = 1 << 16;
@@ -259,6 +264,7 @@ impl State {
             self.script_effects.retain(|e| !reset.contains(&e.target));
         }
         for id in resets.contents {
+            self.reset_placed(id);
             self.reset_reference(id, releveled.contains(&id));
         }
     }
@@ -368,6 +374,96 @@ impl State {
             && self.world.container_info(base).is_some_and(|c| c.respawns)
         {
             self.refill(id);
+        }
+    }
+
+    /// Whether no reset takes `id` from where the player left it: its
+    /// "No Respawn" flag, or a quest alias holds it (CK wiki "Cell
+    /// Reset"). A persistent item stays too, so that no second one of a
+    /// quest's lies there: TODO(unverified), that page exempts none.
+    /// Persistent doors and containers reset like the others.
+    pub(crate) fn stays_where_put(&mut self, id: GlobalFormId) -> bool {
+        if !self.respawn_flagged(id) || !self.alias_table.holding(id).is_empty() {
+            return true;
+        }
+        let flags = self.world.with_record(id, |info, _| info.flags);
+        let persistent = flags
+            .and_then(Result::ok)
+            .is_none_or(|f| f & PERSISTENT != 0);
+        let base = self.reference(id).and_then(|s| s.base);
+        persistent && base.is_some_and(|b| self.world.item_info(b).is_some())
+    }
+
+    /// Whether the record of `id` or of its base names scripts.
+    pub(crate) fn scripted_record(&mut self, id: GlobalFormId) -> bool {
+        let base = self.reference(id).and_then(|s| s.base);
+        [Some(id), base].into_iter().flatten().any(|of| {
+            let vmad = self.world.with_record(of, |_, body| {
+                Subrecords::new(body.data())
+                    .flatten()
+                    .any(|s| &s.signature.0 == b"VMAD")
+            });
+            vmad.and_then(Result::ok).unwrap_or(false)
+        })
+    }
+
+    /// A placed object of a reset cell: a taken item lies there again
+    /// (what was taken stays in the inventory), a moved item goes back, a
+    /// lock is locked again and a leveled item is what it rolls now.
+    /// What the player dropped stays, as does what
+    /// [`State::stays_where_put`] names.
+    fn reset_placed(&mut self, id: GlobalFormId) {
+        let seen = match self.refs.get(&id) {
+            Some(Some(s)) => s.signature == *b"REFR",
+            _ => self.is_held(id) || self.world.leveling().roll(id).is_some(),
+        };
+        if !seen || id.plugin_index() == CREATED_PLUGIN || self.stays_where_put(id) {
+            return;
+        }
+        if self.inventories.stacks.contains_key(&id) {
+            return;
+        }
+        // A scripted one stays the inventory's: its scripts are the
+        // item's there (TODO(unverified): the original's new copy).
+        if self.is_held(id) && self.scripted_record(id) {
+            return;
+        }
+        if self.inventories.held.remove(&id).is_some() {
+            self.inventories.dropped.remove(&id);
+            self.note_enable_flip(id);
+        }
+        // A pin left by an alias that has let go.
+        self.world.leveling().pin_roll(id, false);
+        let roll = self
+            .world
+            .leveling()
+            .roll(id)
+            .and_then(|_| self.world.placed_roll(id));
+        if let (Some(roll), Some(base)) = (roll, self.ref_baseline.get_mut(&id)) {
+            base.base = roll.item;
+            base.item_count = Some(roll.count);
+        }
+        let Some(home) = self.ref_baseline.get(&id).cloned() else {
+            return;
+        };
+        // Only an item goes back: what else moved puts itself back by its
+        // script, as the swinging walls do on `OnReset`.
+        let item = home.base.is_some_and(|b| self.world.item_info(b).is_some());
+        if let Some(Some(s)) = self.refs.get_mut(&id) {
+            let before = s.clone();
+            if item {
+                s.base = home.base;
+                s.item_count = home.item_count;
+                s.position = home.position;
+                s.angle = home.angle;
+                s.cell = home.cell;
+            }
+            s.locked = home.locked;
+            s.lock_level = home.lock_level;
+            s.open_state = home.open_state;
+            if *s != before {
+                self.note_changed(id);
+            }
         }
     }
 
