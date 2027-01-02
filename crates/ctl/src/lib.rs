@@ -7,6 +7,7 @@
 mod compare;
 #[cfg(unix)]
 mod game;
+#[cfg(unix)]
 mod replay;
 mod report;
 
