@@ -59,6 +59,8 @@ impl<A: AudioOut> Session<A> {
             yaw: self.camera.yaw,
             pitch: self.camera.pitch,
             flying: self.rig.mode() == Mode::Fly,
+            drawn: self.turn.drawn(),
+            third_person: self.view.third_person,
         }
     }
 
@@ -560,6 +562,10 @@ impl<A: AudioOut> Session<A> {
             );
         }
         if let Some(p) = l.player {
+            // The weapons and the view are the save's, not the left game's.
+            // TODO(unverified): that the original's saves hold both.
+            self.turn.set_drawn(p.drawn);
+            self.view.third_person = p.third_person;
             self.place_player(p, scene);
             if covered {
                 self.travel.stay_black(Instant::now());

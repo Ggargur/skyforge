@@ -1585,6 +1585,8 @@ fn every_section_listed_twice_is_refused() {
         yaw: 0.0,
         pitch: 0.0,
         flying: false,
+        drawn: false,
+        third_person: false,
     });
     let names: Vec<&str> = std::iter::once("PLYR")
         .chain(["PVM_", "RUNT"])

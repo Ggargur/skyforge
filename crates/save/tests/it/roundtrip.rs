@@ -230,6 +230,8 @@ fn save_of(rt: &mut Runtime) -> SaveGame {
             yaw: 1.25,
             pitch: -0.5,
             flying: false,
+            drawn: true,
+            third_person: true,
         }),
         runtime: rt.snapshot(),
         world: Default::default(),

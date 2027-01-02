@@ -163,6 +163,10 @@ pub struct PlayerState {
     pub pitch: f32,
     /// Flying (the viewer's free camera) rather than walking.
     pub flying: bool,
+    /// The weapons are out (appended; away in an older save).
+    pub drawn: bool,
+    /// The view is third person (appended; first in an older save).
+    pub third_person: bool,
 }
 
 /// What a save list shows.
@@ -551,6 +555,8 @@ fn player(w: &mut Writer<'_>, p: &PlayerState) {
     w.f32(p.yaw);
     w.f32(p.pitch);
     w.bool(p.flying);
+    w.bool(p.drawn);
+    w.bool(p.third_person);
 }
 
 fn read_player(r: &mut Reader<'_>) -> Result<Option<PlayerState>> {
@@ -560,6 +566,9 @@ fn read_player(r: &mut Reader<'_>) -> Result<Option<PlayerState>> {
     let yaw = r.f32()?;
     let pitch = r.f32()?;
     let flying = r.bool()?;
+    // Appended: an older save ends here.
+    let mut appended = || if r.at_end() { Ok(false) } else { r.bool() };
+    let (drawn, third_person) = (appended()?, appended()?);
     let Some(space) = space else {
         // The player's space is gone with its plugin.
         return Ok(None);
@@ -575,6 +584,8 @@ fn read_player(r: &mut Reader<'_>) -> Result<Option<PlayerState>> {
         yaw,
         pitch,
         flying,
+        drawn,
+        third_person,
     }))
 }
 

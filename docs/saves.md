@@ -242,6 +242,10 @@ dropped and reported.
   run, at most 256. The dragon's fight (what it picks next) is not kept: it
   circles first. A save without the section has nobody flying: an actor in
   the air falls and walks, as it did.
+- The player (section `PLYR`): space, feet, heading, pitch, flying, then
+  (appended) whether the weapons are out and the view is third person. A
+  save without the two loads with the weapons away, in first person.
+  TODO(unverified): that the original's saves hold both.
 - Physics (section `PHYS`): every body something moved (clutter knocked
   over, thrown, picked up and dropped), with its pose, velocity, spin and
   whether it was asleep. The body takes that state as its reference comes
