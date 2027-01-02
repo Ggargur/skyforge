@@ -324,6 +324,8 @@ impl<A: AudioOut> Session<A> {
             cursor: _,
             name_opener: _,
             torch: _,
+            // A load has every finder go on with its package.
+            searches,
             view: _,
             walk_toggle: _,
 
@@ -361,6 +363,7 @@ impl<A: AudioOut> Session<A> {
         saves.shutters.clear();
         // Its blood and sprays go.
         hit_effects.clear();
+        searches.clear();
         water.forget();
         rig.forget_fall();
         screen_blood.blood.clear();

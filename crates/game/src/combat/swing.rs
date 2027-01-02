@@ -34,6 +34,7 @@ use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_runtime::Runtime;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
+use sky_runtime::remarks::Deed;
 
 use super::{
     BASH_HIT, BASH_TIME, Blow, BlowKind, Combat, SWING_HIT, SWING_MAX, Strike, Swing,
@@ -428,7 +429,11 @@ impl Combat {
             graph.is_some().then_some(&raised as &dyn Fn(&str) -> bool),
         );
         if graph.is_some() {
+            let swung = s.swung;
             s.swung |= raised("weaponSwing") || raised("weaponLeftSwing") || raised("HitFrame");
+            if s.swung && !swung && !s.bash {
+                rt.remark_on_player(Deed::Swing);
+            }
             if raised("AttackWinStart") || raised("AttackWinStartLeft") {
                 s.window = true;
             }

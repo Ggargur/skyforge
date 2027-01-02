@@ -473,8 +473,13 @@ impl Combat {
             self.spells.owe(player, "shoutStop");
             return;
         }
+        let before = s.held;
         s.held += dt;
         let settings: ShoutSettings = rt.shout_settings();
+        // Held for a second word: the first is said with the inhale.
+        if before < settings.second_word && s.held >= settings.second_word {
+            rt.say_shout(player, s.shout, s.words, true);
+        }
         if s.held < settings.hold_for(s.words) {
             return;
         }
@@ -514,6 +519,7 @@ impl Combat {
         } else {
             self.spells.owe(shouter, exhale_event(shouted.words));
         }
+        rt.say_shout(shouter, shouted.shout, shouted.words, false);
         // The word's spell is what the game's scripts compare with
         // ([`Runtime::spell_was_cast`]).
         rt.spell_was_cast(shouter, shouted.spell);
