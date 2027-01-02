@@ -292,6 +292,7 @@ impl<A: AudioOut> Session<A> {
             travel_flag: _,
             act_target: _,
             stealth_words: _,
+            critical_words: _,
             sound_sliders: _,
             crime_texts: _,
             impacts: _,

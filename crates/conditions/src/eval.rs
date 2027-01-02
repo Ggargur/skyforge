@@ -276,6 +276,11 @@ pub trait Queries {
         let _ = actor;
         false
     }
+    /// `IsUndead`. None: not an actor, or unknown.
+    fn is_undead(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let _ = actor;
+        None
+    }
     /// `IsInFavorState`.
     fn is_in_favor_state(&mut self, actor: GlobalFormId) -> bool {
         let _ = actor;
@@ -615,7 +620,7 @@ pub const IMPLEMENTED: &[u16] = &[
     499, 500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569,
     574, 576, 579, 580, 584, 590, 597, 605, 606, 610, 612, 613, 614, 627, 629, 630, 631, 635, 638,
     639, 640, 641, 650, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703,
-    707, 713, 720, 721, 722, 724, 730, 734,
+    707, 713, 715, 720, 721, 722, 724, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -1129,6 +1134,7 @@ fn function(
             None => 0.0,
         },
         453 => on_ref(q, &|q, s| b(q.is_player_teammate(s))),
+        715 => b(q.is_undead(on?)?),
         503 => match on {
             Some(s) => b(q.allows_world_interactions(s)?),
             None => 0.0,
