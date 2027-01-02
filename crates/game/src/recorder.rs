@@ -69,6 +69,9 @@ pub struct Frame {
     /// takes differs from run to run, and a replay is to know.
     pub waiting: bool,
     pub input: Input,
+    /// Console lines run from outside the keys since the frame before (a
+    /// socket's, a test's): what is typed in the window is in `input`.
+    pub console: Vec<String>,
     /// The eye after the frame: x, y, z, yaw, pitch.
     pub view: [f32; 5],
     pub parts: Option<Parts>,
@@ -82,6 +85,7 @@ impl Frame {
             + i.keys.len() * size_of::<Key>()
             + i.actions.len() * 16
             + i.acts.len() * 16
+            + self.console.iter().map(|l| l.len()).sum::<usize>()
     }
 }
 
@@ -110,7 +114,9 @@ pub struct Recorder {
     time: f64,
     /// Of `frames` and `events`.
     bytes: usize,
-    /// The keys and buttons down, as `input.txt` names them.
+    /// Console lines for the next frame.
+    console: Vec<String>,
+    /// The keys and buttons down, for [`Recorder::wants_base`].
     held: BTreeSet<String>,
     /// When the next base may be tried.
     base_after: f64,
@@ -177,6 +183,7 @@ impl Recorder {
             true => frame.dt.clamp(0.0, 1.0),
             false => 0.0,
         };
+        frame.console = std::mem::take(&mut self.console);
         for p in &frame.input.pointer {
             match p {
                 Pointer::Button { button, pressed } => {
@@ -208,6 +215,15 @@ impl Recorder {
         self.bytes += frame.bytes();
         self.frames.push_back(frame);
         self.trim(MAX_BYTES);
+    }
+
+    /// A console line run from outside the keys, before the next frame.
+    pub fn console(&mut self, line: &str) {
+        let line = line.chars().map(|c| if c.is_control() { ' ' } else { c });
+        // Far more than a frame's requests: nothing runs them in a loop.
+        if self.console.len() < 256 {
+            self.console.push(line.collect());
+        }
     }
 
     /// Something that happened in the frame pushed last (or about to be).
@@ -245,10 +261,7 @@ impl Recorder {
             let bytes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(encode));
             let _ = slot.set(bytes.unwrap_or_default());
         });
-        let mut start = format!("{view}\n");
-        for held in &self.held {
-            let _ = writeln!(start, "held {held}");
-        }
+        let start = format!("{view}\n");
         self.bases.push_back(Base {
             at: self.next(),
             time: self.time,
@@ -533,7 +546,10 @@ pub fn encode(f: &Frame) -> String {
             let _ = write!(out, "\tK {code} {p} {r} {text}");
         }
     }
-    // Only a test's flags make these; the replay is to read them.
+    for line in &f.console {
+        let _ = write!(out, "\tL {line}");
+    }
+    // Only a viewer's start-up flags make these; a replay does not.
     for a in &f.input.actions {
         let _ = write!(out, "\tA {a:?}");
     }
@@ -613,6 +629,7 @@ mod tests {
             hidden: false,
             waiting: true,
             input,
+            console: Vec::new(),
             view: [1.0, 2.0, 200.0, 0.5, -0.25],
             parts: None,
         }
@@ -773,7 +790,7 @@ mod tests {
         let read = |f: &str| std::fs::read_to_string(folder.join(f)).expect(f);
         assert_eq!(read("words.txt"), "stuck");
         assert_eq!(read("base.skysave"), "SAVE");
-        assert_eq!(read("start.txt"), "view third 0\nheld K 17\n");
+        assert_eq!(read("start.txt"), "view third 0\n");
         assert_eq!(read("input.txt").lines().count(), 1, "from the base on");
         let trace = read("trace.txt");
         assert!(trace.contains("message ~/saves is full"), "{trace}");
