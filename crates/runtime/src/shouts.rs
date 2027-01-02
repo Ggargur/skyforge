@@ -303,15 +303,38 @@ impl State {
         self.shout_def(id)
     }
 
-    /// `Game.TeachWord`: true when the player did not know it.
+    /// `Game.TeachWord`: true when the player did not know it. The player
+    /// also has the word's shout from then on.
     pub fn teach_word(&mut self, word: GlobalFormId) -> bool {
-        let new = self.form_type(word) == "WordOfPower"
-            && self.shouts.known.len() < MAX_SHOUT_ENTRIES
-            && self.shouts.known.insert(word);
+        if self.form_type(word) != "WordOfPower" {
+            return false;
+        }
+        let new =
+            self.shouts.known.len() < MAX_SHOUT_ENTRIES && self.shouts.known.insert(word);
         if new {
             self.increment_stat("Words Of Power Learned", 1);
         }
+        if self.shouts.known.contains(&word)
+            && let Some(shout) = self.shout_of_word(word)
+        {
+            self.add_shout(self.player, shout);
+        }
         new
+    }
+
+    /// The shout `word` is a word of: no script adds the player's shouts
+    /// (the word walls and `MQ104` only teach and unlock words), yet a
+    /// word unlocked can be shouted (UESP "Skyrim:Dragon Shouts"). Of the
+    /// words the game teaches only `WordKrii` is in more than one `SHOU`,
+    /// Marked for Death's being the first in load order before those of
+    /// Dawnguard's dragons. TODO(unverified): how the original picks it.
+    fn shout_of_word(&mut self, word: GlobalFormId) -> Option<GlobalFormId> {
+        let mut ids = self.world.ids_with_signature(*b"SHOU");
+        ids.sort_unstable();
+        ids.into_iter().find(|&id| {
+            self.shout_def(id)
+                .is_some_and(|d| d.words.iter().any(|w| w.word == Some(word)))
+        })
     }
 
     /// `Game.UnlockWord`: the player learns the word too.

@@ -64,6 +64,7 @@ fn a_word_wall_teaches_its_word_and_the_shout_can_be_used() {
                 .is_some_and(|d| d.words.first().is_some_and(|w| w.word == Some(WORD)))
         })
         .expect("the word's shout");
+    assert!(rt.actor_shouts(me).contains(&shout), "had with the word");
     assert!(rt.equip_shout(me, shout));
     assert_eq!(rt.voice_recovery(me), 0.0);
     r.step(&Input::action(KeyAction::Shout(true)));
