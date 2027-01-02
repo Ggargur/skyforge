@@ -347,6 +347,9 @@ impl Queries for StateQueries<'_> {
     fn crafting(&mut self) -> Option<sky_conditions::Crafting> {
         self.st.crafting.ep
     }
+    fn advancing_skill(&mut self) -> Option<i32> {
+        self.st.progression.advancing
+    }
     fn form_has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
         self.st.keywords(form).contains(&keyword)
     }

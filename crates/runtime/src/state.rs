@@ -50,6 +50,8 @@ pub enum Message {
     MessageBox(String),
     /// A line of the game's own: the text of the game setting.
     Setting(&'static str),
+    /// The text of a game setting, then the name of a form.
+    SettingOf(&'static str, GlobalFormId),
     /// `Message.Show` of a message that is not a box.
     Shown {
         message: GlobalFormId,

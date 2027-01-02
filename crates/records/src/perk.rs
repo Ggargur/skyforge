@@ -46,6 +46,7 @@ pub mod entry_point {
     pub const IGNORE_RUNNING_DURING_DETECTION: u8 = 15;
     pub const MOD_SNEAK_ATTACK_MULT: u8 = 18;
     pub const MOD_RECOVER_ARROW_CHANCE: u8 = 21;
+    pub const MOD_SKILL_USE: u8 = 22;
     pub const MOD_BASHING_DAMAGE: u8 = 26;
     pub const MOD_POWER_ATTACK_STAMINA: u8 = 27;
     pub const MOD_POWER_ATTACK_DAMAGE: u8 = 28;

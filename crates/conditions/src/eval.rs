@@ -529,6 +529,12 @@ pub trait Queries {
     fn crafting(&mut self) -> Option<Crafting> {
         None
     }
+    /// The skill (its actor value) that learns from a use while the "Mod
+    /// Skill Use" perk entry point is asked (`EPMagic_IsAdvanceSkill`):
+    /// None outside one (the function is then unknown).
+    fn advancing_skill(&mut self) -> Option<i32> {
+        None
+    }
     /// Whether `form` (an effect or an item) has `keyword`, for the
     /// crafting functions.
     fn form_has_keyword(&mut self, form: GlobalFormId, keyword: GlobalFormId) -> bool {
@@ -675,8 +681,8 @@ pub const IMPLEMENTED: &[u16] = &[
     403, 407, 426, 430, 432, 448, 453, 454, 459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518,
     543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 601,
     605, 606, 610, 612, 613, 614, 616, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 651, 654,
-    655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715, 718, 720,
-    721, 722, 724, 726, 730, 734,
+    655, 659, 660, 674, 675, 678, 681, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715, 718,
+    720, 721, 722, 724, 726, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -1121,6 +1127,7 @@ fn function(
         696 => b(on
             .and_then(|s| q.spell_skill(s))
             .is_some_and(|skill| skill == number(p1))),
+        681 => b(q.advancing_skill()? == number(p1)),
         // The crafting entry points' own functions, on what is being
         // crafted (unknown outside one).
         500 => match q.crafting()? {

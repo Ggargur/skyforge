@@ -1092,8 +1092,7 @@ impl ItemsView {
         if self.revision != Some(revision) {
             self.revision = Some(revision);
             let me = cx.rt.player();
-            let weight =
-                carried_weight(&mut self.catalog, cx.world, cx.names, &cx.rt.inventory(me));
+            let weight = carried_weight(&mut self.catalog, cx.world, cx.names, cx.rt, me);
             let (_, said) = self.encumbrance.update(weight, max_carry_weight(cx.rt));
             if let Some(text) = said {
                 match ui.as_deref_mut() {

@@ -182,14 +182,14 @@ documented), and a power attack is the dual power attack.
 | `S`, the skill | `min + (max − min) × skill/100`: the player `1 + skill/200` (`fDamagePCSkillMin`/`Max`, 1.0/1.5), everybody else, followers and summons too, `1 + skill/50` (`fDamageSkillMin`/`Max`, 1.0/3.0) |
 | NPC armor rating | `ceil(rating × (1 + 1.5 × skill/100))` a piece |
 | Player armor rating | `ceil(rating × (1 + 0.4 × skill/100))` a piece |
-| Armor reduction | 0.12% per point of rating plus 3% per piece, capped at 80% |
+| Armor reduction | 0.12% per point of rating plus 3% per piece, capped at 80%; `DamageResist` (armor spells, the Lord Stone) adds to the rating (UESP "Skyrim:Armor") |
 | Weapon block | `30 + 0.2 × base damage of the weapon that strikes × (1 + Block × 2/100)` percent: the blocking weapon does not count, and a blow with no weapon leaves 30 (UESP "Skyrim:Block", with tests on its talk page) |
 | Shield block | `45 + 0.2 × shield rating × (1 + Block × 2/100)` percent |
 | Block against a power attack | × 0.66 |
 | Block cap | 70% |
 | Bash damage | `base × (min + Block/100 × (max − min))`; base is half the shield's rating, or the weapon's damage |
 | Power attack stamina | `40 + 2 × weapon weight` |
-| Bash stamina | 35 |
+| Bash stamina | 35; a power bash (`PowerBashPerk`, the attack key held while blocking) 55 and three times the damage (UESP "Skyrim:Block") |
 | Sprint stamina | `7 × (1 + 0.02 × worn weight)` a second (CK wiki "Category:Settings"; UESP "Skyrim:Stamina") |
 | Blocked blow stamina | a quarter of the incoming damage (`fStaminaBlockDmgMult`, plus `fStaminaBlockBase`, 0) |
 | Difficulty | damage the player deals ×2, 1.5, 1, 0.75, 0.5, 0.25 and takes ×0.5, 0.75, 1, 1.5, 2, 3 from Novice to Legendary |
@@ -246,8 +246,7 @@ stamina and magicka on their combat rates.
 The player sprints forward only (UESP "Skyrim:Transport"), not sneaking,
 swimming or over-encumbered, and needs a point to start. Worn weight is the
 armor and the weapons equipped, after the perks on each armor piece's weight
-(Conditioning, Unhindered). The Steed Stone's is not applied yet: it comes
-from its effect's perk, which is not given (#516). Once out of stamina the
+(Conditioning, Unhindered, the Steed Stone's). Once out of stamina the
 sprint ends and the key is pressed anew (TODO(unverified)). A sprint that
 gets nowhere (held against a wall) costs nothing (TODO(unverified)). Nobody else
 sprints here, and the player rides no horse of its own.
