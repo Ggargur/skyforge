@@ -332,8 +332,11 @@ impl State {
     /// The perks the effects on `actor` lend it while they last
     /// (`MGEF` `DATA` perk).
     fn effect_perks(&mut self, actor: GlobalFormId) -> Vec<GlobalFormId> {
-        let effects: Vec<GlobalFormId> =
-            self.active_effects(actor).iter().map(|e| e.effect).collect();
+        let effects: Vec<GlobalFormId> = self
+            .active_effects(actor)
+            .iter()
+            .map(|e| e.effect)
+            .collect();
         effects
             .into_iter()
             .filter_map(|e| self.magic_effect(e)?.perk)

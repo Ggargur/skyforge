@@ -4638,7 +4638,9 @@ impl Combat {
                 break;
             }
             if let Some(item) = &spell
-                && last.as_ref().is_some_and(|b| b.outcome != HitOutcome::Ignored)
+                && last
+                    .as_ref()
+                    .is_some_and(|b| b.outcome != HitOutcome::Ignored)
             {
                 self.touch(rt, attacker, target, item, None, false);
             }

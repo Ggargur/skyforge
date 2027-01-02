@@ -28,10 +28,9 @@ fn has(f: &Fight, source: u32) -> usize {
 /// Puts the item `source` on the player `times` over.
 fn put(f: &mut Fight, source: u32, times: usize) {
     let player = f.rt.player();
-    let item = f
-        .rt
-        .magic_item(GlobalFormId::new(0, source))
-        .expect("the item");
+    let item =
+        f.rt.magic_item(GlobalFormId::new(0, source))
+            .expect("the item");
     for _ in 0..times {
         f.rt.apply_magic(Cast {
             item: &item,

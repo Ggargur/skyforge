@@ -2248,7 +2248,10 @@ impl State {
         let disease = c.item.is_disease();
         if disease {
             let resist = self.av_get(c.target, "diseaseresist").unwrap_or(0.0);
-            if self.active_effects(c.target).iter().any(|o| o.source == c.item.id)
+            if self
+                .active_effects(c.target)
+                .iter()
+                .any(|o| o.source == c.item.id)
                 || ((self.next_random() % 100) as f32) < resist
             {
                 out.kept_off += 1;
@@ -2374,7 +2377,10 @@ impl State {
             };
             // The two cures (`MGEF` archetypes 3 and 29): every disease,
             // every poison on the target ends.
-            if matches!(def.archetype, archetype::CURE_DISEASE | archetype::CURE_POISON) {
+            if matches!(
+                def.archetype,
+                archetype::CURE_DISEASE | archetype::CURE_POISON
+            ) {
                 self.cure(c.target, def.archetype);
             }
             let fresh = self.put_effect(
@@ -2551,8 +2557,11 @@ impl State {
 
     /// Ends what the cure `kind` cures on `target`.
     fn cure(&mut self, target: GlobalFormId, kind: u32) {
-        let sources: Vec<GlobalFormId> =
-            self.active_effects(target).iter().map(|e| e.source).collect();
+        let sources: Vec<GlobalFormId> = self
+            .active_effects(target)
+            .iter()
+            .map(|e| e.source)
+            .collect();
         let cured: HashSet<GlobalFormId> = sources
             .into_iter()
             .filter(|&s| {

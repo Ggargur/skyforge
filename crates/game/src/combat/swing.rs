@@ -250,7 +250,8 @@ impl Combat {
         let player = rt.player();
         // In god mode nothing is spent, so nothing is needed.
         let able = rt.god() || rt.actor_value(player, "stamina").unwrap_or(0.0) >= 1.0;
-        let power = power && able && (!bash || rt.has_perk(player, GlobalFormId::new(0, POWER_BASH_PERK)));
+        let power =
+            power && able && (!bash || rt.has_perk(player, GlobalFormId::new(0, POWER_BASH_PERK)));
         let full = if bash {
             if !able {
                 return Press::Ignored;
