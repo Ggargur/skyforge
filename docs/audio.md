@@ -66,6 +66,18 @@ text key, a `SOUN` or `SNDR`) has that played instead, and both for a
 container flagged "Allow Sounds When Animation". Nothing sounds for a cell
 or a save that loads with a door open.
 
+**Items.** What happens to the player's items is heard placeless: picked up
+(from the world, a container's list, a pocket, and once for "Take All"),
+put into a container or planted, put on, taken off, eaten, drunk or put on
+a weapon. Dropped, it is heard where it falls. The record's sounds are
+`YNAM` (up), `ZNAM` (down) and an `ALCH`'s `ENIT` use sound; without its
+own, the default object for its kind (`DOBJ` `PUSW`, `PDSW`, `PUSA`...:
+weapon records name none). Equipping sounds as picking up, unequipping as
+putting down (TODO(unverified)). An ingredient eaten, buying and selling
+are silent. Books and notes sound as they open and close, books as a page
+turns (`ITMBookOpen` and its kin, by their editor ids). What scripts and
+followers do with items is silent.
+
 **Weather.** Outdoors, the weathers shown play their `SNAM` loops: default,
 precipitation and wind. Through a transition the old weather's loops fade
 out and the new one's fade in. Precipitation follows the weather's

@@ -135,3 +135,25 @@ fn the_sounds_of_a_crowd_and_of_a_fight_are_counted() {
         }
     }
 }
+
+/// A weapon's record names no sound of being put down: the weapons'
+/// default is heard.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_dropped_sword_is_heard() {
+    let Some(mut r) = start(Place::Cell("WhiterunBanneredMare"), |_| {}) else {
+        return;
+    };
+    r.console("player.additem 00012EB7 1");
+    r.wait(60);
+    let from = asked(&r);
+    r.session
+        .drop_item(sky_loadorder::GlobalFormId(0x0001_2EB7), 1)
+        .expect("dropped");
+    r.wait(60);
+    let heard = played(&r, from);
+    assert!(
+        heard.iter().any(|p| p.contains("itm") && p.contains("down")),
+        "{heard:?}"
+    );
+}

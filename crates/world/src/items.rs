@@ -41,6 +41,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use sky_esp::Subrecords;
 use sky_loadorder::GlobalFormId;
 use sky_records::lists::{LVL_FROM_ALL_LEVELS, LVL_USE_ALL};
 use sky_records::{
@@ -54,6 +55,15 @@ use crate::actors::{ActorRecords, Form, mix, template_source};
 /// `LVLF` flag: a count of `n` rolls the list `n` times (UESP "Calculate
 /// for each item in count").
 pub const LVL_EACH_ITEM: u8 = 0x02;
+
+/// What happens to an item that is heard ([`World::item_sound`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemSound {
+    PickUp,
+    PutDown,
+    /// Eaten, drunk or put on a weapon.
+    Use,
+}
 
 /// `ALCH` `ENIT` flags (UESP).
 pub const ALCH_FOOD: u32 = 0x0000_0002;
@@ -333,32 +343,57 @@ impl World<'_> {
         .filter(|m| !m.is_empty())
     }
 
-    /// The sound of putting the item `id` down: its `ZNAM` ("drop sound",
-    /// UESP's record pages for `WEAP`, `ARMO`, `MISC` and `AMMO`); None
-    /// when its record names none.
-    pub fn put_down_sound(&self, id: GlobalFormId) -> Option<GlobalFormId> {
-        self.with_record(id, |info, _| {
-            let items = [
-                *b"ALCH", *b"AMMO", *b"ARMO", *b"BOOK", *b"INGR", *b"KEYM", *b"MISC", *b"SCRL",
-                *b"SLGM", *b"WEAP",
-            ];
-            if !items.contains(&info.signature.0) {
-                return None;
-            }
-            let rec = self.record(id)?.ok()?;
-            let raw = rec
-                .subrecords()
-                .ok()?
+    /// What the item `id` sounds like when `act` happens to it: its own
+    /// `YNAM` (picked up) or `ZNAM` (put down), else the default object for
+    /// its record (`DOBJ` `PUSW`/`PDSW` weapons, `PUSA`/`PDSA` armor,
+    /// `PUSB`/`PDSB` books, `PUSI`/`PDSI` ingredients, `PUSG`/`PDSG` the
+    /// rest; CK wiki "DefaultObjectManager Script" names them). Eaten or
+    /// drunk, an `ALCH`'s use sound (`ENIT`, xEdit "Sound - Consume"; CK
+    /// wiki "Potion"). None for what is no item.
+    pub fn item_sound(&self, id: GlobalFormId, act: ItemSound) -> Option<GlobalFormId> {
+        const ITEMS: [&[u8; 4]; 12] = [
+            b"ALCH", b"AMMO", b"APPA", b"ARMO", b"BOOK", b"INGR", b"KEYM", b"LIGH", b"MISC",
+            b"SCRL", b"SLGM", b"WEAP",
+        ];
+        let (signature, own) = self.with_record(id, |info, body| {
+            let signature = info.signature.0;
+            let raw = Subrecords::new(body.data())
                 .filter_map(Result::ok)
                 .find_map(|s| {
-                    let v = s.data.get(..4)?.try_into().ok()?;
-                    (s.signature.0 == *b"ZNAM").then(|| u32::from_le_bytes(v))
-                })?;
-            self.load_order().resolve(info.plugin, raw).ok()
+                    let v = match act {
+                        ItemSound::PickUp if s.signature.0 == *b"YNAM" => s.data.get(..4),
+                        ItemSound::PutDown if s.signature.0 == *b"ZNAM" => s.data.get(..4),
+                        // Value, flags, addiction, its chance, the sound.
+                        ItemSound::Use if s.signature.0 == *b"ENIT" && signature == *b"ALCH" => {
+                            s.data.get(16..20)
+                        }
+                        _ => None,
+                    };
+                    Some(u32::from_le_bytes(v?.try_into().ok()?))
+                });
+            let own = raw
+                .filter(|&raw| raw != 0)
+                .and_then(|raw| self.load_order().resolve(info.plugin, raw).ok());
+            (signature, own)
         })?
-        .ok()
-        .flatten()
-        .filter(|g| *g != GlobalFormId::NULL)
+        .ok()?;
+        if !ITEMS.contains(&&signature) {
+            return None;
+        }
+        let up = match act {
+            ItemSound::PickUp => true,
+            ItemSound::PutDown => false,
+            ItemSound::Use => return own,
+        };
+        let kind = match &signature {
+            b"WEAP" => b'W',
+            b"ARMO" => b'A',
+            b"BOOK" => b'B',
+            b"INGR" => b'I',
+            _ => b'G',
+        };
+        let head = if up { *b"PUS" } else { *b"PDS" };
+        own.or_else(|| self.default_object([head[0], head[1], head[2], kind]))
     }
 
     /// Whether `id` is a spell tome. It cannot be read (CK wiki "Book"),
