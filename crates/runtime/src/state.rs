@@ -561,8 +561,8 @@ pub(crate) struct State {
     pub(crate) level_hold: crate::level_hold::LevelHold,
 }
 
-/// An update registration (`RegisterForUpdate` and friends), owned by one
-/// script on an object.
+/// An update registration (`RegisterForUpdate` and friends): the object's,
+/// heard by every script of it.
 pub(crate) struct Timer {
     pub handle: Handle,
     pub script: String,

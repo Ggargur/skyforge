@@ -584,8 +584,7 @@ fn has_keyword(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     Ok(Value::Bool(st.has_keyword(id, k)))
 }
 
-/// The calling object and script: update registrations belong to the
-/// script that made them.
+/// The calling object and script.
 pub(crate) fn this_script(c: &NativeCall<'_>) -> Result<(sky_papyrus::Handle, String), String> {
     c.this
         .as_ref()

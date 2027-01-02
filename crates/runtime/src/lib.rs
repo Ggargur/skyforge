@@ -165,7 +165,10 @@
 //!   clock: a new `RegisterFor[Single]Update` from any of its scripts
 //!   replaces the previous one, and the event goes to all of them (CK wiki
 //!   "OnUpdate - Form"). TODO(unverified): that one script's registration
-//!   replaces another's and one's `UnregisterForUpdate` drops another's.
+//!   replaces another's and one's `UnregisterForUpdate` drops another's (the
+//!   game's data leans on it: the stage fragments of `MQ106`, `MQ201`,
+//!   `MQ305` and `TG05` unregister what the quest script's `OnUpdate`
+//!   registered).
 //!   `RegisterForUpdate` with an interval of zero or less only
 //!   unregisters. Real-time updates count unpaused time; a repeating update fires at most once
 //!   per [`Runtime::update`] however much time passed. Events are sent at
