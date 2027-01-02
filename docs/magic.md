@@ -533,7 +533,8 @@ playable, so no menu lists them.
 - **Its end.** The time runs out, the effect is dispelled, the holder dies,
   the player puts the weapons away (the key, a swim, a seat), another
   weapon or spell takes its hand, or everything is taken from the holder
-  (jail, `RemoveAllItems`). The weapon is taken out of the inventory.
+  (jail, `RemoveAllItems`). The weapon is taken out of the inventory. A
+  bound weapon cast into a hand another one has ends that one first.
 - **What was held.** What the hands held at the cast (the spell itself, a
   shield, the arrows in place of the bound ones) comes back, unless something
   else took the hand or other arrows were put on since. TODO(unverified): that the original does.

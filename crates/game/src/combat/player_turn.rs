@@ -877,6 +877,8 @@ fn do_act(f: &mut CombatFrame<'_, '_>, act: Act, eye: &mut Vec3, out: &mut Playe
                 None => eprintln!("face: nobody fights the player"),
             }
         }
+        // Nor is a weapon put away inside a killmove.
+        Act::Ready if f.driver.combat.in_killmove(me) => {}
         Act::Ready => {
             f.turn.drawn = !f.turn.drawn;
             f.driver.combat.player_end_swing();

@@ -1303,6 +1303,7 @@ impl<A: AudioOut> Session<A> {
             self.update_favor(dt);
             self.update_greetings(dt);
             self.update_ai(dt, scene);
+            self.unseat_for_killmove();
             self.update_heads(dt, scene);
             self.update_traps(world_dt);
             self.update_scene_host(dt);

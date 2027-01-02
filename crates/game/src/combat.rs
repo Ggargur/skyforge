@@ -1165,6 +1165,8 @@ impl Fighter {
         // graph is told, or it would keep the drawn pose. The one who
         // looses takes this back.
         self.attack_stop_owed |= self.phase == Phase::Aiming && phase != Phase::Aiming;
+        // One that breaks and flees would run with its guard up.
+        self.block_stop_owed |= self.phase == Phase::Blocking && phase == Phase::Fleeing;
         self.phase = phase;
         self.timer = 0.0;
         self.blows = attacks::Blows::default();
@@ -6427,6 +6429,10 @@ mod tests {
         f.enter(Phase::Ready);
         f.stagger();
         assert!(f.stagger_owed && !f.block_stop_owed);
+        // Nor does a flight leave a guard up (#696, entry 7).
+        f.enter(Phase::Blocking);
+        f.enter(Phase::Fleeing);
+        assert!(f.block_stop_owed);
     }
 
     #[test]

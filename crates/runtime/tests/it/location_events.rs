@@ -186,11 +186,26 @@ fn a_load_tells_nobody_where_the_game_it_replaces_was() {
     rt.set_in_flight(gid(MAN), true);
     heard(&mut rt);
     rt.restore(&save);
-    rt.set_player_cell(Some(gid(FIELD)));
+    rt.set_player_cell(Some(gid(FARM)));
     assert!(rt.set_reference_location(gid(MAN), [0.0; 3], [0.0; 3], gid(HOUSE)));
     rt.set_in_flight(gid(MAN), false);
     assert!(heard(&mut rt).is_empty());
     // And it goes on from there.
     assert!(rt.set_reference_location(gid(MAN), [0.0; 3], [0.0; 3], gid(FARM)));
     assert_eq!(heard(&mut rt), ["man house > farm"]);
+}
+
+/// The autosave of a door is taken before the runtime hears of the cell
+/// arrived in: loaded, it must still tell of the change (#696, entry 5).
+#[test]
+fn an_arrivals_autosave_still_tells_the_change_of_location() {
+    let (mut rt, _) = booted();
+    rt.set_player_cell(Some(gid(FARM)));
+    assert!(heard(&mut rt).is_empty());
+    let save = rt.snapshot();
+    let (mut loaded, _) = booted();
+    loaded.restore(&save);
+    heard(&mut loaded);
+    loaded.set_player_cell(Some(gid(HOUSE)));
+    assert_eq!(heard(&mut loaded), ["player farm > house"]);
 }

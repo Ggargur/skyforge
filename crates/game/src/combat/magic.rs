@@ -27,7 +27,9 @@
 //! goes when let go; its magicka is taken then. A concentration spell
 //! goes on for as long as it is held and the magicka (taken by the
 //! second) lasts. A staff casts its enchantment the same way from its
-//! charge, and a scroll in the hand the same way, used up as it goes. A
+//! charge, and a scroll in the hand the same way: one is used up as its
+//! spell goes, or once as its stream starts, however long it is held (CK
+//! wiki "Scroll"). A
 //! weapon's enchantment lands with each of its hits, for its cost in
 //! charge × `1 − √(Enchanting / 200)` ([`enchanting_discount`], UESP
 //! "Skyrim:Enchanting Effects"; the player's: NPCs' weapons do not run
@@ -909,6 +911,7 @@ impl Combat {
             return Err(NoCast::Dead);
         }
         if c.item.concentration() {
+            drop_spent_scroll(rt, player, c.purse);
             return Ok(CastReport {
                 item: c.item.id,
                 cost: c.spent,
@@ -929,16 +932,7 @@ impl Combat {
                 _ => NoCast::NoMagicka,
             });
         }
-        // The last scroll read leaves the hand.
-        if let Purse::Scroll(scroll) = c.purse
-            && rt.item_count(player, scroll) == 0
-        {
-            for h in [HAND_LEFT, HAND_RIGHT] {
-                if rt.equipped_spell(player, h) == Some(scroll) {
-                    rt.equip_spell(player, h, None);
-                }
-            }
-        }
+        drop_spent_scroll(rt, player, c.purse);
         spell_sound(rt, &c.item, sound_type::RELEASE, player);
         rt.spell_was_cast(player, c.item.id);
         // A bound weapon comes into this hand.
@@ -1020,7 +1014,10 @@ impl Combat {
             }
             let item = dual.clone().unwrap_or_else(|| Arc::clone(&c.item));
             let cost = cost_of(rt, player, &item, c.purse) * dt;
-            if !pay(rt, player, c.purse, cost) {
+            // A scroll is read once: its stream goes on while held.
+            // TODO(unverified): how long the original lets it.
+            let read = matches!(c.purse, Purse::Scroll(_)) && c.told;
+            if !read && !pay(rt, player, c.purse, cost) {
                 // A dual stream that cannot be paid ends in both hands.
                 if dual.is_some() {
                     self.end_player_cast(player, HAND_LEFT);
@@ -2211,6 +2208,21 @@ pub fn enchanting_discount(skill: f32) -> f32 {
         0.0
     };
     (1.0 - (skill / 200.0).sqrt()).max(0.1)
+}
+
+/// The last scroll read leaves the hand.
+fn drop_spent_scroll(rt: &mut Runtime, player: GlobalFormId, purse: Purse) {
+    let Purse::Scroll(scroll) = purse else {
+        return;
+    };
+    if rt.item_count(player, scroll) > 0 {
+        return;
+    }
+    for h in [HAND_LEFT, HAND_RIGHT] {
+        if rt.equipped_spell(player, h) == Some(scroll) {
+            rt.equip_spell(player, h, None);
+        }
+    }
 }
 
 /// What a cast costs `caster` from `purse`: per cast, or per second.

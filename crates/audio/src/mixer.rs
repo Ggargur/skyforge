@@ -370,6 +370,16 @@ impl Mixer {
         self.rate
     }
 
+    /// Mixes at `rate` from here on, for a device that takes no other.
+    /// The reverb starts again, its tail lost.
+    #[cfg(feature = "device")]
+    pub(crate) fn set_rate(&mut self, rate: u32) {
+        self.rate = rate.max(1);
+        let params = self.reverb.params();
+        self.reverb = Reverb::new(self.rate);
+        self.reverb.set(params);
+    }
+
     fn apply(&mut self, c: Command) {
         match c {
             Command::Play { id, source, params } => {
