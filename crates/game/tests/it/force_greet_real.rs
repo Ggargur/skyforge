@@ -249,6 +249,8 @@ fn arngeir_greets_the_player_while_his_scene_waits() {
         r.console(&format!("setstage MQ105 {stage}"));
         r.wait(30);
     }
-    r.console("player.moveto 000886B3 0 -350 0");
+    // By the mark his package has him wait at (`MQ105ArngeirMarker1a`): he
+    // may be there already, and comes to a player within 750 of him.
+    r.console("player.moveto 000649BE 0 -350 0");
     r.until_talked_to(arngeir);
 }

@@ -24,11 +24,12 @@
 //!
 //! Statics never activate, but their collision (or triangles) stops the
 //! ray: a reference behind a wall is not picked (#55). One exception: a
-//! static placed at the very place and turn of the reference is the piece
-//! it is built into, and does not hide what lies no deeper than
-//! [`FRAME_DEPTH`] under its surface. The etched tablets on the way to
-//! High Hrothgar are such: the plate that is activated lies behind the
-//! collision of the stone it stands in.
+//! static placed at the place and turn of the reference, all but exactly
+//! ([`FRAME_PLACE`], [`FRAME_TURN`]), is the piece it is built into, and
+//! does not hide what lies no deeper than [`FRAME_DEPTH`] under its
+//! surface. The etched tablets on the way to High Hrothgar are such: the
+//! plate that is activated lies behind the collision of the stone it
+//! stands in.
 //! TODO(unverified): how the original's pick reaches them (its settings
 //! name a pick radius, `fActivatePickRadius`).
 //!
@@ -68,6 +69,15 @@ pub const OCCLUSION_TOLERANCE: f32 = 1.0;
 /// `fActivatePickRadius`, 16 (Step Mods wiki, "Guide:Skyrim INI/Interface").
 /// TODO(unverified): the original's rule.
 pub const FRAME_DEPTH: f32 = 32.0;
+
+/// How far from the static's place, in units along each axis, and from its
+/// turn, in each component of the axes, a reference built into it may
+/// stand: the plate of the second tablet on the way to High Hrothgar
+/// (000B830F) is 2.6 units and 0.025 radians off its stone.
+/// TODO(unverified): the original's rule.
+pub const FRAME_PLACE: f32 = 4.0;
+/// See [`FRAME_PLACE`].
+pub const FRAME_TURN: f32 = 0.05;
 
 /// How far the activate key reaches, in units, when the load order does
 /// not set `fActivatePickLength`: the engine's default for that setting
@@ -250,7 +260,9 @@ pub fn first<'a>(
 }
 
 /// The nearest static surface on the ray and where that static is placed.
-/// What else the ray meets behind it does not matter: it hides no more.
+/// What else the ray meets behind it is left out, also for a reference
+/// built into it: the mountain reaches into the stone of the first etched
+/// tablet, between the stone's surface and the plate.
 struct Wall {
     t: f32,
     at: Mat4,
@@ -274,13 +286,21 @@ impl Wall {
 
     /// Whether it hides a reference placed at `at` and met at `t`.
     fn hides(&self, t: f32, at: Mat4) -> bool {
-        let depth = if self.at.abs_diff_eq(at, 1e-3) {
+        let depth = if built_into(at, self.at) {
             FRAME_DEPTH
         } else {
             OCCLUSION_TOLERANCE
         };
         t > self.t + depth
     }
+}
+
+/// Whether what is placed at `at` is built into the static at `frame`.
+fn built_into(at: Mat4, frame: Mat4) -> bool {
+    at.w_axis.abs_diff_eq(frame.w_axis, FRAME_PLACE)
+        && at.x_axis.abs_diff_eq(frame.x_axis, FRAME_TURN)
+        && at.y_axis.abs_diff_eq(frame.y_axis, FRAME_TURN)
+        && at.z_axis.abs_diff_eq(frame.z_axis, FRAME_TURN)
 }
 
 /// The candidate hit first within `reach`, with its distance; ties go to
@@ -410,6 +430,11 @@ mod tests {
             Some(1),
             "in its stone"
         );
+        // The second tablet's is a little off its stone's place and turn.
+        let mut off = stone;
+        off.transform =
+            Mat4::from_translation(Vec3::new(102.6, -0.6, 0.0)) * Mat4::from_rotation_z(0.025);
+        assert_eq!(pick(vec![plate, off], &rays).map(|r| r.0), Some(1));
         // A static in front of the stone still hides it.
         let rays = Rays(HashMap::from([
             (1, Some(75.0)),
@@ -419,7 +444,7 @@ mod tests {
         let mut front = cand(8, false);
         front.transform = Mat4::from_translation(Vec3::new(30.0, 0.0, 0.0));
         assert_eq!(pick(vec![plate, front, stone], &rays), None);
-        // From behind the stone it is deeper than its frame.
+        // Deeper in the stone than that it is hidden.
         let rays = Rays(HashMap::from([(1, Some(160.0)), (9, Some(57.0))]));
         assert_eq!(pick(vec![plate, stone], &rays), None);
     }
