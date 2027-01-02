@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 
+use sky_loadorder::GlobalFormId;
 use sky_runtime::DefaultAction;
+use sky_world::World;
 use sky_world::items::ItemSound;
 
 use super::favor;
@@ -69,6 +71,13 @@ impl ScriptState {
 
 /// The setting with what the HUD says of an actor a scene keeps to itself.
 const BUSY: &str = "sSceneBlockingActorActivation";
+/// The line for a workbench another is at.
+const IN_USE: &str = "sObjectInUse";
+
+fn base_is_bench(world: &World<'_>, base: Option<GlobalFormId>) -> bool {
+    base.and_then(|b| crate::crafting::bench_of(world, b))
+        .is_some()
+}
 
 /// What the default processing of an activation did, for the log.
 pub(super) fn describe(action: &DefaultAction) -> String {
@@ -254,6 +263,14 @@ impl<A: AudioOut> Session<A> {
             && !paused
             && !waiting
             && !self.turn.is_dead()
+            // Thrown down or paralysed, he opens, takes, sits at and
+            // talks to nothing (UESP "Skyrim:Combat": thrown off a horse
+            // he can do nothing until he has his footing again; CK wiki
+            // "Magic Effect": paralysis prevents movement).
+            && !sc.host.runtime().is_some_and(|rt| {
+                let me = rt.player();
+                rt.is_ragdolled(me) || rt.magic_flags(me).paralyzed
+            })
             && !favor::command(&mut sc.host, limits, aim, scene, &self.rig.world)
         {
             if let Some((id, ammo)) = arrow
@@ -334,6 +351,24 @@ impl<A: AudioOut> Session<A> {
                     self.play.item_activation = Some((a.target, a.action));
                 }
                 DefaultAction::Locked { .. } => self.play.lock_activation = Some(a.target),
+                // A forge, grindstone or table another is at opens no
+                // menu, with the game's own line for it.
+                DefaultAction::UseFurniture
+                    if base_is_bench(&self.world, sc.host.base_of(a.target))
+                        && self.ai.as_ref().is_some_and(|ai| {
+                            let me = crate::player_body::PLAYER_REF;
+                            (ai.driver.users_of(a.target, me))
+                                .any(|who| !sc.host.runtime().is_some_and(|rt| rt.is_dead(who)))
+                        }) =>
+                {
+                    let text = (self.names.as_ref())
+                        .and_then(|n| n.setting_texts(&self.world, &[IN_USE]).pop()?)
+                        .unwrap_or_else(|| "This object is already in use by someone else.".into());
+                    eprintln!("activate: {text}");
+                    if let Some(ui) = self.ui.as_mut() {
+                        ui.notify(&text);
+                    }
+                }
                 // A workbench: its crafting menu (its type and
                 // keywords pick the recipes).
                 DefaultAction::UseFurniture => {

@@ -3119,12 +3119,15 @@ impl Instance {
             } else {
                 raw
             };
+            // On its first update a clip has played no earlier lap: a
+            // trigger at the very end of a loop is not one at its start.
+            let first = !active && (ctx.sync.is_none() || ctx.sync_from.is_none());
             let passed = |at: f32| {
                 if looping && len > 0.0 {
                     // Unwrapped times: any lap's copy of the trigger.
                     let lap = ((to - at) / len).floor();
                     let last = at + lap * len;
-                    last > from && last <= to
+                    !(first && lap < 0.0) && last > from && last <= to
                 } else {
                     at > from && at <= to
                 }

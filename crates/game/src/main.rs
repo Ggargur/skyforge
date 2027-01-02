@@ -2073,7 +2073,7 @@ fn session_config(
             language: args
                 .ini
                 .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|p| sky_vfs::read_ini(p).ok())
                 .and_then(|t| sky_ui::translations::language_from_ini(&t))
                 .unwrap_or_else(|| sky_ui::translations::DEFAULT_LANGUAGE.to_string()),
         },
@@ -2233,7 +2233,7 @@ fn main() -> Result<()> {
                 let ini_text = args
                     .ini
                     .as_ref()
-                    .map(std::fs::read_to_string)
+                    .map(|p| sky_vfs::read_ini(p))
                     .transpose()
                     .context("reading --ini")?;
                 sky_game::load::archive_paths(&data_dir, &[], ini_text.as_deref())?
@@ -2258,10 +2258,7 @@ fn main() -> Result<()> {
     let now = Instant::now();
     let ini_text = match &instance_sources {
         Some(s) => s.ini_text()?,
-        None => args
-            .ini
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok()),
+        None => args.ini.as_ref().and_then(|p| sky_vfs::read_ini(p).ok()),
     };
     let ini_path = instance_sources.as_ref().and_then(|s| s.ini.clone());
     let inis = sky_game::lod::read_inis(ini_path.as_deref().or(args.ini.as_deref()));

@@ -65,6 +65,13 @@ impl Runtime {
         crate::natives::lock(&self.shared).break_invisibility(actor);
     }
 
+    /// Ends Become Ethereal on `actor`: it attacked or activated (UESP
+    /// "Skyrim:Become Ethereal": fighting, opening a container or
+    /// talking ends the shout).
+    pub fn end_ethereal(&mut self, actor: GlobalFormId) {
+        crate::natives::lock(&self.shared).end_ethereal(actor);
+    }
+
     /// The actors with an invisibility on them.
     pub fn invisible_actors(&self) -> Vec<GlobalFormId> {
         let st = crate::natives::lock(&self.shared);

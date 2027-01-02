@@ -603,6 +603,9 @@ pub struct Session<A: AudioOut> {
     prompt_view: Option<(Vec3, f32, f32, Instant)>,
     /// The current worldspace's climate and weather.
     sky: Option<Sky>,
+    /// The sky of the worldspace last left. Weathers are game data, so a
+    /// load keeps it: what the new state says is shown over it.
+    sky_left: Option<(GlobalFormId, Sky)>,
     /// Its assets, uploaded on the first frame after it is set.
     sky_assets: Option<sky::ReadSky>,
     sky_loaded: bool,
@@ -984,6 +987,7 @@ impl<A: AudioOut> Session<A> {
             prompt: None,
             prompt_view: None,
             sky: None,
+            sky_left: None,
             sky_assets: None,
             sky_loaded: false,
             sky_ws: None,

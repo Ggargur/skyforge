@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use sky_bsa::Archive;
 
-pub use data::{DEFAULT_ARCHIVES, DataView, parse_ini_archives, vanilla_archive_names};
+pub use data::{DEFAULT_ARCHIVES, DataView, parse_ini_archives, read_ini, vanilla_archive_names};
 pub use path::normalize_path;
 
 /// Errors produced by the VFS.

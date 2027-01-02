@@ -45,13 +45,14 @@ mod membership {
     use sky_loadorder::GlobalFormId;
     use sky_world::perk_fixture as px;
 
-    fn owned_plugin() -> Vec<u8> {
+    fn owned_plugin(rank: Option<i32>) -> Vec<u8> {
         // The perk plugin is the second master: its faction is 01xxxxxx.
         let faction = 0x0100_0000 | px::CRIME_FACTION;
         let body = [
             sub(b"EDID", &zstr("GuildHall")),
             sub(b"DATA", &[1, 0]),
             sub(b"XOWN", &faction.to_le_bytes()),
+            rank.map_or_else(Vec::new, |r| sub(b"XRNK", &r.to_le_bytes())),
         ]
         .concat();
         let cell = record(b"CELL", 0, 0x0200_0900, &body);
@@ -69,7 +70,7 @@ mod membership {
         let over = world_of(vec![
             ("Social.esm", common::social::plugin()),
             ("Perks.esp", px::perk_plugin()),
-            ("Owned.esp", owned_plugin()),
+            ("Owned.esp", owned_plugin(None)),
         ]);
         let (mut rt, _) = runtime_over(over);
         rt.start_new_game().expect("startup");
@@ -78,6 +79,21 @@ mod membership {
         assert!(rt.private_cell(room), "a stranger's guild hall");
         assert!(rt.add_to_faction(player, GlobalFormId::new(1, px::CRIME_FACTION)));
         assert!(!rt.private_cell(room), "a member is no trespasser");
+    }
+
+    #[test]
+    fn a_room_that_asks_a_rank_stays_private_to_one_below_it() {
+        let over = world_of(vec![
+            ("Social.esm", common::social::plugin()),
+            ("Perks.esp", px::perk_plugin()),
+            ("Owned.esp", owned_plugin(Some(2))),
+        ]);
+        let (mut rt, _) = runtime_over(over);
+        rt.start_new_game().expect("startup");
+        let room = GlobalFormId::new(2, 0x900);
+        let (player, guild) = (rt.player(), GlobalFormId::new(1, px::CRIME_FACTION));
+        assert!(rt.add_to_faction(player, guild));
+        assert!(rt.private_cell(room), "a member of rank 0");
     }
 }
 
