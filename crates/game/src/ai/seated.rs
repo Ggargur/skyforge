@@ -83,11 +83,22 @@ impl AiDriver {
         self.sits(actor, furniture, sat, busy, dt);
     }
 
-    /// Whether one other than `player` is on a marker of `furniture`,
-    /// getting on it, on it or getting off.
-    pub fn used_by_another(&self, furniture: GlobalFormId, player: u32) -> bool {
+    /// Those other than `player` on a marker of `furniture`, getting on
+    /// it, on it or getting off.
+    pub fn users_of(
+        &self,
+        furniture: GlobalFormId,
+        player: u32,
+    ) -> impl Iterator<Item = GlobalFormId> + '_ {
         let player = GlobalFormId::new(0, player);
-        (self.sitting.iter()).any(|(&who, s)| who != player && s.furniture == furniture)
+        (self.sitting.iter())
+            .filter(move |&(&who, s)| who != player && s.furniture == furniture)
+            .map(|(&who, _)| who)
+            // Not one whose cell was dropped from under it.
+            .filter(move |&who| {
+                let using = self.ai.actor(who).and_then(|a| a.using());
+                using.is_some_and(|s| s.furniture == furniture)
+            })
     }
 
     /// The player's part of watching the seats: the furniture a

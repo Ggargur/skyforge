@@ -358,8 +358,9 @@ impl<A: AudioOut> Session<A> {
                 DefaultAction::UseFurniture
                     if base_is_bench(&self.world, sc.host.base_of(a.target))
                         && self.ai.as_ref().is_some_and(|ai| {
-                            ai.driver
-                                .used_by_another(a.target, crate::player_body::PLAYER_REF)
+                            let me = crate::player_body::PLAYER_REF;
+                            (ai.driver.users_of(a.target, me))
+                                .any(|who| !sc.host.runtime().is_some_and(|rt| rt.is_dead(who)))
                         }) =>
                 {
                     let text = (self.names.as_ref())
