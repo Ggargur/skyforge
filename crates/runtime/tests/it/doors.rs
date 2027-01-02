@@ -560,6 +560,9 @@ fn a_script_activating_a_load_door_for_the_player_queues_the_teleport() {
     assert_eq!(t.destination, d(doors::INN_FRONT_DOOR));
     assert_eq!(t.position, doors::INN_ARRIVAL.0);
     assert!(rt.take_player_teleport().is_none());
+    // The door he is taken through is to be heard, once.
+    assert_eq!(rt.take_heard_activations(), [d(doors::TOWN_INN_DOOR)]);
+    assert!(rt.take_heard_activations().is_empty());
     // Another activator (an NPC) does not move the player.
     let npc = Value::Object(obj(d(doors::INNKEEPER)));
     call(

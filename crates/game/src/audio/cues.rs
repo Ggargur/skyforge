@@ -16,8 +16,9 @@
 //!
 //! A sound with a loop is played once per actor and follows it, until it is
 //! stopped or the actor is gone or dead. A one-shot an event names that
-//! starts farther than it can be heard is not started. The mixer has no
-//! limit on voices.
+//! starts farther than it can be heard is not started, and a weapon's that
+//! loops is not played ([`GameAudio::play_object`]). The mixer has no limit
+//! on voices.
 //
 // TODO(unverified): no public source says whether `SoundRelease` lets the
 // loop's last pass finish (here it is cut), nor who hears the `2_` and
