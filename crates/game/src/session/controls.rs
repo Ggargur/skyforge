@@ -40,6 +40,16 @@ impl<A: AudioOut> Session<A> {
     /// Whether a taken control stops `action`; says so where character
     /// generation asks for it. Letting a button go always passes.
     pub(super) fn stopped(&mut self, action: KeyAction) -> bool {
+        // The dead open no menu that would hold off the reload.
+        use KeyAction as K;
+        if self.turn.is_dead()
+            && matches!(
+                action,
+                K::Inventory | K::Magic | K::Favorites | K::Hotkey(_) | K::Skills | K::Tween
+            )
+        {
+            return true;
+        }
         let c = self.player_controls();
         let allowed = allows(&c, action);
         if !allowed && c.say_disabled {

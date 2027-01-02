@@ -4344,10 +4344,10 @@ impl Combat {
                 .map(|d| ((skip + d) / len.max(1e-6)).clamp(0.0, 1.0));
             let mut best: Option<(f32, GlobalFormId)> = None;
             let mut consider = |id: GlobalFormId, t: Option<f32>| {
-                // Arrows and missiles fly through a ghost.
+                // Arrows and missiles fly through a ghost or one ethereal.
                 if let Some(t) = t
                     && best.is_none_or(|(b, _)| t < b)
-                    && !rt.is_ghost(id)
+                    && !rt.is_untouchable(id)
                 {
                     best = Some((t, id));
                 }
@@ -4929,10 +4929,10 @@ impl Combat {
         // `ShouldAttackKill`: the blow takes the last of its health and
         // the blow can kill it (an essential actor bleeds out, a
         // protected one too unless the player strikes).
-        // Nor does a killmove play on a ghost, the invulnerable or the
-        // player in god mode.
+        // Nor does a killmove play on a ghost, one ethereal, the
+        // invulnerable or the player in god mode.
         let can_die = !(target == player && rt.god())
-            && !rt.is_ghost(target)
+            && !rt.is_untouchable(target)
             && !rt.is_invulnerable(target)
             && may_be_killed(
                 rt.is_essential(target),
@@ -5392,7 +5392,7 @@ impl Combat {
             .iter()
             .filter(|a| !rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
             .filter(|a| hull::swing_meets(a, feet, yaw, reach))
-            .filter(|a| !rt.is_ghost(a.reference))
+            .filter(|a| !rt.is_untouchable(a.reference))
             .min_by(|a, b| a.feet().distance(feet).total_cmp(&b.feet().distance(feet)))
             .map(|a| a.reference)
     }
@@ -5514,8 +5514,9 @@ impl Combat {
     fn apply(&mut self, rt: &mut Runtime, s: Strike) -> Blow {
         use sky_records::perk::entry_point as ep;
         let player = rt.player();
-        // A blow goes through a ghost: no perks, no crime, no effects.
-        if rt.is_ghost(s.target) {
+        // A blow goes through a ghost or one ethereal: no perks, no crime,
+        // no effects.
+        if rt.is_untouchable(s.target) {
             return Blow {
                 attacker: s.attacker,
                 target: s.target,
@@ -5602,6 +5603,15 @@ impl Combat {
         let damage = (raw * sneak * (1.0 - armor) + bonus)
             * (1.0 - block)
             * self.difficulty_mult(player, s.attacker, s.target);
+        // The player's crime is one for the blow and all it carries, judged
+        // by how it left the victim: until then its magic charges nothing.
+        let crime = s.attacker == player && s.target != player;
+        if matches!(s.kind, BlowKind::Melee | BlowKind::Shot)
+            && (rt.actor_value(s.target, "health")).is_some_and(|h| h > 0.0 && damage >= h)
+        {
+            self.striking = crime.then_some(s.target);
+            self.trap_before_death(rt, s.attacker, s.target, s.source, s.hand);
+        }
         let outcome = rt.hit(Hit {
             target: s.target,
             attacker: Some(s.attacker),
@@ -5673,9 +5683,6 @@ impl Combat {
             rt.notify(format!("Sneak attack for {sneak:.1}X damage"));
         }
         self.skill_experience(rt, &s, raw, block, sneak, outcome);
-        // The player's crime is one for the blow and all it carries, judged
-        // by how it left the victim: until then its magic charges nothing.
-        let crime = s.attacker == player && s.target != player;
         self.striking = crime.then_some(s.target);
         // What the weapon carries: its enchantment, a poison, and the
         // spells the attacker's perks put on a hit.

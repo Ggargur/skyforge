@@ -2958,6 +2958,12 @@ impl Runtime {
         lock(&self.shared).is_ghost(actor).unwrap_or(false)
     }
 
+    /// Whether blows and arrows go through `actor`: a ghost, or one
+    /// ethereal.
+    pub fn is_untouchable(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_untouchable(actor)
+    }
+
     /// Whether an actor is invulnerable (`ActorBase.SetInvulnerable`, or
     /// its record).
     pub fn is_invulnerable(&self, actor: GlobalFormId) -> bool {

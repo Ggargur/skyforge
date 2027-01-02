@@ -753,6 +753,8 @@ fn save(t: &mut Town) -> SaveGame {
             yaw: 0.0,
             pitch: 0.0,
             flying: false,
+            drawn: false,
+            third_person: false,
         }),
         runtime,
         world,

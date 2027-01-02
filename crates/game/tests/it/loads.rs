@@ -152,6 +152,41 @@ fn nothing_asked_of_the_old_game_reaches_the_loaded_one() {
     assert_eq!(now.truncate(), was.truncate(), "the player walks on");
 }
 
+#[test]
+fn a_load_brings_the_saves_weapons_and_view() {
+    let keys = |r: &mut common::Headless| {
+        r.step(&Input::action(KeyAction::Ready));
+        r.step(&Input::action(KeyAction::TogglePov));
+        r.step(&Input::default());
+    };
+    let shown = |r: &common::Headless| {
+        let bytes = std::fs::read(r.save_path()).expect("save");
+        let world = fx::doors_world().expect("world");
+        let (s, _) = sky_save::read(&bytes, world.load_order()).expect("reads");
+        let p = s.player.expect("player");
+        (p.drawn, p.third_person)
+    };
+    // Saved with the weapons out, from behind; then both are undone.
+    let mut r = saved(|r| {
+        let me = r.session.runtime().expect("runtime").player();
+        let rt = r.session.runtime_mut().expect("runtime");
+        rt.set_actor_value(me, "Health", 321.0);
+        keys(r);
+    });
+    assert_eq!(shown(&r), (true, true));
+    let me = r.session.runtime().expect("runtime").player();
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.set_actor_value(me, "Health", 7.0);
+    keys(&mut r);
+    r.step(&Input::press(KeyCode::F9));
+    r.until("the save to load", 60, |s, _| health(s) == Some(321.0));
+    std::fs::remove_file(r.save_path()).expect("remove");
+    r.step(&Input::press(KeyCode::F5));
+    let path = r.save_path();
+    r.until("the save to be written", 30, |_, _| path.exists());
+    assert_eq!(shown(&r), (true, true));
+}
+
 /// One fled through a door: the arrival's autosave does not have the
 /// enemy left behind still fighting the player (#696, entry 4).
 #[test]

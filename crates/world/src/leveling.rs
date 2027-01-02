@@ -123,6 +123,9 @@ pub const ECZN_NEVER_RESETS: u8 = 0x01;
 pub const MAX_LOCKS: usize = 1 << 20;
 /// Parent locations followed at most.
 const MAX_PARENTS: usize = 16;
+/// Record flags of a placed reference.
+const PERSISTENT: u32 = 0x400;
+const NO_RESPAWN: u32 = 0x4000_0000;
 
 /// A reference's level modifier (`XLCM`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -849,10 +852,19 @@ impl World<'_> {
             zones.extend(self.reference_zone(r));
             dropped.push(r);
         }
-        // Placed leveled items are rolled anew.
+        // Placed leveled items are rolled anew, but for those that no
+        // reset takes from where they lie: "No Respawn" and persistent
+        // ones keep what they show (the runtime keeps their item too).
+        let stays_put = |&r: &GlobalFormId| {
+            let flags = self.with_record(r, |info, _| info.flags);
+            flags
+                .and_then(Result::ok)
+                .is_some_and(|f| f & (NO_RESPAWN | PERSISTENT) != 0)
+        };
+        let rolled: Vec<GlobalFormId> = refs.iter().copied().filter(|r| !stays_put(r)).collect();
         {
             let mut locks = self.leveling.lock();
-            for r in &refs {
+            for r in &rolled {
                 if let Some(roll) = locks.rolls.get_mut(r).filter(|r| !r.pinned && r.count > 0) {
                     *roll = PlacedRoll {
                         generation: roll.generation.wrapping_add(1),
