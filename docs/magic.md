@@ -314,6 +314,17 @@ again by `1 − MagicResist / 100`. The player's resistances count for at most
 `fPlayerMaxResistance` (85). A negative resistance is a weakness and raises
 the effect. Difficulty scales spell damage like weapon damage.
 
+### Diseases and poisons
+
+A race's attack may carry a spell (`RACE` `ATKD`; CK wiki "Race"), put on
+whoever the attack hits: a wolf's Rockjoint, a frostbite spider's poison, a
+dragon's tail. The chance to catch a disease is the record's own
+(`GetRandomPercent` on its `MGEF`; CK wiki "Creating a Disease Spell"), and
+`DiseaseResist` is the chance of not catching it at all (UESP "Skyrim:Resist
+Disease"). One already had is not caught again, and its conditions are not
+asked again. The player is told (`sContractedDisease`). The Cure Disease and
+Cure Poison archetypes end every disease or poison on their target.
+
 ## Shouts
 
 A word wall (`WordWallTriggerScript` and its `DLC1`, `DLC2` and Dark

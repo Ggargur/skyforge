@@ -262,6 +262,8 @@ pub struct RaceAttack {
     pub stagger: f32,
     /// Its attack type keyword (`IsAttackType`).
     pub attack_type: Option<GlobalFormId>,
+    /// `ATKD` attack spell: put on whoever the attack hits.
+    pub spell: Option<GlobalFormId>,
     pub stamina_mult: f32,
     /// `ATKD` attack chance (0..=1).
     pub chance: f32,
@@ -2154,6 +2156,7 @@ impl World<'_> {
                                 flags: a.flags,
                                 stagger: a.stagger,
                                 attack_type: a.attack_type.and_then(resolve),
+                                spell: a.spell.and_then(resolve),
                                 stamina_mult: a.stamina_mult,
                                 chance: a.chance,
                                 attack_angle: a.attack_angle,

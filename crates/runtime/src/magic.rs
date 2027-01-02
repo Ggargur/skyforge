@@ -43,6 +43,13 @@
 //! TODO(unverified): which effects magic resistance covers besides the
 //! elemental ones, and the shortening.
 //!
+//! **Diseases** (a `SPEL` of type Disease, on a race's attack, among
+//! others): caught once; the target's `DiseaseResist` is the chance of not
+//! catching it, and the effects' `GetRandomPercent` conditions are the
+//! record's chance, not asked again once caught. The player is told
+//! (`sContractedDisease`). Cure Disease and Cure Poison end every disease
+//! or poison.
+//!
 //! What an effect then does follows its archetype:
 //!
 //! - **Value Modifier**, **Dual Value Modifier**, **Absorb**: with the
@@ -122,7 +129,7 @@ use crate::actor_values::{HEALTH, HitOutcome, MAGICKA};
 pub use crate::bound::BoundWeapon;
 use crate::reanimate::Raised;
 use crate::scripts::ScriptAttach;
-use crate::state::{Command, State};
+use crate::state::{Command, Message, State};
 
 /// Seconds between checks of the conditions of the effects on actors.
 /// TODO(unverified): see the module docs.
@@ -512,6 +519,10 @@ pub struct MagicItem {
 pub const CREATED_ITEM_WEIGHT: f32 = 0.5;
 
 impl MagicItem {
+    pub(crate) fn is_disease(&self) -> bool {
+        self.kind == MagicKind::Spell && self.spell_type == spell_type::DISEASE
+    }
+
     pub(crate) fn is_ability(&self) -> bool {
         self.kind == MagicKind::Spell && self.spell_type == spell_type::ABILITY
     }
@@ -2176,6 +2187,10 @@ impl State {
                 let Some(item) = self.magic_item(source) else {
                     continue;
                 };
+                // A disease's conditions were the roll to catch it.
+                if item.is_disease() {
+                    continue;
+                }
                 let Some(ie) = item.effects.get(usize::from(index)) else {
                     continue;
                 };
@@ -2216,6 +2231,21 @@ impl State {
             return out;
         }
         let ability = c.item.kind == MagicKind::Spell && c.item.spell_type == spell_type::ABILITY;
+        // A disease is had or not: one had already is not caught again,
+        // and Resist Disease is the chance of not catching it (UESP
+        // "Skyrim:Resist Disease"). Its effects' own conditions are the
+        // records' chance (`GetRandomPercent`; CK wiki "Creating a
+        // Disease Spell").
+        let disease = c.item.is_disease();
+        if disease {
+            let resist = self.av_get(c.target, "diseaseresist").unwrap_or(0.0);
+            if self.active_effects(c.target).iter().any(|o| o.source == c.item.id)
+                || ((self.next_random() % 100) as f32) < resist
+            {
+                out.kept_off += 1;
+                return out;
+            }
+        }
         if !ability {
             self.ensure_abilities(c.target);
         }
@@ -2333,6 +2363,11 @@ impl State {
             } else {
                 None
             };
+            // The two cures (`MGEF` archetypes 3 and 29): every disease,
+            // every poison on the target ends.
+            if matches!(def.archetype, archetype::CURE_DISEASE | archetype::CURE_POISON) {
+                self.cure(c.target, def.archetype);
+            }
             let fresh = self.put_effect(
                 c.target,
                 ActiveEffect {
@@ -2470,10 +2505,33 @@ impl State {
         if changed {
             self.recompute_temporary(c.target);
         }
+        if disease && out.effects > 0 && c.target == self.player {
+            self.push_message(Message::SettingOf("sContractedDisease", c.item.id));
+        }
         if out.effects > 0 && !c.splash && !ability {
             self.spell_experience(&c);
         }
         out
+    }
+
+    /// Ends what the cure `kind` cures on `target`.
+    fn cure(&mut self, target: GlobalFormId, kind: u32) {
+        let sources: Vec<GlobalFormId> =
+            self.active_effects(target).iter().map(|e| e.source).collect();
+        let cured: HashSet<GlobalFormId> = sources
+            .into_iter()
+            .filter(|&s| {
+                self.magic_item(s).is_some_and(|i| {
+                    if kind == archetype::CURE_DISEASE {
+                        i.is_disease()
+                    } else {
+                        i.kind == MagicKind::Poison
+                            || i.kind == MagicKind::Spell && i.spell_type == spell_type::POISON
+                    }
+                })
+            })
+            .collect();
+        self.dispel_where(target, |e| cured.contains(&e.source));
     }
 
     /// The school's experience for the player's spell `c` that took

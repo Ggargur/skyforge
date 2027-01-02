@@ -4599,6 +4599,10 @@ impl Combat {
     ) -> Option<Blow> {
         let info = self.attack_info(rt, attacker, swing, power);
         rt.set_attack_type(attacker, info.attack_type);
+        // The attack's own spell (`ATKD`; CK wiki "Race": "applied to the
+        // target hit by that attack"). TODO(unverified): on a blocked hit
+        // too, and an area one on the one hit alone.
+        let spell = info.spell.and_then(|s| rt.magic_item(s));
         let mut last = None;
         for &hand in hands {
             let (raw, source) = self.swing(rt, attacker, hand, info.damage_mult);
@@ -4618,6 +4622,11 @@ impl Combat {
             ));
             if rt.is_dead(target) {
                 break;
+            }
+            if let Some(item) = &spell
+                && last.as_ref().is_some_and(|b| b.outcome != HitOutcome::Ignored)
+            {
+                self.touch(rt, attacker, target, item, None, false);
             }
         }
         rt.set_attack_type(attacker, None);
