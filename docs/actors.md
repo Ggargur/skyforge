@@ -494,7 +494,7 @@ where the camera faces. The rest comes from what the player does:
 | Sprints while moving | `SprintStart` (the same) / `SprintStop` |
 | Draws (H, or an attack) / puts away | `iRightHandType`, `iLeftHandType`, `iRightHandEquipped`, `iLeftHandEquipped`, `bEquipOK`, `WeapEquip` or for spells and staves the magic events (below) / `iRightHandEquipped` and `iLeftHandEquipped` 0, `Unequip` |
 | Jumps standing / moving | `JumpStandingStart` / `JumpDirectionalStart`; landing `JumpLand` / `JumpLandDirectional`; off a ledge `JumpFall` |
-| Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`, `attackPowerStart_Sprint`) |
+| Attacks | `attackStart`, the left and dual events; a power attack while moving goes the way it moves (`attackPowerStartForward`, `...Backward`, `...Left`, `...Right`); out of a sprint, with `CriticalCharge` or `GreatCriticalCharge`, the sprint attack idles' events (`attackStartSprint`, `attackPowerStart_Sprint`, `_2HWSprint`, `_2HMSprint`, `_SprintLeftHand`), a power one by way of the plain one's state |
 | Blocks, bashes | `iWantBlock` with `blockStart` / `blockStop`; `bashStart` |
 | Draws and looses a bow | `bowAttackStart` (`crossbowAttackStart`), `attackRelease` |
 | Casts and lets go | `bWantCastRight` with `BeginCastRight` (left: `...Left`, `MLh_...`) and the events of the spell's cast (below); with no hand casting any more, `CastStop` |

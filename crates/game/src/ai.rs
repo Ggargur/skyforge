@@ -3560,6 +3560,8 @@ impl AiDriver {
         };
         let act = if s.bash {
             PlayerAct::Bash
+        } else if let Some(event) = s.sprint {
+            PlayerAct::SprintAttack(event)
         } else {
             PlayerAct::Attack {
                 swing: s.swing,

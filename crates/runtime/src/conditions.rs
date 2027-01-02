@@ -561,6 +561,9 @@ impl Queries for StateQueries<'_> {
     fn effect_was_dual_cast(&mut self) -> bool {
         self.st.effect_was_dual_cast()
     }
+    fn is_sprinting(&mut self, actor: GlobalFormId) -> Option<bool> {
+        Some(self.st.is_sprinting(actor))
+    }
     fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
         Some(self.st.attack_type(actor) == Some(keyword))
     }

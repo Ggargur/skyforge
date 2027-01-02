@@ -4646,6 +4646,12 @@ impl Combat {
             .fighters
             .get(&attacker)
             .and_then(|f| f.attack_event.clone())
+            // The player's out of a sprint ([`Combat::sprint_attack`]).
+            .or_else(|| {
+                let s = self.player.swing.as_ref();
+                let s = s.filter(|_| attacker == rt.player())?;
+                s.sprint.map(str::to_owned)
+            })
             .unwrap_or_else(|| swing.event(power).to_owned());
         attacks::attack_info(&list, &event, power)
     }

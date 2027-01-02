@@ -174,6 +174,9 @@ pub enum PlayerAct {
         swing: Swing,
         power: bool,
     },
+    /// An attack out of a sprint, by its idle's event
+    /// ([`crate::combat::Combat::player_press`]).
+    SprintAttack(&'static str),
     Bash,
     Block(bool),
     /// Start drawing the bow (or crossbow).
@@ -405,6 +408,7 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
             "JumpStandingStart"
         })],
         PlayerAct::Attack { swing, power } => vec![Cmd::Event(attack_event(swing, power, stance))],
+        PlayerAct::SprintAttack(event) => vec![Cmd::Event(sprint_opening(event))],
         PlayerAct::Bash => vec![Cmd::Event("bashStart")],
         PlayerAct::Block(true) => vec![Cmd::Var("iWantBlock", 1.0), Cmd::Event("blockStart")],
         PlayerAct::Block(false) => vec![Cmd::Var("iWantBlock", 0.0), Cmd::Event("blockStop")],
@@ -436,6 +440,21 @@ pub fn act_commands(act: PlayerAct, stance: &Stance) -> Vec<Cmd> {
     }
 }
 
+/// The graph hears a sprint's power attacks from its plain sprint
+/// attack's state alone (`1hm_behavior.hkx`, `AttackForwardSprint` and
+/// `LeftHandAttackLeftForwardSprint`): the plain one opens them.
+/// TODO(unverified): that the original gets there so.
+fn sprint_opening(event: &'static str) -> &'static str {
+    match event {
+        "attackPowerStart_SprintLeftHand" => "attackStartSprintLeftHand",
+        e if e.starts_with("attackPower") => "attackStartSprint",
+        e => e,
+    }
+}
+
+/// Seconds a sprint's power attack waits for its opening's state.
+const OPENING_WAIT: f32 = 0.2;
+
 /// The empty hand's swing beside a spell or a staff in the other (UESP
 /// (<https://en.uesp.net/wiki/Skyrim:Unarmed_Combat>: that hand punches),
 /// by the events the graph takes it by there; `None` for any other swing.
@@ -456,8 +475,7 @@ fn fist_beside_magic(h: Hands, swing: Swing, power: bool) -> Option<&'static str
 }
 
 /// The event of an attack from `stance`: a power attack while moving goes
-/// the way the player moves (forward, back, left or right; sprinting,
-/// the sprint's power attack), one standing is in place, as is the dual
+/// the way the player moves (forward, back, left or right), one standing is in place, as is the dual
 /// power attack. The fists' graph states hear none of those: their power
 /// attack is the right hand's forward one (TODO(unverified): which of the
 /// race's unarmed power attacks the engine picks).
@@ -476,13 +494,6 @@ pub fn attack_event(swing: Swing, power: bool, stance: &Stance) -> &'static str 
         return swing.event(power);
     }
     let left = swing == Swing::Left;
-    if stance.sprinting && !stance.sneaking {
-        return if left {
-            "attackPowerStart_SprintLeftHand"
-        } else {
-            "attackPowerStart_Sprint"
-        };
-    }
     let d = stance.direction.rem_euclid(1.0);
     match (d, left) {
         (d, false) if !(0.125..0.875).contains(&d) => "attackPowerStartForward",
@@ -511,6 +522,9 @@ pub struct PlayerGraph {
     hands_owed: Option<Owed>,
     /// `CastStop` after the last cast was let go, until one takes it.
     stop_owed: Option<Owed>,
+    /// The power attack out of a sprint, until its opening's state
+    /// takes it ([`sprint_opening`]).
+    sprint_power: Option<Owed>,
     /// Where each hand's cast is in the graph.
     casts: cast::CastHands,
     last_feet: Option<Vec3>,
@@ -542,6 +556,7 @@ impl PlayerGraph {
             swim_unsent: None,
             hands_owed: None,
             stop_owed: None,
+            sprint_power: None,
             casts: cast::CastHands::default(),
             last_feet: None,
             speeds: StateSpeeds::new(),
@@ -593,7 +608,19 @@ impl PlayerGraph {
         for c in act_commands(act, &self.stance) {
             self.apply(c);
         }
+        if matches!(
+            act,
+            PlayerAct::Attack { .. } | PlayerAct::SprintAttack(_) | PlayerAct::Bash
+        ) {
+            self.sprint_power = None;
+        }
         match act {
+            PlayerAct::SprintAttack(event) if sprint_opening(event) != event => {
+                self.sprint_power = Some(Owed {
+                    event,
+                    elapsed: 0.0,
+                });
+            }
             PlayerAct::Cast { on: true, .. } => self.stop_owed = None,
             PlayerAct::CastFire { right } => self.casts.fire(usize::from(right)),
             // A cast let go before the graph ever saw it in a frame.
@@ -752,6 +779,14 @@ impl PlayerGraph {
             };
         } else if let Some(e) = self.swim_unsent {
             self.apply(Cmd::Event(e));
+        }
+        if let Some(mut o) = self.sprint_power.take() {
+            o.elapsed += dt.max(0.0);
+            if self.animator.would_take(o.event) {
+                self.apply(Cmd::Event(o.event));
+            } else if o.elapsed < OPENING_WAIT {
+                self.sprint_power = Some(o);
+            }
         }
         let blocking = self.animator.variable("iWantBlock") == Some(1.0);
         if f.pose.is_none()
@@ -1345,7 +1380,8 @@ mod tests {
             sprinting: true,
             ..moving(0.0)
         };
-        assert_eq!(power(Swing::Right, &sprint), "attackPowerStart_Sprint");
+        // The sprint attacks ask for their perks: `Combat` names them.
+        assert_eq!(power(Swing::Right, &sprint), "attackPowerStartForward");
         // Fists hear none of the armed ones.
         let fists = Stance {
             drawn: Some(Hands { right: 0, left: 0 }),

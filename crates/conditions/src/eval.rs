@@ -504,6 +504,10 @@ pub trait Queries {
     fn should_attack_kill(&mut self, attacker: GlobalFormId, target: GlobalFormId) -> Option<bool> {
         None
     }
+    /// `IsSprinting`.
+    fn is_sprinting(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
     /// `IsAttackType`: the attack the actor makes is of this type (its
     /// attack data's keyword).
     fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
@@ -1085,6 +1089,10 @@ fn function(
         // Drawing a weapon is not modelled apart from fighting.
         263 => on_ref(q, &|q, s| b(q.in_combat(s))),
         286 => on_ref(q, &|q, s| b(q.is_sneaking(s))),
+        568 => match on {
+            Some(s) => b(q.is_sprinting(s)?),
+            None => 0.0,
+        },
         // GetPos: the axis is its letter.
         6 => {
             let axis = usize::try_from(number(p1).checked_sub(i32::from(b'X'))?).ok()?;
