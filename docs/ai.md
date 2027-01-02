@@ -363,7 +363,10 @@ The talk opens the way an arrest's does (`Runtime::set_opening`,
 crowd stops the player. It does not come while the player talks, is in a fight
 or in the air, is moved by a cart or a script, or is under arrest; nor does a
 dead, bleeding, sleeping or fighting actor, nor one a playing scene holds
-(unless the scene gave it the package). It gives up when the player leaves the
+(unless the scene gave it the package). A scene holds an actor while its
+current phase has a line, a package or a timer for him; turning the head is
+not one, so Arngeir greets the player while the Greybeards' scene waits for
+that talk (TODO(unverified): the original's rule). It gives up when the player leaves the
 trigger, and, to try again later, when its walk ended with it no nearer a
 player who has not moved. An actor with nothing to say for the topic does not come, and its
 package stays. A talk the player starts finishes the package too when the
