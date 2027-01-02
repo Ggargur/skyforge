@@ -8,8 +8,8 @@ use sky_game::player::Act;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::magic::HAND_RIGHT;
 
-use sky_game::session::Input;
 use crate::common::real::{Place, start};
+use sky_game::session::Input;
 
 const MG01: GlobalFormId = GlobalFormId(0x0001_F251);
 const FIREBOLT: GlobalFormId = GlobalFormId(0x0001_2FD0);
@@ -31,13 +31,10 @@ fn a_firebolt_at_the_seal_passes_faralda_s_test() {
     assert!(rt.equip_spell(me, HAND_RIGHT, Some(FIREBOLT)));
     r.wait(120);
     let passed = |rt: &sky_runtime::Runtime| {
-        rt.quest_variables(MG01)
-            .iter()
-            .any(|(_, var, value)| {
-                var.eq_ignore_ascii_case("::NiryaSpellSuccess_var") && value == "1"
-            })
+        rt.quest_variables(MG01).iter().any(|(_, var, value)| {
+            var.eq_ignore_ascii_case("::NiryaSpellSuccess_var") && value == "1"
+        })
     };
-    eprintln!("DBG camera {:?}", r.session.camera().position);
     assert!(!passed(r.session.runtime().expect("runtime")));
     let to = SEAL - r.session.camera().position;
     r.session

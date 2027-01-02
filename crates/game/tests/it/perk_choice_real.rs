@@ -32,11 +32,9 @@ fn the_blood_is_a_choice_on_an_elf_s_body() {
     rt.add_perk(player, HARVEST);
     assert!(rt.has_perk(player, HARVEST));
     let high_elf_taken = |rt: &sky_runtime::Runtime| {
-        rt.quest_variables(DA04)
-            .iter()
-            .any(|(_, var, value)| {
-                var.eq_ignore_ascii_case("::GotAltmerBlood_var") && value == "True"
-            })
+        rt.quest_variables(DA04).iter().any(|(_, var, value)| {
+            var.eq_ignore_ascii_case("::GotAltmerBlood_var") && value == "True"
+        })
     };
     assert!(!high_elf_taken(rt));
     // Beside searching it, the perk's choice: the box is answered here,

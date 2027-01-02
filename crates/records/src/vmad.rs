@@ -512,10 +512,7 @@ pub fn perk_fragment(vmad: &Vmad<'_>, index: u16) -> Option<(String, String)> {
         let script = wstr(&mut c).ok()?;
         let function = wstr(&mut c).ok()?;
         if at == index {
-            return Some((
-                script.as_str().into_owned(),
-                function.as_str().into_owned(),
-            ));
+            return Some((script.as_str().into_owned(), function.as_str().into_owned()));
         }
     }
     None

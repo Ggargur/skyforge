@@ -23,10 +23,10 @@ use sky_records::perk::{entry_point, function};
 use sky_records::vmad::perk_fragment;
 
 use crate::activation::DefaultAction;
-use crate::perks::{EntryValue, PerkEffectDef};
-use crate::runtime::{Activated, Runtime};
 use crate::handle::form_handle;
 use crate::natives::lock;
+use crate::perks::{EntryValue, PerkEffectDef};
+use crate::runtime::{Activated, Runtime};
 
 /// `EPF3` flags.
 const RUN_IMMEDIATELY: u16 = 1;
