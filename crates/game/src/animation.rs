@@ -396,6 +396,8 @@ struct Exit {
     done: bool,
     /// The quick exit: its graph is up before the clip is over.
     quick: bool,
+    /// The plain exit, until one of the two is taken.
+    plain: Option<u16>,
 }
 
 /// Which way a root motion clip places the actor.
@@ -1207,6 +1209,7 @@ impl Animator {
                         asked: 0.0,
                         done: false,
                         quick: quick.is_some(),
+                        plain: p.event(exit).filter(|_| quick.is_some()),
                     });
                     self.rooted = held_at.map(|anchor| Rooted {
                         kind: Rooting::Exit,
@@ -1367,6 +1370,21 @@ impl Animator {
                 // A turn under way: no longer owed the first `turnStop`.
                 let stop = self.vars.turn_stop;
                 self.gait.retain(|(e, _)| Some(*e) != stop);
+            }
+        }
+        // The tree gives a coffin and an altar the bed's quick exit, which
+        // their states do not take: out by the plain one then.
+        if let Some(x) = &mut self.exit
+            && let (Some(quick), Some(plain)) = (x.unsent, x.plain)
+        {
+            let takes = |e: u16| {
+                let name = p.events.get(usize::from(e));
+                name.is_some_and(|n| self.instance.would_take(p, n))
+            };
+            if !takes(quick) && takes(plain) {
+                x.unsent = Some(plain);
+                x.plain = None;
+                x.quick = false;
             }
         }
         if let Some(e) = self.exit.and_then(|e| e.unsent) {
@@ -1548,6 +1566,12 @@ impl Animator {
         let raised = self.instance.raised();
         self.vars.graph_up.is_some_and(|e| raised.contains(&e))
             && self.states().iter().any(|s| s == STANDING_STATE)
+    }
+
+    /// Whether the graph is putting its weapon away: its states take no
+    /// enter event of furniture until the clip is over.
+    pub fn sheathing(&self) -> bool {
+        self.states().iter().any(|s| s == "Weap_Unequip_State")
     }
 
     /// Whether the graph is in the states of a drawn weapon or raised

@@ -640,7 +640,37 @@ fn an_exit_nothing_takes_ends_once_the_weapon_is_out() {
     );
 }
 
-/// The same when the exit was taken and then cut off.
+/// A quick exit the pose's state does not take (a coffin's) leaves by the
+/// plain one; one it takes is the one played.
+#[test]
+fn a_quick_exit_nothing_takes_leaves_by_the_plain_one() {
+    for taken in [false, true] {
+        let p = project_built(true, 1.0, |g, _| {
+            let NodeKind::StateMachine(root) = &mut g.nodes[0].kind else {
+                panic!("the root machine");
+            };
+            let seated = root.states.iter_mut().find(|s| s.id == 3);
+            if taken {
+                let seated = seated.expect("the seated state");
+                seated.transitions.push(on("bashStart", 0));
+            }
+        });
+        let mut a = Animator::new(p, 0.0);
+        a.set_pose_events(Some(PoseEvents {
+            enter: "IdleChairFrontEnter".into(),
+            exit: "IdleChairFrontExit".into(),
+            quick_exit: Some("bashStart".into()),
+            instant: None,
+        }));
+        let chair = Some((MarkerUse::Sit, Side::Front, false));
+        sit_through_the_enter(&mut a, chair);
+        a.hurry();
+        a.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+        assert_eq!(top(&a) == EXIT, !taken, "{:?}", a.states());
+    }
+}
+
+/// An exit that was taken and then cut off ends too.
 #[test]
 fn an_exit_cut_off_ends_once_the_weapon_is_out() {
     let p = project_built(true, 1.0, |g, _| {

@@ -1,6 +1,7 @@
 //! Every enter and exit clip the idle tree picks, for the furniture of
 //! the load order and the graphs of its races, moves the root within
 //! `MAX_ROOT_OFFSET`: past it the actor would not be placed by the clip.
+//! One in a hurry gets out of each that has a quick exit.
 //!
 //! ```sh
 //! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
@@ -106,6 +107,7 @@ fn no_furniture_clip_goes_past_the_root_motion_limit() {
 
     let mut played = BTreeSet::new();
     let mut farthest: BTreeMap<String, f32> = BTreeMap::new();
+    let mut hurried = BTreeSet::new();
     let actor = GlobalFormId::new(0, 0x19DF0);
     for path in &graphs {
         let Some(project) = projects(path) else {
@@ -138,6 +140,30 @@ fn no_furniture_clip_goes_past_the_root_motion_limit() {
                 exit: exit.clone(),
                 instant: None,
             }));
+            // People's quick exit, where the tree has one: a coffin's
+            // is the bed's, which only a bed's states take.
+            let quick_exit = tree
+                .quick_exit(&behavior, &ask)
+                .filter(|_| behavior.starts_with("actors/character/"));
+            if let Some(quick) = quick_exit {
+                let mut b = Animator::new(Arc::clone(&project), 0.0);
+                b.update(Vec3::X * -100.0, 0.0, 0.0, None, DT);
+                b.set_pose_events(Some(PoseEvents {
+                    quick_exit: Some(quick),
+                    enter: enter.clone(),
+                    exit: exit.clone(),
+                    instant: None,
+                }));
+                for _ in 0..(15.0 / DT) as usize {
+                    b.update(Vec3::ZERO, 0.0, 0.0, pose, DT);
+                }
+                b.hurry();
+                for _ in 0..(8.0 / DT) as usize {
+                    b.update(Vec3::ZERO, 0.0, 0.0, None, DT);
+                }
+                assert!(!b.busy(), "{path} {enter}: {:?}", b.states());
+                hurried.insert(enter.clone());
+            }
             for (held, entering) in [(pose, true), (None, false)] {
                 for _ in 0..(15.0 / DT) as usize {
                     a.update(Vec3::ZERO, 0.0, 0.0, held, DT);
@@ -159,6 +185,9 @@ fn no_furniture_clip_goes_past_the_root_motion_limit() {
         played.len(),
         farthest.len()
     );
+    for enter in ["IdleCoffinEnter", "IdleAltarEnter", "IdleChairFrontEnter"] {
+        assert!(hurried.contains(enter), "{enter} was not hurried");
+    }
     for clip in ["idletelvannitower_floatup", "idletelvannitower_floatdown"] {
         assert!(
             far.iter().any(|(c, d)| c.contains(clip) && **d > 2000.0),

@@ -258,6 +258,31 @@ fn the_weapon_is_put_away_before_sitting_down_again() {
     panic!("never sat again: {}", r.console("ai 91918"));
 }
 
+/// The fight over while the weapon comes out, the chair right beside her:
+/// she sits down only once it is away, and does sit.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fight_over_mid_draw_ends_with_her_seated() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    attack(&mut r, UTHGERD);
+    r.wait(40);
+    assert!(graph_armed(&r, UTHGERD), "{:?}", states(&r, UTHGERD));
+    stop(&mut r, UTHGERD);
+    for frame in 0..30 * SECOND {
+        r.wait(1);
+        let at = states(&r, UTHGERD);
+        assert!(
+            !(posed(&r, UTHGERD) && graph_armed(&r, UTHGERD)),
+            "sat down armed at {frame}: {at:?}"
+        );
+        if at.iter().any(|s| s == "ChairIdleState") {
+            return;
+        }
+    }
+    panic!("never seated: {:?}", states(&r, UTHGERD));
+}
+
 /// One found while still sitting down gets up too.
 #[test]
 #[ignore = "needs SKYRIM_DATA"]

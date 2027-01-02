@@ -3005,8 +3005,13 @@ impl Combat {
                         Some(flight(me.feet, player, way))
                     }
                     comer::Act::Nothing | comer::Act::Attack => {
-                        let armed = fighter.drawn || fighter.phase == Phase::Sheathing;
-                        (seated && armed).then_some(Order::Stand)
+                        // Also while it comes out or the clip that puts it
+                        // away ends: the graph would not sit down.
+                        let waits = seated
+                            && (fighter.drawn
+                                || matches!(fighter.phase, Phase::Drawing | Phase::Sheathing)
+                                || anim.as_deref().is_some_and(|a| a.sheathing()));
+                        waits.then_some(Order::Stand)
                     }
                 };
                 if order.is_some() || ai.combat(id).is_some() {
