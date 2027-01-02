@@ -55,6 +55,7 @@ mod common;
 mod controls;
 mod crafting;
 mod crime;
+mod deferred_kill;
 mod deleting;
 mod destruction;
 mod dialogue;
@@ -158,6 +159,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"CTRL", 1, controls),
     // References `Delete` was called on that something still holds.
     section!(b"DELE", 1, deleting),
+    // Actors whose death is held back.
+    section!(b"DKIL", 1, deferred_kill),
     section!(b"DLOG", 1, dialogue),
     section!(b"DSTR", 1, destruction),
     section!(b"FAVS", 1, favorites),

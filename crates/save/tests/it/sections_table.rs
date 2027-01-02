@@ -222,6 +222,12 @@ fn full_save() -> SaveGame {
         beast: true,
         eaten: vec![f(68)],
     };
+    // `DKIL`
+    rt.deferred_kills = vec![sky_runtime::deferred_kill::Deferred {
+        actor: f(69),
+        died: true,
+        killer: Some(f(70)),
+    }];
     // `CHAR`
     rt.character = sky_runtime::character::Character {
         look: Some(sky_runtime::character::Look {
@@ -743,6 +749,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
     (*b"DELE", 1, 14, 0x7e581804c3348fd9),
+    (*b"DKIL", 1, 10, 0xa8704b0e0b1317cf),
     (*b"DLOG", 1, 46, 0xcfdd0840772559e1),
     (*b"DSTR", 1, 18, 0x906a436446ecb03e),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),

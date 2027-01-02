@@ -1328,3 +1328,24 @@ fn kill_essential_is_not_native() {
         .expect("declared");
     assert!(!f.function.is_native());
 }
+
+#[test]
+fn a_deferred_kill_dies_when_it_ends() {
+    let (mut rt, _log) = booted();
+    let guard = || obj(GUARD, "Actor");
+    let player = rt.player();
+    call(&mut rt, guard(), "StartDeferredKill", vec![]);
+    rt.damage_health(gid(GUARD), Some(player), 1e30);
+    assert!(!rt.kill(gid(GUARD), Some(player)));
+    assert!(!rt.is_dead(gid(GUARD)));
+    assert!(rt.actor_value(gid(GUARD), "health") <= Some(0.0));
+    // Nothing heals a death that waits, and a save holds it.
+    rt.regenerate(30.0);
+    assert!(rt.actor_value(gid(GUARD), "health") <= Some(0.0));
+    let held = rt.snapshot().deferred_kills;
+    assert_eq!(held.len(), 1);
+    assert!(held[0].died && held[0].killer == Some(player));
+    call(&mut rt, guard(), "EndDeferredKill", vec![]);
+    assert!(rt.is_dead(gid(GUARD)));
+    assert!(rt.snapshot().deferred_kills.is_empty());
+}

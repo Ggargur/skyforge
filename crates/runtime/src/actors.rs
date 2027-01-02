@@ -110,6 +110,9 @@ pub(crate) struct ActorData {
     pub(crate) invulnerable: HashMap<GlobalFormId, bool>,
     /// References `Actor.AllowPCDialogue` changed.
     pub(crate) pc_dialogue: HashMap<GlobalFormId, bool>,
+    /// Actors in a deferred kill ([`crate::deferred_kill`]): the killer
+    /// of the death that waits, if one does.
+    pub(crate) deferred: BTreeMap<GlobalFormId, Option<Option<GlobalFormId>>>,
     /// References `Actor.SetNotShowOnStealthMeter` last set true.
     pub(crate) off_stealth_meter: BTreeSet<GlobalFormId>,
     /// Locations `Location.SetCleared` changed.
@@ -999,6 +1002,16 @@ impl State {
     /// Kills `actor` whatever its essential and protected flags (its head
     /// is off): as [`Self::kill`] otherwise. Returns whether it died now.
     pub fn die(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
+        if self.hold_death(actor, killer) {
+            // It reads as dead by its health, which the scripts ask.
+            if let Some(s) = self
+                .actor_values(actor)
+                .and_then(|v| v.entry(crate::actor_values::HEALTH))
+            {
+                s.damage = -s.maximum().max(0.0);
+            }
+            return false;
+        }
         if !self.set_dead(actor, true) {
             return false;
         }

@@ -193,6 +193,8 @@ pub struct RuntimeSnapshot {
     pub character: crate::character::Character,
     /// The player's switched race ([`crate::race_switch`]).
     pub race_switch: crate::race_switch::RaceSwitch,
+    /// Actors in a deferred kill ([`crate::deferred_kill`]).
+    pub deferred_kills: Vec<crate::deferred_kill::Deferred>,
     pub clock_game: f64,
     /// Unpaused real seconds and game hours update registrations count on.
     pub clock_real: f64,
@@ -783,6 +785,7 @@ impl Runtime {
             essential,
             protected,
             stats,
+            deferred,
             kill_keywords: _,
             packages,
             evaluate,
@@ -1034,6 +1037,7 @@ impl Runtime {
             books,
             character,
             race_switch,
+            deferred_kills: crate::deferred_kill::listed(deferred),
             clock_game: *clock_game,
             clock_real: *clock_real,
             combat_targets,
@@ -1521,6 +1525,7 @@ impl Runtime {
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
+        st.restore_deferred_kills(&snap.deferred_kills);
         st.race_switch = snap.race_switch.clone();
         st.race_switch.race = st.race_switch.race.filter(|&r| st.race_info(r).is_some());
         st.race_menu = false;

@@ -441,6 +441,7 @@ pub mod books;
 mod bound;
 pub mod breath;
 pub mod cell_resets;
+pub mod deferred_kill;
 pub mod character;
 pub mod race_switch;
 mod clearing;

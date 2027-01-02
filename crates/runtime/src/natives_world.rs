@@ -663,6 +663,10 @@ impl State {
     pub(crate) fn resurrect(&mut self, id: GlobalFormId) {
         self.set_dead(id, false);
         self.uneat(id);
+        // Still held, with no death waiting.
+        if let Some(d) = self.actors.deferred.get_mut(&id) {
+            *d = None;
+        }
         if let Some(v) = self.actor_values(id) {
             v.bleeding_out = false;
             v.stamina_wait = 0.0;
