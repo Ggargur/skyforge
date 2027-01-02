@@ -62,15 +62,7 @@ pub(crate) fn open(
             let rate = out.lock().map_or(0, |o| o.mixer.sample_rate());
             let _ = ready_tx.send(Ok(rate));
             let reopen = |out: &Arc<Mutex<Out>>| reopen(out, &failed);
-            watch(
-                stream,
-                &out,
-                &failed,
-                &flag,
-                &stats,
-                REOPEN_EVERY,
-                reopen,
-            );
+            watch(stream, &out, &failed, &flag, &stats, REOPEN_EVERY, reopen);
         })
         .map_err(|e| e.to_string());
     let thread = thread?;

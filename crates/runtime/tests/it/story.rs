@@ -1189,7 +1189,10 @@ fn a_load_sends_no_change_of_location() {
     enter(&mut rt, NOWHERE);
     rt.restore(&save);
     enter(&mut rt, AT_LOC_B);
-    assert!(!running(&rt, Q_ARRIVE), "the host says where the save had him");
+    assert!(
+        !running(&rt, Q_ARRIVE),
+        "the host says where the save had him"
+    );
 }
 
 #[test]

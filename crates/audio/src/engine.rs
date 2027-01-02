@@ -800,7 +800,11 @@ fn null_output(mut mixer: Mixer) -> Output {
         .name("audio-null".into())
         .spawn(move || {
             let rate = mixer.sample_rate();
-            run_realtime(rate, || flag.load(Ordering::Relaxed), |buf| mixer.render(buf));
+            run_realtime(
+                rate,
+                || flag.load(Ordering::Relaxed),
+                |buf| mixer.render(buf),
+            );
         })
         .expect("spawn audio null output");
     Output {

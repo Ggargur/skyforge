@@ -1500,7 +1500,10 @@ impl State {
         // The old bounty goes back as it was: it was counted, in the
         // infamy too, as it came; only the escape is new.
         let owed = self.crime.bounties.entry(s.faction).or_default();
-        owed.violent = owed.violent.saturating_add(s.bounty.violent).min(MAX_BOUNTY);
+        owed.violent = owed
+            .violent
+            .saturating_add(s.bounty.violent)
+            .min(MAX_BOUNTY);
         owed.nonviolent = (owed.nonviolent.saturating_add(s.bounty.nonviolent)).min(MAX_BOUNTY);
         self.count_bounty(s.faction, gold);
         self.push_crime_event(CrimeEvent::Escaped {
