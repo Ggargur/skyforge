@@ -22,6 +22,9 @@
 //! by its next; that a rune is left behind by a load door (as here, where
 //! the space left is dropped whole).
 //!
+//! An NPC that knows one casts it at its foe's feet
+//! ([`super::magic::SpellBook`]).
+//!
 //! Not done: the runes placed in dungeons (`PGRE` references), the Rune
 //! Master perk's range and the Light Foot perk.
 
@@ -134,6 +137,7 @@ pub(super) fn surface(
 ) -> Option<(Vec3, Vec3)> {
     let dir = dir.try_normalize()?;
     let range = (item.range * FEET).min(super::magic::MAX_SPELL_RANGE);
+    // A range that is no number reaches nothing.
     if !(range > 0.0 && from.is_finite()) {
         return None;
     }

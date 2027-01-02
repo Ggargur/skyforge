@@ -3786,6 +3786,20 @@ fn a_rune_waits_for_an_enemy_or_a_shot() {
     }
 }
 
+/// An NPC that knows a rune lays it at its foe's feet.
+#[test]
+fn an_npc_lays_a_rune_at_its_foes_feet() {
+    let mut a = arena(bare, Vec3::new(300.0, 0.0, 0.0));
+    a.collision = Some(flat());
+    a.rt.add_spell(a.npc, id(RUNE));
+    a.rt.set_actor_value(a.npc, "Magicka", 100.0);
+    a.rt.set_actor_value(a.npc, "Aggression", 2.0);
+    let player = a.rt.player();
+    a.run(8.0, |a, _| a.av(a.rt.player(), "Health") < 10_000.0);
+    assert!(a.av(player, "Health") < 10_000.0);
+    assert_eq!(a.av(a.npc, "Health"), 500.0);
+}
+
 /// A floor at 0.
 fn flat() -> CollisionWorld {
     let source: sky_physics::ModelSource = Arc::new(|p: &str| Err(format!("{p}: not found")));

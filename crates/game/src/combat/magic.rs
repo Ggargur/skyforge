@@ -311,10 +311,10 @@ impl SpellBook {
                     book.heal = Some(item);
                 }
             } else if item.hostile()
-                && matches!(
+                && (matches!(
                     item.delivery,
                     delivery::AIMED | delivery::TARGET_ACTOR | delivery::CONTACT
-                )
+                ) || super::runes::is_rune(rt, &item))
             {
                 book.offensive.push((item, Purse::Magicka));
             }
@@ -790,6 +790,8 @@ pub(super) fn reach_of_spell(rt: &Runtime, item: &MagicItem) -> f32 {
     let proj = item.projectile().and_then(|p| rt.spell_projectile(p));
     let ok = |r: f32| r.is_finite() && r > 0.0;
     let r = match item.delivery {
+        // A rune's `SPIT` range is in feet.
+        delivery::TARGET_LOCATION if proj.as_ref().is_some_and(|p| p.lays_rune()) => item.range * FEET,
         delivery::CONTACT => return TOUCH_REACH,
         delivery::SELF => return 0.0,
         _ => proj
