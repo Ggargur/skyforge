@@ -247,6 +247,9 @@ pub struct Cell<'a> {
     pub music: Option<FormRef>,
     /// `XOWN`: who owns the cell (an `NPC_` or a `FACT`).
     pub owner: Option<FormRef>,
+    /// `XRNK`: the faction rank the owner's members need, with a faction
+    /// owner.
+    pub owner_rank: Option<i32>,
     pub subrecords: Vec<Subrecord<'a>>,
     pub unknown: Vec<Unknown<'a>>,
 }
@@ -285,6 +288,7 @@ impl<'a> RecordView<'a> for Cell<'a> {
                 b"XCIM" => v.image_space = Some(parse(d, |c| c.form())?),
                 b"XCLW" => v.water_height = Some(parse(d, |c| c.f32())?),
                 b"XOWN" => v.owner = Some(parse(d, |c| c.form())?),
+                b"XRNK" => v.owner_rank = Some(parse(d, |c| c.i32())?),
                 b"XCWT" => v.water_type = Some(parse(d, |c| c.form())?),
                 b"XCLR" => v.regions = decode_form_array(d)?,
                 b"XCAS" => v.acoustic_space = Some(parse(d, |c| c.form())?),

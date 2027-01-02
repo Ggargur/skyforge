@@ -108,6 +108,7 @@ mod tether;
 mod thievery;
 mod time_skip;
 mod training;
+mod translations;
 mod traps;
 mod triggers;
 mod use_events;

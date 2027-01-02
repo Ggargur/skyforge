@@ -447,3 +447,49 @@ fn a_mipmapped_bc_texture_uploads_decoded_without_bc_support() {
     let c = &px[centre..centre + 4];
     assert!(c[0] > 2 * c[1].max(c[2]), "the quad is not red: {c:?}");
 }
+
+/// A mod's cube map where a flat texture belongs, and one that is no cube.
+#[test]
+#[ignore = "needs a GPU"]
+fn a_texture_of_the_wrong_kind_does_not_end_the_game() {
+    let mut rig = Rig::new();
+    let cube = |width: u32| {
+        let size = wgpu::Extent3d {
+            width,
+            height: 4,
+            depth_or_array_layers: 6,
+        };
+        TextureUpload {
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            view_formats: Vec::new(),
+            size,
+            dimension: wgpu::TextureDimension::D2,
+            view_dimension: wgpu::TextureViewDimension::Cube,
+            mip_level_count: 1,
+            levels: (0..6)
+                .map(|layer| UploadLevel {
+                    mip: 0,
+                    layer,
+                    size: wgpu::Extent3d {
+                        depth_or_array_layers: 1,
+                        ..size
+                    },
+                    bytes_per_row: ROW_ALIGN,
+                    rows_per_image: 4,
+                    data: vec![255; (ROW_ALIGN * 4) as usize],
+                })
+                .collect(),
+        }
+    };
+    assert!(rig.renderer.upload_texture("t/no.dds", &cube(8)).is_err());
+    rig.renderer
+        .upload_texture("t/cube.dds", &cube(4))
+        .expect("upload");
+    let scope = rig
+        .gpu
+        .device
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    assert!(rig.renderer.set_lod_noise(Some("t/cube.dds")));
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
+}

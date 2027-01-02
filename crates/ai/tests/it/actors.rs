@@ -1429,6 +1429,35 @@ pub(crate) fn chair_ai() -> (Ai, ActorSpec, Vec3) {
     (ai, s, chair)
 }
 
+/// A fight that got it off its chair leaves it where it ends: it walks back.
+#[test]
+fn after_a_fight_a_seated_actor_walks_back_to_its_seat() {
+    use sky_ai::Order;
+    let nav = floor_nav();
+    let (mut ai, s, chair) = chair_ai();
+    ai.add(s);
+    let mut ticks = 0;
+    while ai.actors()[0].using().is_none() {
+        tick_noon(&mut ai, &nav, chair, 1);
+        ticks += 1;
+        assert!(ticks < 60 * 60, "never sat");
+    }
+    let go = Order::Go {
+        goal: Vec3::new(1500.0, 1500.0, 0.0),
+        gait: Gait::Run,
+        tolerance: 32.0,
+        face: None,
+    };
+    ai.set_combat(gid(0x50), Some(go));
+    tick_noon(&mut ai, &nav, chair, 300);
+    ai.set_combat(gid(0x50), None);
+    let from = ai.actors()[0].feet();
+    assert!(from.distance(chair) > 300.0, "{from}");
+    tick_noon(&mut ai, &nav, chair, 2);
+    let at = ai.actors()[0].feet();
+    assert!(at.distance(from) < 50.0, "jumped from {from} to {at}");
+}
+
 /// Ticks `ai` at noon `n` times; the events.
 pub(crate) fn tick_noon(ai: &mut Ai, nav: &NavWorld, chair: Vec3, n: usize) -> Vec<AiEvent> {
     tick_at(ai, nav, chair, 12.0, n)

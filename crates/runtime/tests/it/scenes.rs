@@ -70,6 +70,11 @@ const T_HIT: u32 = 0x0100_1102;
 const I_A: u32 = 0x0100_1200;
 const I_B: u32 = 0x0100_1201;
 
+/// A line to say once, and the scene of it.
+const T_ONCE: u32 = 0x0100_1103;
+const I_ONCE: u32 = 0x0100_1203;
+const S_ONCE: u32 = 0x0100_0E13;
+
 const EQ: u8 = 0;
 const GET_STAGE_DONE: u16 = 59;
 
@@ -88,6 +93,8 @@ fn w(s: &str) -> Vec<u8> {
 }
 
 fn topic(id: u32, edid: &str, quest: u32, info: u32, line: &str) -> Vec<u8> {
+    // Say Once is a response flag.
+    let flags: u8 = if info == I_ONCE { 4 } else { 0 };
     let b = [
         sub(b"EDID", &zstr(edid)),
         sub(b"PNAM", &50.0f32.to_le_bytes()),
@@ -101,7 +108,7 @@ fn topic(id: u32, edid: &str, quest: u32, info: u32, line: &str) -> Vec<u8> {
     let mut t = vec![0u8; 24];
     t[12] = 1;
     let i = [
-        sub(b"ENAM", &[0, 0, 0, 0]),
+        sub(b"ENAM", &[flags, 0, 0, 0]),
         sub(b"TRDT", &t),
         sub(b"NAM1", &zstr(line)),
     ]
@@ -385,6 +392,7 @@ fn scene_plugin() -> Vec<u8> {
     let mut topics = topic(T_A, "SceneTopicA", Q_SCENES, I_A, "Did you see that?");
     topics.extend(topic(T_B, "SceneTopicB", Q_SCENES, I_B, "I did."));
     topics.extend(bark_topic(T_HIT, b"HIT_", Q_SCENES, "Ow!"));
+    topics.extend(topic(T_ONCE, "SceneOnce", Q_SCENES, I_ONCE, "Only now."));
     f.extend(group(*b"DIAL", 0, &topics));
 
     // Begin with the quest, stop it at the end; phase 0: A speaks, phase
@@ -449,6 +457,16 @@ fn scene_plugin() -> Vec<u8> {
         &[0],
         &[timer(0, 0.0), timer(1, 5.0), say(0, 2, T_A)],
         Some(completion_fragment()),
+        &[],
+    );
+    let once = scene(
+        S_ONCE,
+        Q_SCENES,
+        0,
+        &[(vec![], vec![])],
+        &[0],
+        &[say(0, 0, T_ONCE)],
+        None,
         &[],
     );
     let waits = scene(
@@ -573,6 +591,7 @@ fn scene_plugin() -> Vec<u8> {
             gated,
             later,
             staged,
+            once,
             after,
             waits,
             ready,
@@ -1507,4 +1526,21 @@ fn the_condition_is_in_scene_asks_the_playing_scenes() {
     assert!(!rt.conditions_pass(rt.player(), &in_scene));
     assert!(rt.stop_scene(own(S_TALK)));
     assert!(!rt.conditions_pass(own(A), &in_scene));
+}
+
+/// A save runs the end fragment of a line being said only when the load
+/// will not say that line over.
+#[test]
+fn a_scene_line_is_said_again_after_a_load_unless_it_is_said_once() {
+    let mut rt = fresh();
+    assert!(rt.start_quest(own(Q_SCENES)));
+    rt.run_ops(1_000_000);
+    assert!(rt.stop_scene(own(S_TALK)));
+    for (scene, again) in [(S_STAGED, true), (S_ONCE, false)] {
+        assert!(rt.start_scene(own(scene), false));
+        secs(&mut rt, 0.1);
+        let line = rt.take_say_requests().remove(0);
+        let info = line.lines[0].info;
+        assert_eq!(rt.said_again_after_load(line.id, info), again);
+    }
 }

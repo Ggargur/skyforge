@@ -939,6 +939,9 @@ impl Runtime {
                     self.send_location_change(actor, from, to);
                     lock(&self.shared).story_location_change(actor, from, to);
                 }
+                Command::Translation { reference, event } => {
+                    self.send_events(reference, &[event]);
+                }
                 Command::CellMoved {
                     reference,
                     attached,
@@ -1312,7 +1315,11 @@ impl Runtime {
         if !menu_mode {
             st.update_scenes(real.as_secs_f32().min(60.0), &self.vm);
             st.burn(real.as_secs_f32());
+            let moved = st.step_translations(real.as_secs_f64().min(60.0));
             drop(st);
+            for (reference, event) in moved {
+                self.send_events(reference, &[event]);
+            }
             self.sync_destruction();
         }
     }

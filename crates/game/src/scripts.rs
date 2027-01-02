@@ -529,6 +529,44 @@ impl Table {
         changed
     }
 
+    /// Moves what is shown of `id` to `placement` where it is: nothing is
+    /// taken out and added again ([`Runtime::take_translated`]).
+    fn slide(&mut self, id: GlobalFormId, placement: Placement, scene: &mut dyn SceneSink) {
+        let Some(e) = self.entries.get_mut(&id) else {
+            return;
+        };
+        // An actor is the AI's to move, and what is hidden has nothing to.
+        if let (Some(d), Some(old)) = (&e.draw, e.shown)
+            && d.actor.is_none()
+        {
+            let to = model_matrix(&Transform {
+                position: placement.position,
+                rotation: placement.angle,
+                scale: d.transform.scale,
+            });
+            if to != old {
+                // One still waiting to go in goes in at the new place.
+                let waits = |a: &&mut (u64, Instance)| a.0 == id.0 && a.1.transform == old;
+                match self.add.iter_mut().find(waits) {
+                    Some(a) => a.1.transform = to,
+                    None => scene.move_reference(id.0, &d.model, old, to),
+                }
+                e.shown = Some(to);
+                e.moved = None;
+            }
+        }
+        if let (Some(base), Some(o), Some(_)) = (e.light, e.origin, e.lit) {
+            let want = Some(PointLight {
+                position: base.position + Vec3::from(placement.position) - o,
+                ..base
+            });
+            if want != e.lit {
+                e.lit = want;
+                self.lights_dirty = true;
+            }
+        }
+    }
+
     /// Whether the visitor `id` lies loose in another cell than the one
     /// that shows it.
     fn left_its_cell(&self, rt: &Runtime, id: GlobalFormId) -> bool {
@@ -1835,6 +1873,12 @@ impl ScriptHost {
         true
     }
 
+    /// The `CELL` record `id` is listed under.
+    pub fn cell_of(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let e = self.table.entries.get(&id)?;
+        self.table.cell_ids.get(&e.cell).copied()
+    }
+
     /// A visitor ([`ScriptHost::visit`]) left: its instance goes at the
     /// next frame and it gets the unload events. Nothing for a reference
     /// that is not visiting.
@@ -1944,6 +1988,7 @@ impl ScriptHost {
                 }
             }
             noted("script changes", 0, || self.apply_changes());
+            noted("translations", 0, || self.slide_translated(scene));
         }
         // What moves in the world stands still in a menu.
         let world_dt = if self.menu_mode {
@@ -2257,6 +2302,18 @@ impl ScriptHost {
         }
     }
 
+    /// Moves what translations moved.
+    fn slide_translated(&mut self, scene: &mut dyn SceneSink) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+        for id in rt.take_translated() {
+            if let Some(placement) = rt.placement(id) {
+                self.table.slide(id, placement, scene);
+            }
+        }
+    }
+
     /// The load door `door` was gone through by someone else: heard like a
     /// door that swings open, while it is shown.
     pub fn sound_load_door(&mut self, door: GlobalFormId) {
@@ -2415,6 +2472,7 @@ impl ScriptHost {
         }
         if by == rt.player() {
             rt.break_invisibility(by);
+            rt.end_ethereal(by);
         }
         let a = rt.activate(target, Some(by));
         self.stats.activations += 1;

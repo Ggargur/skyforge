@@ -433,7 +433,8 @@ impl<A: AudioOut> Session<A> {
             .ai
             .as_ref()
             .is_some_and(|a| a.driver.combat.in_killmove(me));
-        if paired && self.furniture.seated.is_some() {
+        // Getting up too: the exit clip would go on placing him.
+        if paired && (self.furniture.seated.is_some() || self.furniture.getting_up.is_some()) {
             self.forget_furniture();
         }
     }

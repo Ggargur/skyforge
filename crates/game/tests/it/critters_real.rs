@@ -56,6 +56,20 @@ fn the_insects_by_the_riverwood_bridge_appear_are_caught_and_do_not_pile_up() {
     eprintln!("{first} made references, {} critters shown", critters.len());
     assert!(!critters.is_empty(), "no moth or butterfly appears");
 
+    // They fly: `TranslateTo` moves them.
+    let places = |r: &mut Headless| -> Vec<Option<[f32; 3]>> {
+        let rt = r.session.runtime_mut().expect("a runtime");
+        critters.iter().map(|&i| rt.position(i)).collect()
+    };
+    let was = places(&mut r);
+    r.wait(900);
+    let moved = (was.iter().zip(places(&mut r)))
+        .filter(|(a, b)| b.is_some() && **a != *b)
+        .count();
+    eprintln!("{moved} of {} moved", critters.len());
+    assert!(moved > 0, "no critter moves");
+    let critters = made(&mut r).1;
+
     let before = carried(&mut r);
     let rt = r.session.runtime_mut().expect("a runtime");
     let (caught, player) = (critters[0], rt.player());

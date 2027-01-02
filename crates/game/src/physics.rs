@@ -515,6 +515,33 @@ impl SceneSink for PhysicsSink<'_> {
         self.scene.add_references(refs);
     }
 
+    fn move_reference(&mut self, key: u64, model: &str, from: Mat4, to: Mat4) {
+        if let Some(w) = self.world.as_deref_mut() {
+            // A body it had is a static one from now on: its overlay goes
+            // and the instance is drawn again.
+            let bodies = w.move_reference(key, to);
+            if !bodies.is_empty() {
+                for body in bodies {
+                    self.scene.remove_moving(body);
+                }
+                self.scene.add_references(vec![(
+                    key,
+                    Instance {
+                        actor: None,
+                        model: model.to_owned(),
+                        transform: to,
+                        emittance: None,
+                        alternate: None,
+                        water: None,
+                        still: true,
+                    },
+                )]);
+                return;
+            }
+        }
+        self.scene.move_reference(key, model, from, to);
+    }
+
     fn remove_references(&mut self, refs: &[(u64, String, Mat4)]) {
         let Some(w) = self.world.as_deref_mut() else {
             self.scene.remove_references(refs);
@@ -954,6 +981,7 @@ impl Rig {
     /// As [`Rig::hold_at`], with the feet on the ground: the AI walks
     /// the player, which does not fall.
     pub fn stand_at(&mut self, feet: Vec3) {
+        self.jump_pending = false;
         self.player.stand_at(feet);
         self.follow_player(feet);
     }

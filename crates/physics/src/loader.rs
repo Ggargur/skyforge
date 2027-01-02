@@ -2,6 +2,7 @@
 //! frame never waits on a NIF read or a BVH build.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -66,6 +67,8 @@ pub(crate) struct Loader {
     jobs: Option<Sender<Job>>,
     done: Receiver<Done>,
     workers: Vec<JoinHandle<()>>,
+    /// Set on drop, so that quitting waits only for the loads under way.
+    stop: Arc<AtomicBool>,
 }
 
 type Cache = Arc<Mutex<HashMap<String, Arc<ModelCollision>>>>;
@@ -136,6 +139,7 @@ impl Loader {
         let (job_tx, job_rx) = channel::<Job>();
         let (done_tx, done_rx) = channel();
         let job_rx = Arc::new(Mutex::new(job_rx));
+        let stop = Arc::new(AtomicBool::new(false));
         let cache: Cache = Arc::new(Mutex::new(HashMap::new()));
         let workers = (0..threads.max(1))
             .map(|_| {
@@ -143,6 +147,7 @@ impl Loader {
                 let tx = done_tx.clone();
                 let source = Arc::clone(&source);
                 let cache = Arc::clone(&cache);
+                let stop = Arc::clone(&stop);
                 std::thread::spawn(move || {
                     loop {
                         let job = match rx.lock() {
@@ -150,6 +155,10 @@ impl Loader {
                             Err(_) => return,
                         };
                         let Ok(job) = job else { return };
+                        // Dropped: what is still queued is not worth loading.
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
                         if tx.send(run(job, &source, &cache, layers)).is_err() {
                             return;
                         }
@@ -161,6 +170,7 @@ impl Loader {
             jobs: Some(job_tx),
             done: done_rx,
             workers,
+            stop,
         }
     }
 
@@ -185,6 +195,7 @@ impl Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         self.jobs = None;
         for w in self.workers.drain(..) {
             let _ = w.join();
