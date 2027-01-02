@@ -1759,6 +1759,8 @@ pub struct AiDriver {
     aliases: AliasPackages,
     /// Navmeshes added by each cell.
     cells: HashMap<GlobalFormId, Vec<GlobalFormId>>,
+    /// The actors each cell's last read listed.
+    read: HashMap<GlobalFormId, std::collections::HashSet<GlobalFormId>>,
     /// Draw scale of each actor.
     scales: HashMap<GlobalFormId, f32>,
     /// Each actor's draw key ([`actor_key`]), made once.
@@ -1880,6 +1882,7 @@ impl AiDriver {
             seat_events: Vec::new(),
             aliases: AliasPackages::default(),
             cells: HashMap::new(),
+            read: HashMap::new(),
             scales: HashMap::new(),
             keys: HashMap::new(),
             animators: HashMap::new(),
@@ -2438,7 +2441,12 @@ impl AiDriver {
         self.door_use.set_cell(c.cell, c.inner_doors);
         let keep: std::collections::HashSet<GlobalFormId> =
             c.actors.iter().map(|a| a.spec.reference).collect();
-        self.drop_actors(|a| a.cell == Some(c.cell) && !keep.contains(&a.reference));
+        // Only one the last read listed can be left out of this one: one
+        // that walked in, or was made at play, was never in the records.
+        let was = self.read.insert(c.cell, keep.clone()).unwrap_or_default();
+        self.drop_actors(|a| {
+            a.cell == Some(c.cell) && was.contains(&a.reference) && !keep.contains(&a.reference)
+        });
         for a in c.actors {
             let (reference, weight) = (a.spec.reference, a.recipe.as_ref().map(|r| r.weight));
             self.add_actor(a.spec, a.scale, a.project, a.gear);
@@ -2545,6 +2553,7 @@ impl AiDriver {
             self.ai.furniture.remove_cell(cell);
             self.door_use.remove_cell(cell);
         }
+        self.read.clear();
         let actors: Vec<GlobalFormId> = self.ai.actors().iter().map(|a| a.reference).collect();
         for r in actors {
             self.remove_actor(r);
@@ -2650,6 +2659,7 @@ impl AiDriver {
     /// does not change, bounded by the references packages name).
     pub fn remove_cell(&mut self, cell: GlobalFormId) {
         self.drop_navmeshes(cell);
+        self.read.remove(&cell);
         self.ai.furniture.remove_cell(cell);
         self.door_use.remove_cell(cell);
         self.drop_actors(|a| a.cell == Some(cell));
@@ -4005,6 +4015,31 @@ mod tests {
         assert!(d.ai.actor(GlobalFormId::new(0, 0x20)).is_none());
         assert!(d.ai.actor(GlobalFormId::new(0, 0x21)).is_some());
         assert_eq!(d.scales.len(), 1);
+    }
+
+    #[test]
+    fn one_that_walked_on_goes_with_the_cell_it_is_in() {
+        let [added, entered] = [0x10, 0x11].map(|n| GlobalFormId::new(0, n));
+        let id = GlobalFormId::new(0, 0x20);
+        let mut d = AiDriver::new(AiConfig::default());
+        let cell = |cell, actors| CellAi {
+            disabled: Vec::new(),
+            cell,
+            navmeshes: Vec::new(),
+            actors,
+            doors: Vec::new(),
+            furniture: Vec::new(),
+            inner_doors: Vec::new(),
+        };
+        d.add_cell(cell(added, vec![CellActor::bare(spec(0x20, added), 1.0)]));
+        d.ai.set_cell(id, entered);
+        d.remove_cell(added);
+        assert!(d.ai.actor(id).is_some(), "the cell it left");
+        // Reading the one it is in, which does not list it, keeps it.
+        d.add_cell(cell(entered, Vec::new()));
+        assert!(d.ai.actor(id).is_some(), "the read of the cell it is in");
+        d.remove_cell(entered);
+        assert!(d.ai.actor(id).is_none());
     }
 
     #[test]

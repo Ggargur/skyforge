@@ -567,6 +567,15 @@ impl State {
 
     // --------------------------------------------------- worn magic
 
+    /// The worn enchantments of `actor` once more: what ended its effects
+    /// (death, `Reset`) left them listed as on.
+    pub(crate) fn put_worn_again(&mut self, actor: GlobalFormId) {
+        for e in self.crafting.worn.remove(&actor).unwrap_or_default() {
+            self.dispel_spell(actor, e);
+        }
+        self.sync_worn_enchantments(actor);
+    }
+
     /// Puts on `actor` the enchantments of the apparel it wears, and
     /// takes off those of what it no longer wears.
     pub fn sync_worn_enchantments(&mut self, actor: GlobalFormId) {

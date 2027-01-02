@@ -111,6 +111,8 @@ struct Current {
     wait: Wait,
     /// The text of the line being said, for when its voice fails.
     text: String,
+    /// Its end fragment has run already ([`Conversation::settle`]).
+    done: bool,
 }
 
 /// The timing of a conversation (see the module docs).
@@ -187,7 +189,11 @@ impl Conversation {
     pub fn say(&mut self, lines: Vec<Spoken>) {
         self.queue = lines.into();
         self.listening = false;
+        // What was settled is only the line being said and those it
+        // replaces: the new ones end as any.
+        let settled = std::mem::take(&mut self.settled);
         if let Some(c) = self.current.as_mut() {
+            c.done |= settled;
             // The line being said is cut by the next update.
             c.rest.clear();
             c.wait = Wait::Timer(0.0);
@@ -246,7 +252,10 @@ impl Conversation {
         if std::mem::replace(&mut self.settled, true) {
             return Vec::new();
         }
-        self.unsaid()
+        let done = self.current.as_ref().is_some_and(|c| c.done);
+        let mut lines = self.unsaid();
+        lines.drain(..usize::from(done));
+        lines
     }
 
     /// The responses not said to the end, the one being said first.
@@ -295,7 +304,7 @@ impl Conversation {
                 // A response cut short (the queue was replaced under it)
                 // has ended all the same: its fragment sets quest stages.
                 let goodbye = c.line.goodbye;
-                if !self.settled {
+                if !self.settled && !c.done {
                     steps.push(Step::Ended(c.line));
                 }
                 if goodbye {
@@ -310,6 +319,7 @@ impl Conversation {
                         rest: s.said.into(),
                         wait: Wait::Timer(0.0),
                         text: String::new(),
+                        done: false,
                     });
                 }
                 None if self.leaving => {
@@ -480,6 +490,26 @@ mod tests {
             assert!(!steps.iter().any(|s| matches!(s, Step::Ended(_))));
             assert!(c.is_closed());
         }
+    }
+
+    /// A save settles the line being said; the answers after it still end.
+    #[test]
+    fn what_is_said_after_a_settled_line_ends_too() {
+        let one = |n| vec![spoken(n, false, &[("Hm.", None)])];
+        let mut c = Conversation::new(gid(0x14), one(1));
+        c.update(0.0);
+        assert_eq!(c.settle(), [line(1, false)]);
+        c.say(one(2));
+        assert_eq!(c.settle(), [line(2, false)]);
+        c.say(one(3));
+        let mut steps = c.update(0.0);
+        steps.extend(c.update(60.0));
+        let ended = |s: &Step| matches!(s, Step::Ended(l) if *l == line(3, false));
+        assert!(steps.iter().any(ended), "{steps:?}");
+        assert_eq!(
+            steps.iter().filter(|s| matches!(s, Step::Ended(_))).count(),
+            1
+        );
     }
 
     #[test]
