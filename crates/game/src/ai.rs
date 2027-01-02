@@ -3228,6 +3228,15 @@ impl AiDriver {
             // move at; the clips' own pace then moves it
             // ([`Animator::pace`]).
             anim.advance(a.feet(), a.yaw(), a.drive_speed(), a.pose(), dt, due);
+            if let (Some(rt), Some(tree)) = (runtime, self.idles.as_deref()) {
+                let stands = a.pose().is_some_and(|p| p.0 == MarkerUse::Stand);
+                let plays = near && stands && !rt.is_dead(a.reference);
+                let at = a.using().filter(|_| plays).and_then(|s| {
+                    let f = self.ai.furniture.get(s.furniture)?;
+                    Some((s.furniture, f.list.as_ref()?, f.wait))
+                });
+                crate::marker_idles::step(anim, rt, tree, a.reference, at, dt);
+            }
             // A lever's or a chain's clip leaves its user standing.
             if due && a.using().is_some() && anim.stood_up() {
                 over.push(a.reference);

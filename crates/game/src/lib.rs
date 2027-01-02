@@ -55,6 +55,7 @@ mod loose;
 pub mod magic_menu;
 pub mod main_menu;
 pub mod map_markers;
+mod marker_idles;
 pub mod movement_types;
 pub mod names;
 mod object_sequences;

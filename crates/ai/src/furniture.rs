@@ -315,6 +315,21 @@ pub struct Furniture {
     pub keywords: Vec<GlobalFormId>,
     /// Idle markers: seconds a user stays (`IDLT`; 0: the user's choice).
     pub wait: f32,
+    /// Idle markers: what their users play.
+    pub list: Option<MarkerIdles>,
+}
+
+/// The idles of an idle marker (`IDLM`: `IDLF` and `IDLA`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MarkerIdles {
+    /// The `IDLE` forms, as listed.
+    pub idles: Vec<GlobalFormId>,
+    /// "Run In Sequence", else one at random.
+    pub sequence: bool,
+    /// "Do Once": each is played only once.
+    pub once: bool,
+    /// "Ignored by Sandbox": a sandbox does not find the marker.
+    pub ignored_by_sandbox: bool,
 }
 
 impl Furniture {
@@ -361,6 +376,7 @@ impl Furniture {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }
     }
 
@@ -380,6 +396,7 @@ impl Furniture {
             perch: false,
             keywords: Vec::new(),
             wait,
+            list: None,
         }
     }
 
@@ -694,6 +711,7 @@ mod tests {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         };
         let cell = GlobalFormId::new(0, 0x100);
         let (a, b) = (GlobalFormId::new(0, 0x77), GlobalFormId::new(0, 0x78));
@@ -730,6 +748,7 @@ mod tests {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         };
         set.set_cell(gid(0x100), vec![block]);
         let suits = |marker, has: Option<u32>| {
@@ -882,6 +901,7 @@ mod tests {
                 perch: false,
                 keywords: Vec::new(),
                 wait: 0.0,
+                list: None,
             }],
         );
         let seat = Seat {
@@ -1111,6 +1131,7 @@ mod tests {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         };
         set.set_cell(gid(0x100), vec![chair(1, 100.0), chair(2, 300.0)]);
         let sit = |_: &Furniture, m: &Marker| m.kind == MarkerUse::Sit;

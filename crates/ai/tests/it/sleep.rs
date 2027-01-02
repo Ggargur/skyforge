@@ -22,6 +22,7 @@ fn sleeper() -> (Ai, sky_ai::ActorSpec) {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     let mut s = spec(Vec3::new(400.0, 400.0, 0.0));
