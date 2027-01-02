@@ -1671,6 +1671,9 @@ impl Combat {
         }
         let range = reach_of_spell(rt, item);
         let object = (!rt.is_living_kind(d.caster)).then_some(d.caster);
+        if !item.makes_invisible() {
+            rt.break_invisibility(d.caster);
+        }
         let reanimates = |e: &ItemEffect| e.def.archetype == archetype::REANIMATE;
         if item.delivery != delivery::SELF && item.effects.iter().any(reanimates) {
             let along = d.dir.normalize_or(Vec3::X);

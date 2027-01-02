@@ -198,11 +198,22 @@ fn still(rt: &Runtime, id: GlobalFormId) -> bool {
 /// `Actor.SetAlpha` says the player always stays partly visible;
 /// TODO(unverified): how much.
 const PLAYER_LEAST_ALPHA: f32 = 0.1;
+/// The player's own alpha while invisible.
+const INVISIBLE_ALPHA: f32 = 0.2;
 
 /// The actors scripts left see-through (`Actor.SetAlpha`), by the keys
 /// they are drawn under: the player's body and arms both.
 fn actor_alphas(rt: &Runtime) -> Vec<(String, f32)> {
     let mut out = Vec::new();
+    // TODO(unverified): how faint; the original draws a shimmer.
+    for actor in rt.invisible_actors() {
+        if actor == rt.player() {
+            out.push((PLAYER_KEY.to_owned(), INVISIBLE_ALPHA));
+            out.push((VIEW_MODEL_KEY.to_owned(), INVISIBLE_ALPHA));
+        } else {
+            out.push((actor_key(actor), 0.0));
+        }
+    }
     for b in rt.bodies().into_iter().filter(|b| b.alpha < 1.0) {
         if b.actor == rt.player() {
             let alpha = b.alpha.max(PLAYER_LEAST_ALPHA);

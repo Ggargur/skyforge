@@ -3824,10 +3824,16 @@ impl Combat {
             self.stealth.told_blocking = self.player.blocking;
             rt.set_blocking(id, self.player.blocking);
         }
-        let weight = self
+        let weight: f32 = self
             .gear
             .get(&id)
             .map_or(0.0, |g| g.armor.iter().map(|a| a.weight).sum());
+        // Muffle takes its share of the armor's weight from the noise
+        // (UESP "Skyrim:Muffle (effect)",
+        // <https://en.uesp.net/wiki/Skyrim:Muffle_(effect)>).
+        let muffle = rt.actor_value(id, "movementnoisemult").unwrap_or(0.0);
+        let weight = weight * (1.0 - muffle.clamp(0.0, 1.0));
+        let invisible = rt.magic_flags(id).invisible;
         let none = [None, None];
         let light = self.player.light.unwrap_or(detection::DEFAULT_LIGHT);
         self.stealth.sneaker = detection::Sneaker {
@@ -3845,6 +3851,7 @@ impl Combat {
             ),
             weight,
             noise_mult: rt.perk_value(id, ep::MOD_DETECTION_MOVEMENT, 1.0, none),
+            invisible,
         };
     }
 
@@ -4464,6 +4471,7 @@ impl Combat {
         target: GlobalFormId,
         (swing, power, hands): (Swing, bool, &[usize]),
     ) -> Option<Blow> {
+        rt.break_invisibility(attacker);
         let me = Self::spot(ai, scales, attacker)?;
         let foe = Self::spot_of(ai, scales, player, target)?;
         let reach = self.swing_reach(rt, attacker, swing) * me.scale;
@@ -5430,6 +5438,7 @@ impl Combat {
             power,
             self.config.damage_range(true),
         );
+        rt.break_invisibility(player);
         let left = rt.item_count(player, ammo.form);
         let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
         Ok(Shot {

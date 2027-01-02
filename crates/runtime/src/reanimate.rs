@@ -54,6 +54,17 @@ impl State {
 }
 
 impl Runtime {
+    /// See [`State::break_invisibility`].
+    pub fn break_invisibility(&mut self, actor: GlobalFormId) {
+        crate::natives::lock(&self.shared).break_invisibility(actor);
+    }
+
+    /// The actors with an invisibility on them.
+    pub fn invisible_actors(&self) -> Vec<GlobalFormId> {
+        let st = crate::natives::lock(&self.shared);
+        st.magic.unseen.values().copied().collect()
+    }
+
     /// The raised actors and who each serves, by actor.
     pub fn raised(&self) -> Vec<(GlobalFormId, GlobalFormId)> {
         let st = crate::natives::lock(&self.shared);

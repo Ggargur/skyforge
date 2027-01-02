@@ -160,3 +160,40 @@ fn bound_weapons_take_the_casting_hand_and_leave_nothing_behind() {
     }
     assert_eq!(count(&mut r, BOUND_BOW_WEAPON), 0);
 }
+
+#[test]
+#[ignore = "needs the game data"]
+fn invisibility_hides_across_a_load_until_a_swing() {
+    const INVISIBILITY: u32 = 0x0002_7EB6;
+    const MUFFLE: u32 = 0x0008_F3EB;
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(60);
+    r.console("tgm");
+    cast(&mut r, MUFFLE, HAND_RIGHT);
+    cast(&mut r, INVISIBILITY, HAND_RIGHT);
+    let flags = |r: &mut Headless| {
+        let rt = r.session.runtime_mut().expect("a runtime");
+        let me = rt.player();
+        let muffle = rt.actor_value(me, "movementnoisemult").unwrap_or(0.0);
+        (rt.magic_flags(me).invisible, muffle)
+    };
+    assert_eq!(flags(&mut r), (true, 1.0));
+    let hidden = |r: &Headless| {
+        let ai = r.session.ai().expect("the AI");
+        ai.driver.combat.sneaker().invisible
+    };
+    assert!(hidden(&r), "detection knows");
+    r.quicksave();
+    r.quickload();
+    r.wait(60);
+    assert!(flags(&mut r).0, "still hidden after the load");
+    // Bare fists: the first press draws them, the next swings.
+    let rt = r.session.runtime_mut().expect("a runtime");
+    let me = rt.player();
+    rt.equip_spell(me, HAND_RIGHT, None);
+    act(&mut r, Act::Attack, 90);
+    act(&mut r, Act::Attack, 30);
+    assert!(!flags(&mut r).0, "shown by the swing");
+}

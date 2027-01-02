@@ -561,6 +561,11 @@ impl MagicItem {
         self.main_effect().and_then(|e| e.def.skill)
     }
 
+    pub fn makes_invisible(&self) -> bool {
+        let unseen = |e: &ItemEffect| e.def.archetype == archetype::INVISIBILITY;
+        self.effects.iter().any(unseen)
+    }
+
     pub fn hostile(&self) -> bool {
         self.effects.iter().any(|e| e.def.hostile())
     }
@@ -674,6 +679,7 @@ pub struct MagicFlags {
     pub frenzied: bool,
     /// A light spell is on it.
     pub light: bool,
+    pub invisible: bool,
 }
 
 /// Something the game has to do for an effect.
@@ -804,6 +810,9 @@ pub(crate) struct MagicData {
     /// The raised, by actor: an index of the Reanimate effects in
     /// `active` ([`crate::reanimate`]).
     pub(crate) raised: BTreeMap<GlobalFormId, Raised>,
+    /// The invisibility effects: the actor by effect id, an index of
+    /// `active`.
+    pub(crate) unseen: BTreeMap<u32, GlobalFormId>,
     /// Actors whose abilities were applied.
     pub(crate) abilities: HashSet<GlobalFormId>,
     /// The spells in an actor's hands: left, right.
@@ -862,6 +871,7 @@ impl MagicData {
         }
         self.dual_casting.remove(&id);
         self.raised.remove(&id);
+        self.unseen.retain(|_, a| *a != id);
         self.abilities.remove(&id);
         self.hands.remove(&id);
         self.poisons.remove(&id);
@@ -946,6 +956,7 @@ impl MagicData {
             bound,
             // Made again from the effects.
             raised: _,
+            unseen: _,
             objects: _,
             // Dealt with within the frame.
             to_start: _,
@@ -1005,6 +1016,7 @@ impl State {
         m.poisons.clear();
         m.objects.clear();
         m.raised.clear();
+        m.unseen.clear();
         m.to_start.clear();
         m.to_finish.clear();
         m.ended.clear();
@@ -1044,6 +1056,9 @@ impl State {
                 };
                 seen.insert(e.id);
                 last = last.max(e.id);
+                if def.archetype == archetype::INVISIBILITY {
+                    self.magic.unseen.insert(e.id, *target);
+                }
                 if def.archetype == archetype::REANIMATE
                     && *target != self.player
                     && let Some(caster) = e.caster
@@ -1903,6 +1918,7 @@ impl State {
                 Some(archetype::DEMORALIZE | archetype::TURN_UNDEAD) => f.afraid = true,
                 Some(archetype::FRENZY) => f.frenzied = true,
                 Some(archetype::LIGHT) => f.light = true,
+                Some(archetype::INVISIBILITY) => f.invisible = true,
                 _ => {}
             }
         }
@@ -2187,6 +2203,14 @@ impl State {
         if !ability {
             self.ensure_abilities(c.target);
         }
+        // Drinking another potion shows the drinker (UESP
+        // "Skyrim:Invisibility (effect)").
+        if c.item.kind == MagicKind::Potion
+            && c.caster == Some(c.target)
+            && !c.item.makes_invisible()
+        {
+            self.break_invisibility(c.target);
+        }
         let mut hit_sent = false;
         let mut changed = false;
         let own = !ability && c.caster == Some(c.target) && c.item.cast_by_hand();
@@ -2330,6 +2354,9 @@ impl State {
                     corpse: c.target,
                     limit,
                 });
+            }
+            if fresh && def.archetype == archetype::INVISIBILITY {
+                self.magic.unseen.insert(self.magic.next_id, c.target);
             }
             if fresh
                 && def.archetype == archetype::BOUND_WEAPON
@@ -2655,6 +2682,7 @@ impl State {
         self.magic.built.remove(&e.id);
         self.magic.dual_effects.remove(&e.id);
         self.raise_ended(e.id);
+        self.magic.unseen.remove(&e.id);
         self.unbind_weapon(e.id);
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
@@ -2821,6 +2849,16 @@ impl State {
             self.recompute_temporary(actor);
         }
         ended.len()
+    }
+
+    /// Ends the invisibility on `actor`: it activated, attacked or used
+    /// magic (UESP "Skyrim:Invisibility (effect)",
+    /// <https://en.uesp.net/wiki/Skyrim:Invisibility_(effect)>).
+    pub(crate) fn break_invisibility(&mut self, actor: GlobalFormId) {
+        if self.magic.unseen.values().any(|&a| a == actor) {
+            let unseen: Vec<u32> = self.magic.unseen.keys().copied().collect();
+            self.dispel_where(actor, |e| unseen.contains(&e.id));
+        }
     }
 
     /// `DispelSpell`: ends what `spell` put on `actor`; true when there
