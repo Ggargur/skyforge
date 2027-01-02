@@ -1,11 +1,12 @@
-//! Critical hits: a weapon's blow or arrow that does extra damage.
+//! Critical hits: a weapon's blow or arrow of the player's that does extra
+//! damage.
 //!
-//! - The chance, in percent: the attacker's `CritChance` actor value
-//!   (Valdr's Lucky Dagger fortifies it), then its perks on "Calculate My
-//!   Critical Hit Chance" (Bladesman, Deep Wounds, Critical Shot), times
-//!   the weapon's `CRDT` "% Mult". Without perks the player's is zero,
-//!   and a weapon with a "% Mult" of zero never does (CK wiki "Perk Entry
-//!   Point" and "Weapons").
+//! - The chance, in percent: the `CritChance` actor value (no magic effect
+//!   of the masters changes it), then the perks on "Calculate My Critical
+//!   Hit Chance" (Bladesman, Deep Wounds, Critical Shot, and the player's
+//!   own for Valdr's Lucky Dagger), times the weapon's `CRDT` "% Mult".
+//!   Without perks the player's is zero, and a weapon with a "% Mult" of
+//!   zero never does (CK wiki "Perk Entry Point" and "Weapons").
 //! - The damage: the `CRDT` damage through "Calculate My Critical Hit
 //!   Damage". Skill, tempering, power and sneak attacks add nothing to it
 //!   (UESP "Skyrim:Damage", "Critical Strikes"), and armor does not take
@@ -15,8 +16,9 @@
 //!   only on one the blow killed (CK wiki "Weapons"). No weapon of the
 //!   masters has one.
 //!
-//! Everybody crits by its own perks. UESP "Skyrim:Riekling" says only the
-//! player can; TODO(unverified). Also unverified: that a block and the
+//! Only the player crits: the masters give many others the perks, but UESP
+//! "Skyrim:Riekling" says of one of them that the perk does nothing, as
+//! nobody but the player can. TODO(unverified): that a block and the
 //! difficulty scale the extra damage as they do the rest, and the order
 //! of the actor value and the perks. The masters name no sound or blood of
 //! its own for a critical hit, so there is none.
@@ -44,7 +46,8 @@ impl Critical {
 }
 
 impl Combat {
-    /// Rolls a critical hit of `attacker`'s `source` on `target`.
+    /// Rolls a critical hit of `attacker`'s `source` on `target`; None for
+    /// anybody but the player.
     pub(super) fn critical(
         &self,
         rt: &mut Runtime,
@@ -52,6 +55,9 @@ impl Combat {
         target: GlobalFormId,
         source: Option<GlobalFormId>,
     ) -> Option<Critical> {
+        if attacker != rt.player() {
+            return None;
+        }
         let info = &self.gear.get(&attacker)?.held(source)?.info;
         let tabs = [source, Some(target)];
         let av = rt.actor_value(attacker, "critchance").unwrap_or(0.0);
