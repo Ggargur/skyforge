@@ -43,9 +43,11 @@ use super::{
 };
 use crate::player_graph::PlayerGraph;
 
-/// `CriticalCharge` and `GreatCriticalCharge` (Skyrim.esm).
+/// `CriticalCharge`, `GreatCriticalCharge` and `ShieldCharge`
+/// (Skyrim.esm).
 const CRITICAL_CHARGE: u32 = 0x0c_b406;
 const GREAT_CRITICAL_CHARGE: u32 = 0x0c_b407;
+const SHIELD_CHARGE: u32 = 0x05_8f6a;
 
 /// Events of a graph are heard from this far into a swing (seconds at
 /// the weapon's speed): the last swing's `attackStop` is raised again an
@@ -299,9 +301,7 @@ impl Combat {
             }
         }
         let speed = self.swing_speeds(rt, player)[swing.speed_of()];
-        let sprint = (!bash)
-            .then(|| self.sprint_attack(rt, swing, power))
-            .flatten();
+        let sprint = self.sprint_attack(rt, swing, power, bash);
         self.player.swing = Some(PlayerSwing {
             swing,
             power,
@@ -330,13 +330,25 @@ impl Combat {
     /// `CriticalCharge`, two-handed ones `GreatCriticalCharge`. The
     /// left hand's plain one has no event in the last plugin that has
     /// it (`Dragonborn.esm`), and the dual one is the werewolf's.
-    fn sprint_attack(&self, rt: &mut Runtime, swing: Swing, power: bool) -> Option<&'static str> {
+    fn sprint_attack(
+        &self,
+        rt: &mut Runtime,
+        swing: Swing,
+        power: bool,
+        bash: bool,
+    ) -> Option<&'static str> {
         let player = rt.player();
         if !rt.is_sprinting(player) || self.player.sneaking {
             return None;
         }
         let perk = |rt: &Runtime, id| rt.has_perk(player, GlobalFormId::new(0, id));
         let one = |rt: &Runtime| perk(rt, CRITICAL_CHARGE);
+        // `BlockBashSprint`: a bash out of a sprint behind a raised
+        // shield, with `ShieldCharge`.
+        if bash {
+            let shield = rt.equipped_item_type(player, HAND_LEFT) == 10;
+            return (shield && perk(rt, SHIELD_CHARGE)).then_some("BlockBashSprint");
+        }
         match swing {
             Swing::Right => match rt.equipped_item_type(player, HAND_RIGHT) {
                 1..=4 if one(rt) => Some(if power {

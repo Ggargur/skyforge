@@ -527,6 +527,9 @@ pub struct PlayerGraph {
     /// The power attack out of a sprint, until its opening's state
     /// takes it ([`sprint_opening`]).
     sprint_power: Option<Owed>,
+    /// The booleans the player's perks have set true
+    /// ([`PlayerGraph::set_perk_booleans`]).
+    perk_booleans: Vec<String>,
     /// Where each hand's cast is in the graph.
     casts: cast::CastHands,
     last_feet: Option<Vec3>,
@@ -559,6 +562,7 @@ impl PlayerGraph {
             hands_owed: None,
             stop_owed: None,
             sprint_power: None,
+            perk_booleans: Vec::new(),
             casts: cast::CastHands::default(),
             last_feet: None,
             speeds: StateSpeeds::new(),
@@ -636,6 +640,25 @@ impl PlayerGraph {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The value of the graph variable `name`.
+    pub fn variable(&self, name: &str) -> Option<f32> {
+        self.animator.variable(name)
+    }
+
+    /// The graph variables the player's perks set are true, and one no
+    /// perk sets any more is false again.
+    pub fn set_perk_booleans(&mut self, names: &[String]) {
+        for gone in self.perk_booleans.iter().filter(|n| !names.contains(n)) {
+            self.animator.set_variable(gone, 0.0);
+        }
+        for name in names {
+            self.animator.set_variable(name, 1.0);
+        }
+        if self.perk_booleans != names {
+            self.perk_booleans = names.to_vec();
         }
     }
 

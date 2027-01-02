@@ -2450,6 +2450,11 @@ impl Runtime {
         lock(&self.shared).random_fraction()
     }
 
+    /// `State::perk_graph_booleans`.
+    pub fn perk_graph_booleans(&self, owner: GlobalFormId) -> Vec<String> {
+        lock(&self.shared).perk_graph_booleans(owner)
+    }
+
     /// The spells `owner`'s perks apply at an entry point ("Apply Combat
     /// Hit Spell"...).
     pub fn perk_spells(

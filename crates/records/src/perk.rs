@@ -52,6 +52,7 @@ pub mod entry_point {
     pub const MOD_SPELL_MAGNITUDE: u8 = 29;
     pub const MOD_SPELL_DURATION: u8 = 30;
     pub const MOD_ARMOR_WEIGHT: u8 = 32;
+    pub const SET_BOOLEAN_GRAPH_VARIABLE: u8 = 54;
     pub const MOD_INCOMING_STAGGER: u8 = 33;
     pub const MOD_TARGET_STAGGER: u8 = 34;
     pub const MOD_ATTACK_DAMAGE: u8 = 35;

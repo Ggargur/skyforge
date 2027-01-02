@@ -511,6 +511,15 @@ from the plain sprint attack's state alone, so the plain event opens it
 the player's sprint that gets somewhere, and for the blows of an attack made
 out of one. NPCs do not sprint-attack.
 
+`ShieldCharge` adds a bash out of a sprint behind a raised shield
+(`BlockBashSprint`); its knocking down is its ability's cloak, whose
+conditions ask `IsSprinting` and `IsBlocking`.
+
+A perk's "Set Boolean Graph Variable" sets that variable of the player's
+graphs while the player has the perk: Block Runner's `bPerkShieldCharge`
+(the guard then walks at `NPC_Blocking_ShieldCharge_MT`), Quick Shot's
+`bPerkQuickdraw`.
+
 ### Disarm
 
 The Disarm effect (archetype 9: the shout up to its word's level, the

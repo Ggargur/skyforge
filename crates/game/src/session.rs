@@ -1313,6 +1313,13 @@ impl<A: AudioOut> Session<A> {
             self.update_greetings(dt);
             self.update_ai(dt, scene);
             self.update_disarms(dt);
+            // The perks' graph booleans (Block Runner's).
+            if let (Some(ai), Some(rt)) = (self.ai.as_mut(), self.scripts.as_ref()) {
+                if let Some(rt) = rt.host.runtime() {
+                    let names = rt.perk_graph_booleans(rt.player());
+                    ai.driver.set_perk_booleans(&names);
+                }
+            }
             self.unseat_for_killmove();
             self.update_heads(dt, scene);
             self.update_traps(world_dt);

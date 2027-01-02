@@ -142,3 +142,41 @@ fn a_disarm_takes_the_drawn_weapon() {
     let held = ai.driver.combat.gear(id).and_then(|g| g.weapon.as_ref());
     assert_ne!(held.map(|w| w.form), Some(weapon), "still in hand");
 }
+
+/// Block Runner sets the graph's boolean, and with it the raised guard
+/// walks as fast as the Shield Charge movement type; without the perk
+/// it is false again.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn block_runner_sets_the_graph_boolean() {
+    let Some(mut r) = armed() else { return };
+    say(&mut r, "player.additem ArmorIronShield 1");
+    say(&mut r, "player.equipitem ArmorIronShield");
+    let flag = |r: &mut Headless| {
+        r.wait(5);
+        let graph = r.session.ai().and_then(|a| a.driver.player_graph());
+        graph.expect("graph").variable("bPerkShieldCharge")
+    };
+    let guarded_speed = |r: &mut Headless| {
+        r.step(&Input::act(Act::Stop));
+        r.step(&Input::act(Act::Block));
+        r.step(&Input::act(Act::Forward));
+        r.wait(90);
+        let from = r.feet();
+        r.wait(60);
+        let moved = r.feet().distance(from);
+        r.step(&Input::act(Act::Unblock));
+        moved
+    };
+    assert_eq!(flag(&mut r), Some(0.0));
+    let slow = guarded_speed(&mut r);
+    add_perk(&mut r, 0x0010_6253);
+    assert_eq!(flag(&mut r), Some(1.0));
+    let fast = guarded_speed(&mut r);
+    eprintln!("a second behind a raised shield: {slow:.0}, with Block Runner {fast:.0}");
+    assert!(fast > slow * 1.5, "{slow} {fast}");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let me = rt.player();
+    rt.remove_perk(me, GlobalFormId::new(0, 0x0010_6253));
+    assert_eq!(flag(&mut r), Some(0.0));
+}
