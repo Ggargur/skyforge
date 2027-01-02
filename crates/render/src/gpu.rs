@@ -138,8 +138,10 @@ struct GpuTexture {
     /// The texture itself, for one written in place
     /// ([`Renderer::write_rgba_texture`]).
     texture: wgpu::Texture,
-    /// 2D or cube.
-    dimension: wgpu::TextureViewDimension,
+    /// A cube map's, as a cube; `color` and `data` are then its first
+    /// face, so that one where a flat texture belongs (land, water, the
+    /// sky) binds like any other.
+    cube: Option<wgpu::TextureView>,
 }
 
 struct Fallbacks {
@@ -957,6 +959,18 @@ impl Renderer {
                 up.view_dimension
             )));
         }
+        // What the card cannot hold is refused: creating it panics.
+        let limit = self.device.limits().max_texture_dimension_2d;
+        let cube = up.view_dimension == wgpu::TextureViewDimension::Cube;
+        let size = up.size;
+        if size.width > limit
+            || size.height > limit
+            || (cube && (size.width != size.height || size.depth_or_array_layers != 6))
+        {
+            return Err(RenderError::UnsupportedTexture(format!(
+                "{path}: {size:?} is more than the card takes, or no cube"
+            )));
+        }
         let tex = self.device.create_texture(&up.descriptor(Some(path)));
         for l in &up.levels {
             self.queue.write_texture(
@@ -975,18 +989,21 @@ impl Renderer {
                 l.size,
             );
         }
-        let view = |format| {
+        let view = |format, dimension, layers| {
             tex.create_view(&wgpu::TextureViewDescriptor {
                 format: Some(format),
-                dimension: Some(up.view_dimension),
+                dimension: Some(dimension),
+                array_layer_count: layers,
                 ..wgpu::TextureViewDescriptor::default()
             })
         };
+        let flat = |format| view(format, wgpu::TextureViewDimension::D2, Some(1));
+        let colour = up.color_format(self.space);
         let views = GpuTexture {
-            color: view(up.color_format(self.space)),
-            data: view(up.linear_format()),
+            color: flat(colour),
+            data: flat(up.linear_format()),
             texture: tex.clone(),
-            dimension: up.view_dimension,
+            cube: cube.then(|| view(colour, wgpu::TextureViewDimension::Cube, None)),
         };
         self.textures.insert(path.to_owned(), Arc::new(views));
         Ok(up.byte_len() as u64)
@@ -1085,23 +1102,23 @@ impl Renderer {
         // A texture of the wrong kind (a 2D map where a cube belongs)
         // binds the fallback for good.
         let mut pick_of =
-            |path: &Option<String>,
-             fallback: &wgpu::TextureView,
-             color: bool,
-             dimension: wgpu::TextureViewDimension| match path {
-                Some(p) => match self.textures.get(p) {
-                    Some(v) if v.dimension != dimension => fallback.clone(),
-                    Some(v) if color => v.color.clone(),
-                    Some(v) => v.data.clone(),
-                    None => {
-                        complete = false;
-                        fallback.clone()
-                    }
-                },
-                None => fallback.clone(),
+            |path: &Option<String>, fallback: &wgpu::TextureView, color: bool, cube: bool| {
+                match path {
+                    Some(p) => match self.textures.get(p) {
+                        Some(v) if v.cube.is_some() != cube => fallback.clone(),
+                        Some(v) if cube => v.cube.clone().unwrap_or_else(|| fallback.clone()),
+                        Some(v) if color => v.color.clone(),
+                        Some(v) => v.data.clone(),
+                        None => {
+                            complete = false;
+                            fallback.clone()
+                        }
+                    },
+                    None => fallback.clone(),
+                }
             };
         let mut pick = |path: &Option<String>, fallback: &wgpu::TextureView, color: bool| {
-            pick_of(path, fallback, color, wgpu::TextureViewDimension::D2)
+            pick_of(path, fallback, color, false)
         };
         let diffuse = pick(&m.textures.diffuse, &self.fallbacks.white, true);
         let normal = pick(&m.textures.normal, &self.fallbacks.flat_normal, false);
@@ -1139,7 +1156,7 @@ impl Renderer {
             &env.map(|(cube, _)| cube.to_owned()),
             &self.fallbacks.black_cube,
             true,
-            wgpu::TextureViewDimension::Cube,
+            true,
         );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("material"),
