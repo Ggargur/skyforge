@@ -107,10 +107,15 @@
 //!   manager event being processed ([`story`]) and fails without one or
 //!   when the event is of another kind. An alias with `ALFI` also forces its reference into the named alias.
 //! - Find matching reference searches the player and every persistent,
-//!   non-deleted reference in FormID order ("in loaded area": the player
-//!   only, as nothing is loaded); find matching location searches every
-//!   `LCTN`. An alias without conditions is left empty for scripts.
-//!   "Closest" picks the smallest squared distance to the player. A
+//!   non-deleted reference ("in loaded area": the player only, as nothing
+//!   is loaded); find matching location searches every `LCTN`. One of
+//!   those that match is taken at random; with "closest" the smallest
+//!   squared distance to the player. An alias without conditions is left
+//!   empty for scripts. The match conditions of a specific reference and
+//!   of an external alias are asked of what fills it, those of a unique
+//!   actor and a created reference of the player (CK wiki "Quest Alias
+//!   Tab"); a location alias reference's of each candidate, and a specific
+//!   location's not at all (TODO(unverified)). A
 //!   reference is skipped when it is dead (without "allow dead"), disabled
 //!   (without "allow disabled"), destroyed (without "allow destroyed"),
 //!   already in an alias of the quest (without "allow reuse"), or

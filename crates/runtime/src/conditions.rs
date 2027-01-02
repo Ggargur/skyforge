@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use sky_conditions::{Cond, Persuasion, Queries, Subjects};
+use sky_conditions::{Cond, Param, Persuasion, Queries, Subjects};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::Vm;
 use sky_records::package::interrupt;
@@ -19,6 +19,9 @@ use crate::handle::form_handle;
 use crate::inventory::MAX_HELD;
 use crate::quest::{AliasDef, AliasFill, QuestDef};
 use crate::state::{RefState, State};
+
+/// `GetIsID`.
+const GET_IS_ID: u16 = 72;
 
 /// Local id of `GameHour` in `Skyrim.esm`.
 pub(crate) const GAME_HOUR: u32 = 0x38;
@@ -177,6 +180,14 @@ impl StateQueries<'_> {
         let a = self.st.aliases.get(slot)?;
         (a.kind == kind).then_some(a.filled).flatten()
     }
+}
+
+/// The place of `id` in the order drawn with `seed` (a splitmix64 step).
+fn drawn(seed: u64, id: GlobalFormId) -> u64 {
+    let mut x = seed ^ id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
 }
 
 /// The number `GetIsObjectType` has for the records of a type (xEdit's
@@ -1290,15 +1301,40 @@ impl State {
 
     fn fill_alias(&mut self, quest: GlobalFormId, a: &AliasDef) -> Option<GlobalFormId> {
         match a.fill {
-            AliasFill::Forced(r) | AliasFill::Location(r) => r,
-            AliasFill::UniqueActor(npc) => self.unique_ref(npc?),
+            // CK wiki "Quest Alias Tab", "Fill Type Conditions": a
+            // specific reference and another quest's alias are asked of
+            // what fills them, a unique actor and a created reference of
+            // the player.
+            AliasFill::Forced(r) => r.filter(|&r| self.asked(quest, &a.conditions, r)),
+            AliasFill::Location(r) => r,
+            AliasFill::UniqueActor(npc) => {
+                let npc = npc?;
+                // `DLC2SVDeorYrsaScene02` asks `GetIsID` of the very
+                // actor it names, which the player never passes: true of
+                // whoever fills it.
+                let itself = |c: &&Cond| {
+                    c.function == GET_IS_ID && c.params[0] == Param::Form(Some(npc))
+                };
+                let asked: Vec<Cond> =
+                    (a.conditions.iter().filter(|c| !itself(c)).cloned()).collect();
+                let me = self.player;
+                let r = self.unique_ref(npc)?;
+                self.asked(quest, &asked, me).then_some(r)
+            }
             AliasFill::External {
                 quest: other,
                 alias,
-            } => self.alias_filled(other?, alias),
+            } => {
+                let r = self.alias_filled(other?, alias)?;
+                self.asked(quest, &a.conditions, r).then_some(r)
+            }
             AliasFill::Create {
                 object, at_alias, ..
             } => {
+                let me = self.player;
+                if !self.asked(quest, &a.conditions, me) {
+                    return None;
+                }
                 let at = self.alias_filled(quest, i32::from(at_alias));
                 let (object, count) = self.object_to_create(object?, at)?;
                 let r = self.create_ref(object, at);
@@ -1436,8 +1472,19 @@ impl State {
         }
     }
 
-    /// The first candidate (or, with "closest", the one nearest the
-    /// player) that the alias may take and whose match conditions pass.
+    /// Whether the match conditions of a fill pass on `subject`.
+    fn asked(&mut self, quest: GlobalFormId, conditions: &[Cond], subject: GlobalFormId) -> bool {
+        self.filling = true;
+        let passes = self.evaluate(quest, conditions, Some(subject), None);
+        self.filling = false;
+        passes
+    }
+
+    /// The first candidate that the alias may take and whose match
+    /// conditions pass; with "closest", the one nearest the player. For
+    /// "find matching" without it, one of the matching at random (CK wiki
+    /// "Quest Alias Tab"): the first in an order drawn for this fill,
+    /// which no candidate left out by an index changes.
     fn pick(
         &mut self,
         quest: GlobalFormId,
@@ -1457,7 +1504,15 @@ impl State {
         let closest = refs && !sorted && a.flags & ALIAS_MATCHING_CLOSEST != 0;
         let origin = self.reference(self.player).map(|r| r.position);
         let mut best: Option<(f32, GlobalFormId)> = None;
-        for &c in candidates {
+        let mut order = std::borrow::Cow::Borrowed(candidates);
+        if matches!(a.fill, AliasFill::FindMatching { .. })
+            && a.flags & ALIAS_MATCHING_CLOSEST == 0
+            && candidates.len() > 1
+        {
+            let seed = self.next_random();
+            order.to_mut().sort_by_cached_key(|&c| drawn(seed, c));
+        }
+        for &c in order.iter() {
             if refs && !self.eligible(a.flags, c, &taken, &reserved) {
                 continue;
             }
