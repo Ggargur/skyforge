@@ -1859,14 +1859,29 @@ impl Runtime {
         lock(&self.shared).character.clone()
     }
 
-    /// The race and sex character creation chose, if it did.
+    /// The race and sex the player's body is drawn as, when not the
+    /// record's: character creation's, or a switched race.
     pub fn chosen_look(&self) -> Option<crate::character::Look> {
-        lock(&self.shared).character.look
+        let mut st = lock(&self.shared);
+        let (switched, player) = (st.race_body, st.player);
+        match switched {
+            Some(race) => Some(crate::character::Look {
+                race,
+                female: st.actor_is_female(player)?,
+            }),
+            None => st.character.look,
+        }
     }
 
-    /// What character creation chose of the body and head.
+    /// What character creation chose of the body and head (nothing under
+    /// a switched race).
     pub fn player_features(&self) -> sky_world::actors::Features {
-        lock(&self.shared).character.features.clone()
+        let st = lock(&self.shared);
+        // Another race's body takes none of them.
+        match st.race_body {
+            Some(_) => Default::default(),
+            None => st.character.features.clone(),
+        }
     }
 
     /// Each face slider's number, how many places it has and the worn one.
@@ -1931,6 +1946,17 @@ impl Runtime {
             self.send_event(player, "OnRaceSwitchComplete", Vec::new());
         }
         changed
+    }
+
+    /// Whether the player is a werewolf or vampire lord
+    /// (`Game.SetBeastForm`).
+    pub fn beast_form(&self) -> bool {
+        lock(&self.shared).race_switch.beast
+    }
+
+    /// Whether the player's race takes no weapon or spell (the werewolf).
+    pub fn hands_only(&self) -> bool {
+        lock(&self.shared).hands_only()
     }
 
     /// The name of the player's character, cut to what the menu takes.

@@ -969,7 +969,6 @@ pub const IMPLEMENTED: &[(&str, &str)] = &[
     ("Actor", "SetAllowFlyingEx"),
     ("Actor", "IsAllowedToFly"),
     ("Actor", "CanFlyHere"),
-    ("Actor", "SetRace"),
     ("Actor", "AllowPCDialogue"),
     ("Location", "SetCleared"),
     ("Location", "IsCleared"),
@@ -1208,6 +1207,8 @@ fn function(class: &str, name: &str) -> Option<Native> {
                 .or_else(|| crate::destruction::lookup(class, name))
                 .or_else(|| crate::natives_opening::function(class, name))
                 .or_else(|| crate::reset_natives::function(class, name))
+                .or_else(|| crate::race_switch::function(class, name))
+                .or_else(|| crate::deferred_kill::function(class, name))
                 .or_else(|| crate::natives_basics::function(class, name));
         }
     })
@@ -1259,6 +1260,8 @@ pub(crate) fn register(vm: &mut Vm, shared: &Shared) {
         .iter()
         .chain(crate::natives_opening::NATIVES)
         .chain(crate::reset_natives::NATIVES)
+        .chain(&crate::race_switch::NATIVES)
+        .chain(&crate::deferred_kill::NATIVES)
         .chain(&crate::image_space::NATIVES)
         .chain(&crate::script_effects::NATIVES)
         .chain(&crate::actor_bodies::NATIVES)

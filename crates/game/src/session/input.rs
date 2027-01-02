@@ -492,6 +492,26 @@ impl<A: AudioOut> Session<A> {
         if matches!(action, KeyAction::Tween | KeyAction::Pause) && self.cancel_favor() {
             return;
         }
+        // A beast has no character menus or maps (UESP "Skyrim:Lycanthropy",
+        // https://en.uesp.net/wiki/Skyrim:Lycanthropy, and "Skyrim:Vampire
+        // Lord"). The vampire lord keeps its favorites, where its powers
+        // and "Revert Form" are; the werewolf has none. TODO(unverified):
+        // Dawnguard's character key opens the beast's perk tree instead.
+        let menu = matches!(
+            action,
+            KeyAction::Inventory | KeyAction::Skills | KeyAction::Map | KeyAction::Tween
+        );
+        let magic = matches!(
+            action,
+            KeyAction::Magic | KeyAction::Favorites | KeyAction::Hotkey(_)
+        );
+        if (menu || magic)
+            && self
+                .runtime()
+                .is_some_and(|rt| rt.beast_form() && (menu || rt.hands_only()))
+        {
+            return;
+        }
         match action {
             KeyAction::None => {}
             KeyAction::Jump => self.play.jump = true,

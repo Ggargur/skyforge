@@ -101,8 +101,8 @@ Open:
 - The Greybeards leave High Hrothgar's courtyard only after a minute, unseen: the navmesh does not reach the load door they head for (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules: deferred kill, `SetRace` for actors, line of sight in conditions (#516)
-- Feeding and eating bodies play no animation, and no body counts as eaten (#516)
+- Quest item and script rules: line of sight in conditions (#516)
+- `SetRace` on actors other than the player; the vampire lord; a beast's howl, power attacks and camera height; vampire feeding and the vampire's own face (#516)
 - Story events not sent yet (hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -119,6 +119,7 @@ Done:
 - `TranslateTo`, `SplineTranslateTo` and `StopTranslation`, saved, with their events
 - Perks add their choices to an activation (#516, #131)
 - `OnHit` and `OnMagicEffectApply` for objects that do not break (#516)
+- The player's werewolf change by its quest: body, claws, feeding once on a body, the time running out and back; `SetRace` on the player, and deferred kill (#516)
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)

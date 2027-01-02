@@ -123,6 +123,8 @@ impl State {
         let abilities = self.magic.abilities.contains(&id);
         self.dispel_where(id, |_| true);
         self.forget_body(id);
+        self.uneat(id);
+        self.actors.deferred.remove(&id);
         self.set_dead(id, starts_dead);
         self.actors.values.remove(&id);
         self.actors.looked_values.remove(&id);

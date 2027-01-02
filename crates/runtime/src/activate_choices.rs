@@ -41,6 +41,8 @@ pub struct Choice {
     flags: u16,
     fragment: u16,
     spell: Option<GlobalFormId>,
+    /// Run at once by a perk that asks `HasBeenEaten`: it eats the body.
+    eats: bool,
 }
 
 /// A message box of choices for the host to show, answered through
@@ -81,10 +83,28 @@ impl Runtime {
         }
     }
 
+    /// Whether a perk of the player keeps `target` from being activated,
+    /// prompt and all: "Filter Activation" (Creation Kit wiki "Perk Entry
+    /// Point") comes to more than nothing. It is how a beast picks nothing
+    /// up and an eaten body is left alone (`PlayerWerewolfFeed`).
+    pub fn activation_filtered(&self, target: GlobalFormId) -> bool {
+        let mut st = lock(&self.shared);
+        let player = st.player;
+        let on = [Some(target), None];
+        st.perk_value(player, entry_point::FILTER_ACTIVATION, 0.0, on) != 0.0
+    }
+
     /// [`Runtime::activate`] by the player's own hand: with the choices of
     /// their perks.
     pub fn activate_by_player(&mut self, target: GlobalFormId) -> Activated {
         let player = self.player();
+        let nothing = Activated {
+            handlers: 0,
+            action: DefaultAction::None,
+        };
+        if self.activation_filtered(target) {
+            return nothing;
+        }
         let (now, mut menu): (Vec<_>, Vec<_>) = self
             .activate_choices(target)
             .into_iter()
@@ -94,10 +114,6 @@ impl Runtime {
             replaced |= c.flags & REPLACE_DEFAULT != 0;
             self.run_choice(c, target);
         }
-        let nothing = Activated {
-            handlers: 0,
-            action: DefaultAction::None,
-        };
         if replaced {
             return nothing;
         }
@@ -167,6 +183,9 @@ impl Runtime {
         let player = self.player();
         let (world, target_arg, player_arg) = {
             let mut st = lock(&self.shared);
+            if choice.eats && st.is_dead(target) == Some(true) {
+                st.eat(target);
+            }
             if let Some(spell) = choice.spell {
                 st.script_cast(spell, player, Some(player), Some(target));
             }
@@ -224,6 +243,7 @@ impl crate::state::State {
                     flags: *flags,
                     fragment: *fragment,
                     spell: *spell,
+                    eats: flags & RUN_IMMEDIATELY != 0 && perk.feeds(),
                 });
             }
         }

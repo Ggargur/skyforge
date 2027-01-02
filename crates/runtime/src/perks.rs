@@ -104,6 +104,17 @@ pub struct PerkDef {
     pub effects: Vec<PerkEffectDef>,
 }
 
+impl PerkDef {
+    /// Whether an effect asks `HasBeenEaten`: what its choice is taken on
+    /// is fed on.
+    pub(crate) fn feeds(&self) -> bool {
+        self.effects.iter().any(|e| {
+            matches!(e, PerkEffectDef::Entry { tabs, .. }
+                if tabs.iter().any(|(_, l)| l.iter().any(|c| c.function == 127)))
+        })
+    }
+}
+
 /// An entry point effect of an actor, ready to apply.
 #[derive(Debug, Clone)]
 struct Entry {

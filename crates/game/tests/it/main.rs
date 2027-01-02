@@ -221,6 +221,7 @@ mod walk_away_real;
 mod water;
 mod water_real;
 mod weather_door_real;
+mod werewolf_real;
 mod whirlwind_real;
 mod word_wall_real;
 mod world_blows_real;

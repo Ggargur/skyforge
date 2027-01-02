@@ -191,6 +191,10 @@ pub struct RuntimeSnapshot {
     pub books: crate::books::BooksSnapshot,
     /// What the player chose in character creation.
     pub character: crate::character::Character,
+    /// The player's switched race ([`crate::race_switch`]).
+    pub race_switch: crate::race_switch::RaceSwitch,
+    /// Actors in a deferred kill ([`crate::deferred_kill`]).
+    pub deferred_kills: Vec<crate::deferred_kill::Deferred>,
     pub clock_game: f64,
     /// Unpaused real seconds and game hours update registrations count on.
     pub clock_real: f64,
@@ -555,6 +559,9 @@ impl Runtime {
             // A change journal for the host: a load re-shows everything.
             changed: _,
             character,
+            race_switch,
+            // From the switched race.
+            race_body: _,
             clock_game,
             clock_real,
             commands,
@@ -698,6 +705,7 @@ impl Runtime {
         let barter = barter.snapshot();
         let books = books.snapshot();
         let character = character.clone();
+        let race_switch = race_switch.clone();
         let controls = crate::player_controls::ControlsState {
             turn: None,
             view: None,
@@ -779,6 +787,7 @@ impl Runtime {
             essential,
             protected,
             stats,
+            deferred,
             kill_keywords: _,
             packages,
             evaluate,
@@ -1029,6 +1038,8 @@ impl Runtime {
             barter,
             books,
             character,
+            race_switch,
+            deferred_kills: crate::deferred_kill::listed(deferred),
             clock_game: *clock_game,
             clock_real: *clock_real,
             combat_targets,
@@ -1516,6 +1527,8 @@ impl Runtime {
         st.character = snap.character.clone();
         // A save naming something else than a race has the record's.
         st.character.look = st.character.look.filter(|l| st.race_info(l.race).is_some());
+        st.restore_deferred_kills(&snap.deferred_kills);
+        st.restore_race_switch(&snap.race_switch);
         st.race_menu = false;
         st.hour_set = None;
         st.save_requests = Default::default();

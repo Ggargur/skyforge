@@ -110,6 +110,9 @@ pub(crate) struct ActorData {
     pub(crate) invulnerable: HashMap<GlobalFormId, bool>,
     /// References `Actor.AllowPCDialogue` changed.
     pub(crate) pc_dialogue: HashMap<GlobalFormId, bool>,
+    /// Actors in a deferred kill ([`crate::deferred_kill`]): the killer
+    /// of the death that waits, if one does.
+    pub(crate) deferred: BTreeMap<GlobalFormId, Option<Option<GlobalFormId>>>,
     /// References `Actor.SetNotShowOnStealthMeter` last set true.
     pub(crate) off_stealth_meter: BTreeSet<GlobalFormId>,
     /// Locations `Location.SetCleared` changed.
@@ -687,10 +690,15 @@ impl State {
     /// ([`State::actor_facts`]). A leveled or templated base's own race is
     /// a placeholder.
     fn actor_traits(&mut self, actor: GlobalFormId) -> Option<(Option<GlobalFormId>, bool)> {
-        if actor == self.player
-            && let Some(look) = self.character.look
-        {
-            return Some((Some(look.race), look.female));
+        if actor == self.player {
+            let switched = self.race_switch.race;
+            if let Some(look) = self.character.look {
+                return Some((switched.or(Some(look.race)), look.female));
+            }
+            if switched.is_some() {
+                let female = self.actor_facts(actor).is_some_and(|f| f.female);
+                return Some((switched, female));
+            }
         }
         self.npc_base(actor)?;
         Some(
@@ -994,6 +1002,9 @@ impl State {
     /// Kills `actor` whatever its essential and protected flags (its head
     /// is off): as [`Self::kill`] otherwise. Returns whether it died now.
     pub fn die(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) -> bool {
+        if self.hold_death(actor, killer) {
+            return false;
+        }
         if !self.set_dead(actor, true) {
             return false;
         }

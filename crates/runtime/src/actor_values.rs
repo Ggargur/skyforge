@@ -806,6 +806,10 @@ impl State {
         if left > 0.0 {
             return HitOutcome::Damaged(left);
         }
+        // Neither dies nor goes down until `EndDeferredKill`.
+        if self.hold_death(id, attacker) {
+            return HitOutcome::Damaged(left);
+        }
         if self.kill(id, attacker) {
             HitOutcome::Killed
         } else if self.go_down(id) {
@@ -909,6 +913,8 @@ impl State {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
+            // A death that waits is not healed away.
+            let waits = matches!(self.actors.deferred.get(&id), Some(Some(_)));
             if self.reference(id).is_some_and(|r| r.dead) {
                 continue;
             }
@@ -943,6 +949,9 @@ impl State {
                     set.combat_magicka_regen,
                 ),
             ] {
+                if name == HEALTH && waits {
+                    continue;
+                }
                 let mut per_second = v.get(rate) / 100.0 * v.get(mult) / 100.0;
                 let mut factor = if fighting { combat } else { 1.0 };
                 if name == HEALTH && v.bleeding_out {
