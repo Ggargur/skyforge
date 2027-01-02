@@ -103,4 +103,23 @@ fn peak_modifiers_of_other_keywords_add_and_armor_points_count() {
         splash: false,
     });
     assert_eq!(av(s, "absorbchance"), 100.0);
+    // So a disease from someone else never takes.
+    let rt = s.runtime_mut().expect("scripts");
+    let rockjoint = rt
+        .magic_item(GlobalFormId::new(0, 0x0b8782))
+        .expect("Rockjoint");
+    for _ in 0..500 {
+        rt.apply_magic(sky_runtime::magic::Cast {
+            item: &rockjoint,
+            target: me,
+            caster: None,
+            seconds: None,
+            splash: false,
+        });
+    }
+    assert!(
+        rt.active_effects(me)
+            .iter()
+            .all(|e| e.source != rockjoint.id)
+    );
 }

@@ -216,7 +216,10 @@ impl<A: AudioOut> Session<A> {
                 self.notify(name);
                 continue;
             };
-            self.notify(&text.replacen("%s", &of, 1));
+            // The masters' `sContractedDisease` has no `%s`: the name
+            // follows it. TODO(unverified): what the original puts between
+            // and after them.
+            self.notify(&format!("{} {of}", text.trim_end()));
         }
         for request in m.help {
             self.help_request(request);

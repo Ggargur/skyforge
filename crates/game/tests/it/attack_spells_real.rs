@@ -81,6 +81,13 @@ fn a_spiders_bite_poisons_and_a_disease_is_caught_once_and_cured() {
     // Without it, caught once (a few hits in a hundred take), and it
     // stays through the conditions' rechecks.
     resist(&mut f, 0.0);
+    // The message is the setting with the disease's name after it.
+    let (names, _) = sky_game::names::Names::load(&f.setup.world, &f.setup.vfs, "english");
+    let told = names.setting_texts(&f.setup.world, &["sContractedDisease"]);
+    assert!(
+        told[0].as_ref().is_some_and(|t| !t.contains("%s")),
+        "{told:?}"
+    );
     put(&mut f, ROCKJOINT, 2000);
     let caught = has(&f, ROCKJOINT);
     assert!(caught > 0);
