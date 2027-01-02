@@ -63,6 +63,8 @@ use crate::time::{GameTime, schedule_allows};
 pub const FLAG_PREFERRED_SPEED: u32 = 0x2000;
 /// "Ignore Combat" (xEdit's `wbPackageFlags`, bit 20).
 pub const FLAG_IGNORE_COMBAT: u32 = 0x0010_0000;
+/// "Weapon Drawn" (bit 23; CommonLibSSE-NG `TESPackage.h`, b93280e8).
+pub const FLAG_WEAPON_DRAWN: u32 = 0x0080_0000;
 
 /// What a package makes its actor do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +326,9 @@ pub struct Package {
     /// neither fights nor flees, though it still counts as in combat.
     /// A procedure's override of the flags (`PFOR`) is not read.
     pub ignore_combat: bool,
+    /// The actor has its weapon out while it runs the package (CK wiki
+    /// "Package Flags").
+    pub weapon_drawn: bool,
     /// The combat style its runner fights by while the package is its
     /// own, in place of the actor's (`CNAM`; CK wiki "Package (Form)",
     /// "Combat Style").
@@ -849,6 +854,7 @@ mod tests {
             allow: Allow::default(),
             tree: None,
             ignore_combat: false,
+            weapon_drawn: false,
             combat_style: None,
             default_list: false,
             greet: None,

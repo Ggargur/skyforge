@@ -9,6 +9,7 @@ use sky_papyrus::Vm;
 use crate::natives::lock;
 use crate::runtime::Runtime;
 use crate::state::State;
+use sky_records::dialogue::SUBTYPE_HELLO;
 
 /// What an actor opens a conversation with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,11 @@ impl State {
     ) -> Option<(GlobalFormId, GlobalFormId)> {
         match opening {
             OpeningTopic::Topic(t) => self.valid_info(t, speaker, vm).map(|i| (t, i)),
+            // A hello asked for is the greeting: a blocking branch's
+            // start comes before it (CK wiki "Dialogue Branch"), as
+            // Irileth's does in Dragonsreach.
+            OpeningTopic::Subtype(s) if s == SUBTYPE_HELLO => (self.blocking(speaker, vm))
+                .or_else(|| self.subtype_info(s, speaker, vm)),
             OpeningTopic::Subtype(s) => self.subtype_info(s, speaker, vm),
         }
     }

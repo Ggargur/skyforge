@@ -602,6 +602,7 @@ fn waiting(ignore_combat: bool) -> sky_ai::Package {
         allow: Default::default(),
         tree: None,
         ignore_combat,
+        weapon_drawn: false,
         combat_style: None,
         default_list: false,
         greet: None,

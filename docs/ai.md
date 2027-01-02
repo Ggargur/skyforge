@@ -358,6 +358,20 @@ does not greet again; who is on the way is not saved. A scene that gave such a
 package waits for the greeting. After a talk the actor waits 3 seconds before
 it may come again (`fAIForceGreetingTimer`).
 
+A package whose topic is the subtype HELO asks for the actor's greeting, so a
+blocking branch with a valid start comes before the plain hellos, as it does
+when the player starts the talk (CK wiki
+[Dialogue Branch](https://ck.uesp.net/wiki/Dialogue_Branch)): Irileth's quest
+hello in Dragonsreach, not a passer-by's. 30 packages of the masters name it.
+
+A package flagged "Weapon Drawn" (`PKDT` bit 23; CK wiki
+[Package Flags](https://ck.uesp.net/wiki/Package_Flags): the actor has its
+weapon out during the package) has an armed actor draw while it runs it,
+657 packages of the masters. It is left to the act of a package that has one
+(a `UseWeapon` draws by its order), and not done on a seat. TODO(unverified):
+that fists and spells stay away, and that the weapon goes away once the
+package ends, as after a fight.
+
 TODO(unverified): the states above in which nobody comes, which of several
 comes first, the distance where the one a tree asks for is 0 (200 units), how
 far above
