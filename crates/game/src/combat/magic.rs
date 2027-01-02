@@ -78,6 +78,7 @@ use sky_runtime::magic::{
     Applied, Cast, FEET, HAND_LEFT, HAND_RIGHT, ItemEffect, MagicEvent, MagicItem, MagicKind,
 };
 
+use super::cast_graph::{FIRE_WAIT, Graphed};
 use super::*;
 use crate::player_graph::CastPose;
 
@@ -205,24 +206,28 @@ pub(crate) const RELEASE_EVENT: [&str; 2] = ["MLh_SpellRelease_Event", "MRh_Spel
 
 /// A spell an NPC is casting.
 #[derive(Debug, Clone)]
-struct NpcCast {
-    item: Arc<MagicItem>,
+pub(super) struct NpcCast {
+    pub(super) item: Arc<MagicItem>,
     purse: Purse,
     /// On itself.
     heal: bool,
     /// Seconds until it goes (fire and forget) or ends (a stream).
-    time: f32,
+    pub(super) time: f32,
     /// A shout: the shout and the words it shouts.
-    shout: Option<(GlobalFormId, usize)>,
+    pub(super) shout: Option<(GlobalFormId, usize)>,
     /// Cast with both hands ([`Runtime::dual_cast_item`]): `item` is the
     /// dual cast.
-    dual: bool,
+    pub(super) dual: bool,
     /// The chest of the foe it casts at, as of the last step: the art of
     /// a stream points there. `None` for a heal and before the first
     /// step; rebuilt every step, so never saved.
     at: Option<Vec3>,
     /// Scripts heard of this stream's cast (`OnSpellCast`).
     told: bool,
+    /// Seconds since it began.
+    pub(super) age: f32,
+    /// Its graph raised the event the spell leaves at.
+    pub(super) gone: bool,
 }
 
 /// What an NPC can cast in a fight.
@@ -304,7 +309,9 @@ impl SpellBook {
 pub(super) struct Spells {
     /// The player's hands (left, right).
     player: [Option<PlayerCast>; 2],
-    npc: HashMap<GlobalFormId, NpcCast>,
+    pub(super) npc: HashMap<GlobalFormId, NpcCast>,
+    /// The casts NPCs' graphs play ([`super::cast_graph`]).
+    pub(super) graphs: HashMap<GlobalFormId, super::cast_graph::Graphed>,
     books: HashMap<GlobalFormId, Arc<SpellBook>>,
     /// The enchantments of weapons, by weapon: the item and the charge
     /// the weapon holds.
@@ -381,6 +388,7 @@ impl Spells {
         self.player_shout = None;
         self.power = None;
         self.npc.clear();
+        self.graphs.clear();
         self.books.clear();
         self.shout_events.clear();
         self.player_dash = None;
@@ -422,6 +430,9 @@ impl Spells {
     fn tell_end(&mut self, actor: GlobalFormId, c: &NpcCast) {
         if c.shout.is_some() {
             self.owe(actor, "shoutStop");
+        } else if self.graphs.contains_key(&actor) {
+            // Its hands tell the graph ([`super::cast_graph`]).
+            return;
         } else {
             self.owe(actor, RELEASE_EVENT[HAND_RIGHT]);
         }
@@ -530,6 +541,8 @@ impl Spells {
                     dual: false,
                     at: None,
                     told: false,
+                    age: 0.0,
+                    gone: false,
                 },
             );
             self.owe(id, "shoutStart");
@@ -595,6 +608,8 @@ impl Spells {
                 dual,
                 at: None,
                 told: false,
+                age: 0.0,
+                gone: false,
             },
         );
         // NPCs cast with the right hand, and a dual cast with the left
@@ -1134,7 +1149,18 @@ impl Combat {
                 self.end_cast(id, c);
                 continue;
             };
-            c.time -= dt;
+            if self.spells.graphs.get(&id).is_some_and(Graphed::equipping) {
+                self.spells.npc.insert(id, c);
+                continue;
+            }
+            c.age += dt;
+            // A graph charges a stream before it flows, and lets a spell
+            // go at its event ([`super::cast_graph`]).
+            let waits = !c.gone && self.spells.graphs.contains_key(&id) && c.shout.is_none();
+            let stream = c.item.concentration();
+            if !(stream && waits && c.age < c.item.charge_time + FIRE_WAIT) {
+                c.time -= dt;
+            }
             let foe = target.and_then(|t| Self::spot_of(ai, scales, player, t));
             let from = me.chest();
             let dir = match (&foe, c.heal) {
@@ -1162,8 +1188,12 @@ impl Combat {
                 }
                 continue;
             }
-            let stream = c.item.concentration();
-            if !stream && c.time > 0.0 {
+            let early = if stream {
+                waits && c.age < c.item.charge_time + FIRE_WAIT
+            } else {
+                c.time > 0.0 || (waits && c.time > -FIRE_WAIT)
+            };
+            if early {
                 self.spells.npc.insert(id, c);
                 continue;
             }
@@ -2336,6 +2366,8 @@ mod tests {
                 dual: false,
                 at: None,
                 told: false,
+                age: 0.0,
+                gone: false,
             };
             spells.npc.insert(actor, cast);
             spells.cancel(actor);

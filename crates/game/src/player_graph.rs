@@ -68,7 +68,7 @@
 //! how the engine gets a moving player out of a standing state is not known;
 //! telling `moveStart` again is this port's way.
 
-mod cast;
+pub(crate) mod cast;
 
 use std::sync::Arc;
 
@@ -333,7 +333,7 @@ fn equip_event(was: Option<Hands>, now: Hands) -> &'static str {
     }
 }
 
-fn equip(was: Option<Hands>, h: Hands) -> [Cmd; 6] {
+pub(crate) fn equip(was: Option<Hands>, h: Hands) -> [Cmd; 6] {
     let [right, left] = equipped(Some(h));
     [
         Cmd::Var("iRightHandType", f32::from(h.right)),
@@ -370,7 +370,7 @@ fn equipped(drawn: Option<Hands>) -> [Cmd; 2] {
 /// which the engine sets) and `currentDefaultState` (10 with a weapon
 /// readied, 11 with magic). The equip clears them, so an actor's are set
 /// again for as long as its weapon is out ([`crate::combat`]).
-fn drawn_state(drawn: Option<Hands>) -> [Cmd; 4] {
+pub(crate) fn drawn_state(drawn: Option<Hands>) -> [Cmd; 4] {
     let [right, left] = equipped(drawn);
     let state = drawn.map_or(0.0, |h| if readies_magic(h) { 11.0 } else { 10.0 });
     [

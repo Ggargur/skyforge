@@ -173,6 +173,7 @@ use sky_records::package::interrupt;
 
 pub mod attacks;
 mod blast;
+mod cast_graph;
 pub mod comer;
 pub mod console_strike;
 mod critical;
@@ -968,6 +969,8 @@ pub struct Fighter {
     synced: Option<GlobalFormId>,
     /// It fights with its bow (the one drawn, or to draw).
     pub ranged: bool,
+    /// The hands its graph holds for a spell, in place of its weapon's.
+    spell_hands: Option<crate::player_graph::Hands>,
     /// The weapon it wants in hand; differing from `ranged`, it swaps.
     wants_ranged: bool,
     /// Putting one weapon away to draw the other.
@@ -1126,6 +1129,7 @@ impl Fighter {
             attack_stop_owed: false,
             synced: None,
             ranged: false,
+            spell_hands: None,
             wants_ranged: false,
             swapping: false,
             hold: 0.0,
@@ -3044,14 +3048,24 @@ impl Combat {
             // The equip clears what the graph goes back to the readied
             // weapon by: told again while it is out (a stagger or a shout
             // would end in the unarmed stance, which hears no attack).
-            if fighter.drawn
-                && fighter.phase != Phase::Sheathing
-                && let Some(a) = anim.as_deref_mut()
-            {
-                let hands = gear
-                    .map(|g| g.graph_hands(fighter.ranged))
-                    .unwrap_or_default();
-                crate::player_graph::hold_weapon(a, Some(hands));
+            if !fighter.drawn || fighter.phase == Phase::Sheathing {
+                fighter.spell_hands = None;
+            } else if let Some(a) = anim.as_deref_mut() {
+                match fighter.spell_hands {
+                    Some(h) => {
+                        for c in crate::player_graph::drawn_state(Some(h)) {
+                            if let crate::player_graph::Cmd::Var(v, x) = c {
+                                a.set_variable(v, x);
+                            }
+                        }
+                    }
+                    None => {
+                        let hands = gear
+                            .map(|g| g.graph_hands(fighter.ranged))
+                            .unwrap_or_default();
+                        crate::player_graph::hold_weapon(a, Some(hands));
+                    }
+                }
             }
             // Asked only while a stagger is followed.
             let armed = race_attacks.is_some_and(|list| {
@@ -3430,6 +3444,17 @@ impl Combat {
                     fighter.enter(Phase::Casting);
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
+                }
+                // It swings or shoots now: the weapon is back in hand.
+                if let Some(was) = fighter.spell_hands.take()
+                    && let Some(a) = anim.as_deref_mut()
+                {
+                    let hands = gear
+                        .map(|g| g.graph_hands(fighter.ranged))
+                        .unwrap_or_default();
+                    cast_graph::ready_hands(a, was, hands);
+                    self.weapon_changes
+                        .push((id, Some(u8::from(fighter.ranged))));
                 }
             }
             if airborne {

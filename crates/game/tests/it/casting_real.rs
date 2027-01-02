@@ -1,0 +1,48 @@
+//! NPCs that cast, on the real data (issues #329, #516): the cast is the
+//! graph's.
+//!
+//! ```sh
+//! SKYRIM_DATA="<Skyrim>/Data" cargo test -p sky-game \
+//!     --test it casting_real:: -- --ignored --nocapture
+//! ```
+
+use crate::combat_real::{DT, data_dir, fight};
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandit_mage_readies_charges_and_throws_firebolt_by_its_graph() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    let bolt = f.rt.find_magic_item("Firebolt").expect("Firebolt").id;
+    assert!(f.rt.add_spell(bandit, bolt));
+    f.rt.set_actor_value(bandit, "Magicka", 500.0);
+    f.rt.set_actor_value(me, "Health", 1000.0);
+    // Too far for its sword: it casts.
+    let feet = f.driver.ai.actor(bandit).expect("bandit").feet();
+    f.player = feet + glam::Vec3::X * 700.0;
+    f.driver.combat.start(bandit, me);
+    let (mut readied, mut fired, mut spent) = (false, false, false);
+    for _ in 0..(30.0 / DT) as usize {
+        f.tick();
+        let a = f.driver.animator(bandit).expect("graph");
+        readied |= a.took("MRh_SpellAimedStart");
+        fired |= a.raised("MRh_SpellFire_Event");
+        if f.rt.actor_value(bandit, "Magicka").expect("magicka") < 500.0 {
+            spent = true;
+            assert!(fired, "the spell left before its graph let it go");
+            break;
+        }
+    }
+    assert!(readied && spent, "readied {readied}, cast {spent}");
+    // Out of magicka it goes back to its sword, its hands at rest.
+    f.rt.set_actor_value(bandit, "Magicka", 0.0);
+    for _ in 0..(6.0 / DT) as usize {
+        f.tick();
+    }
+    let a = f.driver.animator(bandit).expect("graph");
+    assert_eq!(a.variable("bWantCastRight"), Some(0.0));
+    assert_ne!(a.variable("iRightHandType"), Some(9.0));
+}
