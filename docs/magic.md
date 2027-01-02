@@ -333,6 +333,12 @@ own sequences ([Scripting](scripting.md)). Not done: any message on screen
 shouting up to it casts and the seconds the voice then needs. The player uses
 a word once it has learned it (`TeachWord`) and unlocked it (`UnlockWord`),
 and only the leading words of a shout in order. An NPC uses every word.
+Learning a word also gives the player its shout. The scripts that teach the
+words of the dragon shouts (the word walls, `MQ104`) add none, only the
+werewolf's add his howl, yet a word unlocked can be shouted (UESP
+"Skyrim:Dragon Shouts"). A word of more than one `SHOU` brings the first in
+load order: the words of Marked for Death are also in shouts of Dawnguard's
+dragons, which come after it (TODO(unverified): the original's choice).
 
 The shout key held for less than `fShoutTime1` (0.2 s) shouts one word, for
 that long two, for `fShoutTime2` (0.9 s) three, as far as the shouter's words

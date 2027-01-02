@@ -57,6 +57,7 @@ mod destruction_real;
 mod door_swing_real;
 mod doors;
 mod doors_real;
+mod dragon_corpse_real;
 mod dragonsreach_real;
 mod drawn_levels;
 mod dropped_real;
