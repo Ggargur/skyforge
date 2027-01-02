@@ -349,7 +349,10 @@ impl State {
         let nodes = self.nodes_of(id);
         let node = nodes.iter().find(|n| n.name.eq_ignore_ascii_case(name))?;
         let (at, angle) = self.reference(id).map(|r| (r.position, r.angle))?;
-        let scale = self.scales.get(&id).copied().unwrap_or(1.0);
+        let scale = match self.scales.get(&id) {
+            Some(&made) => made,
+            None => self.placed_scale(id),
+        };
         let m = matrix(angle);
         let offset = turned(m, node.position.map(|v| v * scale));
         let r = node.rotation;

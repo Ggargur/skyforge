@@ -193,9 +193,9 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"SUMN", 1, summons),
     section!(b"TEAM", 1, teammates),
     section!(b"THIF", 1, thievery),
-    // Seconds the player's torch has burned.
     // References on their way (`TranslateTo`).
     section!(b"TRAN", 1, translations),
+    // Seconds the player's torch has burned.
     section!(b"TRCH", 1, torch),
     section!(b"TRIG", 1, triggers),
 ];

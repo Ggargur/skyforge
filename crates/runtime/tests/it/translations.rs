@@ -1,11 +1,13 @@
 //! `TranslateTo`: arrival on time, its events once, over a save.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::common::{self, *};
+use sky_esp::testutil::{group, record, sub, tes4, zstr};
 use sky_papyrus::testutil::Script;
 use sky_papyrus::{MemoryLog, MemorySource, ObjRef, Value};
-use sky_runtime::{Message, Runtime, form_handle};
+use sky_runtime::{Message, ModelNode, Runtime, form_handle};
 
 fn flyer() -> Runtime {
     let lever = Script::new("LeverScript")
@@ -82,6 +84,49 @@ fn a_translation_arrives_on_time_over_a_save_and_says_so_once() {
         (1, 1, 0),
         "{told:?}"
     );
+}
+
+#[test]
+fn a_node_of_a_plant_placed_larger_lies_further_out() {
+    const PLANT: u32 = 0x800;
+    const PLACED: u32 = 0x900;
+    const MOTH: u32 = 0x901;
+    let mut plant = sub(b"EDID", &zstr("Plant"));
+    plant.extend(sub(b"MODL", &zstr("plant.nif")));
+    let mut f = tes4(0x1, 0, &[], None);
+    f.extend(group(*b"ACTI", 0, &record(b"ACTI", 0, PLANT, &plant)));
+    let mut refs = Vec::new();
+    for (id, scale) in [(PLACED, 2.0f32), (MOTH, 1.0)] {
+        let mut b = sub(b"NAME", &PLANT.to_le_bytes());
+        b.extend(sub(b"XSCL", &scale.to_le_bytes()));
+        b.extend(sub(b"DATA", &[0; 24]));
+        refs.extend(record(b"REFR", 0x400, id, &b));
+    }
+    let label = 0x700u32.to_le_bytes();
+    let mut cell = record(b"CELL", 0, 0x700, &sub(b"EDID", &zstr("Meadow")));
+    cell.extend(group(label, 6, &group(label, 8, &refs)));
+    let block = group(0i32.to_le_bytes(), 3, &cell);
+    f.extend(group(*b"CELL", 0, &group(0i32.to_le_bytes(), 2, &block)));
+    let mut src = MemorySource::default();
+    for s in library() {
+        src.insert(s.name(), s.build());
+    }
+    let world = world_of(vec![("Meadow.esm", f)]);
+    let mut rt = Runtime::new(world, src, MemoryLog::default());
+    rt.set_node_source(Arc::new(|_: &str| {
+        vec![ModelNode {
+            name: "Landing".into(),
+            position: [0.0, 5.0, 30.0],
+            rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        }]
+    }));
+    let object = |id| ObjRef::new(form_handle(gid(id)), "ObjectReference");
+    let args = vec![
+        Value::Object(object(PLACED)),
+        Value::String("Landing".into()),
+    ];
+    call(&mut rt, object(MOTH), "MoveToNode", args);
+    assert_eq!(rt.position(gid(MOTH)), Some([0.0, 10.0, 60.0]));
 }
 
 fn traces(rt: &mut Runtime) -> Vec<String> {

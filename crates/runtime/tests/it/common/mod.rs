@@ -775,6 +775,9 @@ pub fn library() -> Vec<Script> {
         Script::new("ObjectReference")
             .func("", "TranslateTo", nat("None", &[f; 8]))
             .func("", "StopTranslation", nat("None", &[]))
+            .func("", "MoveToNode", {
+                nat("None", &[("t", "ObjectReference"), ("n", "String")])
+            })
             .extends("Form")
             .func("", "InterruptCast", nat("None", &[]))
             .func("", "DamageObject", nat("None", &[("f", "Float")]))
