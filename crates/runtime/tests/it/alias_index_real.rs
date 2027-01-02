@@ -33,15 +33,21 @@ fn run(rt: &mut Runtime, quests: &[GlobalFormId]) -> (Vec<Vec<GlobalFormId>>, Ta
         rt.advance_time(Duration::from_millis(100), false, 0.0);
         rt.run_ops(200_000);
     }
+    let (mut longest, mut all) = (Duration::ZERO, Duration::ZERO);
     let started = KEYWORDS
         .iter()
         .flat_map(|&k| [k; 2])
         .map(|k| {
             let mut e = StoryEvent::new(EVENT_SCRIPT);
             e.keyword = Some(GlobalFormId(k));
-            rt.send_story_event(e)
+            let sent = std::time::Instant::now();
+            let started = rt.send_story_event(e);
+            longest = longest.max(sent.elapsed());
+            all += sent.elapsed();
+            started
         })
         .collect();
+    eprintln!("story events: {all:?}, the longest {longest:?}");
     for &q in quests {
         rt.start_quest(q);
     }
