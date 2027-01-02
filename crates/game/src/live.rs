@@ -2626,6 +2626,7 @@ impl LiveAi {
             doors: Vec::new(),
             furniture: c.furniture,
             inner_doors: c.inner_doors,
+            runes: c.runes,
         });
         if let (Some(h), Some(k)) = (host, key) {
             h.release_cell(k);

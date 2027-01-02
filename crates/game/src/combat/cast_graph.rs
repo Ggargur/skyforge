@@ -131,13 +131,7 @@ impl Combat {
     /// Nothing is done for those that do not cast.
     pub fn tell_casts(&mut self, animators: &mut HashMap<GlobalFormId, Animator>, dt: f32) {
         for (&id, c) in &self.spells.npc {
-            // A staff's casts are not a hand's: they stay on the clock.
-            let staff = self.fighters.get(&id).is_some_and(|f| {
-                let hands = self.gear.get(&id).map(|g| g.graph_hands(f.ranged));
-                hands.is_some_and(|h| h.right == HAND_STAFF)
-            });
             if c.shout.is_none()
-                && !staff
                 && !self.spells.graphs.contains_key(&id)
                 && let Some(a) = animators.get(&id)
                 && let Some(g) = Graphed::new(
@@ -175,9 +169,14 @@ impl Combat {
                             left: told("iLeftHandType", weapon.left),
                         };
                         let both = crate::player_body::takes_both_hands(weapon.right);
+                        // A staff stays in the hand and casts from it, or
+                        // lets the left one cast. The graph's casting
+                        // states pick the staff's clips by its hand type
+                        // (`magicbehavior.hkx`, `iRightHandType` 8).
+                        let staff = weapon.right == HAND_STAFF;
                         let want = Hands {
-                            right: HAND_MAGIC,
-                            left: if c.dual {
+                            right: if staff { HAND_STAFF } else { HAND_MAGIC },
+                            left: if c.dual || c.left {
                                 HAND_MAGIC
                             } else if both {
                                 0
@@ -185,7 +184,9 @@ impl Combat {
                                 weapon.left
                             },
                         };
-                        if f.drawn && up != want {
+                        // A staff drawn by `WeapEquip` still waits for the
+                        // magic states.
+                        if f.drawn && (up != want || staff && f.spell_hands != Some(want)) {
                             ready_hands(a, up, want);
                             f.spell_hands = Some(want);
                             *equip = EQUIP_WAIT;
@@ -195,7 +196,8 @@ impl Combat {
                         // time runs out.
                         let letting = !c.item.concentration() && c.time <= 0.0;
                         *left = !c.dual
-                            && (*left
+                            && (c.left
+                                || *left
                                 || (hands.idle()
                                     && a.would_take(LEFT_START)
                                     && !a.would_take(HUMAN_START)));

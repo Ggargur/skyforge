@@ -1044,6 +1044,8 @@ impl CellActor {
 pub struct CellAi {
     pub cell: GlobalFormId,
     pub navmeshes: Vec<Arc<NavMeshData>>,
+    /// Its placed runes ([`World::cell_projectiles`]).
+    pub runes: Vec<GlobalFormId>,
     /// The cell's actors not initially disabled, the dead marked.
     pub actors: Vec<CellActor>,
     /// Its actors placed initially disabled, read like the others: a
@@ -1077,6 +1079,7 @@ impl CellAi {
         CellAi {
             cell,
             navmeshes: cell_navmeshes(world, cell),
+            runes: world.cell_projectiles(cell).unwrap_or_default(),
             actors: enabled
                 .into_iter()
                 .map(|a| reader.read(a, Some(cell)))
@@ -1115,6 +1118,7 @@ impl CellAi {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         }
     }
 
@@ -2441,6 +2445,7 @@ impl AiDriver {
             self.nav.add(m);
         }
         self.cells.insert(c.cell, ids);
+        self.combat.set_placed_runes(c.cell, c.runes);
         self.ai.furniture.set_cell(c.cell, c.furniture);
         self.door_use.set_cell(c.cell, c.inner_doors);
         let keep: std::collections::HashSet<GlobalFormId> =
@@ -2554,6 +2559,7 @@ impl AiDriver {
         let cells: Vec<GlobalFormId> = self.cells.keys().copied().collect();
         for cell in cells {
             self.drop_navmeshes(cell);
+            self.combat.set_placed_runes(cell, Vec::new());
             self.ai.furniture.remove_cell(cell);
             self.door_use.remove_cell(cell);
         }
@@ -2667,6 +2673,7 @@ impl AiDriver {
     pub fn remove_cell(&mut self, cell: GlobalFormId) {
         self.drop_navmeshes(cell);
         self.read.remove(&cell);
+        self.combat.set_placed_runes(cell, Vec::new());
         self.ai.furniture.remove_cell(cell);
         self.door_use.remove_cell(cell);
         self.drop_actors(|a| a.cell == Some(cell));
@@ -4027,6 +4034,7 @@ mod tests {
                 doors: Vec::new(),
                 furniture: Vec::new(),
                 inner_doors: Vec::new(),
+                runes: Vec::new(),
             });
         }
         // The departing actor, the other cell's actor and a marker.
@@ -4055,6 +4063,7 @@ mod tests {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         };
         d.add_cell(cell(added, vec![CellActor::bare(spec(0x20, added), 1.0)]));
         d.ai.set_cell(id, entered);
@@ -4111,6 +4120,7 @@ mod tests {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         });
         let ready = |_: Vec3| true;
         d.tick(AiFrame {
@@ -4147,6 +4157,7 @@ mod tests {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         });
         let kept = d.ai.actor(id(0x20)).map(|a| a.feet());
         assert_eq!(kept, Some(moved), "the kept actor was not reset");

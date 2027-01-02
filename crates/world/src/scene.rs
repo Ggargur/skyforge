@@ -531,6 +531,16 @@ impl World<'_> {
     /// load order: those whose winning record lies in one of the cell's
     /// child groups.
     pub fn cell_navmeshes(&self, cell: GlobalFormId) -> Result<Vec<GlobalFormId>> {
+        self.cell_records(cell, b"NAVM")
+    }
+
+    /// The placed projectiles (`PGRE`, the runes of the dungeons) of
+    /// `cell`, as [`World::cell_navmeshes`] lists.
+    pub fn cell_projectiles(&self, cell: GlobalFormId) -> Result<Vec<GlobalFormId>> {
+        self.cell_records(cell, b"PGRE")
+    }
+
+    fn cell_records(&self, cell: GlobalFormId, signature: &[u8; 4]) -> Result<Vec<GlobalFormId>> {
         let mut spans: Vec<Span> = Vec::new();
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -543,7 +553,7 @@ impl World<'_> {
             ));
             for r in group.records() {
                 let r = r?;
-                if &r.signature().0 != b"NAVM" {
+                if &r.signature().0 != signature {
                     continue;
                 }
                 let id = self.order.resolve(g.loc.plugin as usize, r.form_id())?;

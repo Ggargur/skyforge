@@ -188,6 +188,7 @@ mod sight_real;
 mod skills_menu_real;
 mod skin_blood_real;
 mod sleep_real;
+mod slow_time_real;
 mod speeds_real;
 mod spell_art_real;
 mod spell_ready_real;

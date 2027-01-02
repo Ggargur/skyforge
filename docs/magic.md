@@ -291,6 +291,8 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 | Accumulate Magnitude | A ward: builds `WardPower` up to its magnitude (see Wards) |
 | Stagger | Staggers the actor, as strong as the magnitude (the graph's `staggerMagnitude`) |
 | Summon Creature | Brings its creature for the effect's duration (see Summons) |
+| Slow Time | Slows the world, the player less (see Slow Time) |
+| Spawn Hazard | Leaves its hazard where the target stands, the caster's own: only those it fights or that fight it are touched (TODO(unverified): the scaling by magnitude, not done) |
 | Bound Weapon | Puts its weapon in the hand for the effect's duration (see Bound weapons) |
 
 The same effect of the same item from the same caster replaces the one there.
@@ -539,8 +541,20 @@ An NPC that knows a rune counts it among its hostile spells and lays it at
 its foe's feet.
 
 Runes are saved (section `RUNE`) and left behind by a load door
-(TODO(unverified)). Not done: the runes placed in dungeons (`PGRE`), the
-Rune Master and Light Foot perks, and shouts setting them off.
+(TODO(unverified)).
+
+The runes placed in dungeons are `PGRE` references (44 in the masters, all
+frost, lightning or fire runes), read with their cell and drawn where they
+lie, by their own rotation. Their enable parents hold. They have no caster,
+so anyone sets one off (UESP "Skyrim:Traps",
+<https://en.uesp.net/wiki/Skyrim:Traps>: "contact of any kind"), as a spell
+flying into one does; those of the faction the reference is owned by (`XOWN`,
+on 5) pass (TODO(unverified)). It goes as the `PROJ`'s `EXPL`, once, and the
+save keeps it gone; whether a cell's reset lays it again is not known, here
+it does not (TODO(unverified)).
+
+Not done: the Rune Master and Light Foot perks; arrows and shouts set no rune
+off.
 
 ## Wards
 
@@ -699,6 +713,27 @@ The player's graphs, in both views, are told the start of the spell's kind,
 its charge and its release as the fight holds them
 ([actors](actors.md)). Rituals are not animated (issue #602).
 
+## Slow Time
+
+A Slow Time effect (`MGEF` archetype 37) on the player sets how fast the
+world's clock runs: its magnitude (0.3, 0.2, 0.1 for the shout's words).
+Nothing of it is saved or set: each frame reads it from the player's effects,
+so a load, a death or the effect's end put the clock right by themselves.
+The player keeps `fVATSPlayerMagicTimeSlowdownMult` (0.6) of the time the
+world loses, as perks change it ("Mod Player Magic Slowdown"): 0.72 at the
+first word. Who runs on which clock:
+
+| Clock | What |
+|---|---|
+| The world's | Physics, ragdolls, arrows and spells in flight, NPCs' AI, animation and fights, magic effects' durations (potions too), game time |
+| The player's | Its movement, its graphs in both views, its swings, casts, shouts and powers |
+| Real seconds | Scripts' `Wait` and update registrations (CK wiki "Wait - Utility"), the Slow Time effect's own duration, the mouse, the menus that pause the game |
+
+The effect's loop (`VOCShoutFXSlowTimeActiveLPSD`) plays while it lasts and
+`...OutSD` as it ends; no other sound changes. The image space modifiers' blur
+is not drawn. TODO(unverified): the formula of the player's share, which
+effects' durations the original runs on the world's clock, and the sounds.
+
 ## NPCs
 
 An NPC's cast is played by its graph
@@ -711,7 +746,11 @@ its left hand only. Creatures have events of their own (`Spell_FireForget_*`,
 `MLh_SpellFireForget*`), read from their graphs; a fight's `weapEquip` comes
 first. A stagger, a death or paralysis ends the cast (`CastStop`,
 `InterruptCast`). A graph that never fires is waited for 1.5 s past the
-charge. Staff casts are not animated: they go on the clock.
+charge. A staff holder's graph keeps hand type 8, by which its casting
+states pick the staff's clips (`StfMagicRight_*`, `magicbehavior.hkx`), and
+casts a spell of its own with the left hand beside the staff, never both at
+once. Back to a weapon after a cast, it swings only once the graph takes an
+attack again.
 
 What it casts goes by the spell's records, and its combat style (`CSTY`):
 
