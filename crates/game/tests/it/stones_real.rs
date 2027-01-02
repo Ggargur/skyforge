@@ -37,6 +37,17 @@ fn a_stones_perk_comes_and_goes_with_its_ability() {
     rt.remove_spell(me, id(LOVER));
     assert!((learns(s) - plain).abs() < 1e-4);
 
+    // The Mage Stone is for other skills, the Warrior Stone for this one.
+    for (stone, factor) in [(0x0e5f47, 1.0), (0x0e5f4c, 1.2)] {
+        let rt = s.runtime_mut().expect("scripts");
+        assert!(rt.add_spell(me, id(stone)));
+        let learned = learns(s);
+        assert!((learned / plain - factor).abs() < 0.01, "{plain} {learned}");
+        s.runtime_mut()
+            .expect("scripts")
+            .remove_spell(me, id(stone));
+    }
+
     s.console("player.equipitem 00012e49");
     let weight = |s: &mut sky_game::session::Session<_>| {
         let mut catalog = sky_game::items::ItemCatalog::default();

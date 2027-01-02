@@ -35,7 +35,6 @@
 //!   With `PowerBashPerk` and the key held, the player's is a power bash:
 //!   three times the damage for `fStaminaPowerBashBase` (55). NPCs make
 //!   none.
-//!   Power bashes need a perk and are not done.
 //! - A power attack costs `40 + 2 × weight` stamina; without stamina it is
 //!   a normal attack.
 //! - Difficulty ([`Difficulty`], Adept by default) multiplies the health

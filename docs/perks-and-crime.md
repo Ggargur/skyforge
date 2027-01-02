@@ -110,8 +110,9 @@ A magic effect may lend a perk (`MGEF` `DATA`, "Perk to Apply"): the actor
 has it while the effect is on it, and it is not saved with the actor's own.
 The standing stones work so: the Steed's makes worn armor weigh nothing (to
 movement and to carrying, UESP "Skyrim:The Steed Stone"), the Lover's raises
-skill experience from use by 15% (UESP "Skyrim:The Lover Stone"). Abilities
-such a perk would give are not given.
+skill experience from use by 15% (UESP "Skyrim:The Lover Stone"), the
+Warrior's, Mage's and Thief's by 20% for their own skills (UESP "Skyrim:The
+Guardian Stones"). Abilities such a perk would give are not given.
 
 Vanilla NPCs have perks too. Bandits have `crNerfDamage05`, which halves
 their weapon damage, and guards have `CWGuardExtraDamageToPlayer`, which adds

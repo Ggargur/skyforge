@@ -402,6 +402,9 @@ pub(crate) struct ProgressionData {
     pub(crate) perk_points: u32,
     /// The skills' perk trees, read once each.
     pub(crate) trees: HashMap<&'static str, Option<std::sync::Arc<crate::perk_tree::PerkTree>>>,
+    /// The skill whose use is being counted, while its perks are asked
+    /// (`EPMagic_IsAdvanceSkill`).
+    pub(crate) advancing: Option<i32>,
 }
 
 impl Default for ProgressionData {
@@ -413,6 +416,7 @@ impl Default for ProgressionData {
             xp: 0.0,
             perk_points: 0,
             trees: HashMap::new(),
+            advancing: None,
         }
     }
 }
@@ -588,17 +592,22 @@ impl State {
         if actor != self.player || !base_xp.is_finite() || base_xp <= 0.0 {
             return 0;
         }
-        let Some(learn) = self.skill_learning(skill) else {
+        let (Some(k), Some(learn)) = (crate::progression::skill(skill), self.skill_learning(skill))
+        else {
             return 0;
         };
         let gained = use_xp(&learn, base_xp);
-        // The Lover Stone's 15% (`doomLoverPerk`, "Mod Skill Use").
+        // "Mod Skill Use": the Lover Stone's 15% for every skill, the
+        // Guardian Stones' 20% for their own (UESP "Skyrim:The Guardian
+        // Stones"; `EPMagic_IsAdvanceSkill` of `doomWarriorPerk`).
+        self.progression.advancing = crate::conditions::actor_value_index(k.av);
         let gained = self.perk_value(
             actor,
             sky_records::perk::entry_point::MOD_SKILL_USE,
             gained,
             [None, None],
         );
+        self.progression.advancing = None;
         if !gained.is_finite() || gained <= 0.0 {
             return 0;
         }
