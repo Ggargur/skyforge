@@ -862,7 +862,7 @@ pub(crate) fn corpse_lies(
     let (Some(at), Some(feet)) = (rt.placement(id), ragdoll_feet(world, nav, id)) else {
         return;
     };
-    if Vec3::from_array(at.position).distance(feet) > CORPSE_MOVED {
+    if feet.is_finite() && Vec3::from_array(at.position).distance(feet) > CORPSE_MOVED {
         rt.set_reference_placement(id, feet.to_array(), at.angle);
     }
 }
