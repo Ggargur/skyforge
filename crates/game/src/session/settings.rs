@@ -186,10 +186,14 @@ impl<A: AudioOut> Session<A> {
             }
         };
         let value = from_row(&key, value, self.settings.base(&key));
-        if !self.settings.set(&key, value) {
-            return;
+        if self.settings.set(&key, value) {
+            self.apply_setting(&key);
         }
-        match key.as_str() {
+    }
+
+    /// A changed setting does its work.
+    pub(super) fn apply_setting(&mut self, key: &str) {
+        match key {
             DIFFICULTY => {
                 let at = self.settings.get(DIFFICULTY).round() as usize;
                 self.difficulty = Difficulty::ALL[at.min(Difficulty::ALL.len() - 1)];

@@ -158,6 +158,9 @@ fn a_container_is_heard_as_its_menu_opens_and_closes() {
             return;
         };
         r.wait(120);
+        // Out of earshot nothing is heard: the chest is a floor up.
+        r.console(&format!("player.moveto {chest}"));
+        r.wait(60);
         let from = asked(&r);
         r.console(&format!("{chest}.activate"));
         r.until("the menu", 60, |s, _| {

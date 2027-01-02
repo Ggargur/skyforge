@@ -10,7 +10,7 @@ use glam::Vec3;
 use sky_ai::{AiConfig, GameTime};
 use sky_game::ai::{AiDriver, AiFrame, CellAi};
 use sky_game::boot::{GameLog, boot};
-use sky_game::combat::Phase;
+use sky_game::combat::{BlowKind, Phase};
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{ObjRef, Value};
 use sky_records::RecordView;
@@ -220,6 +220,18 @@ fn perk_damage(f: &Fight, attacker: GlobalFormId, target: GlobalFormId) -> f32 {
         .product()
 }
 
+/// What a weapon skill multiplies damage by: the player's 1 + skill / 200,
+/// anybody else's 1 + skill / 50 (UESP "Skyrim:One-handed": +0.5% and +2% a
+/// point).
+fn skill_factor(f: &Fight, attacker: GlobalFormId, skill: f32) -> f32 {
+    let points = if attacker == f.rt.player() {
+        200.0
+    } else {
+        50.0
+    };
+    1.0 + skill / points
+}
+
 /// The UESP damage of a hit, worked out here from the records and the
 /// actor values (not with `sky_game::combat`).
 fn expected_damage(
@@ -239,7 +251,7 @@ fn expected_damage(
                 f.rt.actor_value(attacker.reference, NAMES[w.info.skill as usize])
                     .expect("skill");
             f32::from(w.info.damage)
-                * (1.0 + skill / 200.0)
+                * skill_factor(f, attacker.reference, skill)
                 * if power { 2.0 } else { 1.0 }
                 * perk_damage(f, attacker.reference, target.reference)
         }
@@ -266,7 +278,7 @@ fn expected_damage(
             let (bow, ammo) = attacker.appearance.ranged.as_ref().expect("a bow");
             let skill = f.rt.actor_value(attacker.reference, "Marksman").unwrap();
             (f32::from(bow.info.damage) + ammo.info.damage)
-                * (1.0 + skill / 200.0)
+                * skill_factor(f, attacker.reference, skill)
                 * perk_damage(f, attacker.reference, target.reference)
         }
     };
@@ -1530,7 +1542,7 @@ fn a_guard_shoots_from_afar_with_its_bow() {
     let marksman = f.rt.actor_value(guard, "Marksman").unwrap();
     // Guards hit the player a quarter harder (their perk).
     assert_eq!(perk_damage(&f, guard, me), 1.25);
-    let raw = (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + marksman / 200.0) * 1.25;
+    let raw = (f32::from(bow.info.damage) + ammo.info.damage) * (1.0 + marksman / 50.0) * 1.25;
     let mut hands = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut shots = Vec::new();
@@ -1643,8 +1655,8 @@ fn the_player_dies_to_a_bandit_on_legendary() {
     assert!(f.rt.is_dead(me), "the player died");
     assert!(!f.rt.is_bleeding_out(me));
     assert_eq!(blows.last().map(|b| b.outcome), Some(HitOutcome::Killed));
-    // The bandit's perk halves its 9 damage: 100 health at 3 x 4.5 (or
-    // 9 for a power attack), eight blows at most.
+    // The bandit's perk halves its 12 damage: 100 health at 3 x 6 (or
+    // 12 for a power attack), eight blows at most.
     assert_eq!(perk_damage(&f, bandit, me), 0.5);
     assert!(blows.len() <= 8, "{} blows", blows.len());
     for _ in 0..(10.0 / DT) as usize {
@@ -1671,6 +1683,71 @@ fn the_player_dies_to_a_bandit_on_legendary() {
         (b.damage - b.raw * (1.0 - armor) * 2.0).abs() < 1e-3,
         "{b:?}"
     );
+}
+
+/// A common bandit against a new player at each difficulty, by the
+/// settings of the game's files; and what the player's Sneak counts as.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_bandits_skill_and_the_players_sneak_count_by_the_games_settings() {
+    use sky_game::combat::Difficulty;
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    let me = f.rt.player();
+    // Skyrim.esm sets the player's pair and the Sneak pair; no master
+    // sets the others' pair, so the engine's defaults are ours.
+    let set = |name: &str| sky_world::settings::float_settings(&f.setup.world, &[name])[0];
+    assert_eq!(set("fDamageSkillMin"), None);
+    assert_eq!(set("fDamageSkillMax"), None);
+    assert_eq!(set("fDamagePCSkillMax"), Some(1.5));
+    assert_eq!(set("fPlayerDetectionSneakBase"), Some(10.0));
+    assert_eq!(set("fPlayerDetectionSneakMult"), Some(0.4));
+    let c = &f.driver.combat.config;
+    assert_eq!(c.damage_skill, ((1.0, 3.0), (1.0, 1.5)));
+    assert_eq!(c.detection.player_sneak, (10.0, 0.4));
+
+    f.driver.remove_actor(guard);
+    f.player = f.driver.ai.actor(bandit).expect("bandit").feet() + Vec3::X * 70.0;
+    f.rt.set_actor_value(me, "Health", 5000.0);
+    f.rt.set_actor_value(me, "Sneak", 100.0);
+    assert!(f.driver.combat.player_sneak(&f.rt, true));
+    f.tick();
+    assert_eq!(f.driver.combat.sneaker().skill, 50.0);
+    f.driver.combat.player_sneak(&f.rt, false);
+
+    let skill = f.rt.actor_value(bandit, "OneHanded").expect("skill");
+    let base = f32::from(
+        f.bandit
+            .appearance
+            .weapon
+            .as_ref()
+            .expect("armed")
+            .info
+            .damage,
+    );
+    let raw = base * (1.0 + skill / 50.0) * perk_damage(&f, bandit, me);
+    eprintln!("bandit: One-handed {skill}, weapon {base}");
+    for (difficulty, mult) in Difficulty::ALL
+        .into_iter()
+        .zip([0.5, 0.75, 1.0, 1.5, 2.0, 3.0])
+    {
+        f.driver.combat.config.difficulty = difficulty;
+        f.driver.combat.take_blows();
+        let blow = (0..(120.0 / DT) as usize)
+            .find_map(|_| {
+                f.tick();
+                f.driver
+                    .combat
+                    .take_blows()
+                    .into_iter()
+                    .find(|b| b.attacker == bandit && !b.power && b.kind == BlowKind::Melee)
+            })
+            .expect("the bandit hits");
+        eprintln!("{difficulty:?}: {} raw, {} damage", blow.raw, blow.damage);
+        assert!((blow.raw - raw).abs() < 1e-3, "{blow:?}");
+        assert!((blow.damage - raw * mult).abs() < 1e-3, "{blow:?}");
+    }
 }
 
 /// The axis an arrow's flight model lies along, which [`arrow_transform`]

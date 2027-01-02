@@ -161,6 +161,9 @@ pub struct HostConfig {
     pub activate_reach: f32,
 }
 
+/// A native call this long is logged while `frames parts` is on.
+const SLOW_NATIVE: Duration = Duration::from_millis(3);
+
 impl Default for HostConfig {
     fn default() -> Self {
         HostConfig {
@@ -1911,7 +1914,12 @@ impl ScriptHost {
             noted("script clock", 0, || self.sync_runtime(input));
             report.refs_processed = noted("script cell work", 0, || self.run_jobs());
             if let Some(rt) = self.runtime.as_mut() {
+                rt.time_natives(crate::frame_parts::watching().then_some(SLOW_NATIVE));
                 report.ops = noted("script VM", 0, || rt.update(self.cfg.vm_budget).ops);
+                for (name, took) in rt.take_slow_natives() {
+                    eprintln!("slow native {name} {:.1} ms", took.as_secs_f32() * 1e3);
+                    crate::frame_parts::note("slow natives", took, 1);
+                }
             }
             noted("script changes", 0, || self.apply_changes());
         }
@@ -2224,6 +2232,41 @@ impl ScriptHost {
             self.leave(id);
             self.show_loose(id, false);
         }
+    }
+
+    /// The load door `door` was gone through by someone else: heard like a
+    /// door that swings open, while it is shown.
+    pub fn sound_load_door(&mut self, door: GlobalFormId) {
+        let shown = (self.table.entries.get(&door)).is_some_and(|e| e.shown.is_some());
+        // Two through it in one frame are one.
+        if shown
+            && self.table.door_swings.len() < MAX_DOOR_SWINGS
+            && !self.table.door_swings.contains(&(door, true))
+        {
+            self.table.door_swings.push((door, true));
+        }
+    }
+
+    /// What was activated since the last call: each one's base, place and
+    /// whether it is a load door ([`Runtime::take_heard_activations`]).
+    pub fn take_heard_activations(&mut self) -> Vec<(GlobalFormId, Vec3, bool)> {
+        let Some(rt) = self.runtime.as_mut() else {
+            return Vec::new();
+        };
+        (rt.take_heard_activations().into_iter())
+            .filter_map(|id| {
+                let at = Vec3::from(rt.position(id)?);
+                // In a cell that is loaded: an interior elsewhere has places
+                // of the same numbers.
+                let entry = self.table.entries.get(&id)?;
+                let door = Some(entry).filter(|e| e.door);
+                // A door that leads nowhere swings, and is heard so.
+                if door.is_some_and(|e| e.teleport.is_none()) {
+                    return None;
+                }
+                Some((rt.base_of(id)?, at, door.is_some()))
+            })
+            .collect()
     }
 
     /// The doors that swung since the last call: base, place and whether

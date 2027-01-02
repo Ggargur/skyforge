@@ -79,7 +79,7 @@ use sky_ui::{
     UiLayer,
 };
 use sky_world::World;
-use sky_world::items::ItemType;
+use sky_world::items::{ItemSound, ItemType};
 
 use crate::crafting::MadeRecords;
 use crate::favorites;
@@ -177,12 +177,17 @@ pub struct ItemsView {
     pub season: usize,
     /// Books asked to be read, for the game to open.
     books: Vec<BookRequest>,
+    /// What happened to the player's items, to be heard.
+    sounds: Vec<(GlobalFormId, ItemSound)>,
     /// The game setting of what was refused (a quest object's drop), to
     /// be said by the next frame.
     refused: Option<&'static str>,
     /// The record whose model was last asked for, and that model.
     model: Option<(GlobalFormId, Option<ItemModel>)>,
 }
+
+/// Item sounds kept until the frame takes them.
+const MOST_SOUNDS: usize = 8;
 
 /// The game settings' texts barter shows.
 #[derive(Debug, Clone, Default)]
@@ -318,6 +323,7 @@ impl ItemsView {
             cx.rt.report_theft(owner, value, &seen)
         });
         if own {
+            self.heard(p.form, ItemSound::PickUp);
             if let Some(ui) = ui {
                 let name = item.as_ref().map_or("", |i| i.name.as_str());
                 ui.notify(&note_text(name, p.count, true));
@@ -343,6 +349,19 @@ impl ItemsView {
             self.pick_up(cx, None, target, taker),
             Activated::PickedUp { .. }
         )
+    }
+
+    /// `act` happened to the player's `form`: to be heard. The same twice
+    /// in a frame is once.
+    pub(crate) fn heard(&mut self, form: GlobalFormId, act: ItemSound) {
+        if self.sounds.len() < MOST_SOUNDS && !self.sounds.contains(&(form, act)) {
+            self.sounds.push((form, act));
+        }
+    }
+
+    /// What is to be heard of the items since the last take.
+    pub fn take_sounds(&mut self) -> Vec<(GlobalFormId, ItemSound)> {
+        std::mem::take(&mut self.sounds)
     }
 
     /// Books the player asked to read since the last take.
@@ -601,7 +620,9 @@ impl ItemsView {
             if cx.rt.inventory(me).equipped.contains(&form) && cx.rt.item_count(me, form) <= count {
                 crate::inventory::unequip(cx.rt, me, form);
             }
-            cx.rt.transfer(me, actor, form, count);
+            if cx.rt.transfer(me, actor, form, count) > 0 {
+                self.heard(form, ItemSound::PutDown);
+            }
         } else {
             self.take(cx, actor, form, count);
         }
@@ -689,6 +710,18 @@ impl ItemsView {
         };
         let seen = (cx.witnesses)(cx.rt);
         let r = cx.rt.pickpocket(&attempt, &seen);
+        if matches!(
+            r,
+            sky_runtime::pickpocket::Pickpocketed::Taken { .. }
+                | sky_runtime::pickpocket::Pickpocketed::Placed { .. }
+        ) {
+            let act = if placing {
+                ItemSound::PutDown
+            } else {
+                ItemSound::PickUp
+            };
+            self.heard(form, act);
+        }
         if let sky_runtime::pickpocket::Pickpocketed::Caught { crime } = r {
             step.caught = Some((p.victim, crime));
             let text = self.texts(cx).caught.clone();
@@ -1193,12 +1226,17 @@ impl ItemsView {
                     {
                         crate::inventory::unequip(cx.rt, me, form);
                     }
-                    cx.rt.transfer(me, c, form, count);
+                    if cx.rt.transfer(me, c, form, count) > 0 {
+                        self.heard(form, ItemSound::PutDown);
+                    }
                 }
             }
             ItemMenuEvent::TakeAll => {
                 if let Some(c) = self.container {
                     let items: Vec<_> = cx.rt.inventory(c).items.into_iter().collect();
+                    // Heard once, not once a thing. TODO(unverified):
+                    // which of their sounds the original plays.
+                    let first = self.sounds.len() + 1;
                     for (form, n) in items {
                         let playable = self
                             .catalog
@@ -1208,6 +1246,7 @@ impl ItemsView {
                             self.take(cx, c, form, n);
                         }
                     }
+                    self.sounds.truncate(first);
                     // The movie only sends `TakeAllItems`: the game closes
                     // the menu (UESP, Skyrim talk:Glitches/Archive 1), the
                     // way its `CloseMenu` does.
@@ -1324,6 +1363,7 @@ impl ItemsView {
             let me = cx.rt.player();
             let moved = cx.rt.transfer(container, me, form, n);
             if moved > 0 {
+                self.heard(form, ItemSound::PickUp);
                 read_skill_book(cx, form, ReadFrom::Container(container));
             }
             return moved;
@@ -1338,6 +1378,7 @@ impl ItemsView {
             }
         }
         if t.count > 0 {
+            self.heard(form, ItemSound::PickUp);
             read_skill_book(cx, form, ReadFrom::Container(container));
         }
         t.count
@@ -1400,6 +1441,7 @@ impl ItemsView {
                     });
                 }
                 if cx.rt.remove_item(me, form, 1) > 0 {
+                    self.heard(form, ItemSound::Use);
                     cx.rt.player_consumed(form);
                     let stat = if item.info.kind == ItemType::Food {
                         "Food Eaten"
@@ -1415,6 +1457,7 @@ impl ItemsView {
                     .magic_item(form)
                     .is_some_and(|m| m.kind == MagicKind::Poison);
                 if poison && cx.rt.poison_weapon(me, form) {
+                    self.heard(form, ItemSound::Use);
                     cx.rt.remove_item(me, form, 1);
                     cx.rt.increment_stat("Poisons Used", 1);
                 }

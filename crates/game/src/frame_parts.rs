@@ -38,18 +38,9 @@ struct Watch {
     worst: Vec<(f32, String)>,
 }
 
-/// The notes of a frame in words: those of 0.1 ms or more, one name summed.
+/// The notes of a frame in words: those of 0.1 ms or more.
 fn said(notes: &[Note]) -> String {
-    let mut sums: Vec<Note> = Vec::new();
-    for &(name, took, n) in notes {
-        match sums.iter_mut().find(|s| s.0 == name) {
-            Some(s) => {
-                s.1 += took;
-                s.2 += n;
-            }
-            None => sums.push((name, took, n)),
-        }
-    }
+    let mut sums = notes.to_vec();
     sums.retain(|s| s.1.as_secs_f32() >= 1e-4);
     sums.sort_by_key(|s| std::cmp::Reverse(s.1));
     let words: Vec<String> = sums
@@ -205,8 +196,17 @@ impl FrameParts {
     }
 
     pub fn note(&mut self, name: &'static str, took: Duration, count: usize) {
-        if let Some(w) = &mut self.watch {
-            w.now.push((name, took, count));
+        let Some(w) = &mut self.watch else {
+            return;
+        };
+        // Summed as noted: no frame is filed while the window is hidden,
+        // and the notes of its ticks must not grow with the time.
+        match w.now.iter_mut().find(|n| n.0 == name) {
+            Some(n) => {
+                n.1 += took;
+                n.2 += count;
+            }
+            None => w.now.push((name, took, count)),
         }
     }
 

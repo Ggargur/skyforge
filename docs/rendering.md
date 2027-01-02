@@ -43,7 +43,7 @@ skyforge-viewer --data "<Skyrim>/Data" --worldspace Tamriel --at 4 -3
 - Intake is spread over frames (ours). Once the cells next to the camera's are
   in, one finished cell is taken a frame. While the player sees the world, the
   scene gets 3 ms a frame to upload ready models and textures, in the order
-  they were asked for, one of each at least; under a fade or a loading screen
+  their loads finished, one of each at least; under a fade or a loading screen
   there is no limit. A model may so appear some frames after its cell; its
   collision does not wait for the upload.
 

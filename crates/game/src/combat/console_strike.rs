@@ -51,7 +51,8 @@ impl Combat {
                     .get(info.skill as usize)
                     .and_then(|n| rt.actor_value(attacker, n))
                     .unwrap_or(0.0);
-                let raw = weapon_damage(f32::from(info.damage), skill, false);
+                let range = self.config.damage_range(attacker == rt.player());
+                let raw = weapon_damage(f32::from(info.damage), skill, false, range);
                 let kind = if info.is_ranged() {
                     BlowKind::Shot
                 } else {

@@ -487,6 +487,7 @@ impl Runtime {
             // Empty between frames: the host seats them in the frame they
             // are made in.
             furniture_uses: _,
+            heard_activations: _,
             // Taken by the host the frame after.
             player_talk: _,
         } = self;
@@ -716,6 +717,9 @@ impl Runtime {
             dead: _,
             regions: _,
             created,
+            ref_index: _,
+            scan_all: _,
+            candidates_tried: _,
         } = lookups;
         let crate::sound::Sounds {
             next_instance,
@@ -1112,6 +1116,7 @@ impl Runtime {
             .collect();
         self.teleports = snap.teleports.iter().copied().collect();
         self.furniture_uses.clear();
+        self.heard_activations.clear();
         self.player_talk = None;
         let mut guard = lock(&self.shared);
         let st = &mut *guard;

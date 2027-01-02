@@ -4,10 +4,15 @@
 //! The formulas follow UESP (Skyrim:Combat, Armor, Block, One-handed,
 //! Difficulty):
 //!
-//! - Weapon damage: `base × (1 + skill / 200)`, ×2 for a power attack
-//!   (single weapon); fists use the `UnarmedDamage` actor value (the
-//!   race's) the same way. Smithing is left out; perks come after
-//!   (below).
+//! - Weapon damage: `base × (min + (max − min) × skill / 100)`, ×2 for a
+//!   power attack (single weapon). The player's `min`..`max` is
+//!   `fDamagePCSkillMin`..`Max` (1.0..1.5, so `1 + skill / 200`); anybody
+//!   else's, followers and summons too, `fDamageSkillMin`..`Max` (1.0..3.0,
+//!   no master sets them: the CK wiki's "Category:Settings"; `1 + skill /
+//!   50`, UESP "Skyrim:One-handed"). Bows and crossbows too
+//!   ([`crate::archery::shot_damage`]). Fists do the `UnarmedDamage` actor
+//!   value (the race's), with no skill. Smithing is left out; perks come
+//!   after (below).
 //! - Armor: each worn piece rates `CEILING[base × (1 + 1.5 × skill / 100)]`
 //!   for NPCs (`0.4` for the player); the damage reduction is
 //!   `rating × 0.12% + 3%` per non-clothing piece, capped at 80%. A shield
@@ -330,10 +335,28 @@ use sky_records::social::{REACTION_ALLY, REACTION_FRIEND, REACTION_NEUTRAL};
 /// The `Block` actor value.
 const BLOCK: &str = "block";
 
-/// Weapon damage before armor: `base × (1 + skill / 200)`, doubled for a
+/// `fDamageSkillMin` and `fDamageSkillMax`: what the weapon skill
+/// multiplies the damage by at 0 and at 100, for everyone but the player
+/// (summons and followers too).
+pub const DAMAGE_SKILL: (f32, f32) = (1.0, 3.0);
+/// `fDamagePCSkillMin` and `fDamagePCSkillMax`: the same for the player.
+pub const PLAYER_DAMAGE_SKILL: (f32, f32) = (1.0, 1.5);
+
+/// What `skill` multiplies a weapon's damage by, between the `range`'s
+/// ends at 0 and 100 and on along that line beyond them.
+pub fn skill_damage(skill: f32, (min, max): (f32, f32)) -> f32 {
+    let mult = min + (max - min) * skill / 100.0;
+    if mult.is_nan() {
+        return 0.0;
+    }
+    // A mod's huge end must not make a blow infinite.
+    mult.clamp(0.0, 1e6)
+}
+
+/// Weapon damage before armor: `base ×` [`skill_damage`], doubled for a
 /// power attack.
-pub fn weapon_damage(base: f32, skill: f32, power: bool) -> f32 {
-    base * (1.0 + skill / 200.0) * if power { 2.0 } else { 1.0 }
+pub fn weapon_damage(base: f32, skill: f32, power: bool, range: (f32, f32)) -> f32 {
+    base * skill_damage(skill, range) * if power { 2.0 } else { 1.0 }
 }
 
 /// `fArmorRatingMax` − 1: how much an NPC's skill at 100 adds to a
@@ -1364,6 +1387,9 @@ pub struct CombatConfig {
     /// `fArmorRatingMax` − 1 and `fArmorRatingPCMax` − 1: what skill at
     /// 100 adds to an armor piece's rating, for an NPC and for the player.
     pub armor_skill: (f32, f32),
+    /// [`DAMAGE_SKILL`] and [`PLAYER_DAMAGE_SKILL`] as the load order
+    /// sets them.
+    pub damage_skill: ((f32, f32), (f32, f32)),
     pub detection: detection::DetectionSettings,
     pub death_force: DeathForce,
     /// `fWarningTimer`: seconds one warned may stay before the attack
@@ -1450,6 +1476,7 @@ impl Default for CombatConfig {
             arrow_recovery: 0.33,
             stuck_time: 10.0,
             armor_skill: (NPC_ARMOR_SKILL, PLAYER_ARMOR_SKILL),
+            damage_skill: (DAMAGE_SKILL, PLAYER_DAMAGE_SKILL),
             detection: Default::default(),
             death_force: DeathForce::default(),
             warning_timer: 5.0,
@@ -1509,6 +1536,10 @@ impl CombatConfig {
                 "fWarningTimer",
                 "fCombatApproachTargetSlowdownDistance",
                 "fWeaponTwoHandedAnimationSpeedMult",
+                "fDamageSkillMin",
+                "fDamageSkillMax",
+                "fDamagePCSkillMin",
+                "fDamagePCSkillMax",
             ],
         );
         let v: Vec<Option<f32>> = raw.iter().map(|b| b.map(f32::from_le_bytes)).collect();
@@ -1550,6 +1581,7 @@ impl CombatConfig {
                 (or(33, d.armor_skill.0 + 1.0) - 1.0).max(0.0),
                 (or(34, d.armor_skill.1 + 1.0) - 1.0).max(0.0),
             ),
+            damage_skill: (pair(44, d.damage_skill.0), pair(46, d.damage_skill.1)),
             detection: detection::DetectionSettings::from_world(world),
             death_force: DeathForce {
                 damage: pair(35, d.death_force.damage),
@@ -1561,6 +1593,17 @@ impl CombatConfig {
             two_handed_speed: v[43]
                 .filter(|m| m.is_finite() && *m > 0.0)
                 .unwrap_or(d.two_handed_speed),
+        }
+    }
+}
+
+impl CombatConfig {
+    /// The skill's damage range for the player, or for anybody else.
+    pub fn damage_range(&self, player: bool) -> (f32, f32) {
+        if player {
+            self.damage_skill.1
+        } else {
+            self.damage_skill.0
         }
     }
 }
@@ -2120,6 +2163,11 @@ impl Combat {
                 && !rt.magic_flags(id).calmed
                 && !rt.is_bleeding_out(id)
         })
+    }
+
+    /// The player as detection last took it.
+    pub fn sneaker(&self) -> &detection::Sneaker {
+        &self.stealth.sneaker
     }
 
     /// The stealth meter, what the HUD's eye shows: 0 while nobody
@@ -3238,6 +3286,7 @@ impl Combat {
                             ammo.info.damage,
                             skill,
                             1.0,
+                            self.config.damage_range(false),
                         );
                         let flight = Flight::of(ammo.projectile.as_ref());
                         let from = me.chest();
@@ -3754,7 +3803,9 @@ impl Combat {
             skill: rt.perk_value(
                 id,
                 ep::MOD_DETECTION_SNEAK_SKILL,
-                rt.actor_value(id, "sneak").unwrap_or(15.0),
+                self.config
+                    .detection
+                    .player_skill(rt.actor_value(id, "sneak").unwrap_or(15.0)),
                 none,
             ),
             weight,
@@ -4527,8 +4578,13 @@ impl Combat {
                 0.0,
             ),
         };
+        // Fists have no weapon skill to multiply by.
+        let range = match weapon {
+            Some(_) => self.config.damage_range(attacker == rt.player()),
+            None => (1.0, 1.0),
+        };
         (
-            weapon_damage(base, skill, false) * mult,
+            weapon_damage(base, skill, false, range) * mult,
             weapon.map(|w| w.form),
         )
     }
@@ -5286,7 +5342,13 @@ impl Combat {
             .get(bow.info.skill as usize)
             .and_then(|n| rt.actor_value(player, n))
             .unwrap_or(0.0);
-        let raw = archery::shot_damage(f32::from(bow.info.damage), ammo.info.damage, skill, power);
+        let raw = archery::shot_damage(
+            f32::from(bow.info.damage),
+            ammo.info.damage,
+            skill,
+            power,
+            self.config.damage_range(true),
+        );
         let left = rt.item_count(player, ammo.form);
         let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
         Ok(Shot {
@@ -6058,9 +6120,17 @@ mod tests {
     #[test]
     fn weapon_damage_follows_skill_and_power() {
         // An iron sword (7) at One-handed 20: 7 × 1.1.
-        assert!((weapon_damage(7.0, 20.0, false) - 7.7).abs() < 1e-5);
-        assert!((weapon_damage(7.0, 20.0, true) - 15.4).abs() < 1e-5);
-        assert_eq!(weapon_damage(4.0, 0.0, false), 4.0);
+        let pc = PLAYER_DAMAGE_SKILL;
+        assert!((weapon_damage(7.0, 20.0, false, pc) - 7.7).abs() < 1e-5);
+        assert!((weapon_damage(7.0, 20.0, true, pc) - 15.4).abs() < 1e-5);
+        assert_eq!(weapon_damage(4.0, 0.0, false, pc), 4.0);
+        // Anybody else: 1 + skill / 50.
+        assert!((weapon_damage(7.0, 50.0, false, DAMAGE_SKILL) - 14.0).abs() < 1e-5);
+        assert_eq!(weapon_damage(4.0, 0.0, false, DAMAGE_SKILL), 4.0);
+        // A skill drained far below zero or a mod's odd ends never heal.
+        assert_eq!(weapon_damage(4.0, -100.0, false, DAMAGE_SKILL), 0.0);
+        assert_eq!(skill_damage(f32::NAN, DAMAGE_SKILL), 0.0);
+        assert_eq!(skill_damage(100.0, (1.0, f32::MAX)), 1e6);
     }
 
     #[test]
