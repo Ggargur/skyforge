@@ -1127,10 +1127,14 @@ fn a_death_is_told_with_who_died_and_who_killed() {
     assert_eq!(rt.alias_ref(own(Q_KILL), 1), Some(player));
     let e = rt.quest_story_event(own(Q_KILL)).expect("the event");
     assert_eq!((e.kind, e.refs), (*b"KILL", [Some(own(B)), Some(player)]));
-    let told = rt.take_messages().into_iter().any(|m| {
-        matches!(m, sky_runtime::Message::Trace { text, .. } if text.trim() == "1 0")
-    });
-    assert!(told, "OnStoryKillActor: a murder not reported, acquaintance");
+    let told = rt
+        .take_messages()
+        .into_iter()
+        .any(|m| matches!(m, sky_runtime::Message::Trace { text, .. } if text.trim() == "1 0"));
+    assert!(
+        told,
+        "OnStoryKillActor: a murder not reported, acquaintance"
+    );
 }
 
 fn arrive(flags: u32, quests: &[(u32, f32)]) -> Vec<Vec<u8>> {

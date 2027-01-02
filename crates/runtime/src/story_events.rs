@@ -98,7 +98,9 @@ impl State {
             e.locations[0] = st.current_location(actor);
             e.values = [
                 if reported { 2 } else { i32::from(crime) },
-                killer.and_then(|k| st.relationship_rank(actor, k)).unwrap_or(0),
+                killer
+                    .and_then(|k| st.relationship_rank(actor, k))
+                    .unwrap_or(0),
             ];
         });
     }
@@ -229,12 +231,7 @@ impl State {
         });
     }
 
-    pub(crate) fn story_relationship(
-        &mut self,
-        actors: [GlobalFormId; 2],
-        old: i32,
-        new: i32,
-    ) {
+    pub(crate) fn story_relationship(&mut self, actors: [GlobalFormId; 2], old: i32, new: i32) {
         if old != new {
             self.tell(EVENT_RELATIONSHIP, |_, e| {
                 e.refs = actors.map(Some);
