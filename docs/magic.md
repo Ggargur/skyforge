@@ -525,11 +525,12 @@ shot is neither picked up nor found on a body. The weapons' records are not
 playable, so no menu lists them.
 
 - **Its end.** The time runs out, the effect is dispelled, the holder dies,
-  the player puts the weapons away (the key, a swim, a seat), or another
-  weapon or spell takes its hand. The weapon is taken out of the inventory.
+  the player puts the weapons away (the key, a swim, a seat), another
+  weapon or spell takes its hand, or everything is taken from the holder
+  (jail, `RemoveAllItems`). The weapon is taken out of the inventory.
 - **What was held.** What the hands held at the cast (the spell itself, a
   shield, the arrows in place of the bound ones) comes back, unless something
-  else took the hand. TODO(unverified): that the original does.
+  else took the hand or other arrows were put on since. TODO(unverified): that the original does.
 - **Saves, cells.** The entry is saved with the effect (a tail of `MAGI`) and
   the weapon with the inventory. Both go with the holder through a change of
   cell; a deleted or reset actor loses them.

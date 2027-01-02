@@ -2069,6 +2069,11 @@ impl Runtime {
         lock(&self.shared).is_bound_arrow(ammo)
     }
 
+    /// Which hand `actor`'s cast goes out from; `None` once it has gone.
+    pub fn set_cast_hand(&mut self, cast: Option<(GlobalFormId, usize)>) {
+        lock(&self.shared).set_cast_hand(cast);
+    }
+
     /// `actor` put its weapons away: its bound ones are dispelled.
     pub fn sheathe_bound(&mut self, actor: GlobalFormId) {
         lock(&self.shared).sheathe_bound(actor)

@@ -15,6 +15,8 @@ const BOUND_BOW_WEAPON: u32 = 0x0005_8F60;
 const BOUND_SWORD_WEAPON: u32 = 0x0005_8F5F;
 const BOUND_ARROW: u32 = 0x0010_B0A7;
 const FLAMES: u32 = 0x0001_2FCD;
+const IRON_ARROW: u32 = 0x0001_397D;
+const STEEL_ARROW: u32 = 0x0001_397F;
 
 fn id(local: u32) -> GlobalFormId {
     GlobalFormId::new(0, local)
@@ -110,4 +112,51 @@ fn bound_weapons_are_held_for_their_time() {
         hands(&mut r),
         [(Some(BOUND_SWORD_WEAPON), None), (None, Some(FLAMES))]
     );
+}
+
+/// With the spell in both hands the key's own hand gets the weapon;
+/// arrows chosen for the bound bow stay on alone when it ends; and jail
+/// keeps neither the weapon nor its arrows for the player.
+#[test]
+#[ignore = "needs the game (SKYRIM_DATA)"]
+fn bound_weapons_take_the_casting_hand_and_leave_nothing_behind() {
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(120);
+    let rt = r.session.runtime_mut().expect("a runtime");
+    let me = rt.player();
+    rt.add_spell(me, id(BOUND_SWORD));
+    assert!(rt.equip_spell(me, HAND_RIGHT, Some(id(BOUND_SWORD))));
+    cast(&mut r, BOUND_SWORD, HAND_LEFT);
+    let left = [(Some(BOUND_SWORD_WEAPON), None), (None, Some(BOUND_SWORD))];
+    assert_eq!(hands(&mut r), left);
+
+    let world = std::sync::Arc::clone(r.session.world());
+    let wear = |r: &mut Headless, arrow: u32| {
+        let rt = r.session.runtime_mut().expect("a runtime");
+        rt.add_item(me, id(arrow), 5);
+        sky_game::inventory::equip(&*world, rt, me, id(arrow)).expect("arrows");
+    };
+    wear(&mut r, IRON_ARROW);
+    cast(&mut r, BOUND_BOW, HAND_RIGHT);
+    wear(&mut r, STEEL_ARROW);
+    act(&mut r, Act::Ready, 90);
+    assert_eq!(count(&mut r, BOUND_BOW_WEAPON), 0);
+    let rt = r.session.runtime_mut().expect("a runtime");
+    let on = rt.inventory(me).equipped;
+    assert!(on.contains(&id(STEEL_ARROW)) && !on.contains(&id(IRON_ARROW)));
+
+    cast(&mut r, BOUND_BOW, HAND_RIGHT);
+    assert_eq!(count(&mut r, BOUND_BOW_WEAPON), 1);
+    let rt = r.session.runtime_mut().expect("a runtime");
+    let faction = rt.find_faction("CrimeFactionWhiterun").expect("faction");
+    let chest = rt.crime_faction(faction).and_then(|f| f.player_inventory);
+    let chest = chest.expect("an evidence chest");
+    rt.send_player_to_jail(faction, true, true);
+    assert_eq!(rt.item_count(chest, id(STEEL_ARROW)), 5);
+    for bound in [BOUND_BOW_WEAPON, BOUND_ARROW] {
+        assert_eq!(rt.item_count(chest, id(bound)), 0);
+    }
+    assert_eq!(count(&mut r, BOUND_BOW_WEAPON), 0);
 }

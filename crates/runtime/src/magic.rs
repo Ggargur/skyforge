@@ -823,6 +823,9 @@ pub(crate) struct MagicData {
     effect_dual: bool,
     /// The weapons bound spells put in hands ([`crate::bound`]).
     pub(crate) bound: Vec<BoundWeapon>,
+    /// Who casts with which hand, while the cast goes out
+    /// ([`State::set_cast_hand`]).
+    pub(crate) cast_hand: Option<(GlobalFormId, usize)>,
     /// Seconds until the conditions are checked again.
     recheck_in: f32,
     /// Kept between frames so that a tick allocates nothing.
@@ -940,6 +943,7 @@ impl MagicData {
             // Casting is not saved: nobody holds a cast across a load.
             dual_casting: _,
             effect_dual: _,
+            cast_hand: _,
             recheck_in: _,
             scratch: _,
             // Read from the load order; set by the game.
@@ -993,6 +997,7 @@ impl State {
         m.dual_effects.clear();
         m.dual_casting.clear();
         m.bound.clear();
+        m.cast_hand = None;
         m.effect_dual = false;
         m.events.clear();
         m.requests.clear();

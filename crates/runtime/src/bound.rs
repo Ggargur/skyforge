@@ -56,9 +56,19 @@ impl BoundWeapon {
 }
 
 impl State {
+    /// The game says which hand `actor`'s cast goes out from, and `None`
+    /// once it has gone.
+    pub(crate) fn set_cast_hand(&mut self, cast: Option<(GlobalFormId, usize)>) {
+        self.magic.cast_hand = cast;
+    }
+
     /// Which hand a bound spell `source` is cast from: the left for a
-    /// dual cast, or when only the left holds it.
+    /// dual cast, else the one the game says, else the left when only it
+    /// holds the spell.
     pub(crate) fn bound_left(&self, actor: GlobalFormId, source: GlobalFormId, dual: bool) -> bool {
+        if let Some((_, hand)) = self.magic.cast_hand.filter(|c| c.0 == actor) {
+            return dual || hand == HAND_LEFT;
+        }
         let holds = |h| self.equipped_spell(actor, h) == Some(source);
         dual || holds(HAND_LEFT) && !holds(HAND_RIGHT)
     }
@@ -179,11 +189,14 @@ impl State {
             && let Some(ammo) = b.ammo
             && self.item_count(b.actor, ammo) > 0
         {
-            let on: Vec<GlobalFormId> = self.inventory(b.actor).equipped.into_iter().collect();
+            let mut on: Vec<GlobalFormId> = self.inventory(b.actor).equipped.into_iter().collect();
+            on.retain(|&f| matches!(self.world.form(self.base_item(f)), Some(Form::Ammo(_))));
+            // Others put on since were chosen for the bound bow: they stay.
+            if on.iter().any(|&f| !self.is_bound_arrow(f)) {
+                return;
+            }
             for f in on {
-                if f != ammo && self.is_bound_arrow(f) {
-                    self.set_equipped(b.actor, f, false);
-                }
+                self.set_equipped(b.actor, f, false);
             }
             self.set_equipped(b.actor, ammo, true);
         }
