@@ -2,6 +2,7 @@
 //! scripts changed in the scene, the activate key and the crosshair's
 //! prompt.
 
+use crate::audio::objects::Act;
 use crate::travel::SpaceKey;
 use sky_runtime::Approach;
 use std::time::{Duration, Instant};
@@ -9,7 +10,6 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 
 use sky_runtime::DefaultAction;
-use sky_world::door_open_sound;
 
 use super::favor;
 use super::furniture::SIT_WAIT;
@@ -270,9 +270,8 @@ impl<A: AudioOut> Session<A> {
                     // A load door does not swing: its open sound, as for
                     // one walked into.
                     let base = sc.host.base_of(a.target);
-                    let sound = base.and_then(|b| door_open_sound(&self.world, b));
-                    if let (Some(audio), Some(sound)) = (self.audio.as_mut(), sound) {
-                        audio.play_ui(sound);
+                    if let (Some(audio), Some(base)) = (self.audio.as_mut(), base) {
+                        audio.play_object(base, Act::Open, None);
                     }
                     self.play.teleport = Some((t, pressed));
                 }
@@ -328,9 +327,8 @@ impl<A: AudioOut> Session<A> {
             }
             match action {
                 Some(DefaultAction::Teleport(t)) => {
-                    let sound = base.and_then(|b| door_open_sound(&self.world, b));
-                    if let (Some(audio), Some(sound)) = (self.audio.as_mut(), sound) {
-                        audio.play_ui(sound);
+                    if let (Some(audio), Some(base)) = (self.audio.as_mut(), base) {
+                        audio.play_object(base, Act::Open, None);
                     }
                     self.play.teleport = Some((t, Instant::now()));
                 }

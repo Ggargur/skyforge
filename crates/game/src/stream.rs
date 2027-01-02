@@ -518,7 +518,7 @@ mod tests {
         s.update(pos, 0.016);
         wait(25);
         assert_eq!(s.update(pos, 0.016).loaded.len(), 25, "nothing near yet");
-        // Two cells east: its neighbours are in, the new column is not.
+        // One cell east: its neighbours are in, the new column is not.
         let east = at(2048.0 + CELL_SIZE, 2048.0);
         s.update(east, 0.0);
         wait(5);

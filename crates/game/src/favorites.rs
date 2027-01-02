@@ -22,13 +22,15 @@
 //! press takes a shout out or empties the hand of a spell (player reports
 //! say it puts the spell in the other hand too).
 
+use std::cmp::Ordering;
+
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 use sky_ui::{EquipMark, FavoriteEntry};
 use sky_world::World;
 use sky_world::actors::{ActorRecords, Form};
-use sky_world::items::ItemType;
+use sky_world::items::{ItemSound, ItemType};
 
 use crate::crafting::MadeRecords;
 use crate::item_menus::{ItemsContext, ItemsView};
@@ -183,7 +185,32 @@ pub fn activate(
     magic_menu::choose(cx.rt, cx.world, form.0, hand == Some(true)).is_ok()
 }
 
+/// Puts on, takes off or uses the player's item `form`, and what that
+/// sounds like: put on, as it is picked up; taken off, as it is put down.
+// TODO(unverified): no public source says which sounds the original plays
+// for equipping and taking off.
 pub(crate) fn activate_item(
+    view: &mut ItemsView,
+    cx: &mut ItemsContext<'_>,
+    form: GlobalFormId,
+    hand: Option<bool>,
+) -> bool {
+    let worn = |rt: &sky_runtime::Runtime| {
+        let inv = rt.inventory(rt.player());
+        let held = inv.hands.iter().filter(|h| **h == Some(form)).count();
+        usize::from(inv.equipped.contains(&form)) + held
+    };
+    let before = worn(cx.rt);
+    let done = wield(view, cx, form, hand);
+    match worn(cx.rt).cmp(&before) {
+        Ordering::Greater => view.heard(form, ItemSound::PickUp),
+        Ordering::Less => view.heard(form, ItemSound::PutDown),
+        Ordering::Equal => {}
+    }
+    done
+}
+
+fn wield(
     view: &mut ItemsView,
     cx: &mut ItemsContext<'_>,
     form: GlobalFormId,

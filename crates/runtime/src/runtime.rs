@@ -143,6 +143,8 @@ pub struct StartupReport {
     pub data_errors: usize,
 }
 
+/// Activations to be heard kept until the host takes them.
+const MAX_HEARD_ACTIVATIONS: usize = 32;
 /// Player teleports a script queued that the host has not taken yet, at
 /// most; the oldest is dropped past this.
 pub const MAX_QUEUED_TELEPORTS: usize = 8;
@@ -175,6 +177,9 @@ pub struct Runtime {
     /// ([`Runtime::take_furniture_uses`]). The host takes it in the same
     /// frame, so a save never holds one.
     pub(crate) furniture_uses: Vec<(GlobalFormId, GlobalFormId)>,
+    /// Activations to be heard ([`Runtime::take_heard_activations`]). Of
+    /// the frame: not saved.
+    pub(crate) heard_activations: Vec<GlobalFormId>,
 }
 
 /// Startup work deferred until every script is attached.
@@ -230,6 +235,7 @@ impl Runtime {
             teleports: VecDeque::new(),
             player_talk: None,
             furniture_uses: Vec::new(),
+            heard_activations: Vec::new(),
         }
     }
 
@@ -522,6 +528,11 @@ impl Runtime {
         blocked: Option<bool>,
     ) -> (usize, DefaultAction) {
         let action = self.default_processing(target, default_only, blocked);
+        // A plain thing whose default processing ran: an activator's
+        // sound. A load door's is the host's where it takes the player.
+        if action == DefaultAction::None {
+            self.hear_activation(target);
+        }
         if let (DefaultAction::UseFurniture, Some(actor)) = (action, activator)
             && actor != self.player()
             && self.furniture_uses.len() < MAX_QUEUED_FURNITURE
@@ -580,6 +591,21 @@ impl Runtime {
             self.activate_children(target);
         }
         Activated { handlers, action }
+    }
+
+    fn hear_activation(&mut self, target: GlobalFormId) {
+        if self.heard_activations.len() < MAX_HEARD_ACTIVATIONS
+            && !self.heard_activations.contains(&target)
+        {
+            self.heard_activations.push(target);
+        }
+    }
+
+    /// The references activated since the last call that may sound of it:
+    /// those with no default processing of their own (activators), and the
+    /// load doors a script had the player activate.
+    pub fn take_heard_activations(&mut self) -> Vec<GlobalFormId> {
+        std::mem::take(&mut self.heard_activations)
     }
 
     fn queue_teleport(&mut self, t: Teleport) {
@@ -858,6 +884,7 @@ impl Runtime {
                     if let DefaultAction::Teleport(t) = action {
                         if activator.is_some_and(|a| a == self.player()) {
                             self.queue_teleport(t);
+                            self.hear_activation(target);
                         } else {
                             self.vm.host_warning(format!(
                                 "Activate of load door {:08X} by {}: moving actors other \
@@ -1176,6 +1203,16 @@ impl Runtime {
     pub fn update(&mut self, budget: Duration) -> UpdateStats {
         let start = Instant::now();
         self.run(u64::MAX, Some((start, budget)))
+    }
+
+    /// [`Vm::time_natives`].
+    pub fn time_natives(&mut self, over: Option<Duration>) {
+        self.vm.time_natives(over);
+    }
+
+    /// [`Vm::take_slow_natives`].
+    pub fn take_slow_natives(&mut self) -> Vec<(String, Duration)> {
+        self.vm.take_slow_natives()
     }
 
     /// Run scripts for up to `max_ops` instructions (deterministic).
@@ -3223,6 +3260,18 @@ impl Runtime {
     /// often each was evaluated (such a condition passes).
     pub fn unknown_condition_functions(&self) -> BTreeMap<String, usize> {
         lock(&self.shared).evaluator.unknown_functions().clone()
+    }
+
+    /// How many alias candidates have had their match conditions run.
+    pub fn alias_candidates_tried(&self) -> u64 {
+        lock(&self.shared).lookups.candidates_tried
+    }
+
+    /// For tests that compare: alias fills look at every candidate, as
+    /// without the index (`alias_index.rs`).
+    #[doc(hidden)]
+    pub fn scan_every_alias_candidate(&mut self) {
+        lock(&self.shared).lookups.scan_all = true;
     }
 
     /// Quests that refused to start because a non-optional alias could not

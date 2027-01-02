@@ -44,7 +44,7 @@ Open:
 - Large references, fades at the loaded grid, generated-LOD run (#160); strong popping, to compare with the original (#602)
 - Snow and moss over objects, shadows, trees in the wind (#516)
 - Frame rate in the open world: walking no longer leads where it was timed, only what the view holds is drawn, the HUD only when it changes and a scene at rest is looked over for its assets only in turns, so recording the passes is the largest part of the renderer's left; under vsync on Wayland a heavy frame is drawn ahead, not yet seen on a real screen (#602)
-- Hitches on new land: the scene's uploads have a time a frame and far cells come one a frame; the story manager's quest starts, the AI's intake and the walk over instances while loading still hitch (#602)
+- Hitches on new land: the scene's uploads have a time a frame, far cells come one a frame, and alias fills and the AI's ways through doors are cheap; quest starts (up to about 15 ms), the AI's tick over a new cell's actors, the crosshair's pick and the walk over instances while loading can still hitch (#602)
 
 ### Sky, weather and water
 
@@ -85,6 +85,7 @@ Done:
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to Gerdur's errand and into her house
+- In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
 
 Open:
 - On from the errand to the Jarl to Whiterun (#288)
@@ -233,10 +234,10 @@ Open:
 ### Audio
 
 Done:
-- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus, doors, containers, fires and other placed loops, weapons drawn, sheathed and swung, the sounds animations name
+- Decoders, mixer, reverb, ambience, weather, combat music, footsteps, water sounds, voices that wait under menus, doors, containers, fires and other placed loops, weapons drawn, sheathed and swung, the sounds animations name, items picked up, put down, worn, eaten and read, activators, load doors others go through
 
 Open:
-- Speaker matrices, HRTF, sound conditions (#163); world sounds still unheard: picking up, eating, equipping, what #639 left of doors and containers (#516)
+- Speaker matrices, HRTF, sound conditions (#163); world sounds still unheard: ingredients eaten, buying and selling, containers others open, loops of things scripts place or move (#516)
 
 ### Menus and HUD
 

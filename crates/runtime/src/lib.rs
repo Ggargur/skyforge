@@ -417,6 +417,7 @@ mod actors;
 pub use actors::MAX_FORCED_LANDINGS;
 pub mod alchemy;
 mod alias_area;
+mod alias_index;
 pub mod alias_items;
 mod alias_packages;
 pub mod ambient;

@@ -127,8 +127,13 @@ fn take_all_closes_the_containers_menu() {
             assert!(!held.is_empty(), "the wardrobe holds something");
         }
         let had = f.rt.inventory(me).items;
+        f.view.take_sounds();
         f.tap(UiKey::Letter('r'));
         f.frames(5);
+        // Take All is heard once, not once a thing; of an empty one,
+        // nothing is.
+        let heard = f.view.take_sounds();
+        assert_eq!(heard.len(), usize::from(round == 0), "{heard:?}");
         assert_eq!(f.ui.open_item_menu(), None, "round {round}");
         assert_eq!(f.view.container(), None, "round {round}");
         assert!(f.rt.inventory(wardrobe).items.is_empty(), "round {round}");
