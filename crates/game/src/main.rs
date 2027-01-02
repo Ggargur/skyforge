@@ -2258,10 +2258,7 @@ fn main() -> Result<()> {
     let now = Instant::now();
     let ini_text = match &instance_sources {
         Some(s) => s.ini_text()?,
-        None => args
-            .ini
-            .as_ref()
-            .and_then(|p| sky_vfs::read_ini(p).ok()),
+        None => args.ini.as_ref().and_then(|p| sky_vfs::read_ini(p).ok()),
     };
     let ini_path = instance_sources.as_ref().and_then(|s| s.ini.clone());
     let inis = sky_game::lod::read_inis(ini_path.as_deref().or(args.ini.as_deref()));

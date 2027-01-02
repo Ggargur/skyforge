@@ -980,7 +980,12 @@ impl Combat {
         dt: f32,
     ) {
         let player = rt.player();
-        for purse in self.spells.spent_scrolls.iter_mut().filter_map(Option::take) {
+        for purse in self
+            .spells
+            .spent_scrolls
+            .iter_mut()
+            .filter_map(Option::take)
+        {
             drop_spent_scroll(rt, player, purse);
         }
         if self.spells.player.iter().all(Option::is_none) {

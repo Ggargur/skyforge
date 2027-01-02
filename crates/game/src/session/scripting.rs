@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 
-use sky_runtime::DefaultAction;
-use sky_world::items::ItemSound;
-use sky_world::World;
 use sky_loadorder::GlobalFormId;
+use sky_runtime::DefaultAction;
+use sky_world::World;
+use sky_world::items::ItemSound;
 
 use super::favor;
 use super::furniture::SIT_WAIT;
@@ -75,7 +75,8 @@ const BUSY: &str = "sSceneBlockingActorActivation";
 const IN_USE: &str = "sObjectInUse";
 
 fn base_is_bench(world: &World<'_>, base: Option<GlobalFormId>) -> bool {
-    base.and_then(|b| crate::crafting::bench_of(world, b)).is_some()
+    base.and_then(|b| crate::crafting::bench_of(world, b))
+        .is_some()
 }
 
 /// What the default processing of an activation did, for the log.
@@ -357,7 +358,8 @@ impl<A: AudioOut> Session<A> {
                 DefaultAction::UseFurniture
                     if base_is_bench(&self.world, sc.host.base_of(a.target))
                         && self.ai.as_ref().is_some_and(|ai| {
-                            ai.driver.used_by_another(a.target, crate::player_body::PLAYER_REF)
+                            ai.driver
+                                .used_by_another(a.target, crate::player_body::PLAYER_REF)
                         }) =>
                 {
                     let text = (self.names.as_ref())
