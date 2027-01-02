@@ -1139,8 +1139,22 @@ impl Ai {
                 a.mover = None;
                 a.search = None;
                 a.status = MoveStatus::Idle;
+                // The fight got it up: going on with its marker would put
+                // it back on it from wherever it stands now.
+                let on_marker = |p: &Procedure| matches!(p.phase, Phase::Using { .. });
+                if a.using.is_none() && a.procedure.as_ref().is_some_and(on_marker) {
+                    leave_marker(a, &mut self.furniture);
+                }
             }
             a.combat = order;
+        }
+    }
+
+    /// `reference` is in `cell` now: it goes with that cell when it
+    /// unloads, not with the one it was added in.
+    pub fn set_cell(&mut self, reference: GlobalFormId, cell: GlobalFormId) {
+        if let Some(a) = self.actors.iter_mut().find(|a| a.reference == reference) {
+            a.cell = Some(cell);
         }
     }
 

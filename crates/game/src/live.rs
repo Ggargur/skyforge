@@ -554,6 +554,8 @@ pub struct LiveAi {
     held: Vec<(GlobalFormId, Option<CellAi>)>,
     /// Shown cells and their host keys.
     active: HashMap<GlobalFormId, CellKey>,
+    /// The space each of those cells was shown in.
+    cell_spaces: HashMap<GlobalFormId, SpaceKey>,
     /// Cells asked for and not read yet.
     pending: HashSet<GlobalFormId>,
     /// The actors each shown cell's records place there.
@@ -1177,6 +1179,7 @@ impl LiveAi {
             scan: false,
             held: Vec::new(),
             active: HashMap::new(),
+            cell_spaces: HashMap::new(),
             pending: HashSet::new(),
             cell_actors: HashMap::new(),
             known: HashMap::new(),
@@ -1501,6 +1504,7 @@ impl LiveAi {
         self.arrived.clear();
         self.scan = false;
         self.active.clear();
+        self.cell_spaces.clear();
         self.pending.clear();
         self.cell_actors.clear();
         self.known.clear();
@@ -1711,6 +1715,13 @@ impl LiveAi {
                 collision.as_deref(),
                 player,
                 &time,
+                ground_ready,
+            );
+            self.bring_summoned(
+                world,
+                host.as_deref_mut(),
+                collision.as_deref(),
+                player,
                 ground_ready,
             );
             if std::mem::take(&mut self.dirty) {
@@ -2125,6 +2136,9 @@ impl LiveAi {
             changed = true;
         }
         for &(cell, key) in cells {
+            if let Some(here) = self.here {
+                self.cell_spaces.entry(cell).or_insert(here);
+            }
             if self.active.insert(cell, key).is_none() && self.pending.insert(cell) {
                 changed = true;
                 // The worker lives as long as the receiver; a send can
@@ -2138,6 +2152,9 @@ impl LiveAi {
 
     fn drop_cell(&mut self, cell: GlobalFormId) {
         self.active.remove(&cell);
+        // The space it was in: a follower running here may be at home
+        // elsewhere.
+        let shown_in = self.cell_spaces.remove(&cell);
         self.pending.remove(&cell);
         self.drop_reads(|c| c == cell);
         // Visitors keep where they got to (the runtime has it); actors at
@@ -2164,7 +2181,7 @@ impl LiveAi {
             let Some(k) = self.known.get(&a.reference) else {
                 continue;
             };
-            let Some(space) = k.home else {
+            let Some(space) = shown_in.or(k.home) else {
                 continue;
             };
             // A package whose place is elsewhere (one it waited to reach
@@ -2194,7 +2211,8 @@ impl LiveAi {
         self.drop_people(cell);
         // The records of its actors go, unless away.
         for id in self.cell_actors.remove(&cell).unwrap_or_default() {
-            if !self.away.contains_key(&id) {
+            // (One that walked on into another cell still runs.)
+            if !self.away.contains_key(&id) && self.driver.ai.actor(id).is_none() {
                 self.forget_known(id);
                 if self.sent.followed.contains(&id) {
                     self.follow_sent(id);
@@ -2956,7 +2974,7 @@ impl LiveAi {
                 (cell, key),
                 at,
                 yaw,
-                (s.seconds, s.limit),
+                Some((s.seconds, s.limit)),
             );
         }
         self.restore_summons_step(world, h, dt);
@@ -3012,7 +3030,7 @@ impl LiveAi {
                 at,
                 yaw,
                 // The save kept what the limit allowed.
-                (s.left, usize::MAX),
+                Some((s.left, usize::MAX)),
             );
         }
     }
@@ -3025,9 +3043,9 @@ impl LiveAi {
     }
 
     /// Draws the summoned `id` (a reference to the `NPC_` `creature`, of
-    /// `caster`) at `at` in `cell`, with the AI and for `seconds`, one of
-    /// the `limit` its caster keeps; the reference goes when it cannot be
-    /// shown.
+    /// `caster`) at `at` in `cell`, with the AI and, when `new` to the
+    /// summon list, for its seconds, one of so many its caster keeps; the
+    /// reference goes when it cannot be shown.
     #[allow(clippy::too_many_arguments)]
     fn show_summon(
         &mut self,
@@ -3038,7 +3056,7 @@ impl LiveAi {
         (cell, key): (GlobalFormId, CellKey),
         at: Vec3,
         yaw: f32,
-        (seconds, limit): (f32, usize),
+        new: Option<(f32, usize)>,
     ) -> bool {
         let Ok(app) = world.actor_appearance(creature, id) else {
             if let Some(rt) = h.runtime_mut() {
@@ -3108,9 +3126,11 @@ impl LiveAi {
             modes: types.modes,
         };
         self.driver.add_actor(spec, scale, project, gear);
-        self.driver
-            .combat
-            .summoned_up_to(id, caster, seconds, limit);
+        if let Some((seconds, limit)) = new {
+            self.driver
+                .combat
+                .summoned_up_to(id, caster, seconds, limit);
+        }
         true
     }
 
@@ -3228,6 +3248,7 @@ impl LiveAi {
             Some(SpaceKey::Exterior(ws)) => Some(ws),
             _ => None,
         };
+        let mut entered = Vec::new();
         for a in self.driver.ai.actors() {
             let (feet, yaw) = (a.feet(), a.yaw());
             // No change of location is told of one in the air until it
@@ -3247,6 +3268,10 @@ impl LiveAi {
                 _ => None,
             };
             let angle = angle_of_yaw(yaw);
+            // (One that walked off the shown cells stays with the last.)
+            if let Some(c) = cell.filter(|c| self.active.contains_key(c)) {
+                entered.push((a.reference, c));
+            }
             let cell = cell.filter(|&c| rt.parent_cell(a.reference) != Some(c));
             // The first write places it: it was nowhere before.
             match (cell, last) {
@@ -3255,6 +3280,9 @@ impl LiveAi {
                 (None, _) => rt.set_reference_placement(a.reference, feet.to_array(), angle),
             };
             self.written.insert(a.reference, (feet, yaw, grid));
+        }
+        for (id, cell) in entered {
+            self.driver.ai.set_cell(id, cell);
         }
     }
 

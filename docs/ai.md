@@ -386,6 +386,11 @@ weapon out during the package) has an armed actor draw while it runs it,
 that fists and spells stay away, and that the weapon goes away once the
 package ends, as after a fight.
 
+A fight that got an actor off a marker (a seat, a bed) ends with its
+procedure starting over, so that it walks back rather than appear on it.
+A running actor goes with the shown cell it is in, not the one it was
+added in.
+
 TODO(unverified): the states above in which nobody comes, which of several
 comes first, the distance where the one a tree asks for is 0 (200 units), how
 far above

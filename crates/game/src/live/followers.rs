@@ -12,6 +12,15 @@
 //!   "SetPlayerTeammate - Actor"). Quests also make teammates of actors
 //!   that do not follow (`MQ201`'s stand-in, escorts): they stay.
 //!
+//! What the player or a teammate summoned or raised comes the same way:
+//! a thrall is taken along by fast travel (UESP "Skyrim:Reanimate",
+//! <https://en.uesp.net/wiki/Skyrim:Reanimate>), and a summon stays behind
+//! only when left before it appeared (UESP "Skyrim:Conjure",
+//! <https://en.uesp.net/wiki/Skyrim:Conjure>). Anyone else's summon torn
+//! down with its cell is taken out of the game, so that it no longer
+//! counts. TODO(unverified): load doors walked on foot, and what becomes
+//! of another caster's.
+//!
 //! One told to wait (`WaitingForPlayer`), dead, disabled, down or in a
 //! scene stays where it is. Without a teammate this does nothing.
 //!
@@ -26,7 +35,7 @@ use sky_physics::CollisionWorld;
 use sky_runtime::Runtime;
 use sky_world::World;
 
-use super::{LiveAi, Place, cell_at, put, space_now, still};
+use super::{LiveAi, Place, angle_of_yaw, cell_at, put, space_now, still};
 use crate::scripts::ScriptHost;
 use crate::travel::SpaceKey;
 
@@ -134,6 +143,83 @@ impl LiveAi {
         }
     }
 
+    /// See the module docs: the summoned and the raised.
+    pub(super) fn bring_summoned(
+        &mut self,
+        world: &World<'_>,
+        host: Option<&mut ScriptHost>,
+        collision: Option<&CollisionWorld>,
+        player: Vec3,
+        ground_ready: &dyn Fn(Vec3) -> bool,
+    ) {
+        let (Some(h), Some(here)) = (host, self.here) else {
+            return;
+        };
+        if self.driver.combat.summons().is_empty() {
+            return;
+        }
+        let mut taken = vec![player];
+        for s in self.driver.combat.summons().to_vec() {
+            let id = s.creature;
+            let Some(rt) = h.runtime() else {
+                return;
+            };
+            if still(rt, id) {
+                continue;
+            }
+            let running = self.driver.ai.actor(id).map(|a| a.feet());
+            let theirs = s.caster == rt.player() || rt.player_teammates().contains(&s.caster);
+            if !theirs {
+                if running.is_none() && !s.raised {
+                    self.driver.combat.dismiss(id);
+                }
+                continue;
+            }
+            let at = running.or_else(|| rt.position(id).map(Vec3::from));
+            let behind = matches!(here, SpaceKey::Exterior(_))
+                && at.is_some_and(|p| p.truncate().distance(player.truncate()) > CATCH_UP);
+            // A raised one not run may be about to start where it is.
+            if space_now(world, rt, id) == Some(here) && !behind && (s.raised || running.is_some())
+            {
+                taken.extend(at);
+                continue;
+            }
+            if !ground_ready(player) {
+                return;
+            }
+            let Some(spot) = self.spot_by(player, &taken, collision) else {
+                continue;
+            };
+            taken.push(spot);
+            if s.raised || running.is_some() {
+                if running.is_some() || self.known.contains_key(&id) {
+                    self.bring(world, h, id, here, spot);
+                }
+                continue;
+            }
+            // A creature torn down with its cell: drawn again.
+            let cell = cell_at(world, here, spot);
+            let Some((cell, &key)) = cell.and_then(|c| Some((c, self.active.get(&c)?))) else {
+                continue;
+            };
+            let yaw = self.view.y.atan2(self.view.x);
+            h.leave(id);
+            let Some(rt) = h.runtime_mut() else {
+                return;
+            };
+            let Some(base) = rt.base_of(id) else {
+                self.driver.combat.dismiss(id);
+                continue;
+            };
+            rt.set_reference_location(id, spot.to_array(), angle_of_yaw(yaw), cell);
+            self.written.remove(&id);
+            let shown = (cell, key);
+            if !self.show_summon(world, h, id, (base, s.caster), shown, spot, yaw, None) {
+                self.driver.combat.dismiss(id);
+            }
+        }
+    }
+
     /// A place to stand near `player`: behind a shoulder first, on the navmesh of
     /// its floor, clear of `taken`, with nothing between them.
     fn spot_by(
@@ -190,6 +276,9 @@ impl LiveAi {
                 put(world, rt, id, here, spot, yaw, cell);
             }
             self.driver.ai.teleport(id, spot);
+            if let Some(c) = cell {
+                self.driver.ai.set_cell(id, c);
+            }
             self.away.remove(&id);
         } else {
             let place = Place {

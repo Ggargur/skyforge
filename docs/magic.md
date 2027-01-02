@@ -559,6 +559,16 @@ stays for the effect's duration:
   Actor Limit" perks make of that (Twin Souls adds one for conjuration
   spells: two); the next beyond the limit sends the oldest away.
 
+The player's summons and raised corpses, and a teammate's, come along to
+another space, and catch up when left more than a cell's width behind
+outdoors, as followers do (UESP
+[Skyrim:Reanimate](https://en.uesp.net/wiki/Skyrim:Reanimate): a thrall is
+taken by fast travel;
+[Skyrim:Conjure](https://en.uesp.net/wiki/Skyrim:Conjure): a summon stays
+behind only when left before it appeared). Anyone else's summon torn down
+with its cell goes. TODO(unverified): load doors walked on foot, and what
+becomes of another caster's.
+
 Summons are saved. The creature is a reference made at play, saved with
 the rest of them (where it stands, its health, what it carries), and
 section `SUMN` lists it with its caster and the seconds it has left. A

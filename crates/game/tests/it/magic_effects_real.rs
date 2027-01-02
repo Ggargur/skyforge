@@ -200,6 +200,31 @@ fn invisibility_hides_across_a_load_until_a_swing() {
 
 #[test]
 #[ignore = "needs the game data"]
+fn a_summon_comes_to_another_cell_with_the_player() {
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(60);
+    r.console("tgm");
+    let feet = r.feet();
+    r.face(feet + glam::Vec3::new(200.0, 0.0, 0.0));
+    // The Flame Atronach.
+    cast(&mut r, 0x0002_04C3, HAND_RIGHT);
+    let first = |r: &Headless| {
+        let ai = r.session.ai().expect("the AI");
+        let s = ai.driver.combat.summons().first()?;
+        Some((s.creature, ai.driver.ai.actor(s.creature)?.feet()))
+    };
+    let (creature, _) = first(&r).expect("an atronach");
+    r.console("coc WhiterunDragonsreach");
+    r.wait(240);
+    let (after, at) = first(&r).expect("still run");
+    assert_eq!(after, creature);
+    assert!(at.distance(r.feet()) < 600.0, "{at} from {}", r.feet());
+}
+
+#[test]
+#[ignore = "needs the game data"]
 fn banish_daedra_sends_a_summoned_atronach_back() {
     const CONJURE_FLAME_ATRONACH: u32 = 0x0002_04C3;
     const BANISH_DAEDRA: u32 = 0x0006_D22C;
