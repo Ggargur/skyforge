@@ -418,9 +418,11 @@
 //!   global variable; quest text display globals are not modelled.
 
 mod activate_parents;
+pub use activate_choices::{Choice, ChoiceBox};
 pub use activate_parents::{MAX_DELAYED, check_left};
 pub use critters::{MAX_SCALE, check_scale};
 pub use deleting::MAX_DELETING;
+mod activate_choices;
 mod activation;
 pub mod actor_values;
 mod actors;

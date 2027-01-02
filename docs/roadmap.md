@@ -100,7 +100,8 @@ Open:
 - The horn's return to High Hrothgar and the ceremony are not played (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules: perk activation choices, OnHit on objects, deferred kill, line of sight in conditions (#516)
+- Quest item and script rules: deferred kill, `SetRace` for actors, line of sight in conditions (#516)
+- Feeding and eating bodies play no animation, and no body counts as eaten (#516)
 - Story events not sent yet (bodies found, hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -115,6 +116,8 @@ Done:
 - What a script places has its scripts at once; `Delete` takes away what was made in game
 - Critters appear, fly and swim, and can be caught
 - `TranslateTo`, `SplineTranslateTo` and `StopTranslation`, saved, with their events
+- Perks add their choices to an activation (#516, #131)
+- `OnHit` and `OnMagicEffectApply` for objects that do not break (#516)
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
