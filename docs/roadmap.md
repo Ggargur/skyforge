@@ -109,9 +109,12 @@ Open:
 Done:
 - All opcodes, scheduler, snapshots
 - Actors, references, actor values, outfits, resets, line of sight, camera shake, effects, scripted controls
+- What a script places has its scripts at once; `Delete` takes away what was made in game
+- Critters appear and can be caught
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
+- Critters stay where they appear: no translation, flight from actors or plant nodes (#696)
 
 ### Physics
 

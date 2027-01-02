@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use sky_loadorder::GlobalFormId;
 use sky_papyrus::{NativeCall, Value};
-use sky_records::RecordView;
+use sky_esp::Subrecords;
 
 use crate::natives::{float, form_arg, lock, string, this_ref};
 use crate::runtime::Runtime;
@@ -261,11 +261,14 @@ impl State {
         self.translations.insert(id, t);
     }
 
-    /// Moves every translating reference on by `seconds`.
-    pub(crate) fn step_translations(&mut self, seconds: f64) {
-        if self.translations.is_empty() {
-            return;
-        }
+    /// Moves every translating reference on by `seconds` and returns the
+    /// events for those that got far enough, which the caller sends at once
+    /// (a save keeps them in the VM's queue).
+    pub(crate) fn step_translations(
+        &mut self,
+        seconds: f64,
+    ) -> Vec<(GlobalFormId, &'static str)> {
+        let mut events = Vec::new();
         let ids: Vec<GlobalFormId> = self.translations.keys().copied().collect();
         for id in ids {
             if self.is_disabled(id) || self.is_held(id) || self.reference(id).is_none() {
@@ -283,13 +286,14 @@ impl State {
             }
             self.slide(id, position, angle);
             if almost {
-                self.tell_translation(id, "OnTranslationAlmostComplete");
+                events.push((id, "OnTranslationAlmostComplete"));
             }
             if done {
                 self.translations.remove(&id);
-                self.tell_translation(id, "OnTranslationComplete");
+                events.push((id, "OnTranslationComplete"));
             }
         }
+        events
     }
 
     /// Puts a translating reference where it is now, and notes it for the
@@ -324,11 +328,16 @@ impl State {
             return none;
         };
         let model = self.world.with_record(base, |_, body| {
-            let view = RecordView::new(body).ok()?;
-            let sub = view.subrecords().flatten().find(|s| s.kind.0 == *b"MODL")?;
-            Some(String::from_utf8_lossy(sub.data.strip_suffix(&[0]).unwrap_or(sub.data)).into_owned())
+            Subrecords::new(body.data())
+                .filter_map(Result::ok)
+                .find(|s| s.signature.0 == *b"MODL")
+                .map(|s| {
+                    let path = s.data.strip_suffix(&[0]).unwrap_or(s.data);
+                    String::from_utf8_lossy(path).into_owned()
+                })
         });
-        let nodes = Arc::new(model.and_then(Result::ok).flatten().map_or_else(Vec::new, |m| source(&m)));
+        let model = model.and_then(Result::ok).flatten();
+        let nodes = Arc::new(model.map_or_else(Vec::new, |m| source(&m)));
         if self.model_nodes.len() >= MODELS_KEPT {
             self.model_nodes.clear();
         }
@@ -342,7 +351,7 @@ impl State {
         let nodes = self.nodes_of(id);
         let node = nodes.iter().find(|n| n.name.eq_ignore_ascii_case(name))?;
         let (at, angle) = self.reference(id).map(|r| (r.position, r.angle))?;
-        let scale = 1.0;
+        let scale = self.scales.get(&id).copied().unwrap_or(1.0);
         let m = matrix(angle);
         let offset = turned(m, node.position.map(|v| v * scale));
         let r = node.rotation;

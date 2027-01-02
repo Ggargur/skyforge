@@ -591,6 +591,24 @@ fn full_save() -> SaveGame {
     };
     // `BRTH`
     rt.breath = 17.5;
+    // `DELE`
+    rt.deleting = vec![f(45)];
+    rt.scales = vec![(f(46), 0.5)];
+    // `TRAN`
+    rt.translations = vec![(
+        f(47),
+        sky_runtime::Translation {
+            from: [1.0, 2.0, 3.0],
+            from_angle: [0.0, 0.1, 0.2],
+            to: [4.0, 5.0, 6.0],
+            to_angle: [0.3, 0.0, 0.4],
+            tangent: 100.0,
+            speed: 150.0,
+            max_turn: 1.5,
+            elapsed: 0.25,
+            almost: true,
+        },
+    )];
     // `TRCH`
     rt.torch = 90.5;
     // `HARV`
@@ -715,6 +733,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
+    (*b"DELE", 1, 14, 0x7e581804c3348fd9),
     (*b"DLOG", 1, 46, 0xcfdd0840772559e1),
     (*b"DSTR", 1, 18, 0x906a436446ecb03e),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),
@@ -750,6 +769,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"SUMN", 1, 11, 0x3c412e6e2de7ac05),
     (*b"TEAM", 1, 9, 0x555646742c80f66a),
     (*b"THIF", 1, 22, 0xc366afc658f44b1e),
+    (*b"TRAN", 1, 74, 0x3c1629acb2bf0a2c),
     (*b"TRCH", 1, 4, 0x4b2b5a7f9c204d3e),
     (*b"TRIG", 1, 15, 0xacadd049c2830aba),
 ];

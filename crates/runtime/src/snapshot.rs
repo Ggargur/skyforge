@@ -334,6 +334,11 @@ pub struct RuntimeSnapshot {
     pub object_states: Vec<(GlobalFormId, crate::object_state::MachineStates)>,
     /// The references scripts are translating.
     pub translations: Vec<(GlobalFormId, crate::translate::Translation)>,
+    /// References `Delete` was called on that something still holds
+    /// (`deleting.rs`), by id.
+    pub deleting: Vec<GlobalFormId>,
+    /// What `SetScale` gave references made in game, by id.
+    pub scales: Vec<(GlobalFormId, f32)>,
     /// The plants harvested, by reference.
     pub harvested: Vec<GlobalFormId>,
     /// What is left of damaged references, and who is to blame for them.
@@ -495,6 +500,7 @@ impl Runtime {
             heard_activations: _,
             // Taken by the host the frame after.
             player_talk: _,
+            since_sweep: _,
         } = self;
         let vm = vm.snapshot();
         let mut attached: Vec<_> = attached.iter().map(|(&h, v)| (h, v.clone())).collect();
@@ -520,6 +526,12 @@ impl Runtime {
             // Not saved: the game asks again.
             torches_out: _,
             harvested,
+            deleting,
+            made: _,
+            sweep_due: _,
+            scales,
+            // Read from the records again.
+            cell_bases: _,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
             // Rebuilt from the aliases.
@@ -864,6 +876,7 @@ impl Runtime {
                 | Command::MagicApplied { .. }
                 | Command::LocationChanged { .. }
                 | Command::CellMoved { .. }
+                | Command::Translation { .. }
                 | Command::PlayerMoved(_)
                 | Command::RaceSwitched { .. }
                 | Command::LockChanged { .. } => None,
@@ -1085,6 +1098,8 @@ impl Runtime {
             torch: *torch_burned,
             harvested: harvested.iter().copied().collect(),
             translations: translations.iter().map(|(&i, &t)| (i, t)).collect(),
+            deleting: deleting.iter().copied().collect(),
+            scales: scales.iter().map(|(&i, &s)| (i, s)).collect(),
             delayed_activations,
             object_states: object_states.iter().map(|(&i, s)| (i, s.clone())).collect(),
             wrecks: destruction.wrecks.iter().map(|(&i, &w)| (i, w)).collect(),
@@ -1475,6 +1490,18 @@ impl Runtime {
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.torch_burned = crate::torch::check(snap.torch).map_or(0.0, |()| snap.torch);
         st.torches_out.clear();
+        // Never the player or a placed one, whatever the file says.
+        let player = st.player;
+        st.deleting = (snap.deleting.iter().copied())
+            .filter(|i| i.plugin_index() == crate::conditions::CREATED_PLUGIN && *i != player)
+            .take(crate::deleting::MAX_DELETING)
+            .collect();
+        st.sweep_due = !st.deleting.is_empty();
+        st.made.clear();
+        st.scales = (snap.scales.iter().copied())
+            .filter(|&(_, s)| crate::critters::check_scale(s))
+            .take(crate::deleting::MAX_DELETING)
+            .collect();
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.shake = None;

@@ -726,6 +726,14 @@ impl Table {
         self.set_harvested(id, rt.harvested_look(id));
         self.set_dead(id, rt.is_fallen(id));
         self.set_decapitated(id, rt.is_beheaded(id));
+        // `SetScale` may come after the host first had it.
+        if let (Some(scale), Some(d)) = (
+            rt.scale_of(id),
+            self.entries.get_mut(&id).and_then(|e| e.draw.as_mut()),
+        ) && d.actor.is_none()
+        {
+            d.transform.scale = scale;
+        }
     }
 
     fn drop_object(&mut self, id: GlobalFormId) {

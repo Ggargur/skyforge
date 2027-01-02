@@ -55,6 +55,7 @@ mod common;
 mod controls;
 mod crafting;
 mod crime;
+mod deleting;
 mod destruction;
 mod dialogue;
 mod favorites;
@@ -154,6 +155,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     // end: a build before them reads what it knew and skips the rest.
     section!(b"CRIM", 1, crime),
     section!(b"CTRL", 1, controls),
+    // References `Delete` was called on that something still holds.
+    section!(b"DELE", 1, deleting),
     section!(b"DLOG", 1, dialogue),
     section!(b"DSTR", 1, destruction),
     section!(b"FAVS", 1, favorites),
