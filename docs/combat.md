@@ -211,7 +211,7 @@ fists are not.
 
 | | Rule |
 |---|---|
-| Chance, % | the `CritChance` actor value, through the perks' "Calculate My Critical Hit Chance" (Bladesman, Deep Wounds, Critical Shot: 10, 15, 20; Valdr's Lucky Dagger: 25 more), times the weapon's `CRDT` "% Mult". No perk, no chance (CK wiki "Perk Entry Point", "Weapons"). 95 weapons of the masters have a "% Mult" of 0 and never crit, the iron sword among them |
+| Chance, % | the `CritChance` actor value, through the perks' "Calculate My Critical Hit Chance" (Bladesman, Deep Wounds, Critical Shot: 10, 15, 20; Valdr's Lucky Dagger: 25), times the weapon's `CRDT` "% Mult". Each of these is a "Set Value" in the masters, so they do not add up: the port keeps the one the player got last, and the dagger's is on the player from the start (TODO(unverified): which one the original keeps). No perk, no chance (CK wiki "Perk Entry Point", "Weapons"). 95 weapons of the masters have a "% Mult" of 0 and never crit, the iron sword among them |
 | Damage | the weapon's `CRDT` damage, through "Calculate My Critical Hit Damage" (x1.25, x1.5): an iron sword 3, a daedric war axe 7. Skill, tempering, power and sneak attacks add nothing to it (UESP "Skyrim:Damage") |
 | Armor | none taken off it (CK wiki "Weapons"; UESP's page says otherwise since its revision 3709830 of 2026-12-31) |
 | Effect | the `CRDT` spell on the target, with "On Death" only on a kill. No weapon of the masters has one |
