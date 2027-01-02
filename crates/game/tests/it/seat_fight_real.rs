@@ -405,3 +405,92 @@ fn a_killmove_takes_the_player_off_the_chair() {
     assert!(ai.driver.combat.killmoves().iter().any(|k| k.victim == me));
     assert_eq!(ai.driver.combat.player_shouting(), None);
 }
+
+/// From Warmaidens' upper floor to a foe on the shop floor: the two floors'
+/// navmeshes have no edge link, only a seam at the foot of the stairs.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_fighter_upstairs_finds_the_way_down() {
+    let Some(mut r) = warmaidens() else { return };
+    settle(&mut r, ULFBERTH, 90);
+    assert!(feet(&r, ULFBERTH).z > 300.0, "not upstairs");
+    let rt = r.session.runtime().expect("runtime");
+    let below = rt.position(rt.player()).expect("placed")[2];
+    attack(&mut r, ULFBERTH);
+    for _ in 0..30 * SECOND {
+        r.wait(1);
+        if feet(&r, ULFBERTH).z < below + 32.0 {
+            return;
+        }
+    }
+    panic!("still upstairs: {}", r.console("ai d15b0"));
+}
+
+/// Staggered in her chair with no fight, she lets it go and sits down
+/// again, rather than stand in it while she holds it.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn one_staggered_in_a_chair_lets_it_go_and_sits_again() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    r.console("91918.stagger");
+    r.wait(2);
+    assert!(!posed(&r, UTHGERD), "{:?}", states(&r, UTHGERD));
+    let held = r.console("ai 91918");
+    assert!(held.contains("in use none"), "{held}");
+    settle(&mut r, UTHGERD, 60);
+}
+
+/// The quick exit walks to where its clip ends: no jump in any frame.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn the_quick_exit_ends_without_a_jump() {
+    let Some(mut r) = mare_at_night() else { return };
+    settle(&mut r, UTHGERD, 90);
+    attack(&mut r, UTHGERD);
+    let drawn = |r: &Headless| {
+        let ai = r.session.ai().expect("ai");
+        let placed = ai.driver.animator(UTHGERD).and_then(|a| a.placement());
+        placed.map_or_else(|| feet(r, UTHGERD), |p| p.0)
+    };
+    r.wait(1);
+    let mut last = drawn(&r);
+    for frame in 0..2 * SECOND {
+        r.wait(1);
+        let at = drawn(&r);
+        assert!(at.distance(last) < 12.0, "{} at {frame}", at.distance(last));
+        last = at;
+    }
+}
+
+/// The player's killmove on Warmaidens' stairs: the victim is set on the
+/// step the pair puts it over, not left at the player's height.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_killmove_on_stairs_puts_the_victim_on_its_step() {
+    let Some(mut r) = warmaidens() else { return };
+    r.console("set gamehour to 10");
+    let rt = r.session.runtime().expect("runtime");
+    let at = rt.position(ULFBERTH).expect("placed");
+    let to = |x: f32, y: f32, z: f32| {
+        let (x, y, z) = (x - at[0], y - at[1], z - at[2]);
+        format!("player.moveto d15b0 {x} {y} {z}")
+    };
+    // Half way down the stairs; he is taken from up them.
+    let line = to(-345.0, -150.0, 220.0);
+    r.console(&line);
+    r.wait(2 * SECOND);
+    let me = r.session.runtime().expect("runtime").player();
+    let mine = r
+        .session
+        .runtime()
+        .expect("runtime")
+        .position(me)
+        .expect("placed")[2];
+    let said = r.console("player.killmove d15b0");
+    r.wait(10);
+    let theirs = feet(&r, ULFBERTH);
+    eprintln!("{said}; player at {mine:.0}, victim at {theirs}");
+    let rise = theirs.z - mine;
+    assert!((16.0..=70.0).contains(&rise), "{rise} over the player");
+}

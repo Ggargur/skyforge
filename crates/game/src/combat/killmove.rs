@@ -87,11 +87,23 @@ pub const PAIRED_DISTANCE: f32 = 70.0;
 /// vanilla trees allow between the two (`GetTargetHeight`, the module
 /// docs). TODO(unverified): what the original does on a slope.
 pub const LAND_REACH: f32 = 35.0;
-/// A killer this near the landscape stands on it (a choice). Off it, on a
-/// floor, a stair or a rock, the victim keeps the height the pair gives:
-/// what lies under its place may be furniture. So it does where something
+/// A killer this near the landscape stands on it (a choice). Off it the
+/// navmesh says what is floor ([`ON_FLOOR`]), and off that the victim keeps
+/// the height the pair gives: what lies under its place may be furniture. So it does where something
 /// fixed (a walkway, a porch) lies more than this over the land.
 pub const ON_LAND: f32 = 8.0;
+/// Off the land, a victim is set on what lies under its place when the
+/// navmesh has a floor there more than [`LEVEL`] over or under the killer's
+/// (a stair or a slope of a house) and what lies there is within this of it:
+/// not a table or a crate. The killer stands this near its floor too: a
+/// stair's navmesh runs that far off its steps (17 units on Warmaidens').
+/// TODO(unverified): what the original does there, and both figures.
+pub const ON_FLOOR: f32 = 24.0;
+/// A place this near a navmesh's edge is on its floor: about an actor's
+/// radius, which the meshes keep from edges.
+pub const BESIDE: f32 = 22.0;
+/// Floors this near in height are level: the victim keeps the pair's.
+pub const LEVEL: f32 = 10.0;
 /// Seconds a killmove lasts before the victim dies without a paired
 /// clip (a guess).
 pub const KILLMOVE_TIME: f32 = 2.5;
