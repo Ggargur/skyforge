@@ -68,6 +68,12 @@ walking away ends the talk 400 units beyond where it began (`TODO(unverified)`).
 one's line is cut. A response with an `ANAM` speaker takes that NPC's voice, whatever says it
 (CK wiki "Topic Info", "Speaker"), which is how the markers of the masters speak.
 
+A static's surface hides what lies behind it from the crosshair, except what
+is built into that static: a reference placed at its place and turn (give or
+take 4 units and 0.05 radians), no deeper than 32 units under its surface, as
+the etched tablets on the way to High Hrothgar (`sky_game::pick`; the numbers
+and the rule are TODO(unverified)).
+
 The Augur of Dunlain's model draws only effect shapes, which the crosshair's ray passes. A
 talking activator with nothing to meet is met on the shapes its model hides
 (`TODO(unverified)`: what the original's pick meets there).
