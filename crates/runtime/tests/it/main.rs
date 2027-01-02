@@ -52,6 +52,7 @@ mod load_screens_real;
 mod location_events;
 mod location_events_real;
 mod location_merge;
+mod made_refs;
 mod magic;
 mod magic_real;
 mod many_plugins;

@@ -19,9 +19,14 @@ pub(crate) type Native = fn(&mut State, &NativeCall<'_>) -> Result<Value, String
 
 fn bind(vm: &mut Vm, shared: &Shared, class: &str, name: &str, f: Native) {
     let s = shared.clone();
-    vm.register_native(class, name, move |c| match f(&mut lock(&s), c) {
-        Ok(v) => NativeResult::Return(v),
-        Err(e) => NativeResult::Error(e),
+    vm.register_native(class, name, move |c| {
+        let mut st = lock(&s);
+        match f(&mut st, c) {
+            // A reference it made has its scripts before the script goes on.
+            Ok(v) if !st.made.is_empty() => NativeResult::ReturnToHost(v),
+            Ok(v) => NativeResult::Return(v),
+            Err(e) => NativeResult::Error(e),
+        }
     });
 }
 
@@ -203,10 +208,11 @@ fn disable(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 fn delete(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     let id = this_ref(st, c)?;
     st.forget_body(id);
-    if st.take_out(id, false).is_some() {
-        return Ok(Value::None);
+    if st.take_out(id, false).is_none() {
+        set_enabled(st, c, false)?;
     }
-    set_enabled(st, c, false)
+    st.want_deleted(id);
+    Ok(Value::None)
 }
 
 fn is_disabled(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
@@ -1100,9 +1106,6 @@ fn function(class: &str, name: &str) -> Option<Native> {
         }
         ("Form" | "Alias" | "ActiveMagicEffect", "UnregisterForUpdateGameTime") => game_update_stop,
         ("ObjectReference", "Enable" | "EnableNoWait") => enable,
-        // Not done: `Delete` removes a reference made in game once no
-        // script, alias or registration holds it (CK wiki "Delete -
-        // ObjectReference"); here it only disables.
         ("ObjectReference", "Disable" | "DisableNoWait") => disable,
         ("ObjectReference", "Delete") => delete,
         ("ObjectReference", "IsDisabled") => is_disabled,

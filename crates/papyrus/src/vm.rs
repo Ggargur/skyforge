@@ -83,6 +83,10 @@ pub enum NativeResult {
     },
     /// Logged as an error; the call returns None.
     Error(String),
+    /// Like [`NativeResult::Return`], and the run ends there for the host
+    /// to do what the call owes; the next run goes on with this stack
+    /// first.
+    ReturnToHost(Value),
 }
 
 type NativeFn = Box<dyn FnMut(&mut NativeCall<'_>) -> NativeResult + Send>;
@@ -223,6 +227,8 @@ pub struct Vm {
     pub(crate) objects: BTreeMap<Handle, ObjectEntry>,
     pub(crate) stacks: BTreeMap<StackId, Stack>,
     pub(crate) queue: VecDeque<StackId>,
+    /// A native asked for the run to end ([`NativeResult::ReturnToHost`]).
+    host_turn: bool,
     pub(crate) sleepers: Vec<StackId>,
     pub(crate) next_stack: u64,
     pub(crate) clock: Clock,
@@ -255,6 +261,7 @@ impl Vm {
             objects: BTreeMap::new(),
             stacks: BTreeMap::new(),
             queue: VecDeque::new(),
+            host_turn: false,
             sleepers: Vec::new(),
             next_stack: 1,
             clock: Clock::default(),
@@ -1010,6 +1017,27 @@ impl Vm {
         self.queue_event(handle, None, name, args)
     }
 
+    /// [`Vm::send_event`] for the event a script has before all else: each
+    /// instance is taken by its handler at once, so that a call from
+    /// another script waits for it to end.
+    pub fn send_event_first(&mut self, handle: Handle, name: &str) -> usize {
+        let from = self.next_stack;
+        let n = self.queue_event(handle, None, name, Vec::new());
+        for id in from..self.next_stack {
+            let Some(st) = self.stacks.get_mut(&StackId(id)) else {
+                continue;
+            };
+            let Some(i) = st.start.as_ref().and_then(|(t, _)| t.inst) else {
+                continue;
+            };
+            if self.instances[i].lock.is_none() {
+                self.instances[i].lock = Some(st.id);
+                st.held = Some(i);
+            }
+        }
+        n
+    }
+
     /// Like [`Vm::send_event`], but only to the scripts on `handle` that are
     /// or derive from `script` (e.g. the script that registered for an
     /// update). An unknown script reaches nothing.
@@ -1217,7 +1245,10 @@ impl Vm {
             } else {
                 0
             };
+            let host_turn = std::mem::take(&mut self.host_turn);
             match st.status {
+                // It keeps its lock and its turn.
+                StackStatus::Running if host_turn => self.queue.push_front(id),
                 StackStatus::Running => self.queue.push_back(id),
                 StackStatus::Finished | StackStatus::Aborted => {
                     stats.stacks_finished += 1;
@@ -1230,7 +1261,7 @@ impl Vm {
             if keep {
                 self.stacks.insert(id, st);
             }
-            if idle > self.queue.len() {
+            if host_turn || idle > self.queue.len() {
                 break;
             }
         }
@@ -1356,6 +1387,11 @@ impl Vm {
                 Some(NativeResult::Return(v)) => {
                     self.write_dest(st, dest, v);
                     Flow::Continue
+                }
+                Some(NativeResult::ReturnToHost(v)) => {
+                    self.write_dest(st, dest, v);
+                    self.host_turn = true;
+                    Flow::Stop
                 }
                 Some(NativeResult::Suspend) => {
                     st.pending = Some(dest);

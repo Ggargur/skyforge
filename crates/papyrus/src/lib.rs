@@ -105,6 +105,7 @@
 //! There is no global state: everything lives in the [`Vm`], and the same
 //! calls in the same order give the same results and log.
 
+mod collect;
 mod exec;
 mod link;
 mod log;

@@ -411,6 +411,7 @@
 
 mod activate_parents;
 pub use activate_parents::{MAX_DELAYED, check_left};
+pub use deleting::MAX_DELETING;
 mod activation;
 pub mod actor_values;
 mod actors;
@@ -444,6 +445,7 @@ pub mod torch;
 pub use created::{Blast, LooseItem};
 pub mod actor_bodies;
 pub mod crime;
+mod deleting;
 pub mod destruction;
 pub mod dialogue;
 pub mod enchanting;

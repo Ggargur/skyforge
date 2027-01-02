@@ -332,6 +332,9 @@ pub struct RuntimeSnapshot {
     pub delayed_activations: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// What objects were left in ([`crate::object_state`]), by id.
     pub object_states: Vec<(GlobalFormId, crate::object_state::MachineStates)>,
+    /// References `Delete` was called on that something still holds
+    /// ([`crate::deleting`]), by id.
+    pub deleting: Vec<GlobalFormId>,
     /// The plants harvested, by reference.
     pub harvested: Vec<GlobalFormId>,
     /// What is left of damaged references, and who is to blame for them.
@@ -493,6 +496,7 @@ impl Runtime {
             heard_activations: _,
             // Taken by the host the frame after.
             player_talk: _,
+            since_sweep: _,
         } = self;
         let vm = vm.snapshot();
         let mut attached: Vec<_> = attached.iter().map(|(&h, v)| (h, v.clone())).collect();
@@ -518,6 +522,9 @@ impl Runtime {
             // Not saved: the game asks again.
             torches_out: _,
             harvested,
+            deleting,
+            made: _,
+            sweep_due: _,
             // Rebuilt from `aliases` on restore.
             alias_index: _,
             // Rebuilt from the aliases.
@@ -1073,6 +1080,7 @@ impl Runtime {
             breath: *breath_held,
             torch: *torch_burned,
             harvested: harvested.iter().copied().collect(),
+            deleting: deleting.iter().copied().collect(),
             delayed_activations,
             object_states: object_states.iter().map(|(&i, s)| (i, s.clone())).collect(),
             wrecks: destruction.wrecks.iter().map(|(&i, &w)| (i, w)).collect(),
@@ -1447,6 +1455,11 @@ impl Runtime {
         st.breath_held = crate::breath::check(snap.breath).map_or(0.0, |()| snap.breath);
         st.torch_burned = crate::torch::check(snap.torch).map_or(0.0, |()| snap.torch);
         st.torches_out.clear();
+        st.deleting = (snap.deleting.iter().copied())
+            .take(crate::deleting::MAX_DELETING)
+            .collect();
+        st.sweep_due = !st.deleting.is_empty();
+        st.made.clear();
         st.script_effects = snap.script_effects.clone();
         st.bodies = snap.bodies.iter().map(|b| (b.actor, *b)).collect();
         st.shake = None;
