@@ -8,7 +8,8 @@
 //! - the settings of the blood on the screen are the masters', and its
 //!   two pictures are there and decode;
 //! - corpses placed "starts dead" with a ragdoll pose (`XRGD`) start
-//!   lying in it.
+//!   lying in it;
+//! - a body in a cell it walked into stays there while that cell is shown.
 
 use std::path::PathBuf;
 
@@ -18,8 +19,12 @@ use sky_game::impacts::{Impacts, Striker};
 use sky_game::physics::vfs_source;
 use sky_game::setup::load_cell;
 use sky_loadorder::GlobalFormId;
+use sky_papyrus::{ObjRef, Value};
 use sky_physics::{CollisionWorld, PlacedBone};
 use sky_world::World;
+
+use crate::common::Headless;
+use crate::common::real::{Place, start};
 
 fn data() -> Option<PathBuf> {
     let d = std::env::var_os("SKYRIM_DATA").map(PathBuf::from);
@@ -281,4 +286,67 @@ fn the_screen_blood_settings_and_pictures_are_there() {
     assert!(blood.frame().is_some());
     blood.update(s.duration + 1.0);
     assert_eq!(blood.count(), 0);
+}
+
+/// One killed in a cell it walked into stays there to be seen while that
+/// cell is shown, whatever the cell of its record does.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_body_outlasts_the_cell_it_walked_out_of() {
+    // A cow of the exterior cell (5, -12), Riverwood.
+    const COW: GlobalFormId = GlobalFormId(0x0006_0B22);
+    let Some(mut r) = start(Place::Grid("Tamriel", (5, -12)), |_| {}) else {
+        return;
+    };
+    r.console("tgm");
+    let key = adapt::actor_key(COW);
+    r.until("the cow", 600, |_, scene| scene.count(&key) == 1);
+    // The player to `x` units east of where the cow's record has it,
+    // from above the ground (Riverwood's map marker is the anchor).
+    let go = |r: &mut Headless, x: f32| {
+        let object = |id| ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+        let rt = r.session.runtime_mut().expect("runtime");
+        let player = rt.player();
+        let args = vec![
+            Value::Object(object(GlobalFormId(0x0001_62A4))),
+            Value::Float(711.0 + x),
+            Value::Float(-1948.0),
+            Value::Float(4000.0),
+            Value::Bool(false),
+        ];
+        rt.vm_mut().call_method(object(player), "MoveTo", args);
+        r.wait(400);
+    };
+    // The cow comes into the cell east of its own, and is killed there.
+    go(&mut r, 4096.0);
+    let object = |id| ObjRef::new(sky_runtime::form_handle(id), "ObjectReference");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let player = Value::Object(object(rt.player()));
+    let off = [200.0, 0.0, 20.0].map(Value::Float);
+    let args = [player].into_iter().chain(off).collect();
+    rt.vm_mut().call_method(object(COW), "MoveTo", args);
+    r.wait(120);
+    // With the world held, as under the console: the AI is not told, and
+    // goes on listing the dead.
+    r.session.pause_world(true);
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.kill_outright(COW, None));
+    r.wait(5);
+    r.session.pause_world(false);
+    r.wait(120);
+    // Its own cell goes (the one it lies in stays), and comes back.
+    go(&mut r, 5.0 * 4096.0);
+    assert_eq!(r.scene.count(&key), 1, "its record's cell gone");
+    go(&mut r, 4096.0);
+    assert_eq!(r.scene.count(&key), 1, "its record's cell back");
+    r.quicksave();
+    r.wait(30);
+    r.quickload();
+    r.wait(400);
+    assert_eq!(r.scene.count(&key), 1, "after a load");
+    // The cell it lies in goes (its own stays), and comes back.
+    go(&mut r, -4.0 * 4096.0);
+    assert_eq!(r.scene.count(&key), 0, "far from it");
+    go(&mut r, 4096.0);
+    assert_eq!(r.scene.count(&key), 1, "the cell it lies in back");
 }

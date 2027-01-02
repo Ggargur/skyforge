@@ -564,11 +564,27 @@ A function or event is the current state's, the script's own or an inherited
 one, before any in the empty state (CK wiki "States (Papyrus)").
 
 **Critters** (butterflies, moths, dragonflies, fish) appear where their
-spawners put them and can be caught. They do not move yet: `TranslateTo`,
-`SplineTranslateTo`, `StopTranslation`, `MoveToNode`, `HasNode`,
-`FindClosestActor` and `PlayAnimation` on them are missing or do nothing
-(#696). `SetScale` is kept for references made in game and shows on all but
-actors.
+spawners put them, fly and swim between plants by translation, flee
+(`FindClosestActor`, faster), leave at night as their scripts say and can be
+caught. Wing and fin animation events on them do nothing yet
+(`SetAnimationVariableFloat` is missing), and fish do not school (#696).
+`SetScale` is kept for references made in game and shows on all but actors.
+
+**Translations** (`sky_runtime::translate`). `TranslateTo`,
+`SplineTranslateTo` and `SplineTranslateToRefNode` move a reference in real
+time, not in menus, and send `OnTranslationAlmostComplete` (at 90% of the
+way), `OnTranslationComplete` and `OnTranslationFailed` to it and its
+aliases. The host moves the drawn instance and its collision where they are
+(`SceneSink::move_reference`); nothing is taken out and added again. Havok
+bodies of a translated model stand as fixed shapes from then on. It is saved
+(`TRAN`) with how far it has gone. `Disable`, `Delete`, `StopTranslation`,
+`MoveTo`, `SetPosition`, `SetAngle` and a new request end it with
+`OnTranslationFailed`; one whose cell unloads goes on. `HasNode` and
+`MoveToNode` read the node names of the base's model (the host reads the
+mesh, once per base). The spline's shape is the port's
+(TODO(unverified)). Not done: actors are not translated, a moved water
+activator is not water to swim in, and a body resting on a moved thing is
+not woken.
 
 **Per frame.** The VM gets at most 1.2 ms (`fUpdateBudgetMS`) and cell work at
 most 1 ms.

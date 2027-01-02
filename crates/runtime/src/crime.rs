@@ -1372,15 +1372,28 @@ impl State {
                 if left_stolen == 0 {
                     continue;
                 }
-                // Everything goes, then what is not stolen comes back.
-                let kept = count - free;
-                let moved = self.transfer(me, to, form, have.saturating_sub(kept));
-                let back = moved.min(have - left_stolen);
-                if back > 0 {
-                    self.transfer(to, me, form, back);
-                    if was_worn {
-                        self.set_equipped(me, form, true);
-                    }
+                // Marks are on the stack, not on a copy: as many as are
+                // marked go, the plain copies first, and he keeps the
+                // improved ones. Unmarked for the move, which would
+                // else take the unmarked first, and marked again there.
+                let going = left_stolen.min(have.saturating_sub(count - free));
+                if let Some(inv) = self.inventories.by_holder.get_mut(&me) {
+                    inv.stolen.remove(&form);
+                }
+                let moved = self.transfer(me, to, form, going);
+                if let Some(inv) = self.inventories.by_holder.get_mut(&to) {
+                    let held = inv.items.get(&form).copied().unwrap_or(0);
+                    let s = inv.stolen.entry(form).or_insert(0);
+                    *s = s.saturating_add(moved).min(held);
+                }
+                let have = self.item_count(me, form);
+                if let Some(inv) = self.inventories.by_holder.get_mut(&me)
+                    && left_stolen > moved
+                {
+                    inv.stolen.insert(form, (left_stolen - moved).min(have));
+                }
+                if was_worn && have > 0 {
+                    self.set_equipped(me, form, true);
                 }
             }
         }

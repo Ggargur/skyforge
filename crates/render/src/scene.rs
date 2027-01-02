@@ -698,6 +698,9 @@ struct Placed {
     playing: Option<(Arc<Playing>, f64)>,
 }
 
+/// Moved instances whose place in the list is kept.
+const MOVED_KEPT: usize = 1024;
+
 /// Frames between two looks over what the scene's assets use and lack while
 /// nothing says one is due ([`Scene::residency_due_now`]).
 const RESIDENCY_TURN: u64 = 32;
@@ -722,6 +725,9 @@ pub struct Scene {
     variants_dirty: bool,
     /// Emittance colour of each source ([`Scene::set_emittance`]).
     emittance: HashMap<u64, [f32; 3]>,
+    /// Where [`Scene::move_instance`] last found the instance it left at a
+    /// transform.
+    moved_at: HashMap<[u32; 16], usize>,
     /// Instances a simulation moves every frame, by caller-chosen id.
     moving: HashMap<u64, (String, Mat4)>,
     /// The sequence and the seconds into it some of them are held at.
@@ -924,6 +930,7 @@ impl Scene {
             instance_variants: HashMap::new(),
             variants_dirty: false,
             emittance: HashMap::new(),
+            moved_at: HashMap::new(),
             moving: HashMap::new(),
             moving_sequences: HashMap::new(),
             moving_close_up: HashMap::new(),
@@ -1164,6 +1171,35 @@ impl Scene {
             });
             self.fx.placed.dirty = true;
         }
+    }
+
+    /// Moves the placed instance of `model` at `from` to `to`: its door,
+    /// posed nodes, sequences and effect stay its own. Nothing when there
+    /// is none (an actor has [`Scene::set_actor_motion`]). One moved again
+    /// is found at once, any other by a look over the instances.
+    pub fn move_instance(&mut self, model: &str, from: &Mat4, to: Mat4) {
+        let bits = |m: &Mat4| m.to_cols_array().map(f32::to_bits);
+        // The host names the model as it added it, which may not be as the
+        // scene keeps it.
+        let key = normalize_path(model);
+        let at = |p: &Placed| p.transform == *from && p.key == key;
+        let known = self.moved_at.remove(&bits(from));
+        let found = known
+            .filter(|&i| self.instances.get(i).is_some_and(at))
+            .or_else(|| self.instances.iter().position(at));
+        let Some((i, p)) = found.and_then(|i| Some((i, self.instances.get_mut(i)?))) else {
+            return;
+        };
+        p.transform = to;
+        // An effect of its model goes with it.
+        if p.attach.is_some() || self.effect_graphs.get(&p.key).is_some_and(Option::is_some) {
+            self.fx.placed.dirty = true;
+        }
+        // Bounded: places nothing moved from again are stale.
+        if self.moved_at.len() >= MOVED_KEPT {
+            self.moved_at.clear();
+        }
+        self.moved_at.insert(bits(&to), i);
     }
 
     /// The emittance sources of the placed instances, each once.

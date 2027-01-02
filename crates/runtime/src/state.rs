@@ -230,6 +230,11 @@ pub(crate) enum Command {
     /// An actor went down, bleeding out: `OnEnterBleedout` to its
     /// scripts.
     EnteredBleedout { actor: GlobalFormId },
+    /// A translation's event to the reference's scripts and aliases.
+    Translation {
+        reference: GlobalFormId,
+        event: &'static str,
+    },
     /// `Activate`: the default processing (ignoring `BlockActivation`
     /// when `default_only`), and unless `default_only` `OnActivate`
     /// to the target's scripts.
@@ -457,6 +462,13 @@ pub(crate) struct State {
     /// saved: a load notes them again from the references it restores. One
     /// put back stays: it is then loose in its own cell, which lists it.
     pub(crate) moved_boxes: BTreeSet<GlobalFormId>,
+    /// References on their way ([`crate::translate`]).
+    pub(crate) translations: BTreeMap<GlobalFormId, crate::translate::Translation>,
+    /// Those a translation moved, until the host takes them.
+    pub(crate) translated: BTreeSet<GlobalFormId>,
+    pub(crate) node_source: Option<crate::translate::NodeSource>,
+    /// The nodes of the models asked about, by base.
+    pub(crate) model_nodes: HashMap<GlobalFormId, Arc<Vec<crate::translate::ModelNode>>>,
     /// References made at play that saves leave out ([`crate::created`]).
     pub(crate) temporary: HashSet<GlobalFormId>,
     /// Explosions scripts placed. Not saved: they are temporary.
@@ -629,6 +641,10 @@ impl State {
             shown_cells: HashSet::new(),
             temporary: HashSet::new(),
             moved_boxes: BTreeSet::new(),
+            translations: BTreeMap::new(),
+            translated: BTreeSet::new(),
+            node_source: None,
+            model_nodes: HashMap::new(),
             blasts: Default::default(),
             destruction: Default::default(),
             paused: HashSet::new(),

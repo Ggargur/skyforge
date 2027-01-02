@@ -332,6 +332,8 @@ pub struct RuntimeSnapshot {
     pub delayed_activations: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// What objects were left in ([`crate::object_state`]), by id.
     pub object_states: Vec<(GlobalFormId, crate::object_state::MachineStates)>,
+    /// The references scripts are translating.
+    pub translations: Vec<(GlobalFormId, crate::translate::Translation)>,
     /// References `Delete` was called on that something still holds
     /// (`deleting.rs`), by id.
     pub deleting: Vec<GlobalFormId>,
@@ -685,6 +687,11 @@ impl Runtime {
             script_values: _,
             // A cache of records, rebuilt on demand.
             item_scripts: _,
+            translations,
+            // The host's to take; a load places everything anyway.
+            translated: _,
+            node_source: _,
+            model_nodes: _,
         } = &mut *guard;
         let barter = barter.snapshot();
         let books = books.snapshot();
@@ -869,6 +876,7 @@ impl Runtime {
                 | Command::MagicApplied { .. }
                 | Command::LocationChanged { .. }
                 | Command::CellMoved { .. }
+                | Command::Translation { .. }
                 | Command::PlayerMoved(_)
                 | Command::RaceSwitched { .. }
                 | Command::LockChanged { .. } => None,
@@ -944,7 +952,10 @@ impl Runtime {
                 } = v;
                 ActorValuesSnapshot {
                     id,
-                    values: values.iter().map(|(n, s)| (n.clone(), *s)).collect(),
+                    values: values
+                        .iter()
+                        .map(|(n, s)| (n.clone(), s.storable()))
+                        .collect(),
                     bleeding_out: *bleeding_out,
                     bleedout_default: *bleedout_default,
                     no_bleedout_recovery: *no_bleedout_recovery,
@@ -1089,6 +1100,7 @@ impl Runtime {
             breath: *breath_held,
             torch: *torch_burned,
             harvested: harvested.iter().copied().collect(),
+            translations: translations.iter().map(|(&i, &t)| (i, t)).collect(),
             deleting: deleting.iter().copied().collect(),
             scales: scales.iter().map(|(&i, &s)| (i, s)).collect(),
             delayed_activations,
@@ -1312,6 +1324,10 @@ impl Runtime {
         st.clock_real = snap.clock_real;
         st.clock_game = snap.clock_game;
         st.restore_delayed(&snap.delayed_activations);
+        st.translations = (snap.translations.iter().copied())
+            .filter(|(_, t)| t.is_sound())
+            .take(crate::MAX_TRANSLATIONS)
+            .collect();
         st.harvested = (snap.harvested.iter().copied())
             .take(crate::harvest::MAX_HARVESTED)
             .collect();

@@ -344,6 +344,24 @@ pub struct AvState {
 }
 
 impl AvState {
+    /// As a save takes it: a script (`SetActorValue` and the like) can
+    /// make a value infinite, which the reader refuses.
+    pub(crate) fn storable(&self) -> AvState {
+        let finite = |x: f32| {
+            if x.is_nan() {
+                0.0
+            } else {
+                x.clamp(f32::MIN, f32::MAX)
+            }
+        };
+        AvState {
+            base: finite(self.base),
+            permanent: finite(self.permanent),
+            temporary: finite(self.temporary),
+            damage: finite(self.damage),
+        }
+    }
+
     pub fn of(base: f32) -> AvState {
         AvState {
             base,
