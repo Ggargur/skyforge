@@ -1304,7 +1304,7 @@ pub struct Blow {
     pub outcome: HitOutcome,
     /// What a sneak attack multiplied it by (1: not one).
     pub sneak: f32,
-    /// It was a critical hit ([`mod@critical`]).
+    /// It was a critical hit (`combat/critical.rs`).
     pub critical: bool,
     /// The weapon (`WEAP`) that struck; `None` for fists.
     pub source: Option<GlobalFormId>,
