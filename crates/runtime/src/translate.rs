@@ -355,7 +355,12 @@ impl State {
         let r = node.rotation;
         let product: Matrix =
             [0, 1, 2].map(|i| turned([0, 1, 2].map(|c| [r[0][c], r[1][c], r[2][c]]), m[i]));
-        Some(([0, 1, 2].map(|i| at[i] + offset[i]), angles(product)))
+        let place = [0, 1, 2].map(|i| at[i] + offset[i]);
+        let angle = angles(product);
+        // A mesh may hold anything.
+        (place.iter().chain(&angle))
+            .all(|v| v.is_finite() && v.abs() <= MAX_COORD)
+            .then_some((place, angle))
     }
 
     /// The closest living, enabled actor of the loaded references within
