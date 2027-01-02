@@ -592,6 +592,13 @@ projectile).
   actor loses the effect.
 
 It does not follow its caster through a load door. NPCs' brains raise none.
+One that raises itself (the `dunReanimateSelf` skeletons) only wakes.
+
+**Banish** sends back a summoned creature, and **Command** gives one to its
+caster for the time it has left, both up to the level of the magnitude
+(UESP [Skyrim:Banish](https://en.uesp.net/wiki/Skyrim:Banish),
+[Skyrim:Command Daedra](https://en.uesp.net/wiki/Skyrim:Command_Daedra)).
+Neither touches one that lives in the world.
 
 ## Invisibility and muffle
 
