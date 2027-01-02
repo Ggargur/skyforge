@@ -3459,7 +3459,7 @@ impl Combat {
                     target,
                     player: player_id,
                     summoned: self.summoned.iter().any(|s| s.caster == id),
-                    corpse: &|| corpse_near(ai, rt, me.feet),
+                    corpse: &|spell| corpse_near(ai, rt, (id, me.feet), spell),
                 };
                 if self
                     .spells
@@ -6148,13 +6148,19 @@ fn by_order(a: &mut Animator, event: &str) {
 /// How far a caster looks for a corpse to raise.
 const CORPSE_NEAR: f32 = 1500.0;
 
-/// The nearest corpse an NPC at `at` could raise.
-fn corpse_near(ai: &Ai, rt: &Runtime, at: Vec3) -> Option<GlobalFormId> {
+/// The nearest corpse `spell` of the NPC `caster`, at `at`, would raise:
+/// one it would not (ash, too high a level) would be tried for ever.
+fn corpse_near(
+    ai: &Ai,
+    rt: &Runtime,
+    (caster, at): (GlobalFormId, Vec3),
+    spell: &MagicItem,
+) -> Option<GlobalFormId> {
     ai.actors()
         .iter()
         .filter(|a| rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
         .map(|a| (a.reference, a.feet().distance(at)))
-        .filter(|&(_, d)| d <= CORPSE_NEAR)
+        .filter(|&(c, d)| d <= CORPSE_NEAR && rt.would_raise(spell, caster, c))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|c| c.0)
 }

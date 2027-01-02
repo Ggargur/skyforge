@@ -352,8 +352,8 @@ pub(super) struct Situation<'a> {
     pub player: GlobalFormId,
     /// It has a summon at its side.
     pub summoned: bool,
-    /// The corpse it would raise, if one is near.
-    pub corpse: &'a dyn Fn() -> Option<GlobalFormId>,
+    /// The corpse near it that a reanimation would raise, if any.
+    pub corpse: &'a dyn Fn(&MagicItem) -> Option<GlobalFormId>,
 }
 
 /// What one cast of `item` does to health, as its effects' magnitudes
@@ -669,11 +669,11 @@ impl Spells {
                 if let Some(m) = book.summons.iter().find(pays) {
                     return Some((Arc::clone(m), false));
                 }
-                if let Some(r) = book.reanimates.iter().find(pays)
-                    && let Some(c) = (s.corpse)()
-                {
-                    corpse = Some(c);
-                    return Some((Arc::clone(r), false));
+                for r in book.reanimates.iter().filter(pays) {
+                    corpse = (s.corpse)(r);
+                    if corpse.is_some() {
+                        return Some((Arc::clone(r), false));
+                    }
                 }
             }
             let cloak = book.cloaks.iter().find(pays).filter(|c| !up(c))?;
@@ -683,14 +683,16 @@ impl Spells {
             Some((item, Purse::Magicka, heal))
         } else {
             // In reach of its weapon it casts when the spell, by its
-            // style's weight for magic, does more than the weapon.
+            // style's weight for magic, does more than the weapon. Any
+            // that [`Spells::holds_range`] stays for is found here, or it
+            // would stand and do nothing.
             book.offensive
                 .iter()
                 .find(|(item, purse)| {
-                    affordable(item, *purse) && s.dist <= reach_of_spell(rt, item) * 0.9
-                })
-                .filter(|(item, _)| {
-                    s.dist > s.weapon_reach || damage_of(item) * book.magic > s.weapon_score
+                    affordable(item, *purse)
+                        && s.dist <= reach_of_spell(rt, item) * 0.9
+                        && (s.dist > s.weapon_reach
+                            || damage_of(item) * book.magic > s.weapon_score)
                 })
                 .map(|(item, purse)| (Arc::clone(item), *purse, false))
         };

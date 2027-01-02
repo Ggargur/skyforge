@@ -676,7 +676,8 @@ What it casts goes by the spell's records, and its combat style (`CSTY`):
 1. A spell that restores health, below half health.
 2. A ward, while a hostile spell of its foe's is on its way.
 3. With no summon at its side: a conjuration, or a reanimation of a corpse
-   within 1500 units.
+   within 1500 units that the spell would raise (its level and conditions;
+   no ash).
 4. A cloak that is not up.
 5. The costliest hostile spell it can pay for that reaches. Within its
    weapon's reach only when the spell's damage times the style's magic

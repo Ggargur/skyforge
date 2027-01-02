@@ -1999,7 +1999,7 @@ impl State {
     }
 
     /// The level mind spells measure a target by.
-    fn level_for_magic(&mut self, actor: GlobalFormId) -> i32 {
+    pub(crate) fn level_for_magic(&mut self, actor: GlobalFormId) -> i32 {
         self.actor_level(actor).unwrap_or(1)
     }
 
@@ -2077,7 +2077,7 @@ impl State {
     }
 
     /// Whether `conds` hold for an effect on `target` by `caster`.
-    fn conditions_pass(
+    pub(crate) fn conditions_pass(
         &mut self,
         target: GlobalFormId,
         caster: Option<GlobalFormId>,

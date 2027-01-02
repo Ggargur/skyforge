@@ -86,3 +86,55 @@ fn a_caster_conjures_and_cloaks_before_it_throws() {
     let [bolt, atronach, cloak] = spells;
     assert_eq!(cast, [atronach, cloak, bolt]);
 }
+
+/// A caster raises the corpse its spell can raise, and lets one lie that
+/// it cannot (too high a level, ash) for a spell that does something.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_necromancer_raises_a_corpse_once_and_then_throws() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    let me = f.rt.player();
+    let spells = ["Firebolt", "RaiseZombie", "Revenant"].map(|s| f.rt.find_magic_item(s).expect(s));
+    for s in &spells {
+        assert!(f.rt.add_spell(bandit, s.id));
+    }
+    let [bolt, weak, strong] = spells;
+    f.rt.set_actor_value(bandit, "Magicka", 5000.0);
+    f.rt.set_actor_value(me, "Health", 5000.0);
+    assert!(f.rt.kill_outright(guard, None));
+    assert!(
+        !f.rt.would_raise(&weak, bandit, guard),
+        "level 6 at most, the guard is 20"
+    );
+    assert!(f.rt.would_raise(&strong, bandit, guard));
+    let feet = f.driver.ai.actor(bandit).expect("bandit").feet();
+    f.player = feet + glam::Vec3::X * 700.0;
+    f.driver.combat.start(bandit, me);
+    for _ in 0..(20.0 / DT) as usize {
+        f.tick();
+        if f.rt.raised_by(guard).is_some() {
+            break;
+        }
+    }
+    assert_eq!(f.rt.raised_by(guard), Some(bandit));
+    // It falls to ash, and the bandit goes on with its bolts.
+    f.rt.end_reanimation(guard);
+    f.rt.vm_mut().call_method(
+        sky_papyrus::ObjRef::new(sky_runtime::form_handle(guard), "Actor"),
+        "AttachAshPile",
+        vec![],
+    );
+    f.rt.run_ops(100_000);
+    assert!(f.rt.is_dead(guard) && !f.rt.would_raise(&strong, bandit, guard));
+    let mut threw = false;
+    for _ in 0..(20.0 / DT) as usize {
+        f.tick();
+        if let Some(s) = f.driver.combat.casting(bandit) {
+            assert_eq!(s, bolt.id, "nothing is cast at ash");
+            threw = true;
+        }
+    }
+    assert!(threw);
+}
