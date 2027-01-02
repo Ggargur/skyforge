@@ -38,7 +38,10 @@
 //! [`LiveAi::away`] lists is rebuilt from the runtime whenever a cell
 //! loads or a script moves the actor, so a script always wins.
 //! A body that lies in a cell other than the one it is read with is away
-//! too: it is shown with the cell it lies in, and nothing runs it.
+//! too: it is shown with the cell it lies in, and nothing runs it. One the
+//! AI still lists (killed with the world held, which the AI is not told
+//! of) stays where it is until the shown cell the AI has it in goes; from
+//! then on the same holds.
 //! Not done: one never read this game (a non-persistent actor of a
 //! cell not visited since the load) is not brought back.
 //!
@@ -558,6 +561,8 @@ pub struct LiveAi {
     held: Vec<(GlobalFormId, Option<CellAi>)>,
     /// Shown cells and their host keys.
     active: HashMap<GlobalFormId, CellKey>,
+    /// The space each of those cells was shown in.
+    cell_spaces: HashMap<GlobalFormId, SpaceKey>,
     /// Cells asked for and not read yet.
     pending: HashSet<GlobalFormId>,
     /// The actors each shown cell's records place there.
@@ -1181,6 +1186,7 @@ impl LiveAi {
             scan: false,
             held: Vec::new(),
             active: HashMap::new(),
+            cell_spaces: HashMap::new(),
             pending: HashSet::new(),
             cell_actors: HashMap::new(),
             known: HashMap::new(),
@@ -1505,6 +1511,7 @@ impl LiveAi {
         self.arrived.clear();
         self.scan = false;
         self.active.clear();
+        self.cell_spaces.clear();
         self.pending.clear();
         self.cell_actors.clear();
         self.known.clear();
@@ -1731,6 +1738,14 @@ impl LiveAi {
                 &time,
                 ground_ready,
             );
+            self.bring_summoned(
+                world,
+                host.as_deref_mut(),
+                collision.as_deref(),
+                player,
+                &time,
+                ground_ready,
+            );
             if std::mem::take(&mut self.dirty) {
                 noted("ai visits", 0, || {
                     stats.visits = self.start_visits(world, host.as_deref_mut());
@@ -1766,6 +1781,7 @@ impl LiveAi {
             self.ragdolls(host.as_deref_mut(), collision.as_deref_mut(), dt);
             self.bring_summons(world, host.as_deref_mut(), here, dt);
             self.write_back(world, host.as_deref_mut());
+            self.keep_cells(host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             noted("ai elsewhere", 0, || {
                 stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
@@ -2144,6 +2160,9 @@ impl LiveAi {
             changed = true;
         }
         for &(cell, key) in cells {
+            if let Some(here) = self.here {
+                self.cell_spaces.entry(cell).or_insert(here);
+            }
             if self.active.insert(cell, key).is_none() && self.pending.insert(cell) {
                 changed = true;
                 // The worker lives as long as the receiver; a send can
@@ -2157,6 +2176,9 @@ impl LiveAi {
 
     fn drop_cell(&mut self, cell: GlobalFormId) {
         self.active.remove(&cell);
+        // The space it was in: a follower running here may be at home
+        // elsewhere.
+        let shown_in = self.cell_spaces.remove(&cell);
         self.pending.remove(&cell);
         self.drop_reads(|c| c == cell);
         // Visitors keep where they got to (the runtime has it); actors at
@@ -2183,7 +2205,7 @@ impl LiveAi {
             let Some(k) = self.known.get(&a.reference) else {
                 continue;
             };
-            let Some(space) = k.home else {
+            let Some(space) = shown_in.or(k.home) else {
                 continue;
             };
             // A package whose place is elsewhere (one it waited to reach
@@ -2213,7 +2235,8 @@ impl LiveAi {
         self.drop_people(cell);
         // The records of its actors go, unless away.
         for id in self.cell_actors.remove(&cell).unwrap_or_default() {
-            if !self.away.contains_key(&id) {
+            // (One that walked on into another cell still runs.)
+            if !self.away.contains_key(&id) && self.driver.ai.actor(id).is_none() {
                 self.forget_known(id);
                 if self.sent.followed.contains(&id) {
                     self.follow_sent(id);
@@ -2512,8 +2535,11 @@ impl LiveAi {
             };
             let now = space_now(world, rt, id);
             // A body that lies in another cell of its space is shown with
-            // that one, as a visitor ([`LiveAi::start_visits`]).
+            // that one, as a visitor ([`LiveAi::start_visits`]). Not one
+            // the AI still lists under a shown cell: no visit would start,
+            // so hiding it would leave it nowhere.
             let lies_away = rt.is_dead(id)
+                && self.driver.ai.actor(id).is_none()
                 && now.zip(rt.placement(id)).is_some_and(|(space, p)| {
                     cell_at(world, space, Vec3::from(p.position)).is_some_and(|c| c != cell)
                 });
@@ -2560,7 +2586,9 @@ impl LiveAi {
                         .zip(player)
                         .is_some_and(|((p, ..), player)| p.leads(player))
                 });
-                if guides || was_away {
+                // (One running already walked on from here and its cell
+                // is read again.)
+                if guides || was_away || self.driver.ai.actor(id).is_some() {
                     run.push(a);
                     continue;
                 }
@@ -3007,7 +3035,7 @@ impl LiveAi {
                 (cell, key),
                 at,
                 yaw,
-                (s.seconds, s.limit),
+                Some((s.seconds, s.limit)),
             );
         }
         self.restore_summons_step(world, h, dt);
@@ -3063,7 +3091,7 @@ impl LiveAi {
                 at,
                 yaw,
                 // The save kept what the limit allowed.
-                (s.left, usize::MAX),
+                Some((s.left, usize::MAX)),
             );
         }
     }
@@ -3076,9 +3104,9 @@ impl LiveAi {
     }
 
     /// Draws the summoned `id` (a reference to the `NPC_` `creature`, of
-    /// `caster`) at `at` in `cell`, with the AI and for `seconds`, one of
-    /// the `limit` its caster keeps; the reference goes when it cannot be
-    /// shown.
+    /// `caster`) at `at` in `cell`, with the AI and, when `new` to the
+    /// summon list, for its seconds, one of so many its caster keeps; the
+    /// reference goes when it cannot be shown.
     #[allow(clippy::too_many_arguments)]
     fn show_summon(
         &mut self,
@@ -3089,7 +3117,7 @@ impl LiveAi {
         (cell, key): (GlobalFormId, CellKey),
         at: Vec3,
         yaw: f32,
-        (seconds, limit): (f32, usize),
+        new: Option<(f32, usize)>,
     ) -> bool {
         let Ok(app) = world.actor_appearance(creature, id) else {
             if let Some(rt) = h.runtime_mut() {
@@ -3159,9 +3187,11 @@ impl LiveAi {
             modes: types.modes,
         };
         self.driver.add_actor(spec, scale, project, gear);
-        self.driver
-            .combat
-            .summoned_up_to(id, caster, seconds, limit);
+        if let Some((seconds, limit)) = new {
+            self.driver
+                .combat
+                .summoned_up_to(id, caster, seconds, limit);
+        }
         true
     }
 
@@ -3306,6 +3336,38 @@ impl LiveAi {
                 (None, _) => rt.set_reference_placement(a.reference, feet.to_array(), angle),
             };
             self.written.insert(a.reference, (feet, yaw, grid));
+        }
+    }
+
+    /// A running actor goes with the cell it is in. The host's list (what
+    /// is drawn), the AI's cell and [`Away::cell`] change together, or the
+    /// one that unloads takes only part of it. The host refuses while a
+    /// cell loads (asked again next frame) and lists it at home again when
+    /// that one reloads, so this is looked at every frame.
+    fn keep_cells(&mut self, host: Option<&mut ScriptHost>) {
+        let Some(h) = host else {
+            return;
+        };
+        let outdoors = matches!(self.here, Some(SpaceKey::Exterior(_)));
+        let mut moved = Vec::new();
+        for a in self.driver.ai.actors() {
+            let key = CellKey::Grid(grid_of(a.feet().truncate()));
+            // (One that walked off the shown cells stays with the last.)
+            if outdoors && self.active.values().any(|k| *k == key) {
+                h.carry(a.reference, key);
+            }
+            let listed = h.cell_of(a.reference);
+            if let Some(c) = listed.filter(|c| self.active.contains_key(c))
+                && a.cell != Some(c)
+            {
+                moved.push((a.reference, c));
+            }
+        }
+        for (id, cell) in moved {
+            self.driver.ai.set_cell(id, cell);
+            if let Some(w) = self.away.get_mut(&id) {
+                w.cell = Some(cell);
+            }
         }
     }
 

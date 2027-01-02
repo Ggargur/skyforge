@@ -142,7 +142,7 @@ impl State {
     }
 
     /// The `XSCL` of the record of `id`; 1 without one that is a size.
-    fn placed_scale(&self, id: GlobalFormId) -> f32 {
+    pub(crate) fn placed_scale(&self, id: GlobalFormId) -> f32 {
         let scale = self.world.with_record(id, |_, body| {
             let sub = Subrecords::new(body.data())
                 .filter_map(Result::ok)

@@ -224,6 +224,22 @@ fn a_dropped_stack_of_stolen_items_stays_stolen() {
 }
 
 #[test]
+fn taking_marked_things_back_leaves_the_honest_ones_unmarked() {
+    let (mut rt, _) = booted();
+    let player = rt.player();
+    let chest = iid(ROOM_CHEST);
+    rt.fill_inventory(chest);
+    let had = rt.item_count(chest, iid(COIN));
+    rt.transfer_stolen(chest, player, iid(COIN), 10);
+    rt.transfer(player, chest, iid(COIN), 10);
+    assert_eq!(rt.item_count(chest, iid(COIN)), had);
+    rt.add_item(player, iid(COIN), 5);
+    // The marked ones are the last a take gets: all of the chest's.
+    assert_eq!(rt.transfer_stolen(chest, player, iid(COIN), had), had);
+    assert_eq!(rt.inventory(player).stolen_count(iid(COIN)), had);
+}
+
+#[test]
 fn what_the_player_dropped_is_no_ones_where_it_lies() {
     let (mut rt, _) = booted();
     let player = rt.player();

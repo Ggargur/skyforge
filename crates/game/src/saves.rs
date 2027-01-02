@@ -344,7 +344,8 @@ pub fn load(
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let decode = t.elapsed();
     let t = Instant::now();
-    let mut runtime = Runtime::new(world, VfsScripts(vfs), log);
+    let mut runtime = Runtime::new(world, VfsScripts(vfs.clone()), log);
+    runtime.set_node_source(crate::boot::model_nodes(vfs));
     let restore = runtime.restore(&save.runtime);
     // Reading a reference caches it: the swap then finds it decoded.
     for &id in warm {

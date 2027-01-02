@@ -1549,6 +1549,44 @@ fn a_quest_object_used_up_does_not_make_the_next_one_the_quests() {
     }
 }
 
+#[test]
+fn what_is_worn_is_on_again_after_a_resurrection() {
+    let mut rt = runtime();
+    let me = rt.player();
+    let base = rt.actor_value(me, "health").expect("health");
+    rt.add_item(me, g(FORTIFY_RING), 1);
+    rt.set_equipped(me, g(FORTIFY_RING), true);
+    rt.sync_worn_enchantments(me);
+    assert_eq!(rt.actor_value(me, "health"), Some(base + 20.0));
+    rt.script_kill(me);
+    // The dead lose their effects on the next tick.
+    rt.tick_magic(0.1);
+    rt.resurrect(me);
+    assert_eq!(rt.actor_value(me, "health"), Some(base + 20.0));
+    // And once only, dead or not in between.
+    rt.resurrect(me);
+    assert_eq!(rt.actor_value(me, "health"), Some(base + 20.0));
+}
+
+/// A script's infinity is not what refuses every later load.
+#[test]
+fn an_infinite_actor_value_is_saved_finite() {
+    let mut rt = runtime();
+    let me = rt.player();
+    rt.set_actor_value(me, "health", f32::INFINITY);
+    let snap = rt.snapshot();
+    let mine = snap
+        .actor_values
+        .iter()
+        .find(|a| a.id == me)
+        .expect("saved");
+    let values = mine
+        .values
+        .iter()
+        .flat_map(|(_, s)| [s.base, s.permanent, s.temporary, s.damage]);
+    assert!(values.into_iter().all(f32::is_finite));
+}
+
 /// Enchanting a stolen sword does not make it honest (#696, entry 6).
 #[test]
 fn a_stolen_sword_stays_stolen_when_the_player_enchants_it() {

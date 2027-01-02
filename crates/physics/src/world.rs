@@ -1102,6 +1102,49 @@ impl CollisionWorld {
         replaced
     }
 
+    /// Moves the instance `key` to `xf` (the same scale), its fixed shapes
+    /// with it: a reference a script translates. Havok bodies it has stand
+    /// as fixed shapes from now on; the draw ids of those that were drawn
+    /// apart are returned, for the caller to draw the instance whole again.
+    /// Unknown keys and a transform that is not finite do nothing.
+    pub fn move_reference(&mut self, key: u64, xf: Mat4) -> Vec<u64> {
+        let key = instance_of(key & !ANONYMOUS);
+        let (pose, _, position) = pose_of(&xf);
+        if !(xf.is_finite() && position.is_finite()) {
+            return Vec::new();
+        }
+        let Some(&i) = self.by_key.get(&key) else {
+            return Vec::new();
+        };
+        let mut drawn = Vec::new();
+        let mut entries = std::mem::take(&mut self.entries);
+        if let Some(e) = entries.get_mut(i) {
+            if !e.still && !e.bodies.is_empty() {
+                drawn = self.drawn_ids(e);
+                self.remove_physics(e);
+                e.rest = None;
+                e.state = EntryState::Waiting;
+                self.ready_queue.push_back(i);
+            }
+            e.still = true;
+            (e.xf, e.pose, e.position) = (xf, pose, position);
+        }
+        self.entries = entries;
+        let Some(e) = self.entries.get(i) else {
+            return drawn;
+        };
+        let fixed: Vec<ColliderHandle> = e.handles.iter().copied().chain(e.sensor).collect();
+        for h in fixed {
+            if let Some(c) = self.physics.colliders.get_mut(h) {
+                c.set_position(pose);
+                self.refresh_aabb(h);
+            }
+        }
+        // The node blocks keep their own poses over the new one.
+        self.place_keyed(i);
+        drawn
+    }
+
     /// Wakes the placed bodies that waited for entry `i` to be inserted.
     fn wake_waiting_on(&mut self, i: usize) {
         let wake = self

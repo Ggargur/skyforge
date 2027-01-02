@@ -682,6 +682,7 @@ impl State {
             }
         }
         self.abilities_after_resurrect(id);
+        self.put_worn_again(id);
         self.controls.restrained.remove(&id);
     }
 }

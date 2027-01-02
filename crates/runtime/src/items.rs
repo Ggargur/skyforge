@@ -768,7 +768,14 @@ impl State {
         form: GlobalFormId,
         count: u32,
     ) -> u32 {
+        let marked = |s: &Self| {
+            let inv = s.inventories.by_holder.get(&to);
+            inv.and_then(|i| i.stolen.get(&form).copied()).unwrap_or(0)
+        };
+        let before = marked(self);
         let moved = self.transfer(from, to, form, count);
+        // Those marked already came with their marks.
+        let bare = moved.saturating_sub(marked(self).saturating_sub(before));
         if moved > 0 && to == self.player {
             self.increment_stat("Items Stolen", i32::try_from(moved).unwrap_or(i32::MAX));
         }
@@ -777,7 +784,7 @@ impl State {
         {
             let have = inv.items.get(&form).copied().unwrap_or(0);
             let s = inv.stolen.entry(form).or_insert(0);
-            *s = s.saturating_add(moved).min(have);
+            *s = s.saturating_add(bare).min(have);
         }
         moved
     }

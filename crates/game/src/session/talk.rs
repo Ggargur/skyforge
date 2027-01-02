@@ -153,6 +153,8 @@ pub(super) struct Talk {
     reach: f32,
     /// The speaker's face files were asked for.
     warmed: bool,
+    /// The speaker was fighting already when it began.
+    fought: bool,
 }
 
 /// A line a script asked an actor to say ([`ScriptedSay`]).
@@ -355,12 +357,18 @@ impl<A: AudioOut> Session<A> {
         // farther than the range of a person (a script's `Activate` too):
         // walking away counts from where the player began.
         // TODO(unverified): the original's distance.
-        let from = (rt.object_gone(speaker).is_some())
-            .then(|| rt.position(speaker))
-            .flatten()
-            .map(|p| (self.camera.position - Vec3::Z * EYE_HEIGHT).distance(p.into()) + TALK_RANGE);
-        let reach = from.or_else(|| self.play.greeting.reach(speaker));
+        // So does a person a script has talk from beyond the range.
+        let object = rt.object_gone(speaker).is_some();
+        let from = (rt.position(speaker))
+            .map(|p| (self.camera.position - Vec3::Z * EYE_HEIGHT).distance(p.into()))
+            .filter(|&d| object || d > TALK_RANGE)
+            .map(|d| d + TALK_RANGE);
+        let reach = self.play.greeting.reach(speaker);
+        let reach = reach.into_iter().chain(from).reduce(f32::max);
+        let fought = (self.scripts.as_ref().and_then(|s| s.host.runtime()))
+            .is_some_and(|rt| rt.combat_target(speaker).is_some());
         self.talk = Some(Talk {
+            fought,
             conversation: Conversation::new(speaker, lines).with_pause(self.line_pause),
             choices: Vec::new(),
             voice: None,
@@ -420,14 +428,25 @@ impl<A: AudioOut> Session<A> {
         self.cut_scripted(|_| true);
     }
 
-    /// Runs the end fragments of the lines said without the menu, ahead of
-    /// their end: a save keeps no such line to run them after a load.
-    pub(super) fn settle_free_lines(&mut self) {
+    /// Runs the end fragments of the lines being said (the player's
+    /// conversation, a scene's, a script's), ahead of their end: a save
+    /// keeps no line to run them after a load. One that is said again
+    /// after the load ([`Runtime::said_again_after_load`]) runs its own
+    /// then.
+    pub(super) fn settle_lines(&mut self) {
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };
-        for s in self.scripted.iter_mut().filter(|s| s.free.is_some()) {
-            for line in s.conversation.settle() {
+        let talk = self.talk.as_mut().map(|t| &mut t.conversation);
+        let scripted = self.scripted.iter_mut().filter_map(|s| {
+            let first = s.conversation.unsaid().first().map(|l| l.info);
+            let again =
+                s.free.is_none() && first.is_some_and(|i| rt.said_again_after_load(s.id, i));
+            (!again).then_some(&mut s.conversation)
+        });
+        let lines: Vec<_> = talk.into_iter().chain(scripted).collect();
+        for c in lines {
+            for line in c.settle() {
                 rt.dialogue_line_ended(&line);
             }
         }
@@ -740,12 +759,18 @@ impl<A: AudioOut> Session<A> {
                 .position(speaker)
                 .map(Vec3::from)
                 .is_some_and(|at| out_of_range(feet, at) && feet.distance(at) > talk.reach);
-        if away || died {
+        // Drawn into a fight it was not in when the talk began (a guard's
+        // arrest is a talk of its own). TODO(unverified): the original.
+        let drawn =
+            !talk.fought && rt.combat_target(speaker).is_some() && rt.arresting() != Some(speaker);
+        if away || died || drawn {
             if !talk.conversation.is_leaving() {
                 eprintln!(
                     "dialogue: {}",
                     if died {
                         "the speaker is gone"
+                    } else if drawn {
+                        "the speaker is drawn into a fight"
                     } else {
                         "the player walked away"
                     }

@@ -424,7 +424,10 @@ impl<A: AudioOut> Session<A> {
             }
         }
         // A script activated a load door for the player.
-        if let Some(t) = sc.host.take_player_teleport() {
+        // (One still to be gone through keeps the rest queued.)
+        if self.play.teleport.is_none()
+            && let Some(t) = sc.host.take_player_teleport()
+        {
             self.play.teleport = Some((t, Instant::now()));
         }
         self.play.talk_request = self.play.talk_request.or(talk_to);
