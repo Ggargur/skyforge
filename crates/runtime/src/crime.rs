@@ -870,7 +870,7 @@ impl State {
         match owner {
             None => false,
             Some((o, _)) if o == self.player_base => false,
-            // CK wiki "Cell": the required rank is the least a member
+            // CK wiki "Interior Data": the required rank is the least a member
             // needs for the cell.
             Some((o, rank)) if self.form_type(o) == "Faction" => {
                 let need = rank.unwrap_or(0).max(0);
