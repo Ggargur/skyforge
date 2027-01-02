@@ -1062,8 +1062,8 @@ impl<A: AudioOut> Session<A> {
                     let text = names.setting_texts(world, &["sCriticalStrike"]);
                     text.into_iter().flatten().next().unwrap_or_default().into()
                 });
-                let name = (rt.base_of(b.target))
-                    .and_then(|base| names.name_of(world, base, b.target));
+                let name =
+                    (rt.base_of(b.target)).and_then(|base| names.name_of(world, base, b.target));
                 if let (Some(name), Some(ui)) = (name, self.ui.as_mut())
                     && !words.is_empty()
                 {
