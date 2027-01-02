@@ -2302,13 +2302,13 @@ impl Combat {
         }
     }
 
-    /// Staggers a running actor, as a blow does.
     /// Who is owed a stagger at the next [`Combat::send_pending`].
     pub(crate) fn staggering(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
         let owed = self.fighters.iter().filter(|(_, f)| f.stagger_owed);
         owed.map(|(id, _)| *id)
     }
 
+    /// Staggers a running actor, as a blow does.
     pub fn stagger_actor(&mut self, actor: GlobalFormId) {
         if actor == GlobalFormId::new(0, crate::player_body::PLAYER_REF) {
             self.stagger_player(actor, None);

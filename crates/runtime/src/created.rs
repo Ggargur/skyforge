@@ -290,6 +290,8 @@ impl State {
         self.forms.registrations.retain(|r| r.0 != h);
         self.sight.forget(id);
         self.anim.drop_owner(h);
+        // No event can come from it any more.
+        self.anim.forget_sender(id);
         self.forms.inventory_filters.retain(|k, _| k.0 != h);
         let a = &mut self.actors;
         a.states.remove(&id);
