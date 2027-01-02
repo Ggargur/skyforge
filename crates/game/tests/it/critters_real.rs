@@ -25,9 +25,7 @@ fn made(r: &mut Headless) -> (usize, Vec<GlobalFormId>) {
         .collect();
     let critters = (made.iter().copied())
         .filter(|&i| {
-            rt.base_of(i)
-                .is_some_and(|b| CRITTERS.map(id).contains(&b))
-                && !rt.is_disabled(i)
+            rt.base_of(i).is_some_and(|b| CRITTERS.map(id).contains(&b)) && !rt.is_disabled(i)
         })
         .collect();
     (made.len(), critters)
@@ -65,7 +63,10 @@ fn the_insects_by_the_riverwood_bridge_appear_are_caught_and_do_not_pile_up() {
     r.wait(180);
     assert!(carried(&mut r) > before, "the caught one gave nothing");
     let rt = r.session.runtime_mut().expect("a runtime");
-    assert!(rt.position(caught).is_none(), "the caught one is still kept");
+    assert!(
+        rt.position(caught).is_none(),
+        "the caught one is still kept"
+    );
 
     let mut counts = Vec::new();
     for _ in 0..4 {

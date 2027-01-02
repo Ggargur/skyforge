@@ -27,7 +27,6 @@ mod calendar_real;
 mod cart_load_real;
 mod carts_real;
 mod cells;
-mod critters_real;
 mod chair_entry_real;
 mod change_location_real;
 mod claw_doors_real;
@@ -49,6 +48,7 @@ mod crafting_real;
 mod created_real;
 mod creature_attacks_real;
 mod creatures_real;
+mod critters_real;
 #[cfg(unix)]
 mod ctl;
 mod culling_real;

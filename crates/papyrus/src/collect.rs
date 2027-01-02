@@ -92,8 +92,14 @@ impl Vm {
         }
         for st in self.stacks.values_mut() {
             st.held.iter_mut().for_each(renumber);
-            st.frames.iter_mut().flat_map(|f| &mut f.inst).for_each(renumber);
-            st.start.iter_mut().flat_map(|(t, _)| &mut t.inst).for_each(renumber);
+            st.frames
+                .iter_mut()
+                .flat_map(|f| &mut f.inst)
+                .for_each(renumber);
+            st.start
+                .iter_mut()
+                .flat_map(|(t, _)| &mut t.inst)
+                .for_each(renumber);
         }
     }
 }
