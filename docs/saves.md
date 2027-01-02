@@ -126,6 +126,8 @@ dropped and reported.
   (section `SUMN`, the creatures themselves are references made at play; a
   save without it has no summons); shouts: the words of power learned and unlocked, the shout in
   each voice slot and the time each voice still needs (section `SHOU`);
+- the runes laid and not yet gone off, with their casters (section `RUNE`;
+  a save without it has none); see [Magic](magic.md#runes);
 - the greater powers used, with the game hour of each (section `PWRS`);
 - dialogue: the responses said with the game hour of the last time, the
   topics scripts added, the actors the player talked with, and who may not

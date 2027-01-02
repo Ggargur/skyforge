@@ -181,6 +181,8 @@ pub mod console_strike;
 mod critical;
 mod hull;
 pub use blast::WentOff;
+mod runes;
+pub use runes::Lying;
 pub mod detection;
 pub mod hazards;
 pub mod killmove;
@@ -1833,6 +1835,8 @@ pub struct Combat {
     spells: magic::Spells,
     /// What stays on the ground ([`hazards`]).
     hazards: hazards::Hazards,
+    /// The runes laid ([`runes`]).
+    runes: runes::Runes,
     /// The spells on things that break now ([`objects`]).
     on_things: objects::OnThings,
     pub player: PlayerFight,
@@ -1914,6 +1918,7 @@ impl Combat {
             arrows: Arrows::default(),
             spells: Default::default(),
             hazards: Default::default(),
+            runes: Default::default(),
             on_things: Default::default(),
             player: PlayerFight::default(),
             stealth: Stealth::default(),
@@ -2419,6 +2424,7 @@ impl Combat {
         // What was about to go off stays where it was.
         self.spells.blasts.clear();
         self.hazards.clear();
+        self.runes.clear();
         self.on_things.clear();
     }
 
@@ -4280,6 +4286,7 @@ impl Combat {
         }
         self.magic(ai, scales, rt, (player_id, player), collision, dt);
         self.fly(ai, scales, rt, (player_id, player), collision, dt);
+        self.rune_step(ai, rt, (player_id, player));
         self.explosions(ai, scales, rt, (player_id, player), collision);
         self.hazard_step(ai, rt, (player_id, player), collision, dt);
         self.on_things.pass(dt);
@@ -4358,6 +4365,7 @@ impl Combat {
             spare: None,
             flown: a.trap.is_none(),
             draw: true,
+            carries: None,
         });
     }
 

@@ -67,7 +67,7 @@ const SEEN_AT: [f32; 2] = [0.5, 0.9];
 const FOR_SHOW: [u32; 3] = [0x000d_56ce, 0x000e_6d59, 0x000e_6d5d];
 
 /// An explosion to set off.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct SetOff {
     pub expl: GlobalFormId,
     pub at: Vec3,
@@ -80,6 +80,8 @@ pub(super) struct SetOff {
     /// Whether the host is to draw it (a spell's is drawn with the spell,
     /// a script's where the script's explosions are).
     pub draw: bool,
+    /// A spell whose effects go on whom it reaches (a rune's).
+    pub carries: Option<std::sync::Arc<MagicItem>>,
 }
 
 /// An explosion that went off, for the host's sight and sound.
@@ -147,6 +149,7 @@ impl Combat {
             spare: None,
             flown: false,
             draw: false,
+            carries: None,
         });
     }
 
@@ -275,7 +278,7 @@ impl Combat {
                 self.after_hit(rt, a, id, (enemy, begun), outcome, true, (e.damage, damage));
             }
         }
-        if let Some(item) = &e.enchantment {
+        for item in [&e.enchantment, &b.carries].into_iter().flatten() {
             self.enchant(rt, b.blame, id, item);
         }
         let speed = e.force.min(MOST_PUSH);

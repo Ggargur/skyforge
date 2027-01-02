@@ -222,10 +222,11 @@ Done:
 - The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
 - NPCs' and creatures' casts are played by their graphs; casters choose wards, conjurations, cloaks, healing and range by records and style
 - Diseases are caught once, resisted and cured; the standing stones' perks, armor spells and Spell Absorption count
+- Runes laid by the player and by NPCs: set off by enemies and spells, one a caster, saved
 
 Open:
 - Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
-- Magic menu follow-ups (#313); runes and the other hazards (#516)
+- Magic menu follow-ups (#313); runes placed in dungeons, Spawn Hazard and Slow Time (#516, #129)
 - The Ritual Stone's power, and `IsHostileToActor` in perks and effects (#516)
 - NPCs' staff casts' animation (#516), ritual spells' animation, explosions scripts place around their caster (#602)
 
