@@ -4,10 +4,9 @@ use sky_loadorder::GlobalFormId;
 
 use super::common::real::{Place, start};
 
-/// `BYOHHousePart010Room2LayoutA` and `...011Room2LayoutB`: parts the
+/// `BYOHHousePart011Room2LayoutB`. It and `...010Room2LayoutA` are parts the
 /// drafting table makes, each of whose scripts takes the other layout
 /// away as it comes into the player's inventory.
-const LAYOUT_A: GlobalFormId = GlobalFormId(0x0003_0000_30B3);
 const LAYOUT_B: GlobalFormId = GlobalFormId(0x0003_0000_30B4);
 
 #[test]
