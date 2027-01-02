@@ -387,6 +387,7 @@ fn a_horse_taken_from_its_marker_stays_where_its_rider_left_it() {
             perch: false,
             keywords: Vec::new(),
             wait: 0.0,
+            list: None,
         }],
     );
     w.host.refs.insert(gid(0x300), at);

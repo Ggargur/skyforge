@@ -1,7 +1,8 @@
 //! The furniture and idle markers of a cell, read for the AI
 //! ([`sky_ai::furniture`]): `FURN` references with the markers of their
 //! model's `BSFurnitureMarkerNode`, and `IDLM` references (which have no
-//! model to draw) with their idle time (`IDLT`).
+//! model to draw) with their idle time (`IDLT`) and their idles (`IDLA`,
+//! `IDLF`; `marker_idles`).
 //!
 //! The `FURN` record narrows its model's markers ([`sky_records::Furn`]):
 //! only the markers its `MNAM` flags are used, and each marker entry's
@@ -17,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use glam::Vec3;
-use sky_ai::furniture::{Furniture, ModelMarker};
+use sky_ai::furniture::{Furniture, MarkerIdles, ModelMarker};
 use sky_loadorder::GlobalFormId;
 use sky_records::{Achr, Furn, RecordView, Refr};
 use sky_vfs::Vfs;
@@ -29,6 +30,9 @@ pub type MarkerSource = Arc<dyn Fn(&str) -> Arc<Vec<ModelMarker>> + Send + Sync>
 
 /// Models whose markers are kept: past it the cache starts over.
 const MARKER_CACHE: usize = 1024;
+
+/// Idles taken from one idle marker (vanilla's longest lists 10).
+const MAX_MARKER_IDLES: usize = 64;
 
 /// The furniture markers of a parsed NIF (every `BSFurnitureMarkerNode`).
 pub fn nif_markers(nif: &sky_nif::Nif) -> Vec<ModelMarker> {
@@ -247,9 +251,34 @@ pub fn cell_furniture(
             .and_then(|d| Some(f32::from_le_bytes(d.get(..4)?.try_into().ok()?)))
             .filter(|w| w.is_finite() && *w >= 0.0)
             .unwrap_or(0.0);
-        out.push(Furniture::idle_marker(s.reference, at, rotation, wait));
+        let mut marker = Furniture::idle_marker(s.reference, at, rotation, wait);
+        marker.list = marker_idles(world, base);
+        out.push(marker);
     }
     out
+}
+
+/// The idle list of the `IDLM` `base`.
+fn marker_idles(world: &World<'_>, base: GlobalFormId) -> Option<MarkerIdles> {
+    let flags = subrecord(world, base, b"IDLF").and_then(|d| d.first().copied())?;
+    let raw = subrecord(world, base, b"IDLA")?;
+    let order = world.load_order();
+    let idles = world.with_record(base, |info, _| {
+        raw.as_chunks::<4>()
+            .0
+            .iter()
+            .take(MAX_MARKER_IDLES)
+            .map(|c| u32::from_le_bytes(*c))
+            .filter(|&id| id != 0)
+            .filter_map(|id| order.resolve(info.plugin, id).ok())
+            .collect()
+    })?;
+    Some(MarkerIdles {
+        idles: idles.ok()?,
+        sequence: flags & 0x01 != 0,
+        once: flags & 0x04 != 0,
+        ignored_by_sandbox: flags & 0x10 != 0,
+    })
 }
 
 #[cfg(test)]
