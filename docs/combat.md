@@ -31,7 +31,8 @@ a menu opens or the window loses the focus (a swing not thrown yet is
 dropped), and forgotten when a save loads.
 
 TODO(unverified): the left hand's own power attack with a weapon in each hand
-or in the left only is not done; a torch is not yet a thing the left hand holds; a button held
+or in the left only is not done; with a torch in the left hand the left button
+blocks ([Items](items.md#torches)), its bash does not set anyone alight (#516); a button held
 when a menu opens ends a draw by shooting it.
 
 There is no inventory menu yet. `--give EDID[:N]`, `--equip EDID` and
