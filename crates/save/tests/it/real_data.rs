@@ -211,6 +211,8 @@ fn save_load_and_compare(dir: &Path, world: &Arc<World<'static>>, n: usize, minu
             yaw: 0.0,
             pitch: 0.0,
             flying: false,
+            drawn: false,
+            third_person: false,
         }),
         runtime: snap,
         world: Default::default(),
