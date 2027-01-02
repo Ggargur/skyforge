@@ -1118,6 +1118,10 @@ impl Rig {
         // The ragdolls that move, and each once more as it comes to rest.
         self.rested.clear();
         let keys = self.world.ragdoll_keys();
+        // After a load every one is drawn again, asleep or not.
+        if self.world.take_reposed() {
+            self.ragdolls_resting.clear();
+        }
         self.ragdolls_resting.retain(|k| keys.contains(k));
         for key in keys {
             // A severed head (its actor's key with the bit set) goes with
