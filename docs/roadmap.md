@@ -279,7 +279,8 @@ Open:
 
 ## 6. Optimiser and SKSE
 
-- **Optimiser:** texture recompression works (#11 for tuning). Mesh
+- **Optimiser:** texture recompression works (not checked against popular
+  texture mods). Mesh
   optimisation and archive deduplication are not started.
 - **SKSE compatibility layer:** not started. Native SKSE plugins are built
   against the original executable's memory layout, so they need a translation
