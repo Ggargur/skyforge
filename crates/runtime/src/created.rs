@@ -271,6 +271,7 @@ impl State {
         // Only a counted one costs a new count: old explosions come
         // through here all through a fight.
         self.translations.remove(&id);
+        self.uneat(id);
         let gone = self.refs.remove(&id).flatten();
         if gone.is_some_and(|r| r.counts_as_dead()) {
             self.lookups.dead = None;

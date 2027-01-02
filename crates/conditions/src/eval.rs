@@ -40,6 +40,14 @@ pub trait Queries {
     fn is_locked(&mut self, reference: GlobalFormId) -> Option<bool> {
         None
     }
+    /// `HasBeenEaten`.
+    fn has_been_eaten(&mut self, reference: GlobalFormId) -> bool {
+        false
+    }
+    /// `IsUnlockedDoor`: a door with no shut lock.
+    fn is_unlocked_door(&mut self, reference: GlobalFormId) -> bool {
+        false
+    }
     /// A quest's current stage (0 before any).
     fn quest_stage(&mut self, quest: GlobalFormId) -> i32 {
         0
@@ -662,7 +670,7 @@ pub const IMPLEMENTED: &[u16] = &[
     426, 430, 432, 448, 453, 454, 459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518, 543, 550,
     555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 601, 605, 606,
     610, 612, 613, 614, 616, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 651, 654, 655, 659,
-    660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715, 720, 721, 722, 724,
+    660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715, 718, 720, 721, 722, 724,
     726, 730, 734,
 ];
 
@@ -996,9 +1004,10 @@ fn function(
             }
         }
         46 => on_ref(q, &|q, s| b(q.is_dead(s))),
-        // `HasBeenEaten`, `GetVampireFeed`: no body is eaten and nobody
-        // is seen feeding here yet (#516).
-        127 | 226 => 0.0,
+        127 => on_ref(q, &|q, s| b(q.has_been_eaten(s))),
+        718 => on_ref(q, &|q, s| b(q.is_unlocked_door(s))),
+        // `GetVampireFeed`: nobody is seen feeding here yet (#516).
+        226 => 0.0,
         47 => match form(p1) {
             Some(item) => on_ref(q, &|q, s| q.item_count(s, item) as f32),
             None => 0.0,

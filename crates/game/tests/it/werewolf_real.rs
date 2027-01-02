@@ -1,4 +1,5 @@
-//! Beast form on the game's own scripts: the change and the way back.
+//! Beast form on the game's own scripts: the change, feeding on a body and
+//! the way back when the time is up.
 //! Needs SKYRIM_DATA.
 
 use sky_loadorder::GlobalFormId;
@@ -12,6 +13,8 @@ const CHANGE: GlobalFormId = GlobalFormId(0x0009_2C48);
 const BEAST: GlobalFormId = GlobalFormId(0x000C_DD84);
 /// `ArmorIronCuirass`.
 const CUIRASS: GlobalFormId = GlobalFormId(0x0001_2E49);
+/// `CurweDeadRef`, a body, disabled until a quest wants her.
+const BODY: GlobalFormId = GlobalFormId(0x0007_F42C);
 
 #[test]
 #[ignore]
@@ -43,9 +46,26 @@ fn the_player_turns_werewolf_and_back() {
     assert_eq!(rt.actor_race(player), Some(BEAST));
     assert!(rt.beast_form());
     assert!(!rt.inventory(player).equipped.contains(&CUIRASS));
-    let line = "setstage PlayerWerewolfQuest 100";
-    eprintln!("{line}: {}", r.console(line));
-    r.wait(20 * 60);
+    // Feeding: the perk's choice on a body, once.
+    r.console("prid 0007f42c");
+    let rt = r.session.runtime_mut().expect("runtime");
+    rt.set_disabled(BODY, false);
+    r.wait(120);
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(!rt.activation_filtered(BODY));
+    rt.activate_by_player(BODY);
+    let mut fed = false;
+    for _ in 0..60 {
+        r.wait(2);
+        let g = r.session.ai().and_then(|a| a.driver.player_graph()).expect("graph");
+        fed |= g.animator().states().iter().any(|s| s == "WWFeeding");
+    }
+    assert!(fed, "no feeding animation");
+    let rt = r.session.runtime_mut().expect("runtime");
+    assert!(rt.activation_filtered(BODY), "eaten once");
+    // The time runs out by the quest's own updates: 150 seconds, and 30
+    // for the body.
+    r.wait(220 * 60);
     let rt = r.session.runtime_mut().expect("runtime");
     assert_eq!(rt.actor_race(player), Some(own));
     assert!(!rt.beast_form());

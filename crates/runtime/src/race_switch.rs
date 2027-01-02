@@ -27,6 +27,8 @@ use crate::state::{Command, State};
 
 /// Worn things remembered at most.
 pub const MAX_WORN: usize = 64;
+/// Bodies remembered as eaten at most: the oldest go first.
+pub const MAX_EATEN: usize = 1024;
 
 /// The player's switched race.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,6 +40,11 @@ pub struct RaceSwitch {
     /// `Game.SetBeastForm`: a werewolf or vampire lord, as the menus and
     /// activation see it.
     pub beast: bool,
+    /// The bodies fed on (`HasBeenEaten`), the oldest first. TODO
+    /// (unverified): that the original marks one as the feeding's choice is
+    /// taken; here it is the effects that ask `HasBeenEaten` themselves
+    /// (`PlayerWerewolfFeed`, and `DA11CannibalismPerk` if its own does).
+    pub eaten: Vec<GlobalFormId>,
 }
 
 impl RaceSwitch {
@@ -46,6 +53,10 @@ impl RaceSwitch {
         let worn = &self.worn;
         if worn.len() > MAX_WORN || (1..worn.len()).any(|i| worn[..i].contains(&worn[i])) {
             return Err("worn things no race switch remembers".to_owned());
+        }
+        let mut seen = std::collections::HashSet::new();
+        if self.eaten.len() > MAX_EATEN || !self.eaten.iter().all(|e| seen.insert(*e)) {
+            return Err("eaten bodies no race switch remembers".to_owned());
         }
         Ok(())
     }
@@ -90,6 +101,22 @@ impl State {
             self.move_race_gifts(Some(was), to, false);
         }
         true
+    }
+
+    /// `body` was fed on.
+    pub(crate) fn eat(&mut self, body: GlobalFormId) {
+        let eaten = &mut self.race_switch.eaten;
+        if !eaten.contains(&body) {
+            if eaten.len() >= MAX_EATEN {
+                eaten.remove(0);
+            }
+            eaten.push(body);
+        }
+    }
+
+    /// `body` is whole again: alive, reset or gone.
+    pub(crate) fn uneat(&mut self, body: GlobalFormId) {
+        self.race_switch.eaten.retain(|&e| e != body);
     }
 
     /// What `actor` has equipped.

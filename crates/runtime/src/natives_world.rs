@@ -662,6 +662,7 @@ impl State {
     /// `Resurrect`'s rule, the console's `resurrect` too.
     pub(crate) fn resurrect(&mut self, id: GlobalFormId) {
         self.set_dead(id, false);
+        self.uneat(id);
         if let Some(v) = self.actor_values(id) {
             v.bleeding_out = false;
             v.stamina_wait = 0.0;
