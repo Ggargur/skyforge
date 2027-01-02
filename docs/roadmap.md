@@ -83,6 +83,8 @@ Done:
 - Movable statics that animate at a script's word, as the hall that falls in on Helgen's keep (#642)
 - The story manager's change of location, sent for the player (#514)
 - The story manager hears of kills, assaults, crafting, levels, skills, items, casts, arrests and jail (#516)
+- Quest variables in the conditions of perks, spells and story nodes; six more condition functions; random "find matching" aliases (#516)
+- Scripts run on items that never lay in the world: crafted, bought, given, as a Hearthfire house part (#516)
 - Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
@@ -95,7 +97,7 @@ Open:
 - On from the Jarl's hearing: his orders, the reward and Farengar (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules, alias filling (#516)
+- Quest item and script rules: perk activation choices, OnHit on objects, TranslateTo, deferred kill, line of sight in conditions (#516)
 - Story events not sent yet (bodies found, hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -192,7 +194,6 @@ Done:
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
 - Torches in others' hands, the torch bash and setting alight, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
-- Scripts on an item's base for copies that never lay in the world (#516)
 
 ### Magic
 
