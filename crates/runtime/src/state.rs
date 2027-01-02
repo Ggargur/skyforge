@@ -1611,8 +1611,11 @@ impl State {
         }
     }
 
-    /// `RegisterFor[Single]Update[GameTime]`: one registration per script,
-    /// object and clock; a new one replaces the old. A repeating
+    /// `RegisterFor[Single]Update[GameTime]`: one registration per object
+    /// (form, alias or effect) and clock, whichever of its scripts made
+    /// it; a new one replaces the old. The event goes to all its scripts
+    /// (CK wiki "OnUpdate - Form": a fragment's registration is received
+    /// by the quest's other scripts too). A repeating
     /// registration with an interval of zero or less only unregisters
     /// (unverified: it is the safe reading, as it would fire every frame).
     pub fn register_update(
@@ -1623,7 +1626,7 @@ impl State {
         after: f64,
         repeat: bool,
     ) {
-        self.unregister_update(handle, script, game_time);
+        self.unregister_update(handle, game_time);
         if repeat && (after.is_nan() || after <= 0.0) {
             return;
         }
@@ -1647,17 +1650,14 @@ impl State {
         });
     }
 
-    pub fn unregister_update(&mut self, handle: Handle, script: &str, game_time: bool) {
-        self.timers.retain(|t| {
-            !(t.handle == handle
-                && t.game_time == game_time
-                && t.script.eq_ignore_ascii_case(script))
-        });
+    pub fn unregister_update(&mut self, handle: Handle, game_time: bool) {
+        self.timers
+            .retain(|t| !(t.handle == handle && t.game_time == game_time));
     }
 
-    /// Timers that are due, as `(object, script, event)`, rescheduling
+    /// Timers that are due, as `(object, event)`, rescheduling
     /// repeating ones (one event per check even if several periods passed).
-    pub fn due_updates(&mut self) -> Vec<(Handle, String, &'static str)> {
+    pub fn due_updates(&mut self) -> Vec<(Handle, &'static str)> {
         let (real, game) = (self.clock_real, self.clock_game);
         let paused = &self.paused;
         let held = self.game_updates_held;
@@ -1673,9 +1673,9 @@ impl State {
                 return true;
             }
             if t.game_time {
-                game_due.push((t.due, t.handle, t.script.clone()));
+                game_due.push((t.due, t.handle));
             } else {
-                out.push((t.handle, t.script.clone(), "OnUpdate"));
+                out.push((t.handle, "OnUpdate"));
             }
             match t.interval {
                 Some(i) if i > 0.0 => {
@@ -1689,7 +1689,7 @@ impl State {
         out.extend(
             game_due
                 .into_iter()
-                .map(|(_, h, s)| (h, s, "OnUpdateGameTime")),
+                .map(|(_, h)| (h, "OnUpdateGameTime")),
         );
         out
     }

@@ -603,8 +603,8 @@ fn update_once(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
 }
 
 fn update_stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    let (h, script) = this_script(c)?;
-    st.unregister_update(h, &script, false);
+    let (h, _) = this_script(c)?;
+    st.unregister_update(h, false);
     Ok(Value::None)
 }
 
@@ -621,8 +621,8 @@ fn game_update_once(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String>
 }
 
 fn game_update_stop(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
-    let (h, script) = this_script(c)?;
-    st.unregister_update(h, &script, true);
+    let (h, _) = this_script(c)?;
+    st.unregister_update(h, true);
     Ok(Value::None)
 }
 
