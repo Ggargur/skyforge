@@ -117,8 +117,8 @@ use sky_records::magic::{
 use sky_records::{Alch, Ench, Mgef, RecordView, Scrl, Spel};
 
 use crate::actor_values::{HEALTH, HitOutcome, MAGICKA};
-use crate::reanimate::Raised;
 pub use crate::bound::BoundWeapon;
+use crate::reanimate::Raised;
 use crate::scripts::ScriptAttach;
 use crate::state::{Command, State};
 
@@ -2197,9 +2197,7 @@ impl State {
             let def = &e.def;
             // Only a reanimation touches the dead, and only them.
             let raises = reanimates(e);
-            if dead && !raises
-                || raises && (c.caster.is_none() || !self.can_be_raised(c.target))
-            {
+            if dead && !raises || raises && (c.caster.is_none() || !self.can_be_raised(c.target)) {
                 out.kept_off += 1;
                 continue;
             }
@@ -2319,7 +2317,10 @@ impl State {
                 // A new ward: what it built is what it has.
                 self.magic.built.insert(self.magic.next_id, magnitude);
             }
-            if fresh && raises && let Some(caster) = c.caster {
+            if fresh
+                && raises
+                && let Some(caster) = c.caster
+            {
                 // The effects after this one are on the living.
                 dead = false;
                 self.raise(c.target, caster, self.magic.next_id);

@@ -156,6 +156,7 @@ mod quest_targets_real;
 mod quest_updates_real;
 mod race_menu_real;
 mod ragdoll_real;
+mod reanimate_real;
 mod recorder;
 mod recorder_real;
 mod regard_real;
