@@ -425,6 +425,9 @@ pub struct NavWorld {
     doors: HashMap<GlobalFormId, Vec<TriRef>>,
     /// The ways out of a triangle across a seam.
     seams: HashMap<TriRef, Vec<Seam>>,
+    /// More meshes of the cells around are still being read: a way not
+    /// found now may be there in a moment.
+    pub reading: bool,
     /// Loaded meshes with a preferred triangle.
     roads: usize,
     /// What leads where beyond the loaded meshes, once it is read.

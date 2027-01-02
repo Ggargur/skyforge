@@ -2765,7 +2765,12 @@ fn walk_body(a: &mut AiActor, order: Order, how: How, listed: bool, t: &mut Tick
                                 // for it (collision still applies).
                                 let close =
                                     feet.truncate().distance(m.goal.truncate()) < STRAIGHT_REACH;
-                                if matches!(e, PathError::NoStart | PathError::NoGoal) && close {
+                                // Just after a load the navmesh is part
+                                // read: the walk waits for the rest.
+                                if f.nav.reading {
+                                } else if matches!(e, PathError::NoStart | PathError::NoGoal)
+                                    && close
+                                {
                                     m.set_path(crate::navmesh::Path {
                                         points: vec![m.goal],
                                         triangles: 0,
