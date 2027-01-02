@@ -633,6 +633,7 @@ impl Spells {
                     corpse: None,
                 },
             );
+            rt.say_shout(id, s.shout, s.words, true);
             self.owe(id, "shoutStart");
             return true;
         }

@@ -28,8 +28,9 @@
 //! - `ARRT` as a guard's arrest begins (TODO(unverified): that moment and
 //!   the crime type, sent as none), `JAIL`, `ESJA`.
 //! - `CHRR`: a relationship rank changed. `NVPE`: a word learned.
+//! - `DEAD`: a body is found ([`crate::bodies`]).
 //!
-//! Not sent: `DEAD` (no one finds bodies yet), `AHEL`, `AFAV`, `ADCR`,
+//! Not sent: `AHEL`, `AFAV`, `ADCR`,
 //! `BRIB`, `FLAT`, `INTM`, `LOCK` (no master has a quest under the last
 //! six).
 
@@ -42,6 +43,7 @@ use crate::state::State;
 use crate::story::StoryEvent;
 
 pub const EVENT_KILL: [u8; 4] = *b"KILL";
+pub const EVENT_DEAD: [u8; 4] = *b"DEAD";
 pub const EVENT_ASSAULT: [u8; 4] = *b"ASSU";
 pub const EVENT_CRAFT: [u8; 4] = *b"CRFT";
 pub const EVENT_LEVEL: [u8; 4] = *b"LEVL";
@@ -81,6 +83,7 @@ impl State {
     /// `actor` died by `killer`.
     pub(crate) fn story_killed(&mut self, actor: GlobalFormId, killer: Option<GlobalFormId>) {
         let reported = self.take_reported_murder(actor);
+        self.body_fell(actor, killer);
         if self.story.silent.remove(&actor) {
             return;
         }
@@ -281,6 +284,7 @@ impl Runtime {
             b"CLOC" => ("OnStoryChangeLocation", vec![r1, l1, l2]),
             b"SCPT" => ("OnStoryScript", vec![k1, l1, r1, r2, v1, v2]),
             b"ADIA" => ("OnStoryDialogue", vec![l1, r1, r2]),
+            b"DEAD" => ("OnStoryDiscoverDeadBody", vec![r1, r2, l1]),
             b"KILL" => ("OnStoryKillActor", vec![r1, r2, l1, v1, v2]),
             b"ASSU" => ("OnStoryAssaultActor", vec![r1, r2, l1, v1]),
             b"CRFT" => ("OnStoryCraftItem", vec![r1, l1, f1]),

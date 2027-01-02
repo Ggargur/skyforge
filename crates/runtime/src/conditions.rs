@@ -732,10 +732,26 @@ impl Queries for StateQueries<'_> {
         Some(self.st.is_item_equipped(actor, item))
     }
     fn shout_equipped(&mut self, actor: GlobalFormId, shout: GlobalFormId) -> Option<bool> {
-        Some(self.st.equipped_shout(actor) == Some(shout))
+        // The shout whose words are chosen counts as in the slot.
+        Some(match self.st.dialogue.shouting {
+            Some((who, said)) if who == actor => said == shout,
+            _ => self.st.equipped_shout(actor) == Some(shout),
+        })
     }
     fn offers_services_now(&mut self, actor: GlobalFormId) -> Option<bool> {
         self.st.offers_services_now(actor)
+    }
+    // It fights it, or its aggression against how it regards it makes it
+    // attack on sight. TODO(unverified): the wiki also says "can detect
+    // the target", which is not asked.
+    fn should_attack(&mut self, actor: GlobalFormId, target: GlobalFormId) -> Option<bool> {
+        if self.st.combat_target(actor) == Some(target) {
+            return Some(true);
+        }
+        let aggression = self.st.av_get(actor, "aggression").unwrap_or(0.0);
+        let calmed = self.st.magic_flags(actor).calmed;
+        let regard = self.st.regard(actor, target);
+        Some(!calmed && crate::regard::attacks_on_sight(aggression, regard))
     }
     // The CK wiki's "IsActorAVictim" is true of the current crime victim,
     // one actor at a time. TODO(unverified): when a victim stops being the

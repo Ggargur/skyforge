@@ -14,6 +14,7 @@ use sky_ai::Activity;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::Runtime;
 use sky_runtime::ambient::{MAX_ACTORS, Nearby};
+use sky_runtime::remarks::Deed;
 use sky_world::World;
 
 use super::Session;
@@ -100,6 +101,23 @@ pub fn arrived(activity: Option<Activity>) -> bool {
     )
 }
 
+/// The cosine of how far off the view's middle one aimed at may be
+/// (10 degrees). TODO(unverified): the original's.
+const AIM_COS: f32 = 0.985;
+
+/// Who of `list` the view from `eye` along `forward` points at, the chest
+/// taken as 90 units over the feet.
+fn near_to_aim(list: &[Nearby], eye: Vec3, forward: Vec3) -> Option<GlobalFormId> {
+    let off = |n: &Nearby| {
+        let chest = Vec3::from(n.at) + Vec3::Z * 90.0;
+        (chest - eye).normalize_or_zero().dot(forward)
+    };
+    list.iter()
+        .filter(|n| off(n) >= AIM_COS)
+        .max_by(|a, b| off(a).total_cmp(&off(b)))
+        .map(|n| n.actor)
+}
+
 impl<A: AudioOut> Session<A> {
     /// The ambient lines and the scenes' packages, after the AI moved.
     /// Does nothing without a runtime or AI.
@@ -149,6 +167,22 @@ impl<A: AudioOut> Session<A> {
             })
             .collect();
         rt.ambient_update(elapsed, &list);
+        super::bodies::update(
+            &mut self.searches,
+            rt,
+            &mut ai.driver,
+            &list,
+            elapsed,
+            &self.rig.world,
+        );
+        // A drawn bow that points at one of them.
+        if ai.driver.combat.player_drawing() {
+            let forward = self.camera.forward();
+            let aimed = near_to_aim(&list, self.camera.position, forward);
+            if let Some(actor) = aimed {
+                rt.remark_on_player(Deed::Aim(actor));
+            }
+        }
     }
 }
 
