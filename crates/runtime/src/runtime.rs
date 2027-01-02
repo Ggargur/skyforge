@@ -431,6 +431,7 @@ impl Runtime {
             }
         }
         let newly_attached = self.attach_form(id);
+        self.note_heeding(id);
         let mut handlers = self.send_events(id, &["OnCellAttach"]);
         // After `OnCellAttach` (CK wiki "OnReset - ObjectReference").
         if lock(&self.shared).reset_events.remove(&id) {

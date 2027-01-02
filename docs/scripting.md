@@ -782,6 +782,12 @@ step 1, so its children wait until it has been opened (TODO(unverified)).
 `Activate` was called: the call is applied after the scripts' slice, by when
 the script may have blocked again.
 
+Blows, arrows, spells, shouts and explosions give an object `OnHit` (and
+a spell `OnMagicEffectApply`) when it breaks or when its scripts, or those
+of an alias holding it, handle one of the two: the seal of Faralda's test
+is an activator with an alias script. The event's projectile and "hit
+blocked" are not given.
+
 ### Living actors
 
 The prompt and the key make the same choice (`Runtime::approach`), by the
