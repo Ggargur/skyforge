@@ -234,6 +234,11 @@ fn psnr_channels(a: &[u8], b: &[u8], channels: &[usize]) -> f64 {
     10.0 * (255.0f64 * 255.0 / (sum as f64 / n as f64)).log10()
 }
 
+/// Alpha up to this counts as fully transparent, whatever the test's threshold.
+const CLEAR: u8 = 16;
+/// Alpha from this on counts as fully opaque.
+const SOLID: u8 = 239;
+
 /// Detect textures whose alpha is used as an alpha test (cutout / alpha-to-coverage).
 ///
 /// Two shapes are recognised:
@@ -249,8 +254,6 @@ pub fn is_cutout(rgba: &[u8], threshold: u8, soft_band: u8, soft_fraction: f64) 
     if px.is_empty() {
         return false;
     }
-    let low_edge = threshold.saturating_sub(112);
-    let high_edge = threshold.saturating_add(111);
     let mut low = false;
     let mut high = false;
     let mut extreme = 0u64;
@@ -259,9 +262,9 @@ pub fn is_cutout(rgba: &[u8], threshold: u8, soft_band: u8, soft_fraction: f64) 
     let centre = i32::from(threshold);
     for p in px {
         let a = p[3];
-        low |= a <= low_edge;
-        high |= a >= high_edge;
-        if a <= low_edge || a >= high_edge {
+        low |= a <= CLEAR;
+        high |= a >= SOLID;
+        if a <= CLEAR || a >= SOLID {
             extreme += 1;
         }
         if (i32::from(a) - centre).abs() <= band {

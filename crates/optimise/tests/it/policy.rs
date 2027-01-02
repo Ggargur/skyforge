@@ -122,7 +122,9 @@ fn uncommon_data_suffixes_are_not_routed_to_bc1() {
         assert!(!is_colour_map(&path), "{path}");
     }
     // Diffuse, numeric and unsuffixed names stay colour maps.
-    for suffix in ["_d", "_diffuse", "_albedo", "_01", ""] {
+    for suffix in [
+        "_d", "_diffuse", "_diff", "_albedo", "_col", "_color", "_01", "",
+    ] {
         let path = format!("textures/rock{suffix}.dds");
         assert!(is_colour_map(&path), "{path}");
     }
@@ -183,6 +185,26 @@ fn soft_alpha_to_coverage_foliage_is_detected_as_cutout() {
         opts.cutout_soft_band,
         opts.cutout_soft_fraction
     ));
+}
+
+/// What is clear and what is solid does not move with the threshold.
+#[test]
+fn a_binary_cutout_is_one_at_every_threshold() {
+    let of = |clear: u8, solid: u8| -> Vec<u8> {
+        (0..64)
+            .flat_map(|i| [60, 80, 100, if i % 2 == 0 { clear } else { solid }])
+            .collect()
+    };
+    for threshold in [0, 1, 16, 128, 250, 255] {
+        for (clear, solid) in [(0, 255), (0, 245), (5, 255), (16, 239)] {
+            assert!(
+                is_cutout(&of(clear, solid), threshold, 48, 0.01),
+                "{threshold}: {clear}, {solid}"
+            );
+        }
+        assert!(!is_cutout(&of(100, 200), threshold, 48, 0.01));
+    }
+    assert!(!is_cutout(&[], 128, 48, 0.01));
 }
 
 #[test]
