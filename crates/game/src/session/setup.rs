@@ -377,4 +377,9 @@ impl<A: AudioOut> Session<A> {
     pub fn set_weather(&mut self, edid: &str) {
         self.weather_view.requested = Some(edid.to_owned());
     }
+
+    /// The editor id of the weather on screen; none indoors.
+    pub fn shown_weather(&self) -> Option<&str> {
+        self.sky.as_ref().map(crate::sky::Sky::shown_edid)
+    }
 }

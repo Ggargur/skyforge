@@ -368,8 +368,7 @@ fn one_staggered_while_getting_up_still_draws_soon() {
 }
 
 /// A killmove on the seated player takes him off the chair (#696, entry
-/// 17), and neither his shout key nor the weapon's does anything inside
-/// it (entry 16).
+/// 17), and his shout key does nothing inside it (entry 16).
 #[test]
 #[ignore = "needs SKYRIM_DATA"]
 fn a_killmove_takes_the_player_off_the_chair() {

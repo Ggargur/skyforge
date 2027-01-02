@@ -259,6 +259,11 @@ impl AnimEvents {
         self.registrations.retain(|r| r.owner != owner);
     }
 
+    /// Drops the registrations on `sender`, whose reference is gone.
+    pub(crate) fn forget_sender(&mut self, sender: GlobalFormId) {
+        self.registrations.retain(|r| r.sender != sender);
+    }
+
     /// Of `gone`, those that registered for events or are watched for
     /// them. A registration on one of `gone` whose graph is gone too does
     /// not count: no event can come.

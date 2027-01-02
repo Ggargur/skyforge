@@ -3244,3 +3244,27 @@ fn an_event_s_text_is_read_and_comes_with_it_when_raised() {
     run.update(&p, 0.1);
     assert!(run.payloads().is_empty(), "told once");
 }
+
+#[test]
+fn a_loops_end_trigger_does_not_fire_as_it_starts() {
+    let walk = clip(
+        "Walk",
+        "Animations\\male\\Walk.hkx",
+        ClipMode::Looping,
+        vec![ClipTrigger {
+            local_time: 0.0,
+            event: 0,
+            relative_to_end: true,
+        }],
+    );
+    let p = bare(vec![walk], Vec::new(), vec!["FootDown".into()]);
+    let mut a = Instance::new(&p);
+    a.update(&p, 0.0);
+    assert!(a.raised().is_empty(), "{:?}", a.raised());
+    // A whole lap on, it does.
+    let raised = (0..600).any(|_| {
+        a.update(&p, 1.0 / 30.0);
+        a.raised() == [0]
+    });
+    assert!(raised);
+}

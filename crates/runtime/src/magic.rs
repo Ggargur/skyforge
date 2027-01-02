@@ -2892,6 +2892,18 @@ impl State {
         }
     }
 
+    pub(crate) fn end_ethereal(&mut self, actor: GlobalFormId) {
+        if !self.magic_flags(actor).ethereal {
+            return;
+        }
+        let ethereal = |d: &EffectDef| d.archetype == archetype::ETHEREALIZE;
+        let gone: Vec<GlobalFormId> = (self.magic.effects.iter())
+            .filter(|(_, d)| d.as_ref().is_some_and(|d| ethereal(d)))
+            .map(|(&id, _)| id)
+            .collect();
+        self.dispel_where(actor, |e| gone.contains(&e.effect));
+    }
+
     /// `DispelSpell`: ends what `spell` put on `actor`; true when there
     /// was something.
     pub fn dispel_spell(&mut self, actor: GlobalFormId, spell: GlobalFormId) -> bool {
