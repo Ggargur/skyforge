@@ -33,6 +33,9 @@
 //! "Skyrim:Enchanting Effects"; the player's: NPCs' weapons do not run
 //! out, like their arrows), and so does a poison put on it, once.
 //!
+//! A spell that reanimates goes to the corpse aimed at, at once: its
+//! projectile is not flown. Raised ones are summons ([`super::summon`]).
+//!
 //! A ward that breaks ([`MagicEvent::WardBroken`]) ends the cast of the
 //! hand that held it. A stagger effect staggers by its magnitude, however
 //! large (the masters give magnitudes of 1 to 100 to effects that only
@@ -68,7 +71,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use sky_records::magic::{casting, delivery, sound_type, spell_type};
+use sky_records::magic::{archetype, casting, delivery, sound_type, spell_type};
 use sky_runtime::magic::{
     Applied, Cast, FEET, HAND_LEFT, HAND_RIGHT, ItemEffect, MagicEvent, MagicItem, MagicKind,
 };
@@ -111,6 +114,10 @@ const PROJ_CONE: u16 = 0x10;
 /// The spread (degrees) of a cone whose `PROJ` names none: the vanilla
 /// shouts' cones spread 8 to 20, Unrelenting Force's 15 and 10.
 pub const DEFAULT_CONE: f32 = 15.0;
+/// How near the aim passes a part of a corpse for a reanimation to take
+/// it: the corpse has no hull to test.
+/// TODO(unverified): the port's; the original flies a projectile at it.
+const CORPSE_RADIUS: f32 = 40.0;
 
 /// Whether a push of `force` throws its target to the ground.
 pub fn push_throws_down(force: f32) -> bool {
@@ -1268,11 +1275,23 @@ impl Combat {
                         });
                     }
                 }
+                MagicEvent::Raised {
+                    caster,
+                    corpse,
+                    limit,
+                } => self.raised(corpse, caster, limit),
+                MagicEvent::Banish { target } => self.banish(target),
+                MagicEvent::Command {
+                    target,
+                    caster,
+                    limit,
+                } => self.command(target, caster, limit),
                 MagicEvent::WardBroken { target } => self.ward_broken(rt, target),
                 MagicEvent::WardHit { .. } => {}
             }
         }
         self.spells.landed.clear();
+        self.sync_raised(rt);
         self.object_magic(ai, scales, rt, player, collision, dt);
         for r in rt.take_cast_requests() {
             let Some(item) = rt.magic_item(r.item) else {
@@ -1658,6 +1677,24 @@ impl Combat {
         }
         let range = reach_of_spell(rt, item);
         let object = (!rt.is_living_kind(d.caster)).then_some(d.caster);
+        if !item.makes_invisible() {
+            rt.break_invisibility(d.caster);
+        }
+        let reanimates = |e: &ItemEffect| e.def.archetype == archetype::REANIMATE;
+        if item.delivery != delivery::SELF && item.effects.iter().any(reanimates) {
+            let along = d.dir.normalize_or(Vec3::X);
+            let corpse = d
+                .aim
+                .filter(|&t| rt.is_dead(t))
+                .or_else(|| corpse_along(rt, collision, d.from, along, range));
+            if let Some(c) = corpse {
+                let at = collision
+                    .and_then(|w| w.ragdoll_places(c.0)?.first().copied())
+                    .unwrap_or(d.from);
+                self.land(ai, rt, player, &d, Some(c), at);
+            }
+            return;
+        }
         match item.delivery {
             delivery::SELF => {
                 let at = Self::spot_of(ai, scales, player, d.caster).map_or(d.from, |s| s.chest());
@@ -2060,6 +2097,35 @@ impl Combat {
             self.touch(rt, attacker, target, &item, None, false);
         }
     }
+}
+
+/// The nearest corpse the aim from `from` along `dir` passes, within
+/// `range` and with no wall before it.
+fn corpse_along(
+    rt: &Runtime,
+    collision: Option<&CollisionWorld>,
+    from: Vec3,
+    dir: Vec3,
+    range: f32,
+) -> Option<GlobalFormId> {
+    let w = collision?;
+    // Nothing through walls; a little past one for a body against it.
+    let reach = wall_ahead(w, None, from, dir, range).map_or(range, |t| t + CORPSE_RADIUS);
+    let mut best: Option<(f32, GlobalFormId)> = None;
+    for key in w.ragdoll_keys() {
+        let id = GlobalFormId(key);
+        if !rt.is_dead(id) {
+            continue;
+        }
+        for p in w.ragdoll_places(key).unwrap_or_default() {
+            let t = (p - from).dot(dir);
+            let near = (p - from - dir * t).length() <= CORPSE_RADIUS;
+            if near && t >= 0.0 && t <= reach.min(range) && best.is_none_or(|(b, _)| t < b) {
+                best = Some((t, id));
+            }
+        }
+    }
+    best.map(|(_, id)| id)
 }
 
 /// How far off the world stops a spell going from `from`; what `object`

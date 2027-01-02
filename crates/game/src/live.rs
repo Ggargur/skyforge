@@ -198,11 +198,22 @@ fn still(rt: &Runtime, id: GlobalFormId) -> bool {
 /// `Actor.SetAlpha` says the player always stays partly visible;
 /// TODO(unverified): how much.
 const PLAYER_LEAST_ALPHA: f32 = 0.1;
+/// The player's own alpha while invisible.
+const INVISIBLE_ALPHA: f32 = 0.2;
 
 /// The actors scripts left see-through (`Actor.SetAlpha`), by the keys
 /// they are drawn under: the player's body and arms both.
 fn actor_alphas(rt: &Runtime) -> Vec<(String, f32)> {
     let mut out = Vec::new();
+    // TODO(unverified): how faint; the original draws a shimmer.
+    for actor in rt.invisible_actors() {
+        if actor == rt.player() {
+            out.push((PLAYER_KEY.to_owned(), INVISIBLE_ALPHA));
+            out.push((VIEW_MODEL_KEY.to_owned(), INVISIBLE_ALPHA));
+        } else {
+            out.push((actor_key(actor), 0.0));
+        }
+    }
     for b in rt.bodies().into_iter().filter(|b| b.alpha < 1.0) {
         if b.actor == rt.player() {
             let alpha = b.alpha.max(PLAYER_LEAST_ALPHA);
@@ -1214,7 +1225,7 @@ impl LiveAi {
         let mut m = self.driver.ai.memories();
         // A summon has no package to resume: the summon list says it
         // is one ([`LiveAi::summon_states`]).
-        m.retain(|a| self.driver.combat.summoner(a.reference).is_none());
+        m.retain(|a| !self.driver.combat.made_summon(a.reference));
         m
     }
 
@@ -1239,6 +1250,8 @@ impl LiveAi {
             .combat
             .summons()
             .iter()
+            // (The raised are their effects' to save.)
+            .filter(|s| !s.raised)
             .map(|s| sky_save::SummonState {
                 creature: s.creature,
                 caster: s.caster,
@@ -2263,7 +2276,7 @@ impl LiveAi {
     fn ask_for(&mut self, world: &World<'_>, rt: &Runtime, id: GlobalFormId, base: GlobalFormId) {
         if self.known.contains_key(&id)
             || self.driver.ai.actor(id).is_some()
-            || self.driver.combat.summoner(id).is_some()
+            || self.driver.combat.made_summon(id)
             || self.restoring.iter().any(|(s, _)| s.creature.0 == id.0)
             || space_now(world, rt, id).is_none_or(|s| Some(s) != self.here)
         {
