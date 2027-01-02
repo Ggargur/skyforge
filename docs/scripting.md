@@ -104,7 +104,10 @@ Bound natives cover quests, stages, objectives, aliases, references, locks and
 open state, factions, actors, actor values and combat state, kill and
 resurrect, essential, protected and bleedout, misc stats (`QueryStat`,
 `IncrementStat`), map markers ([UI](ui.md#map-markers)), form and leveled lists, locations, linked refs, globals, sound and
-music, weather, `Debug`, and update registrations. Among the answers
+music, weather, `Debug`, and update registrations (one per form, alias or
+effect and clock; `OnUpdate` reaches every script of it, as CK wiki
+"OnUpdate - Form" says, so a quest script hears what its stage fragment
+registered). Among the answers
 (`sky_runtime`'s `natives_answers`): `Location.GetRefTypeAliveCount` (the
 location's own special references, alive and enabled), `Form.GetGoldValue`
 (-1 without a value, the base of a placed reference or of an enchanted
@@ -781,6 +784,12 @@ step 1, so its children wait until it has been opened (TODO(unverified)).
 `BlockActivation` skips steps 1 and 4. It counts as it was when
 `Activate` was called: the call is applied after the scripts' slice, by when
 the script may have blocked again.
+
+Blows, arrows, spells, shouts and explosions give an object `OnHit` (and
+a spell `OnMagicEffectApply`) when it breaks or when its scripts, or those
+of an alias holding it, handle one of the two: the seal of Faralda's test
+is an activator with an alias script. The event's projectile and "hit
+blocked" are not given.
 
 ### Living actors
 

@@ -414,8 +414,8 @@ fn get_form_and_keywords() {
 fn update_registrations_send_on_update() {
     let (mut rt, log) = booted();
     traces(&mut rt);
-    // Registrations belong to the calling script, not the whole object:
-    // RefExtra on the same reference must not see these updates.
+    // The registration is the object's: RefExtra on the same reference
+    // gets the updates LeverScript asks for (CK wiki "OnUpdate - Form").
     let lever = || obj(LEVER, "LeverScript");
     let step = |rt: &mut Runtime, secs: f64, hours: f64| {
         rt.advance_time(Duration::from_secs_f64(secs), false, hours);
@@ -430,7 +430,7 @@ fn update_registrations_send_on_update() {
     step(&mut rt, 0.4, 0.0);
     assert!(traces(&mut rt).is_empty());
     step(&mut rt, 0.2, 0.0);
-    assert_eq!(traces(&mut rt), ["lever update"]);
+    assert_eq!(traces(&mut rt), ["lever update", "extra update"]);
     step(&mut rt, 2.0, 0.0);
     assert!(traces(&mut rt).is_empty(), "single updates fire once");
 
@@ -442,7 +442,15 @@ fn update_registrations_send_on_update() {
     );
     step(&mut rt, 1.0, 0.0);
     step(&mut rt, 1.0, 0.0);
-    assert_eq!(traces(&mut rt), ["lever update", "lever update"]);
+    assert_eq!(
+        traces(&mut rt),
+        [
+            "lever update",
+            "extra update",
+            "lever update",
+            "extra update"
+        ]
+    );
     // Menu time does not count for real-time updates.
     rt.advance_time(Duration::from_secs(5), true, 0.0);
     rt.run_ops(100_000);

@@ -327,7 +327,10 @@ impl<A: AudioOut> Session<A> {
                         ui.notify(&text);
                     }
                 }
-                _ if body => self.play.item_activation = Some((a.target, a.action)),
+                // Nothing by default: a perk's choices are asked first.
+                _ if body && a.action != DefaultAction::None => {
+                    self.play.item_activation = Some((a.target, a.action));
+                }
                 DefaultAction::Teleport(t) => {
                     // A load door does not swing: its open sound, as for
                     // one walked into.

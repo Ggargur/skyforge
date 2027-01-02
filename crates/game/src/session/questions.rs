@@ -2,8 +2,10 @@
 //! [`sky_runtime::Runtime::take_questions`]): shown in the message box,
 //! or declined where there is none, so that no script waits for good.
 
+use std::time::Instant;
+
 use sky_loadorder::GlobalFormId;
-use sky_runtime::{ObjectNames, Question, put_args};
+use sky_runtime::{ChoiceBox, ObjectNames, Question, put_args};
 
 use super::Session;
 use crate::audio::AudioOut;
@@ -44,8 +46,52 @@ impl<A: AudioOut> Session<A> {
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };
+        let (boxed, chosen) = (rt.take_choice_box(), rt.take_chosen_default());
         for q in rt.take_questions() {
             self.ask(q);
+        }
+        if let Some(b) = boxed {
+            self.ask_choice(b);
+        }
+        // Picked in the box: the next frame carries it on.
+        if let Some(target) = chosen
+            && let Some(sc) = self.scripts.as_mut()
+            && let Some(a) = sc.host.activate_default(target)
+        {
+            self.play.console_activation = Some((a, Instant::now()));
+        }
+    }
+
+    /// The box of what the player's perks let them do with a reference.
+    fn ask_choice(&mut self, b: ChoiceBox) {
+        let (Some(sc), Some(names)) = (self.scripts.as_ref(), self.names.as_ref()) else {
+            return;
+        };
+        // The default prompt: its verb, then the name.
+        let prompt = sc.host.default_prompt(b.target, &self.world, names);
+        let prompt = prompt.map(|p| p.text).unwrap_or_default();
+        let (verb, name) = prompt.split_once('\n').unwrap_or((prompt.as_str(), ""));
+        let labels: Vec<String> = b
+            .choices
+            .iter()
+            .map(|c| match c {
+                None => verb.to_owned(),
+                Some(c) => c
+                    .label
+                    .and_then(|i| {
+                        let mut all = names.all_texts(&self.world, c.perk, *b"EPF2");
+                        (i < all.len()).then(|| all.swap_remove(i))
+                    })
+                    .unwrap_or_default(),
+            })
+            .collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let asked = self
+            .ui
+            .as_mut()
+            .is_some_and(|ui| ui.ask(b.ticket, name, &labels));
+        if !asked {
+            eprintln!("activate choices: {labels:?} (no menu: declined)");
         }
     }
 
