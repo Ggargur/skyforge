@@ -326,7 +326,8 @@ the map.
 
 A reset also puts back the placed objects of the cell: an item the player
 or a script took lies there again (what was taken stays in the inventory),
-one moved goes back, a lock is locked again and a leveled item is rolled
+an item moved goes back (other objects are moved back by their own
+scripts, if at all), a lock is locked again and a leveled item is rolled
 anew. What stays: what the player dropped, persistent references, those a
 quest alias holds and those flagged "No Respawn" (CK wiki "Cell Reset").
 A taken reference with a script of its own or of its base does not lie

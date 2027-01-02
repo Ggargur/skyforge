@@ -403,7 +403,7 @@ impl State {
     }
 
     /// A placed object of a reset cell: a taken item lies there again
-    /// (what was taken stays in the inventory), a moved one goes back, a
+    /// (what was taken stays in the inventory), a moved item goes back, a
     /// lock is locked again and a leveled item is what it rolls now.
     /// What the player dropped stays, as does what
     /// [`State::stays_where_put`] names.
@@ -442,12 +442,17 @@ impl State {
         let Some(home) = self.ref_baseline.get(&id).cloned() else {
             return;
         };
+        // Only an item goes back: what else moved puts itself back by its
+        // script, as the swinging walls do on `OnReset`.
+        let item = home.base.is_some_and(|b| self.world.item_info(b).is_some());
         if let Some(Some(s)) = self.refs.get_mut(&id) {
-            s.base = home.base;
-            s.item_count = home.item_count;
-            s.position = home.position;
-            s.angle = home.angle;
-            s.cell = home.cell;
+            if item {
+                s.base = home.base;
+                s.item_count = home.item_count;
+                s.position = home.position;
+                s.angle = home.angle;
+                s.cell = home.cell;
+            }
             s.locked = home.locked;
             s.lock_level = home.lock_level;
             s.open_state = home.open_state;
