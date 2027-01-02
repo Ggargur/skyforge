@@ -46,21 +46,6 @@ pub fn door_flags(world: &World<'_>, base: GlobalFormId) -> u8 {
         .unwrap_or(0)
 }
 
-/// The open sound (`SNAM`) of the `DOOR` record `base`.
-pub fn door_open_sound(world: &World<'_>, base: GlobalFormId) -> Option<GlobalFormId> {
-    let raw = world
-        .with_record(base, |info, body| {
-            let id = Subrecords::new(body.data())
-                .filter_map(Result::ok)
-                .find(|s| &s.signature.0 == b"SNAM")
-                .and_then(|s| s.data.first_chunk::<4>().copied())?;
-            Some((info.plugin, u32::from_le_bytes(id)))
-        })?
-        .ok()??;
-    let id = world.load_order().resolve(raw.0, raw.1).ok()?;
-    (id != GlobalFormId::NULL).then_some(id)
-}
-
 /// Spaces searched at most (vanilla has under a thousand).
 const MAX_SPACES: usize = 4096;
 

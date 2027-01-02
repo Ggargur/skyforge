@@ -43,7 +43,8 @@ under 1e-9 relative error on the sampled files.
 **Ambience**
 
 - Looping sound markers, and the loops of movable statics, activators and
-  lights (`MSTT`, `ACTI`, `LIGH` `SNAM`: fires, torches, waterfalls), play
+  lights (`MSTT`, `ACTI`, `LIGH` `SNAM`: fires, torches, waterfalls) and
+  of doors (`DOOR` `BNAM`, one record in the masters), play
   near the listener, with hysteresis. The mixer has no limit on voices. Outdoors
   the worldspace's persistent cell's markers count too. A marker that is
   disabled (by its record, a script or its enable parent) is silent, and
@@ -63,8 +64,16 @@ A container is heard as its menu comes up and as it goes. The record's
 sounds are `DOOR` `SNAM`/`ANAM` and `CONT` `SNAM`/`QNAM`; a model whose
 `Open` and `Close` sequences name a sound (`Sound: DRScBarrelOpen` in a
 text key, a `SOUN` or `SNDR`) has that played instead, and both for a
-container flagged "Allow Sounds When Animation". Nothing sounds for a cell
-or a save that loads with a door open.
+container flagged "Allow Sounds When Animation"; a load door's too. A
+person who goes through a load door near the player, or comes in by one, is
+heard as that door opening, and so is a load door a script has the player
+activate. Nothing sounds for a cell or a save that loads with a door open.
+A thing's sound out of earshot is not started, nor one that loops.
+
+**Activators.** An `ACTI` activated by anyone, by hand or by a script, plays
+its `VNAM` at its place (CK wiki "Activator"), unless its activation is
+blocked (TODO(unverified)). A container a person or a script activates makes
+no sound: the port swings none without the menu.
 
 **Items.** What happens to the player's items is heard placeless: picked up
 (from the world, a container's list, a pocket, and once for "Take All"),
@@ -117,7 +126,9 @@ with their fades and loop regions.
 **Footsteps.** Actors within 2048 units play a sound on their behavior
 graph's foot events (`FootLeft`, `FootRight`, `FootSprintLeft`...), at
 their feet. So does the player, on its own graph's events, in first and
-third person (see [Actors](actors.md#the-players-graph)). Each foot event
+third person (see [Actors](actors.md#the-players-graph)). The swimming
+strokes their graphs name (`SoundPlay.FSTSwimSwim`, `FSTSwimTread`) go the
+same way. Each foot event
 is one sound, so how often a blend raises them is the graph's matter (see
 [Actors](actors.md)): on rough ground they come as often as the walk or run
 clip's two a cycle. Only while its

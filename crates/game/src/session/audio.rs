@@ -52,6 +52,7 @@ impl<A: AudioOut> Session<A> {
     pub(super) fn drop_world_sounds(&mut self) {
         if let Some(sc) = self.scripts.as_mut() {
             sc.host.take_door_swings();
+            sc.host.take_heard_activations();
         }
         if let Some(a) = self.ai.as_mut() {
             a.driver.take_footsteps();
@@ -97,6 +98,10 @@ impl<A: AudioOut> Session<A> {
         // Taken whether or not there is audio to hear them.
         let swings = self.scripts.as_mut().map(|s| s.host.take_door_swings());
         let swings = swings.unwrap_or_default();
+        let heard = self
+            .scripts
+            .as_mut()
+            .map(|s| s.host.take_heard_activations());
         let container = self.open_container_place();
         let cues = self.ai.as_mut().map(|a| a.driver.take_sounds());
         let Some(audio) = self.audio.as_mut() else {
@@ -145,6 +150,14 @@ impl<A: AudioOut> Session<A> {
         for (base, at, open) in swings {
             let act = if open { Act::Open } else { Act::Close };
             audio.play_object(base, act, at);
+        }
+        for (base, at, door) in heard.unwrap_or_default() {
+            // A load door the player is taken through has no place.
+            if door {
+                audio.play_object(base, Act::Open, None);
+            } else {
+                audio.play_object(base, Act::Activate, at);
+            }
         }
         audio.show_container(container);
         // Where each sounds from, at head height: the player's graph's at

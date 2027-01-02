@@ -27,7 +27,7 @@ const INITIALLY_DISABLED: u32 = 0x800;
 
 /// A placed thing with a sound of its own: a sound marker (a reference to
 /// a `SOUN`), or a movable static, activator or light whose `SNAM` names
-/// one. Only loops play from it.
+/// one, or a door whose `BNAM` does. Only loops play from it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Emitter {
     pub reference: GlobalFormId,
@@ -267,7 +267,7 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
                 position,
                 off,
             }),
-            Some(s) if matches!(&s, b"MSTT" | b"ACTI" | b"LIGH") => {
+            Some(s) if matches!(&s, b"MSTT" | b"ACTI" | b"LIGH" | b"DOOR") => {
                 let sound = *loops.entry(base).or_insert_with(|| base_loop(world, base));
                 out.emitters.extend(sound.map(|sound| Emitter {
                     reference,
@@ -306,13 +306,18 @@ pub fn read_cell_sounds(world: &World<'_>, cell: GlobalFormId) -> CellSounds {
 /// The looping sound (`SNAM`) of an `MSTT`, `ACTI` or `LIGH` record (UESP
 /// "Skyrim Mod:Mod File Format/MSTT", "/ACTI", "/LIGH"). UESP calls a
 /// light's the "Holding Sound", the CK wiki ("Light") the object's sound:
-/// that a placed one is heard is TODO(unverified).
+/// that a placed one is heard is TODO(unverified). A `DOOR`'s loop is its
+/// `BNAM` (UESP "/DOOR").
 fn base_loop(world: &World<'_>, base: GlobalFormId) -> Option<GlobalFormId> {
     world
         .with_record(base, |info, body| {
+            let sig: &[u8; 4] = match &info.signature.0 {
+                b"DOOR" => b"BNAM",
+                _ => b"SNAM",
+            };
             let raw = Subrecords::new(body.data())
                 .filter_map(Result::ok)
-                .find(|s| &s.signature.0 == b"SNAM")?;
+                .find(|s| &s.signature.0 == sig)?;
             let raw = u32::from_le_bytes(*raw.data.first_chunk::<4>()?);
             let id = world.load_order().resolve(info.plugin, raw).ok()?;
             (raw != 0).then_some(id)

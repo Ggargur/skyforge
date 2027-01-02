@@ -274,7 +274,10 @@ pub struct GameAudio<O: AudioOut> {
     reverb: Option<ReverbParams>,
     /// One-shot sounds asked by the game (a blow's impact) whose
     /// descriptor is being read, with the seconds they have waited.
-    queued: Vec<(GlobalFormId, Option<Vec3>, f32)>,
+    /// With whether it is a thing's ([`GameAudio::play_object`]).
+    queued: Vec<(GlobalFormId, Option<Vec3>, bool, f32)>,
+    /// Where the listener was at the last frame.
+    ear: Option<Vec3>,
     /// Doors' and containers' sounds.
     objects: Objects,
     /// What the actors' animations ask to be heard.
@@ -329,6 +332,7 @@ impl<O: AudioOut> GameAudio<O> {
             interior: false,
             reverb: None,
             queued: Vec::new(),
+            ear: None,
             objects: Objects::default(),
             cues: cues::Cues::default(),
             stats: AudioStats::default(),
@@ -397,17 +401,29 @@ impl<O: AudioOut> GameAudio<O> {
                 0.0,
             );
         } else if self.queued.len() < MAX_QUEUED {
-            self.queued.push((id, Some(position), 0.0));
+            self.queued.push((id, Some(position), false, 0.0));
         }
     }
 
     /// Plays what the base object `base` sounds like when it does `act`,
-    /// at `position`; asked before its record is read, once it is.
-    pub fn play_object(&mut self, base: GlobalFormId, act: Act, position: Vec3) {
+    /// at `position` (`None`: placeless); asked before its record is read,
+    /// once it is. A place out of the sound's earshot is not played, nor is
+    /// a looping sound: nothing would stop it.
+    pub fn play_object(
+        &mut self,
+        base: GlobalFormId,
+        act: Act,
+        position: impl Into<Option<Vec3>>,
+    ) {
+        let position = position.into();
         match self.objects.known.get(&base) {
             Some(Some(sounds)) => {
                 for id in Arc::clone(sounds).of(act) {
-                    self.play_at(*id, position);
+                    if let Some(def) = self.bank.sound(*id) {
+                        self.play_once(&def, position);
+                    } else if self.queued.len() < MAX_QUEUED {
+                        self.queued.push((*id, position, true, 0.0));
+                    }
                 }
                 return;
             }
@@ -419,6 +435,22 @@ impl<O: AudioOut> GameAudio<O> {
         }
         if self.objects.waiting.len() < MAX_QUEUED {
             self.objects.waiting.push((base, act, position, 0.0));
+        }
+    }
+
+    /// A one-shot that is a thing's: see [`play_object`](Self::play_object).
+    fn play_once(&mut self, def: &bank::SoundDef, position: Option<Vec3>) {
+        let far = (def.attenuation.zip(position).zip(self.ear))
+            .is_some_and(|((a, at), ear)| at.distance(ear) > a.max);
+        if !def.looping && !far {
+            play(
+                &mut self.out,
+                &mut self.bank,
+                &mut self.rng,
+                def,
+                position,
+                0.0,
+            );
         }
     }
 
@@ -442,7 +474,7 @@ impl<O: AudioOut> GameAudio<O> {
     /// [`play_at`](Self::play_at) for a sound with no place: a menu's.
     pub fn play_ui(&mut self, id: GlobalFormId) {
         if self.start_ui(id).is_none() && self.queued.len() < MAX_QUEUED {
-            self.queued.push((id, None, 0.0));
+            self.queued.push((id, None, false, 0.0));
         }
     }
 
@@ -474,9 +506,13 @@ impl<O: AudioOut> GameAudio<O> {
     /// The queued one-shots whose descriptor came.
     fn play_queued(&mut self, dt: f32) {
         let mut queued = std::mem::take(&mut self.queued);
-        queued.retain_mut(|(id, at, waited)| {
+        queued.retain_mut(|(id, at, thing, waited)| {
             if let Some(def) = self.bank.sound(*id) {
-                play(&mut self.out, &mut self.bank, &mut self.rng, &def, *at, 0.0);
+                if *thing {
+                    self.play_once(&def, *at);
+                } else {
+                    play(&mut self.out, &mut self.bank, &mut self.rng, &def, *at, 0.0);
+                }
                 return false;
             }
             *waited += dt;
@@ -489,6 +525,7 @@ impl<O: AudioOut> GameAudio<O> {
     pub fn update(&mut self, f: AudioFrame<'_>) {
         let t0 = Instant::now();
         let ear = Vec3::from_array(f.listener.position);
+        self.ear = Some(ear);
         self.out.set_listener(f.listener);
         while let Some(d) = self.reader.try_take() {
             self.take_read(d);
@@ -999,6 +1036,7 @@ impl<O: AudioOut> GameAudio<O> {
             voice_volume: _,
             rng: _,
             interior: _,
+            ear: _,
             reverb: _,
             stats: _,
         } = self;

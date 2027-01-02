@@ -2686,9 +2686,9 @@ impl LiveAi {
                         .distance_squared(place.at)
                         .total_cmp(&b.door.distance_squared(place.at))
                 })
-                .map(|d| d.door)
+                .map(|d| (d.door, d.reference))
         });
-        let Some(door) = door else {
+        let Some((door, reference)) = door else {
             // No way in: once it waited, it comes where it is not seen.
             // Offstage actors are looked at in turn, not every frame.
             let stale = ARRIVE_STALE.max(self.cfg.patience);
@@ -2713,6 +2713,10 @@ impl LiveAi {
             radius: 0.0,
         };
         self.move_hidden(world, host, actor, inside, package, yaw);
+        // It comes in by that door.
+        if let Some(door) = reference {
+            host.sound_load_door(door);
+        }
         if let Some(w) = self.away.get_mut(&actor) {
             w.target = place.at;
         }
@@ -3265,6 +3269,12 @@ impl LiveAi {
                     at_door(feet, d.door, floor, self.cfg.door_reach) || within(feet, floor, walked)
                 })
                 .copied();
+            // Gone through in sight: the door is heard.
+            if let Some(door) = door.and_then(|d| d.reference)
+                && !far
+            {
+                h.sound_load_door(door);
+            }
             if far || door.is_some() {
                 go.push((
                     id,

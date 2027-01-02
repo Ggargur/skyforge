@@ -2226,6 +2226,35 @@ impl ScriptHost {
         }
     }
 
+    /// The load door `door` was gone through by someone else: heard like a
+    /// door that swings open, while it is shown.
+    pub fn sound_load_door(&mut self, door: GlobalFormId) {
+        let shown = (self.table.entries.get(&door)).is_some_and(|e| e.shown.is_some());
+        if shown && self.table.door_swings.len() < MAX_DOOR_SWINGS {
+            self.table.door_swings.push((door, true));
+        }
+    }
+
+    /// What was activated since the last call: each one's base, place and
+    /// whether it is a load door ([`Runtime::take_heard_activations`]).
+    pub fn take_heard_activations(&mut self) -> Vec<(GlobalFormId, Vec3, bool)> {
+        let Some(rt) = self.runtime.as_mut() else {
+            return Vec::new();
+        };
+        (rt.take_heard_activations().into_iter())
+            .filter_map(|id| {
+                let at = Vec3::from(rt.position(id)?);
+                let entry = self.table.entries.get(&id);
+                let door = entry.filter(|e| e.door);
+                // A door that leads nowhere swings, and is heard so.
+                if door.is_some_and(|e| e.teleport.is_none()) {
+                    return None;
+                }
+                Some((rt.base_of(id)?, at, door.is_some()))
+            })
+            .collect()
+    }
+
     /// The doors that swung since the last call: base, place and whether
     /// they opened.
     pub fn take_door_swings(&mut self) -> Vec<(GlobalFormId, Vec3, bool)> {

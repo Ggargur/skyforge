@@ -3284,7 +3284,8 @@ impl AiDriver {
             // Near actors update every frame, so what they raised is new.
             if near && a.feet().distance(player) <= FOOTSTEP_DISTANCE {
                 let first = self.footsteps.len();
-                for e in anim.raised_events().filter(|e| is_foot_event(e)) {
+                let stroke = |e: &&str| is_foot_event(e) || swim_sound(e).is_some();
+                for e in anim.raised_events().filter(stroke) {
                     // Blended clips raise the same trigger each.
                     let again = self.footsteps[first..].iter().any(|s| s.event == e);
                     if !again && self.footsteps.len() < MAX_FOOTSTEPS {
