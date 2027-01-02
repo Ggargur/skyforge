@@ -687,10 +687,15 @@ impl State {
     /// ([`State::actor_facts`]). A leveled or templated base's own race is
     /// a placeholder.
     fn actor_traits(&mut self, actor: GlobalFormId) -> Option<(Option<GlobalFormId>, bool)> {
-        if actor == self.player
-            && let Some(look) = self.character.look
-        {
-            return Some((Some(look.race), look.female));
+        if actor == self.player {
+            let switched = self.race_switch.race;
+            if let Some(look) = self.character.look {
+                return Some((switched.or(Some(look.race)), look.female));
+            }
+            if switched.is_some() {
+                let female = self.actor_facts(actor).is_some_and(|f| f.female);
+                return Some((switched, female));
+            }
         }
         self.npc_base(actor)?;
         Some(

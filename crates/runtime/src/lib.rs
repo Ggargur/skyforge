@@ -279,9 +279,8 @@
 //!   Falls and traps spare ghosts and the invulnerable too. The quests
 //!   lift these with `Actor.GetLeveledActorBase` (the reference's own base), Alduin's
 //!   ability by its condition `IsAllowedToFly` (`SetAllowFlying`,
-//!   Dragonrend), and the transformation scripts after `SetRace`, which
-//!   changes no race yet and only tells the player the switch is over
-//!   (`OnRaceSwitchComplete`).
+//!   Dragonrend), and the transformation scripts around `SetRace`
+//!   ([`race_switch`]).
 //! - `AllowPCDialogue` overrides the race's "Allow PC Dialogue" flag for
 //!   one reference ([`Runtime::approach`]). `Location.SetCleared` and
 //!   `IsCleared`: the flag, under which the location's cells wait a
@@ -440,6 +439,7 @@ mod bound;
 pub mod breath;
 pub mod cell_resets;
 pub mod character;
+pub mod race_switch;
 mod clearing;
 mod conditions;
 pub mod copies;

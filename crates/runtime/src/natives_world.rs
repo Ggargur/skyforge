@@ -571,18 +571,6 @@ fn can_fly_here(st: &mut State, c: &NativeCall<'_>) -> Res {
     Ok(Value::Bool(space != Some(sky_world::CellSpace::Interior)))
 }
 
-/// `Actor.SetRace`: no actor changes race yet. The player is still told
-/// the switch is over (`OnRaceSwitchComplete`): the transformation scripts
-/// shield the player until then, and on finding the race unchanged they
-/// shut the change down.
-fn set_race(st: &mut State, c: &NativeCall<'_>) -> Res {
-    let actor = this_actor(st, c)?;
-    if actor == st.player {
-        st.commands.push_back(Command::RaceSwitched { actor });
-    }
-    Ok(Value::None)
-}
-
 /// `Actor.AllowPCDialogue`: "overrides the race flag on an actor and
 /// determines if he can talk to the player in dialogue menu"
 /// (`Actor.psc`).
@@ -1268,7 +1256,6 @@ pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
         ("Actor", "GetForcedLandingMarker") => get_forced_landing_marker,
         ("Actor", "IsAllowedToFly") => is_allowed_to_fly,
         ("Actor", "CanFlyHere") => can_fly_here,
-        ("Actor", "SetRace") => set_race,
         ("Actor", "SetGhost") => set_ghost,
         ("Actor", "SetNotShowOnStealthMeter") => set_not_show_on_stealth_meter,
         ("Actor", "AllowPCDialogue") => allow_pc_dialogue,

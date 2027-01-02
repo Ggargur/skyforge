@@ -72,6 +72,7 @@ mod powers;
 mod progression;
 mod quest_runs;
 mod questions;
+mod race_switch;
 mod ragdolls;
 mod resets;
 mod rides;
@@ -178,6 +179,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"PWRS", 1, powers),
     // The last finished run of each quest reset since.
     section!(b"QRUN", 1, quest_runs),
+    // The player's switched race and beast form.
+    section!(b"RCSW", 1, race_switch),
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),

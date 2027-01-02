@@ -433,9 +433,9 @@ impl State {
     /// A form that is not a race changes nothing.
     pub(crate) fn set_player_look(&mut self, look: Look) -> bool {
         let player = self.player;
-        let Some(new) = self.race_info(look.race) else {
+        if self.race_info(look.race).is_none() {
             return false;
-        };
+        }
         let was = self.actor_race(player);
         let female = self.actor_is_female(player).unwrap_or(false);
         if was == Some(look.race) && female == look.female {
@@ -454,6 +454,22 @@ impl State {
         if was == Some(look.race) {
             return true;
         }
+        self.move_race_gifts(was, look.race, true);
+        true
+    }
+
+    /// Takes the player from the race `was` to `to`: its starting values
+    /// (`skills`: the boosts too) and its spells.
+    pub(crate) fn move_race_gifts(
+        &mut self,
+        was: Option<GlobalFormId>,
+        to: GlobalFormId,
+        skills: bool,
+    ) {
+        let player = self.player;
+        let Some(new) = self.race_info(to) else {
+            return;
+        };
         let old = was.and_then(|r| self.race_info(r)).unwrap_or_default();
         let (from, to) = (old.data.unwrap_or_default(), new.data.unwrap_or_default());
         let mut moved = vec![
@@ -466,7 +482,8 @@ impl State {
             ("unarmeddamage", to.unarmed_damage - from.unarmed_damage),
             ("unarmedreach", to.unarmed_reach - from.unarmed_reach),
         ];
-        for (data, sign) in [(from, -1.0), (to, 1.0)] {
+        let boosts = [(from, -1.0), (to, 1.0)];
+        for (data, sign) in boosts.into_iter().filter(|_| skills) {
             for (av, boost) in data.skill_boosts {
                 let at = usize::from(av);
                 if (FIRST_SKILL_AV as usize..FIRST_SKILL_AV as usize + 18).contains(&at) {
@@ -483,11 +500,18 @@ impl State {
             }
         }
         for &s in old.spells.iter().filter(|s| !new.spells.contains(s)) {
-            self.remove_spell(player, s);
+            if skills {
+                self.remove_spell(player, s);
+            } else if self
+                .actor_state(player)
+                .is_some_and(|a| a.spells.remove(&s))
+            {
+                // Its favorite stays: the race comes back.
+                self.dispel_where(player, |e| e.source == s && e.caster == Some(player));
+            }
         }
         for &s in &new.spells {
             self.add_spell(player, s);
         }
-        true
     }
 }

@@ -215,6 +215,12 @@ fn full_save() -> SaveGame {
         leader: f(46),
         event: "IdleExecutionerChop".into(),
     }];
+    // `RCSW`
+    rt.race_switch = sky_runtime::race_switch::RaceSwitch {
+        race: Some(f(66)),
+        worn: vec![f(67)],
+        beast: true,
+    };
     // `CHAR`
     rt.character = sky_runtime::character::Character {
         look: Some(sky_runtime::character::Look {
@@ -755,6 +761,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"PVM_", 1, 30, 0x042a3110292eaa1d),
     (*b"PWRS", 1, 13, 0x1667882ddc1be187),
     (*b"QRUN", 1, 19, 0x07ba8c09cc5df6e4),
+    (*b"RCSW", 1, 10, 0x8e22c85c92ecc2dc),
     (*b"RGDL", 1, 60, 0xd772bef4349378de),
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 42, 0xca02decd94e4f5f9),
