@@ -23,8 +23,18 @@
 //! TODO(unverified): what the original's pick meets on it.
 //!
 //! Statics never activate, but their collision (or triangles) stops the
-//! ray: a reference behind a wall is not picked (#55). A static with
-//! neither known yet does not occlude. The same goes for references the
+//! ray: a reference behind a wall is not picked (#55). One exception: a
+//! static placed at the place and turn of the reference, all but exactly
+//! ([`FRAME_PLACE`], [`FRAME_TURN`]), is the piece it is built into, and
+//! does not hide what lies no deeper than [`FRAME_DEPTH`] under its
+//! surface. The etched tablets on the way to High Hrothgar are such: the
+//! plate that is activated lies behind the collision of the stone it
+//! stands in.
+//! TODO(unverified): how the original's pick reaches them (its settings
+//! name a pick radius, `fActivatePickRadius`).
+//!
+//! A static with neither collision nor triangles known yet does not
+//! occlude. The same goes for references the
 //! player cannot activate: a base without a name (`FULL`), such as the
 //! practice dummies or an unnamed activator ([`PickRole::Occlude`]).
 //! Water (an activator with a water type) and trigger volumes are not
@@ -53,6 +63,21 @@ use crate::sink::SceneSink;
 /// How far behind a static surface a target still counts as reached, in
 /// units: a door set flush into its frame is not hidden by the frame.
 pub const OCCLUSION_TOLERANCE: f32 = 1.0;
+
+/// How far under the surface of the static it is built into a reference is
+/// still reached, in units: twice the default of the original's
+/// `fActivatePickRadius`, 16 (Step Mods wiki, "Guide:Skyrim INI/Interface").
+/// TODO(unverified): the original's rule.
+pub const FRAME_DEPTH: f32 = 32.0;
+
+/// How far from the static's place, in units along each axis, and from its
+/// turn, in each component of the axes, a reference built into it may
+/// stand: the plate of the second tablet on the way to High Hrothgar
+/// (000B830F) is 2.6 units and 0.025 radians off its stone.
+/// TODO(unverified): the original's rule.
+pub const FRAME_PLACE: f32 = 4.0;
+/// See [`FRAME_PLACE`].
+pub const FRAME_TURN: f32 = 0.05;
 
 /// How far the activate key reaches, in units, when the load order does
 /// not set `fActivatePickLength`: the engine's default for that setting
@@ -159,8 +184,8 @@ pub fn first<'a>(
     collision: &dyn CollisionRays,
 ) -> Option<(GlobalFormId, f32)> {
     let dir = dir.try_normalize()?;
-    let mut best: Option<(GlobalFormId, f32)> = None;
-    let mut wall = f32::INFINITY;
+    let mut best: Option<(GlobalFormId, f32, Mat4)> = None;
+    let mut wall = Wall::default();
     for c in candidates {
         if c.role == PickRole::Ignore {
             continue;
@@ -176,11 +201,11 @@ pub fn first<'a>(
                 continue;
             };
             if activatable {
-                if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
-                    best = Some((c.id, t));
+                if t <= reach && best.is_none_or(|(_, bt, _)| t < bt) {
+                    best = Some((c.id, t, c.transform));
                 }
             } else {
-                wall = wall.min(t);
+                wall.add(t, c.transform);
             }
             continue;
         }
@@ -188,8 +213,8 @@ pub fn first<'a>(
         if c.role == PickRole::Talker
             && let Some(t) = scene.hidden_hit(c.model, &c.transform, origin, dir)
         {
-            if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
-                best = Some((c.id, t));
+            if t <= reach && best.is_none_or(|(_, bt, _)| t < bt) {
+                best = Some((c.id, t, c.transform));
             }
             continue;
         }
@@ -215,22 +240,67 @@ pub fn first<'a>(
                     None => continue,
                 }
             };
-            if t <= reach && best.is_none_or(|(_, bt)| t < bt) {
-                best = Some((c.id, t));
+            if t <= reach && best.is_none_or(|(_, bt, _)| t < bt) {
+                best = Some((c.id, t, c.transform));
             }
         } else {
             let Some((near, _)) = ray_box(origin, dir, &b) else {
                 continue;
             };
-            if near > reach || near > wall {
+            if near > reach || near > wall.t {
                 continue;
             }
             if let Some(t) = scene.ray_hit(c.model, &c.transform, origin, dir) {
-                wall = wall.min(t);
+                wall.add(t, c.transform);
             }
         }
     }
-    best.filter(|&(_, t)| t <= wall + OCCLUSION_TOLERANCE)
+    best.filter(|&(_, t, at)| !wall.hides(t, at))
+        .map(|(id, t, _)| (id, t))
+}
+
+/// The nearest static surface on the ray and where that static is placed.
+/// What else the ray meets behind it is left out, also for a reference
+/// built into it: the mountain reaches into the stone of the first etched
+/// tablet, between the stone's surface and the plate.
+struct Wall {
+    t: f32,
+    at: Mat4,
+}
+
+impl Default for Wall {
+    fn default() -> Self {
+        Self {
+            t: f32::INFINITY,
+            at: Mat4::ZERO,
+        }
+    }
+}
+
+impl Wall {
+    fn add(&mut self, t: f32, at: Mat4) {
+        if t < self.t {
+            *self = Self { t, at };
+        }
+    }
+
+    /// Whether it hides a reference placed at `at` and met at `t`.
+    fn hides(&self, t: f32, at: Mat4) -> bool {
+        let depth = if built_into(at, self.at) {
+            FRAME_DEPTH
+        } else {
+            OCCLUSION_TOLERANCE
+        };
+        t > self.t + depth
+    }
+}
+
+/// Whether what is placed at `at` is built into the static at `frame`.
+fn built_into(at: Mat4, frame: Mat4) -> bool {
+    at.w_axis.abs_diff_eq(frame.w_axis, FRAME_PLACE)
+        && at.x_axis.abs_diff_eq(frame.x_axis, FRAME_TURN)
+        && at.y_axis.abs_diff_eq(frame.y_axis, FRAME_TURN)
+        && at.z_axis.abs_diff_eq(frame.z_axis, FRAME_TURN)
 }
 
 /// The candidate hit first within `reach`, with its distance; ties go to
@@ -348,6 +418,35 @@ mod tests {
         // A wall behind it does not.
         let rays = Rays(HashMap::from([(1, Some(130.0)), (9, Some(300.0))]));
         assert_eq!(pick(vec![cand(1, true), wall], &rays).map(|r| r.0), Some(1));
+    }
+
+    #[test]
+    fn a_static_does_not_hide_what_is_built_into_it() {
+        // An etched tablet's plate, 18 units under its stone's surface.
+        let rays = Rays(HashMap::from([(1, Some(75.0)), (9, Some(57.0))]));
+        let (plate, stone) = (cand(1, true), cand(9, false));
+        assert_eq!(
+            pick(vec![plate, stone], &rays).map(|r| r.0),
+            Some(1),
+            "in its stone"
+        );
+        // The second tablet's is a little off its stone's place and turn.
+        let mut off = stone;
+        off.transform =
+            Mat4::from_translation(Vec3::new(102.6, -0.6, 0.0)) * Mat4::from_rotation_z(0.025);
+        assert_eq!(pick(vec![plate, off], &rays).map(|r| r.0), Some(1));
+        // A static in front of the stone still hides it.
+        let rays = Rays(HashMap::from([
+            (1, Some(75.0)),
+            (9, Some(57.0)),
+            (8, Some(30.0)),
+        ]));
+        let mut front = cand(8, false);
+        front.transform = Mat4::from_translation(Vec3::new(30.0, 0.0, 0.0));
+        assert_eq!(pick(vec![plate, front, stone], &rays), None);
+        // Deeper in the stone than that it is hidden.
+        let rays = Rays(HashMap::from([(1, Some(160.0)), (9, Some(57.0))]));
+        assert_eq!(pick(vec![plate, stone], &rays), None);
     }
 
     #[test]
