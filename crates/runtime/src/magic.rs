@@ -70,7 +70,7 @@
 //!   (UESP "Skyrim:Ward"). TODO(unverified): that the 90 is the whole
 //!   arc and not the half on each side; the direction is where the caster
 //!   stands, not the path of a projectile or the middle of a blast.
-//! - **Reanimate**: on a corpse only, see [`crate::reanimate`].
+//! - **Reanimate**: on a corpse only, see `reanimate.rs`.
 //! - **Banish**, **Command Summoned**: events for the game, which knows
 //!   the summons; the level cap applies.
 //! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.

@@ -59,7 +59,8 @@ impl State {
 }
 
 impl Runtime {
-    /// See [`State::break_invisibility`].
+    /// Ends the invisibility on `actor`: it activated, attacked or used
+    /// magic.
     pub fn break_invisibility(&mut self, actor: GlobalFormId) {
         crate::natives::lock(&self.shared).break_invisibility(actor);
     }
