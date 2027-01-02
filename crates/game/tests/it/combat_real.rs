@@ -3059,7 +3059,10 @@ fn a_block_or_a_shout_ends_the_player_s_swing() {
     }
     let shout = f.rt.find_shout("UnrelentingForceShout").expect("SHOU");
     assert!(f.rt.unlock_word(shout.words[0].word.expect("a word")));
-    assert!(f.rt.actor_shouts(me).contains(&shout.id), "had with the word");
+    assert!(
+        f.rt.actor_shouts(me).contains(&shout.id),
+        "had with the word"
+    );
     assert!(f.rt.equip_shout(me, shout.id));
     let drawn = Hands { right: 6, left: 0 };
     let (blows, lasted) = interrupted(&mut f, drawn, false, 0.1, |f| {
