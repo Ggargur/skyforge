@@ -447,7 +447,7 @@ impl<A: AudioOut> Session<A> {
         let lines: Vec<_> = talk.into_iter().chain(scripted).collect();
         for c in lines {
             for line in c.settle() {
-                rt.dialogue_line_ended(&line);
+                rt.dialogue_line_settled(&line);
             }
         }
     }
@@ -630,7 +630,9 @@ impl<A: AudioOut> Session<A> {
                             audio.stop_speech(v);
                         }
                     }
-                    Step::Ended(line) => rt.dialogue_line_ended(&line),
+                    Step::Ended(line) => {
+                        rt.dialogue_line_ended(&line);
+                    }
                     Step::Topics | Step::Close => {}
                 }
             }
@@ -818,6 +820,8 @@ impl<A: AudioOut> Session<A> {
                 talk.conversation.voice_failed();
             }
         }
+        // A line's end brought more to say: no topics yet.
+        let mut followed = false;
         for step in talk.conversation.update(dt) {
             match step {
                 Step::Say {
@@ -860,7 +864,14 @@ impl<A: AudioOut> Session<A> {
                         audio.stop_speech(v);
                     }
                 }
-                Step::Ended(line) => rt.dialogue_line_ended(&line),
+                Step::Ended(line) => {
+                    let next = rt.dialogue_line_ended(&line);
+                    if !next.is_empty() && !talk.conversation.is_leaving() {
+                        followed = true;
+                        talk.conversation.say(dialogue::spoken(rt, names, next));
+                    }
+                }
+                Step::Topics if followed => {}
                 Step::Topics => {
                     talk.choices = rt.dialogue_topics(speaker);
                     let topics = dialogue::menu_topics(rt, names, &talk.choices);

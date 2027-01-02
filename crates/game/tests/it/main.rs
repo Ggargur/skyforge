@@ -113,6 +113,7 @@ mod live_real;
 mod loading_screen;
 mod loads;
 mod local_map;
+mod malborn_real;
 mod lockpicking_real;
 mod locomotion_real;
 mod lod_real;
