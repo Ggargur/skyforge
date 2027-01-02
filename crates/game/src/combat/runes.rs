@@ -85,11 +85,14 @@ struct One {
 pub(super) struct Runes {
     list: Vec<One>,
     made: u64,
+    /// A loaded save's, until the player is in the space they lie in.
+    loaded: Vec<RuneState>,
 }
 
 impl Runes {
     pub(super) fn clear(&mut self) {
         self.list.clear();
+        self.loaded.clear();
     }
 
     /// Lays a rune, its caster's earlier one going.
@@ -204,9 +207,22 @@ impl Combat {
         self.runes.list.iter().map(|r| r.state).collect()
     }
 
-    /// Lays a loaded save's runes. Call after [`Combat::loaded`].
-    pub fn restore_runes(&mut self, states: &[RuneState]) {
-        for &s in states.iter().take(MAX_RUNES) {
+    /// Keeps a loaded save's runes until the player arrives where it was
+    /// saved ([`Combat::arrived`]). Call after [`Combat::loaded`].
+    pub fn restore_runes(&mut self, mut states: Vec<RuneState>) {
+        states.truncate(MAX_RUNES);
+        self.runes.loaded = states;
+    }
+
+    /// The player arrived, in another space if `switched`, on a load's
+    /// trip if `load`: the arrows, runes and the rest of the space left go
+    /// ([`Combat::drop_arrows`]), and the loaded save's runes are laid.
+    pub fn arrived(&mut self, switched: bool, load: bool) {
+        let loaded = std::mem::take(&mut self.runes.loaded);
+        if switched {
+            self.drop_arrows();
+        }
+        for s in loaded.into_iter().filter(|_| load) {
             self.runes.add(s);
         }
     }

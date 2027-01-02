@@ -511,9 +511,9 @@ the surface, the decal of its texture set (`DecalRuneFire`, 169 units). One rune
 
 It goes off as the `PROJ`'s `EXPL` (radius 320 units) when an enemy comes
 within the proximity, or when a spell flies into it. Those the explosion
-reaches also get the spell's effects, its caster excepted (UESP
-"Skyrim:Rune (effect)"). The caster's summons and, for the player's, its
-followers do not set it off. An enemy is one that fights the caster or is
+reaches also get the spell's effects, its caster excepted
+(TODO(unverified)). The caster's summons and, for the player's, its
+followers do not set it off (UESP "Skyrim:Rune (effect)"). An enemy is one that fights the caster or is
 fought by it, and for the player also one that attacks it on sight
 (TODO(unverified): the original's test).
 

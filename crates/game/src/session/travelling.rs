@@ -37,6 +37,7 @@ impl<A: AudioOut> Session<A> {
     /// colour switch to the destination's (a door within the space only
     /// moves the camera).
     pub(super) fn arrive(&mut self, a: Arrival) {
+        let load = self.saves.flow.on_load_trip();
         let autosave = self.saves.flow.arrived();
         let journey = self.play.journey.take();
         self.forget_furniture();
@@ -59,12 +60,13 @@ impl<A: AudioOut> Session<A> {
         self.saves.settled = 0;
         // The blood and sprays stay with the space left behind.
         self.hit_effects.arrived(a.switched);
-        // So do the arrows, the spell art and the hit shaders.
-        if a.switched
-            && let Some(ai) = self.ai.as_mut()
-        {
-            ai.driver.combat.drop_arrows();
-            ai.spell_fx.forget();
+        // So do the arrows, the spell art and the hit shaders; a loaded
+        // save's runes lie where he arrives.
+        if let Some(ai) = self.ai.as_mut() {
+            ai.driver.combat.arrived(a.switched, load);
+            if a.switched {
+                ai.spell_fx.forget();
+            }
         }
         if !a.switched {
             eprintln!("door: moved within {:?}", a.space);

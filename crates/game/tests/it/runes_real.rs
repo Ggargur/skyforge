@@ -54,4 +54,12 @@ fn a_fire_rune_lies_on_the_floor_and_is_kept_by_a_save() {
     r.quickload();
     r.wait(60);
     assert_eq!(lying(&r), 1);
+    // Loaded from another space too, as from the main menu.
+    let hall = r.session.space();
+    r.console("coc RiverwoodSleepingGiantInn");
+    r.until("the inn", 180, |s, _| s.space() != hall && s.stands());
+    assert_eq!(lying(&r), 0);
+    r.quickload();
+    r.wait(60);
+    assert_eq!(lying(&r), 1);
 }
