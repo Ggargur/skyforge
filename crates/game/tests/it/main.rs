@@ -90,6 +90,7 @@ mod item_hands_real;
 mod item_menus_real;
 mod item_view_real;
 mod jail;
+mod jarl_reward_real;
 mod jail_real;
 mod journal;
 mod journal_real;
