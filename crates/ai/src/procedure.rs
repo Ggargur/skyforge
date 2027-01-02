@@ -1864,13 +1864,18 @@ mod tests {
     #[test]
     fn a_patrol_starting_in_another_space_walks_to_the_way_there() {
         let mut sim = Sim::new(Vec3::ZERO);
-        sim.links.0.insert(gid(10), (Vec3::new(5000.0, 0.0, 0.0), None));
+        sim.links
+            .0
+            .insert(gid(10), (Vec3::new(5000.0, 0.0, 0.0), None));
         sim.links.2.push(gid(10));
         sim.place_ref = Some(gid(10));
         let mut p = Procedure::new(ProcedureKind::Patrol);
         let door = Vec3::new(300.0, 0.0, 0.0);
         let o = sim.tick(&mut p, Some(door), 0.0, None);
-        assert!(matches!(o, Order::Go { goal, .. } if goal.distance(door) < 1.0), "{o:?}");
+        assert!(
+            matches!(o, Order::Go { goal, .. } if goal.distance(door) < 1.0),
+            "{o:?}"
+        );
         assert!(p.patrol.is_none() && !p.patrol_over());
     }
 
