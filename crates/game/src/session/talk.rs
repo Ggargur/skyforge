@@ -430,14 +430,22 @@ impl<A: AudioOut> Session<A> {
 
     /// Runs the end fragments of the lines being said (the player's
     /// conversation, a scene's, a script's), ahead of their end: a save
-    /// keeps no line to run them after a load.
+    /// keeps no line to run them after a load. One that is said again
+    /// after the load ([`Runtime::said_again_after_load`]) runs its own
+    /// then.
     pub(super) fn settle_lines(&mut self) {
         let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) else {
             return;
         };
         let talk = self.talk.as_mut().map(|t| &mut t.conversation);
-        let scripted = self.scripted.iter_mut().map(|s| &mut s.conversation);
-        for c in talk.into_iter().chain(scripted) {
+        let scripted = self.scripted.iter_mut().filter_map(|s| {
+            let first = s.conversation.unsaid().first().map(|l| l.info);
+            let again =
+                s.free.is_none() && first.is_some_and(|i| rt.said_again_after_load(s.id, i));
+            (!again).then_some(&mut s.conversation)
+        });
+        let lines: Vec<_> = talk.into_iter().chain(scripted).collect();
+        for c in lines {
             for line in c.settle() {
                 rt.dialogue_line_ended(&line);
             }

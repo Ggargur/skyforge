@@ -84,3 +84,34 @@ fn a_second_move_asked_while_the_first_loads_is_made() {
     let shop = SpaceKey::Interior(shop.expect("the shop"));
     r.until("the shop", 120, |s, _| s.space() == shop && s.stands());
 }
+
+/// Delphine's and Orgnar's talk in the Sleeping Giant, whose last line
+/// (`000BCAF3`, not Say Once) sets stage 20 when it ends.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_save_mid_scene_leaves_a_repeatable_line_to_end_after_the_load() {
+    const SCENE: GlobalFormId = GlobalFormId(0x000B_CF05);
+    const LAST: GlobalFormId = GlobalFormId(0x000B_CAF3);
+    const QUEST: GlobalFormId = GlobalFormId(0x0004_5486);
+    let place = Place::Cell("RiverwoodSleepingGiantInn");
+    let Some(mut r) = start(place, |_| {}) else {
+        return;
+    };
+    r.console("tgm");
+    r.wait(120);
+    let stage = |r: &mut Headless| r.console("getstage DialogueRiverwood_Revised");
+    let scene = ObjRef::new(form_handle(SCENE), "Scene");
+    rt(&mut r).vm_mut().call_method(scene, "ForceStart", vec![]);
+    r.until("the last line", 180, |s, _| {
+        s.runtime().is_some_and(|rt| rt.dialogue_said(LAST))
+    });
+    r.quicksave();
+    // (10 is the scene's own phase fragment.)
+    assert_eq!(stage(&mut r), "GetStage >> 10", "run ahead of the load");
+    r.quickload();
+    r.until("its end fragment", 120, |s, _| {
+        s.runtime_mut()
+            .and_then(|rt| rt.quest(QUEST).map(|q| q.stage))
+            == Some(20)
+    });
+}

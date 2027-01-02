@@ -18,8 +18,10 @@
 //! only when left before it appeared (UESP "Skyrim:Conjure",
 //! <https://en.uesp.net/wiki/Skyrim:Conjure>). Anyone else's summon torn
 //! down with its cell is taken out of the game, so that it no longer
-//! counts. TODO(unverified): load doors walked on foot, and what becomes
-//! of another caster's.
+//! counts; a teammate told to wait, or that does not follow, is anyone
+//! else. One thrown down that got up runs again where it lies.
+//! TODO(unverified): load doors walked on foot, and what becomes of
+//! another caster's.
 //!
 //! One told to wait (`WaitingForPlayer`), dead, disabled, down or in a
 //! scene stays where it is. Without a teammate this does nothing.
@@ -35,7 +37,7 @@ use sky_physics::CollisionWorld;
 use sky_runtime::Runtime;
 use sky_world::World;
 
-use super::{LiveAi, Place, angle_of_yaw, cell_at, put, space_now, still};
+use super::{LiveAi, Place, angle_of_yaw, cell_at, put, space_now, still, yaw_of};
 use crate::scripts::ScriptHost;
 use crate::travel::SpaceKey;
 
@@ -150,6 +152,7 @@ impl LiveAi {
         host: Option<&mut ScriptHost>,
         collision: Option<&CollisionWorld>,
         player: Vec3,
+        time: &GameTime,
         ground_ready: &dyn Fn(Vec3) -> bool,
     ) {
         let (Some(h), Some(here)) = (host, self.here) else {
@@ -168,7 +171,30 @@ impl LiveAi {
                 continue;
             }
             let running = self.driver.ai.actor(id).map(|a| a.feet());
-            let theirs = s.caster == rt.player() || rt.player_teammates().contains(&s.caster);
+            // Thrown down and got up (`get_up` runs only those it has
+            // read): its cell still shows it.
+            if running.is_none()
+                && !s.raised
+                && space_now(world, rt, id) == Some(here)
+                && let Some(cell) = h.cell_of(id)
+                && let Some(&key) = self.active.get(&cell)
+                && let Some(p) = rt.placement(id)
+                && let Some(base) = rt.base_of(id)
+            {
+                let (at, yaw) = (Vec3::from(p.position), yaw_of(p.angle));
+                h.leave(id);
+                self.written.remove(&id);
+                let shown = (cell, key);
+                if !self.show_summon(world, h, id, (base, s.caster), shown, at, yaw, None) {
+                    self.driver.combat.dismiss(id);
+                }
+                continue;
+            }
+            // A teammate's comes only if the teammate does.
+            let theirs = s.caster == rt.player()
+                || rt.player_teammates().contains(&s.caster)
+                    && !rt.is_waiting_for_player(s.caster)
+                    && self.following(rt, s.caster, time) != Some(false);
             if !theirs {
                 if running.is_none() && !s.raised {
                     self.driver.combat.dismiss(id);
@@ -276,9 +302,6 @@ impl LiveAi {
                 put(world, rt, id, here, spot, yaw, cell);
             }
             self.driver.ai.teleport(id, spot);
-            if let Some(c) = cell {
-                self.driver.ai.set_cell(id, c);
-            }
             self.away.remove(&id);
         } else {
             let place = Place {

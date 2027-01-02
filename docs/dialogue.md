@@ -108,7 +108,9 @@ talking activator with nothing to meet is met on the shapes its model hides
   line is cut, its end fragment runs, the menu closes and its face and head are let go);
   a scripted line of a dead speaker ends the same way. So does a speaker drawn into a fight
   it was not in when the talk began, the arresting guard aside (`TODO(unverified)`). A save
-  runs the end fragments of every line being said, as it keeps none of them. A talk a
+  runs the end fragments of the lines being said, as it keeps no line, except a scene's
+  or a package's that is said again after the load (neither Say Once nor with "Hours Until
+  Reset"), which runs its own then. A talk a
   script opens from beyond `TALK_RANGE` counts walking away from where it began. The
   player's death ends both kinds,
   and the scripts waiting for a line go on; a load drops them for its snapshot to wake.

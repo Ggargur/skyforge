@@ -187,6 +187,49 @@ fn a_hireling_follows_through_a_door_and_a_fast_travel() {
     assert_eq!(rt.alias_ref(DIALOGUE_FOLLOWER, 0), None);
 }
 
+/// Walking on outdoors, she is drawn however far the cell she was first
+/// shown in is left behind (#661: 19).
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_hireling_stays_drawn_as_the_cells_behind_her_unload() {
+    const WATCHTOWER_MARKER: GlobalFormId = GlobalFormId(0x000D_B889);
+    let Ok(data) = std::env::var("SKYRIM_DATA") else {
+        eprintln!("SKYRIM_DATA not set; skipping");
+        return;
+    };
+    let data = PathBuf::from(data);
+    let cell =
+        sky_game::setup::load_cell(&data, None, None, "WhiterunDrunkenHuntsman").expect("the inn");
+    let jenassa = hireling(&cell);
+    let mut r = start(cell);
+    r.console("tgm");
+    let rt = r.session.runtime_mut().expect("runtime");
+    let quest = ObjRef::new(form_handle(DIALOGUE_FOLLOWER), "DialogueFollowerScript");
+    let her = ObjRef::new(form_handle(jenassa), "Actor");
+    rt.vm_mut()
+        .call_method(quest, "SetFollower", vec![Value::Object(her)]);
+    wait(&mut r, 30);
+
+    let key = sky_game::adapt::actor_key(jenassa);
+    // The marker, then 4300 units farther west each time: cells go at
+    // distance 4.
+    for step in 0..9 {
+        let rt = r.session.runtime_mut().expect("runtime");
+        let object = |id| ObjRef::new(form_handle(id), "ObjectReference");
+        let player = rt.player();
+        let args = vec![
+            Value::Object(object(WATCHTOWER_MARKER)),
+            Value::Float(-4300.0 * step as f32),
+            Value::Float(0.0),
+            Value::Float(50.0),
+            Value::Bool(false),
+        ];
+        rt.vm_mut().call_method(object(player), "MoveTo", args);
+        wait(&mut r, 400);
+        assert_eq!(r.scene.count(&key), 1, "move {step}");
+    }
+}
+
 /// The trade line of the vanilla dialogue opens her things; she wears the
 /// armor and holds the sword she is given, over a cell left and entered,
 /// and takes off what is taken back. She keeps her own armor.

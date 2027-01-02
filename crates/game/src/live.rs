@@ -1736,6 +1736,7 @@ impl LiveAi {
                 host.as_deref_mut(),
                 collision.as_deref(),
                 player,
+                &time,
                 ground_ready,
             );
             if std::mem::take(&mut self.dirty) {
@@ -1773,6 +1774,7 @@ impl LiveAi {
             self.ragdolls(host.as_deref_mut(), collision.as_deref_mut(), dt);
             self.bring_summons(world, host.as_deref_mut(), here, dt);
             self.write_back(world, host.as_deref_mut());
+            self.keep_cells(host.as_deref_mut());
             stats.moved += self.leave_for_elsewhere(world, host.as_deref_mut(), player);
             noted("ai elsewhere", 0, || {
                 stats.moved += self.offscreen(world, host.as_deref_mut(), &time, player);
@@ -2568,7 +2570,9 @@ impl LiveAi {
                         .zip(player)
                         .is_some_and(|((p, ..), player)| p.leads(player))
                 });
-                if guides || was_away {
+                // (One running already walked on from here and its cell
+                // is read again.)
+                if guides || was_away || self.driver.ai.actor(id).is_some() {
                     run.push(a);
                     continue;
                 }
@@ -3263,7 +3267,6 @@ impl LiveAi {
             Some(SpaceKey::Exterior(ws)) => Some(ws),
             _ => None,
         };
-        let mut entered = Vec::new();
         for a in self.driver.ai.actors() {
             let (feet, yaw) = (a.feet(), a.yaw());
             // No change of location is told of one in the air until it
@@ -3283,10 +3286,6 @@ impl LiveAi {
                 _ => None,
             };
             let angle = angle_of_yaw(yaw);
-            // (One that walked off the shown cells stays with the last.)
-            if let Some(c) = cell.filter(|c| self.active.contains_key(c)) {
-                entered.push((a.reference, c));
-            }
             let cell = cell.filter(|&c| rt.parent_cell(a.reference) != Some(c));
             // The first write places it: it was nowhere before.
             match (cell, last) {
@@ -3296,8 +3295,37 @@ impl LiveAi {
             };
             self.written.insert(a.reference, (feet, yaw, grid));
         }
-        for (id, cell) in entered {
+    }
+
+    /// A running actor goes with the cell it is in. The host's list (what
+    /// is drawn), the AI's cell and [`Away::cell`] change together, or the
+    /// one that unloads takes only part of it. The host refuses while a
+    /// cell loads (asked again next frame) and lists it at home again when
+    /// that one reloads, so this is looked at every frame.
+    fn keep_cells(&mut self, host: Option<&mut ScriptHost>) {
+        let Some(h) = host else {
+            return;
+        };
+        let outdoors = matches!(self.here, Some(SpaceKey::Exterior(_)));
+        let mut moved = Vec::new();
+        for a in self.driver.ai.actors() {
+            let key = CellKey::Grid(grid_of(a.feet().truncate()));
+            // (One that walked off the shown cells stays with the last.)
+            if outdoors && self.active.values().any(|k| *k == key) {
+                h.carry(a.reference, key);
+            }
+            let listed = h.cell_of(a.reference);
+            if let Some(c) = listed.filter(|c| self.active.contains_key(c))
+                && a.cell != Some(c)
+            {
+                moved.push((a.reference, c));
+            }
+        }
+        for (id, cell) in moved {
             self.driver.ai.set_cell(id, cell);
+            if let Some(w) = self.away.get_mut(&id) {
+                w.cell = Some(cell);
+            }
         }
     }
 
