@@ -279,7 +279,7 @@ and its `MGEF`'s, the level cap of calm, fear and frenzy, and resistance.
 | Archetype | What it does |
 |---|---|
 | Value Modifier, Dual Value Modifier | With the "recover" flag: changes the actor value while it lasts (fortify, resist, weakness). Without: deals or restores the magnitude once, or every second of its duration |
-| Peak Value Modifier | Like a recovering modifier, but only the largest on a value counts (Oakflesh under Stoneflesh) |
+| Peak Value Modifier | Like a recovering modifier, but of those of one keyword on a value only the largest counts (Oakflesh under Stoneflesh); the others add up (CK wiki "Magic Effect") |
 | Absorb | Damage that the caster receives |
 | Paralysis | The actor stands still and does nothing. A paralysed player cannot move, attack or cast |
 | Calm | The actor stops fighting |
@@ -315,6 +315,24 @@ its `MGEF` names (fire, frost, shock, poison, magic), and for the elements
 again by `1 − MagicResist / 100`. The player's resistances count for at most
 `fPlayerMaxResistance` (85). A negative resistance is a weakness and raises
 the effect. Difficulty scales spell damage like weapon damage.
+
+### Spell absorption
+
+`AbsorbChance` (the Atronach Stone, Dragonskin, the Atronach perk) is the
+chance that a hostile or detrimental item from someone else does nothing, a
+disease or a poison too; a spell absorbed gives its base cost in magicka
+(UESP "Skyrim:Spell Absorption").
+
+### Diseases and poisons
+
+A race's attack may carry a spell (`RACE` `ATKD`; CK wiki "Race"), put on
+whoever the attack hits: a wolf's Rockjoint, a frostbite spider's poison, a
+dragon's tail. The chance to catch a disease is the record's own
+(`GetRandomPercent` on its `MGEF`; CK wiki "Creating a Disease Spell"), and
+`DiseaseResist` is the chance of not catching it at all (UESP "Skyrim:Resist
+Disease"). One already had is not caught again, and its conditions are not
+asked again. The player is told (`sContractedDisease`). The Cure Disease and
+Cure Poison archetypes end every disease or poison on their target.
 
 ## Shouts
 

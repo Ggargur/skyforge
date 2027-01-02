@@ -208,6 +208,19 @@ impl<A: AudioOut> Session<A> {
             // Without string tables, the setting's name.
             self.notify(text.as_deref().unwrap_or(name));
         }
+        for (name, form) in m.settings_of {
+            let names = self.names.as_ref();
+            let text = names.and_then(|n| n.setting_texts(&self.world, &[name]).pop().flatten());
+            let of = names.and_then(|n| n.full(&self.world, form));
+            let (Some(text), Some(of)) = (text, of) else {
+                self.notify(name);
+                continue;
+            };
+            // The masters' `sContractedDisease` has no `%s`: the name
+            // follows it. TODO(unverified): what the original puts between
+            // and after them.
+            self.notify(&format!("{} {of}", text.trim_end()));
+        }
         for request in m.help {
             self.help_request(request);
         }

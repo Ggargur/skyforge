@@ -53,7 +53,10 @@ fn a_bandit_mage_readies_charges_and_throws_firebolt_by_its_graph() {
             break;
         }
     }
-    assert!(swung && equipped, "swung {swung}, after the equip {equipped}");
+    assert!(
+        swung && equipped,
+        "swung {swung}, after the equip {equipped}"
+    );
     let a = f.driver.animator(bandit).expect("graph");
     assert_eq!(a.variable("bWantCastRight"), Some(0.0));
     assert_ne!(a.variable("iRightHandType"), Some(9.0));

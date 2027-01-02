@@ -105,12 +105,7 @@ impl Hazards {
     /// Effect": owned by the caster, so it only hits enemies).
     /// TODO(unverified): its spell is not scaled with the effect's
     /// magnitude, as the page says the original scales it.
-    pub(super) fn add_owned(
-        &mut self,
-        base: GlobalFormId,
-        at: Vec3,
-        owner: Option<GlobalFormId>,
-    ) {
+    pub(super) fn add_owned(&mut self, base: GlobalFormId, at: Vec3, owner: Option<GlobalFormId>) {
         let before = self.made;
         self.add(base, at, (owner, owner), None);
         if self.made > before

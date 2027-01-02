@@ -43,6 +43,13 @@
 //! TODO(unverified): which effects magic resistance covers besides the
 //! elemental ones, and the shortening.
 //!
+//! **Diseases** (a `SPEL` of type Disease, on a race's attack, among
+//! others): caught once; the target's `DiseaseResist` is the chance of not
+//! catching it, and the effects' `GetRandomPercent` conditions are the
+//! record's chance, not asked again once caught. The player is told
+//! (`sContractedDisease`). Cure Disease and Cure Poison end every disease
+//! or poison.
+//!
 //! What an effect then does follows its archetype:
 //!
 //! - **Value Modifier**, **Dual Value Modifier**, **Absorb**: with the
@@ -53,7 +60,8 @@
 //!   stamina). A dual one does the same to its second value at its
 //!   weight. An absorb gives the caster what it took.
 //! - **Peak Value Modifier**: like a recovering modifier, but of several
-//!   on one value only the largest counts.
+//!   of one keyword (the `MGEF`'s associated form) on one value only the
+//!   largest counts; the others add up (CK wiki "Magic Effect").
 //! - **Paralysis**, **Calm**, **Demoralize** (fear), **Frenzy**,
 //!   **Light**, **Cloak**, **Summon Creature**: the game reads them from
 //!   [`Runtime::magic_flags`](crate::Runtime::magic_flags), [`Runtime::cloaks`](crate::Runtime::cloaks) and the events.
@@ -122,7 +130,7 @@ use crate::actor_values::{HEALTH, HitOutcome, MAGICKA};
 pub use crate::bound::BoundWeapon;
 use crate::reanimate::Raised;
 use crate::scripts::ScriptAttach;
-use crate::state::{Command, State};
+use crate::state::{Command, Message, State};
 
 /// Seconds between checks of the conditions of the effects on actors.
 /// TODO(unverified): see the module docs.
@@ -273,6 +281,9 @@ pub struct EffectDef {
     pub enchant_art: Option<GlobalFormId>,
     /// The `IPDS` of where it lands.
     pub impact_data: Option<GlobalFormId>,
+    /// `DATA` perk: the actor has it while the effect is on it (the
+    /// standing stones' perks; xEdit "Perk to Apply").
+    pub perk: Option<GlobalFormId>,
     /// What a dual cast shows in its place ([`DualCast`]).
     pub dual: Option<DualCast>,
     /// The scale its projectile and explosion are drawn at (1 but in a
@@ -512,6 +523,10 @@ pub struct MagicItem {
 pub const CREATED_ITEM_WEIGHT: f32 = 0.5;
 
 impl MagicItem {
+    pub(crate) fn is_disease(&self) -> bool {
+        self.kind == MagicKind::Spell && self.spell_type == spell_type::DISEASE
+    }
+
     pub(crate) fn is_ability(&self) -> bool {
         self.kind == MagicKind::Spell && self.spell_type == spell_type::ABILITY
     }
@@ -1210,6 +1225,7 @@ impl State {
                 enchant_shader: res(d.enchant_shader),
                 enchant_art: res(d.enchant_art),
                 impact_data: res(d.impact_data),
+                perk: res(d.perk),
                 dual: res(d.dual_casting_art).and_then(|dual| {
                     // The `DUAL` is a record of its own.
                     let r = world.with_record(dual, |i, b| {
@@ -2206,6 +2222,10 @@ impl State {
                 let Some(item) = self.magic_item(source) else {
                     continue;
                 };
+                // A disease's conditions were the roll to catch it.
+                if item.is_disease() {
+                    continue;
+                }
                 let Some(ie) = item.effects.get(usize::from(index)) else {
                     continue;
                 };
@@ -2246,6 +2266,28 @@ impl State {
             return out;
         }
         let ability = c.item.kind == MagicKind::Spell && c.item.spell_type == spell_type::ABILITY;
+        if self.absorbs(&c) {
+            out.kept_off += 1;
+            return out;
+        }
+        // A disease is had or not: one had already is not caught again,
+        // and Resist Disease is the chance of not catching it (UESP
+        // "Skyrim:Resist Disease"). Its effects' own conditions are the
+        // records' chance (`GetRandomPercent`; CK wiki "Creating a
+        // Disease Spell").
+        let disease = c.item.is_disease();
+        if disease {
+            let resist = self.av_get(c.target, "diseaseresist").unwrap_or(0.0);
+            if self
+                .active_effects(c.target)
+                .iter()
+                .any(|o| o.source == c.item.id)
+                || ((self.next_random() % 100) as f32) < resist
+            {
+                out.kept_off += 1;
+                return out;
+            }
+        }
         if !ability {
             self.ensure_abilities(c.target);
         }
@@ -2363,6 +2405,14 @@ impl State {
             } else {
                 None
             };
+            // The two cures (`MGEF` archetypes 3 and 29): every disease,
+            // every poison on the target ends.
+            if matches!(
+                def.archetype,
+                archetype::CURE_DISEASE | archetype::CURE_POISON
+            ) {
+                self.cure(c.target, def.archetype);
+            }
             let fresh = self.put_effect(
                 c.target,
                 ActiveEffect {
@@ -2509,10 +2559,62 @@ impl State {
         if changed {
             self.recompute_temporary(c.target);
         }
+        if disease && out.effects > 0 && c.target == self.player {
+            self.push_message(Message::SettingOf("sContractedDisease", c.item.id));
+        }
         if out.effects > 0 && !c.splash && !ability {
             self.spell_experience(&c);
         }
         out
+    }
+
+    /// Whether the target's Spell Absorption takes all of what reaches
+    /// it from elsewhere: its `AbsorbChance` is the chance, and a spell
+    /// absorbed gives its base cost in magicka (UESP "Skyrim:Spell
+    /// Absorption": diseases, poisons and enchantments too, a spell on
+    /// oneself never). TODO(unverified): that a concentration spell is
+    /// asked at each of its ticks, and gives the ticks' share.
+    fn absorbs(&mut self, c: &Cast<'_>) -> bool {
+        if c.caster == Some(c.target)
+            || c.item.kind == MagicKind::Potion
+            || !(c.item.effects.iter()).any(|e| e.def.hostile() || e.def.detrimental())
+        {
+            return false;
+        }
+        let chance = self.av_get(c.target, "absorbchance").unwrap_or(0.0);
+        if !(chance > 0.0 && ((self.next_random() % 100) as f32) < chance) {
+            return false;
+        }
+        if c.item.kind == MagicKind::Spell {
+            let cost = c.item.base_cost() * c.seconds.unwrap_or(1.0);
+            if cost.is_finite() && cost > 0.0 {
+                self.av_restore(c.target, MAGICKA, cost);
+            }
+        }
+        true
+    }
+
+    /// Ends what the cure `kind` cures on `target`.
+    fn cure(&mut self, target: GlobalFormId, kind: u32) {
+        let sources: Vec<GlobalFormId> = self
+            .active_effects(target)
+            .iter()
+            .map(|e| e.source)
+            .collect();
+        let cured: HashSet<GlobalFormId> = sources
+            .into_iter()
+            .filter(|&s| {
+                self.magic_item(s).is_some_and(|i| {
+                    if kind == archetype::CURE_DISEASE {
+                        i.is_disease()
+                    } else {
+                        i.kind == MagicKind::Poison
+                            || i.kind == MagicKind::Spell && i.spell_type == spell_type::POISON
+                    }
+                })
+            })
+            .collect();
+        self.dispel_where(target, |e| cured.contains(&e.source));
     }
 
     /// The school's experience for the player's spell `c` that took
@@ -2742,6 +2844,9 @@ impl State {
             self.magic.to_start.push(e.id);
         }
         list.push(e);
+        if def.perk.is_some() {
+            self.perks.clear_index();
+        }
         true
     }
 
@@ -2754,6 +2859,9 @@ impl State {
         self.raise_ended(e.id);
         self.magic.unseen.remove(&e.id);
         self.unbind_weapon(e.id);
+        if (self.magic_effect(e.effect)).is_some_and(|d| d.perk.is_some()) {
+            self.perks.clear_index();
+        }
         let now = self.clock_real;
         if let Some(o) = self.magic.objects.get_mut(&e.id) {
             o.ended = Some(now);
@@ -2829,6 +2937,7 @@ impl State {
 
     /// Makes the temporary modifiers of `actor`'s values from the effects
     /// on it: the sum of the recovering modifiers, and of the peak ones
+    /// of a keyword
     /// on a value the largest each way.
     pub(crate) fn recompute_temporary(&mut self, actor: GlobalFormId) {
         let effects: Vec<(GlobalFormId, f32)> = self
@@ -2837,7 +2946,7 @@ impl State {
             .map(|e| (e.effect, e.magnitude))
             .collect();
         let mut sums: BTreeMap<&'static str, f32> = BTreeMap::new();
-        let mut peaks: BTreeMap<(&'static str, bool), f32> = BTreeMap::new();
+        let mut peaks: BTreeMap<(&'static str, bool, GlobalFormId), f32> = BTreeMap::new();
         for (effect, magnitude) in effects {
             let Some(def) = self.magic_effect(effect) else {
                 continue;
@@ -2854,15 +2963,23 @@ impl State {
                     continue;
                 };
                 let x = magnitude * weight;
-                if def.archetype == archetype::PEAK_VALUE_MODIFIER {
-                    let p = peaks.entry((av, def.detrimental())).or_insert(0.0);
+                // A peak modifier's form is a keyword for those it does
+                // not stack with (CK wiki "Magic Effect"); one without,
+                // as one of another keyword, adds up.
+                // TODO(unverified): that those of one keyword on two
+                // values both count.
+                let keyword = (def.archetype == archetype::PEAK_VALUE_MODIFIER)
+                    .then_some(def.associated)
+                    .flatten();
+                if let Some(keyword) = keyword {
+                    let p = peaks.entry((av, def.detrimental(), keyword)).or_insert(0.0);
                     *p = p.max(x);
                 } else {
                     *sums.entry(av).or_insert(0.0) += if def.detrimental() { -x } else { x };
                 }
             }
         }
-        for ((av, down), x) in peaks {
+        for ((av, down, _), x) in peaks {
             *sums.entry(av).or_insert(0.0) += if down { -x } else { x };
         }
         // Nothing to add to or take from an actor nothing has touched.
