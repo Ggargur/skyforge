@@ -75,6 +75,11 @@ pub struct Tactics {
     /// never the bow while it has a melee weapon; 0: never the blade.
     pub melee_switch: Option<f32>,
     pub ranged_switch: Option<f32>,
+    /// The equipment score multipliers: a weapon's damage by them is
+    /// weighed against a spell's (CK wiki "Combat Style").
+    pub weight_melee: f32,
+    pub weight_ranged: f32,
+    pub weight_unarmed: f32,
     /// The "Flight" tab: what a dragon does ([`sky_ai::dragon::Brain`]).
     pub flight: CombatStyleFlight,
 }
@@ -124,6 +129,9 @@ impl Tactics {
             moves: style.is_some(),
             melee_switch,
             ranged_switch,
+            weight_melee: g.melee.max(0.0),
+            weight_ranged: g.ranged.max(0.0),
+            weight_unarmed: g.unarmed.max(0.0),
             flight: s.flight,
         }
     }

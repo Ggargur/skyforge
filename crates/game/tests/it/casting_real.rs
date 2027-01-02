@@ -46,3 +46,43 @@ fn a_bandit_mage_readies_charges_and_throws_firebolt_by_its_graph() {
     assert_eq!(a.variable("bWantCastRight"), Some(0.0));
     assert_ne!(a.variable("iRightHandType"), Some(9.0));
 }
+
+/// By the records of its spells: a fight begins with what it conjures,
+/// then its cloak, and only then what it throws.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_caster_conjures_and_cloaks_before_it_throws() {
+    let Some(data) = data_dir() else { return };
+    let mut f = fight(&data);
+    let (guard, bandit) = (f.guard.reference, f.bandit.reference);
+    f.driver.remove_actor(guard);
+    let me = f.rt.player();
+    let spells = ["Firebolt", "ConjureFlameAtronach", "flameCloak"]
+        .map(|s| f.rt.find_magic_item(s).expect(s).id);
+    for s in spells {
+        assert!(f.rt.add_spell(bandit, s));
+    }
+    f.rt.set_actor_value(bandit, "Magicka", 2000.0);
+    f.rt.set_actor_value(me, "Health", 1000.0);
+    let feet = f.driver.ai.actor(bandit).expect("bandit").feet();
+    f.player = feet + glam::Vec3::X * 700.0;
+    f.driver.combat.start(bandit, me);
+    let mut cast = Vec::new();
+    for _ in 0..(30.0 / DT) as usize {
+        f.tick();
+        if let Some(s) = f.driver.combat.casting(bandit)
+            && cast.last() != Some(&s)
+        {
+            cast.push(s);
+        }
+        // What the host does: the creature comes to its side.
+        for s in f.driver.combat.take_summons() {
+            f.driver.combat.summoned(guard, s.caster, s.seconds);
+        }
+        if cast.len() >= 3 {
+            break;
+        }
+    }
+    let [bolt, atronach, cloak] = spells;
+    assert_eq!(cast, [atronach, cloak, bolt]);
+}

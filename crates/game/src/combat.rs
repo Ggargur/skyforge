@@ -200,7 +200,7 @@ pub use attacks::Swing;
 use attacks::angle_between;
 pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
-    CAST_IN_MELEE, CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
+    CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
     MAX_SPELL_RANGE, NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS,
     SpellBook, TOUCH_REACH,
 };
@@ -3427,20 +3427,40 @@ impl Combat {
                     continue;
                 }
             }
+            // What its weapon does in a blow, by its style's weight.
+            let (damage, by) = match gear.and_then(|g| g.in_hand(fighter.ranged)) {
+                Some(w) => (
+                    f32::from(w.info.damage),
+                    if fighter.ranged {
+                        tactics.weight_ranged
+                    } else {
+                        tactics.weight_melee
+                    },
+                ),
+                None => (
+                    rt.actor_value(id, "unarmeddamage").unwrap_or(0.0),
+                    tactics.weight_unarmed,
+                ),
+            };
+            let weapon_score = damage * by;
             // A spell, when it knows one that helps now.
             if fighter.pause <= 0.0 {
                 let weapon_reach = reach_of(&self.gear, &self.config, rt, id, me.scale)
                     + hull::apart(ai, (id, &me), (target, &foe));
-                if self.spells.starts_cast(
-                    &self.gear,
-                    &mut self.rng,
-                    rt,
-                    id,
+                let situation = magic::Situation {
                     dist,
                     weapon_reach,
+                    weapon_score,
                     health,
-                    over,
-                ) {
+                    target,
+                    player: player_id,
+                    summoned: self.summoned.iter().any(|s| s.caster == id),
+                    corpse: &|| corpse_near(ai, rt, me.feet),
+                };
+                if self
+                    .spells
+                    .starts_cast(&self.gear, &mut self.rng, rt, id, over, &situation)
+                {
                     fighter.enter(Phase::Casting);
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
@@ -3621,7 +3641,12 @@ impl Combat {
             }
             // It goes on while further than this from its foe.
             let stops = reach * 0.9;
-            if dist > stops {
+            // One whose spells reach from here, and that it sees the foe
+            // from, stays. TODO(unverified): a style names no distance.
+            let holds = face.is_some()
+                && dist > stops
+                && self.spells.holds_range(rt, id, dist, weapon_score);
+            if dist > stops && !holds {
                 let foe_speed = if target == player_id {
                     self.stealth.player_speed
                 } else {
@@ -3644,7 +3669,7 @@ impl Combat {
                 continue;
             }
             ai.set_combat(id, Some(Order::Face(facing)));
-            if fighter.pause > 0.0 {
+            if holds || fighter.pause > 0.0 {
                 continue;
             }
             // A creature swings as soon as one of its attacks covers the
@@ -6109,6 +6134,20 @@ fn by_order(a: &mut Animator, event: &str) {
         "Unequip" => crate::player_graph::hold_weapon(a, None),
         _ => {}
     }
+}
+
+/// How far a caster looks for a corpse to raise.
+const CORPSE_NEAR: f32 = 1500.0;
+
+/// The nearest corpse an NPC at `at` could raise.
+fn corpse_near(ai: &Ai, rt: &Runtime, at: Vec3) -> Option<GlobalFormId> {
+    ai.actors()
+        .iter()
+        .filter(|a| rt.is_dead(a.reference) && !rt.is_disabled(a.reference))
+        .map(|a| (a.reference, a.feet().distance(at)))
+        .filter(|&(_, d)| d <= CORPSE_NEAR)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|c| c.0)
 }
 
 /// What a power attack with `weapon` (None: fists) of `weight` costs

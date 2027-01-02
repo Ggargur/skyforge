@@ -97,8 +97,6 @@ pub const NPC_CAST_TIME: f32 = 0.5;
 pub const NPC_STREAM: (f32, f32) = (1.5, 3.0);
 /// The share of its health below which an NPC heals itself.
 pub const HEAL_BELOW: f32 = 0.5;
-/// How often, in reach of its weapon, an NPC casts instead of swinging.
-pub const CAST_IN_MELEE: f32 = 0.5;
 /// Seconds between a cloak's bursts.
 pub const CLOAK_EVERY: f32 = 1.0;
 /// Units a summon appears back from where its spell met the world.
@@ -228,6 +226,8 @@ pub(super) struct NpcCast {
     pub(super) age: f32,
     /// Its graph raised the event the spell leaves at.
     pub(super) gone: bool,
+    /// The corpse it raises.
+    corpse: Option<GlobalFormId>,
 }
 
 /// What an NPC can cast in a fight.
@@ -238,6 +238,13 @@ pub struct SpellBook {
     offensive: Vec<(Arc<MagicItem>, Purse)>,
     /// A spell that restores its own health.
     heal: Option<Arc<MagicItem>>,
+    /// Wards, against a spell coming at it.
+    wards: Vec<Arc<MagicItem>>,
+    /// What brings a creature or raises a corpse, and its cloaks: cast
+    /// before it attacks, while it has none.
+    summons: Vec<Arc<MagicItem>>,
+    reanimates: Vec<Arc<MagicItem>>,
+    cloaks: Vec<Arc<MagicItem>>,
     /// Its combat style's weight for magic.
     magic: f32,
     /// Its combat style's weight for shouts.
@@ -275,10 +282,20 @@ impl SpellBook {
                 && item.effects.iter().any(|e| {
                     e.def.actor_value == Some("health")
                         && !e.def.detrimental()
-                        && e.def.archetype == sky_records::magic::archetype::VALUE_MODIFIER
+                        && e.def.archetype == archetype::VALUE_MODIFIER
                         && e.def.flags & sky_records::magic::MGEF_RECOVER == 0
                 });
-            if heals {
+            let does = |a: u32| item.effects.iter().any(|e| e.def.archetype == a);
+            let me = item.delivery == delivery::SELF;
+            if me && item.ward() {
+                book.wards.push(item);
+            } else if does(archetype::SUMMON_CREATURE) {
+                book.summons.push(item);
+            } else if !me && does(archetype::REANIMATE) {
+                book.reanimates.push(item);
+            } else if me && does(archetype::CLOAK) {
+                book.cloaks.push(item);
+            } else if heals {
                 if book
                     .heal
                     .as_ref()
@@ -296,12 +313,52 @@ impl SpellBook {
             }
         }
         book.shouts = super::shout::known_shouts(rt, actor);
+        for list in [
+            &mut book.wards,
+            &mut book.summons,
+            &mut book.reanimates,
+            &mut book.cloaks,
+        ] {
+            list.sort_by(|a, b| b.base_cost().total_cmp(&a.base_cost()));
+        }
         book
     }
 
     pub fn is_empty(&self) -> bool {
-        self.offensive.is_empty() && self.heal.is_none() && self.shouts.is_empty()
+        self.offensive.is_empty()
+            && self.heal.is_none()
+            && self.shouts.is_empty()
+            && self.wards.is_empty()
+            && self.summons.is_empty()
+            && self.reanimates.is_empty()
+            && self.cloaks.is_empty()
     }
+}
+
+/// What a caster weighs beside its spells.
+pub(super) struct Situation<'a> {
+    pub dist: f32,
+    pub weapon_reach: f32,
+    /// What its weapon does in a blow, by its style's weight for it.
+    pub weapon_score: f32,
+    /// Its own health, 0..=1.
+    pub health: f32,
+    pub target: GlobalFormId,
+    pub player: GlobalFormId,
+    /// It has a summon at its side.
+    pub summoned: bool,
+    /// The corpse it would raise, if one is near.
+    pub corpse: &'a dyn Fn() -> Option<GlobalFormId>,
+}
+
+/// What one cast of `item` does to health, as its effects' magnitudes
+/// say.
+fn damage_of(item: &MagicItem) -> f32 {
+    item.effects
+        .iter()
+        .filter(|e| e.def.actor_value == Some("health") && e.def.detrimental())
+        .map(|e| e.magnitude.max(0.0))
+        .sum()
 }
 
 /// The spells of a fight: who casts what.
@@ -474,6 +531,27 @@ impl Spells {
         Some((item, w.form, charge))
     }
 
+    /// Whether `id` has a spell to send `dist` away that its style
+    /// would rather use than close in: it stays where it casts from.
+    pub(super) fn holds_range(
+        &self,
+        rt: &Runtime,
+        id: GlobalFormId,
+        dist: f32,
+        weapon_score: f32,
+    ) -> bool {
+        let Some(book) = self.books.get(&id) else {
+            return false;
+        };
+        let magicka = rt.actor_value(id, "magicka").unwrap_or(0.0);
+        book.magic > 0.0
+            && book.offensive.iter().any(|(item, purse)| {
+                (matches!(purse, Purse::Free) || magicka >= cost_of(rt, id, item, *purse))
+                    && dist <= reach_of_spell(rt, item) * 0.9
+                    && damage_of(item) * book.magic > weapon_score
+            })
+    }
+
     /// `id`'s combat style changed: its book, which holds the style's
     /// weights, is made again.
     pub(super) fn restyle(&mut self, id: GlobalFormId) {
@@ -504,17 +582,14 @@ impl Spells {
 
     /// Whether `id`, ready to act with its foe `dist` away and `health`
     /// (0..=1) left, casts now: it then is [`Phase::Casting`].
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn starts_cast(
         &mut self,
         gear: &HashMap<GlobalFormId, Gear>,
         rng: &mut Rng,
         rt: &Runtime,
         id: GlobalFormId,
-        dist: f32,
-        weapon_reach: f32,
-        health: f32,
         style: Option<GlobalFormId>,
+        s: &Situation<'_>,
     ) -> bool {
         let book = self.book(gear, rt, id, style);
         if book.is_empty() {
@@ -527,7 +602,7 @@ impl Spells {
             && let Some(s) = book
                 .shouts
                 .iter()
-                .find(|s| dist <= reach_of_spell(rt, &s.item) * 0.9)
+                .find(|k| s.dist <= reach_of_spell(rt, &k.item) * 0.9)
             && rng.range(0.0, 1.0) < super::shout::NPC_SHOUT_CHANCE
         {
             self.npc.insert(
@@ -543,6 +618,7 @@ impl Spells {
                     told: false,
                     age: 0.0,
                     gone: false,
+                    corpse: None,
                 },
             );
             self.owe(id, "shoutStart");
@@ -556,19 +632,55 @@ impl Spells {
         let affordable = |item: &MagicItem, purse: Purse| {
             matches!(purse, Purse::Free) || magicka >= cost_of(rt, id, item, purse)
         };
-        let choice = if let Some(h) = book
-            .heal
-            .as_ref()
-            .filter(|h| health < HEAL_BELOW && affordable(h, Purse::Magicka))
-        {
-            Some((Arc::clone(h), Purse::Magicka, true))
-        } else if dist <= weapon_reach && rng.range(0.0, 1.0) >= CAST_IN_MELEE {
-            None
+        let pays = |item: &&Arc<MagicItem>| affordable(item, Purse::Magicka);
+        let up = |item: &MagicItem| rt.active_effects(id).iter().any(|e| e.source == item.id);
+        // A spell of the foe's on its way: a ward, held against it.
+        let warded = || {
+            let hostile = if s.target == s.player {
+                self.player.iter().flatten().any(|c| c.item.hostile())
+            } else {
+                self.npc.get(&s.target).is_some_and(|c| c.item.hostile())
+            };
+            book.wards.iter().find(pays).filter(|w| hostile && !up(w))
+        };
+        let mut corpse = None;
+        let mut first = || {
+            if let Some(h) = book
+                .heal
+                .as_ref()
+                .filter(|h| s.health < HEAL_BELOW && pays(h))
+            {
+                return Some((Arc::clone(h), true));
+            }
+            if let Some(w) = warded() {
+                return Some((Arc::clone(w), false));
+            }
+            if !s.summoned {
+                if let Some(m) = book.summons.iter().find(pays) {
+                    return Some((Arc::clone(m), false));
+                }
+                if let Some(r) = book.reanimates.iter().find(pays)
+                    && let Some(c) = (s.corpse)()
+                {
+                    corpse = Some(c);
+                    return Some((Arc::clone(r), false));
+                }
+            }
+            let cloak = book.cloaks.iter().find(pays).filter(|c| !up(c))?;
+            Some((Arc::clone(cloak), false))
+        };
+        let choice = if let Some((item, heal)) = first() {
+            Some((item, Purse::Magicka, heal))
         } else {
+            // In reach of its weapon it casts when the spell, by its
+            // style's weight for magic, does more than the weapon.
             book.offensive
                 .iter()
                 .find(|(item, purse)| {
-                    affordable(item, *purse) && dist <= reach_of_spell(rt, item) * 0.9
+                    affordable(item, *purse) && s.dist <= reach_of_spell(rt, item) * 0.9
+                })
+                .filter(|(item, _)| {
+                    s.dist > s.weapon_reach || damage_of(item) * book.magic > s.weapon_score
                 })
                 .map(|(item, purse)| (Arc::clone(item), *purse, false))
         };
@@ -582,6 +694,7 @@ impl Spells {
         // original's rule for when an NPC dual casts is not public.
         let mut dual = false;
         if !heal
+            && item.delivery != delivery::SELF
             && purse == Purse::Magicka
             && let Some(d) = rt
                 .dual_cast_item(id, &item)
@@ -610,6 +723,7 @@ impl Spells {
                 told: false,
                 age: 0.0,
                 gone: false,
+                corpse,
             },
         );
         // NPCs cast with the right hand, and a dual cast with the left
@@ -1161,17 +1275,20 @@ impl Combat {
             if !(stream && waits && c.age < c.item.charge_time + FIRE_WAIT) {
                 c.time -= dt;
             }
-            let foe = target.and_then(|t| Self::spot_of(ai, scales, player, t));
+            // Whom it is cast at: nobody for one on itself.
+            let mine = c.item.delivery == delivery::SELF;
+            let aimed = c.corpse.or(target).filter(|_| !mine);
+            let foe = aimed.and_then(|t| Self::spot_of(ai, scales, player, t));
             let from = me.chest();
-            let dir = match (&foe, c.heal) {
-                (Some(f), false) => f.chest() - from,
-                _ => Vec3::new(me.yaw.cos(), me.yaw.sin(), 0.0),
+            let dir = match &foe {
+                Some(f) => f.chest() - from,
+                None => Vec3::new(me.yaw.cos(), me.yaw.sin(), 0.0),
             };
-            if !c.heal && foe.is_none() {
+            if !mine && foe.is_none() {
                 self.end_cast(id, c);
                 continue;
             }
-            c.at = foe.as_ref().filter(|_| !c.heal).map(Spot::chest);
+            c.at = foe.as_ref().map(Spot::chest);
             if let Some((shout, words)) = c.shout {
                 if c.time > 0.0 {
                     self.spells.npc.insert(id, c);
@@ -1221,7 +1338,7 @@ impl Combat {
                     item: &item,
                     from,
                     dir,
-                    aim: if c.heal { None } else { target },
+                    aim: aimed,
                     seconds: stream.then_some(dt),
                 },
             );
@@ -2368,6 +2485,7 @@ mod tests {
                 told: false,
                 age: 0.0,
                 gone: false,
+                corpse: None,
             };
             spells.npc.insert(actor, cast);
             spells.cancel(actor);
