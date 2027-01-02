@@ -72,7 +72,8 @@ Entry points applied:
 | Mod Bashing Damage | A bash |
 | Mod Power Attack Stamina | The cost of a power attack |
 | Apply Combat Hit Spell | A spell the weapon's hit adds (bleeding, paralysis) |
-| Apply Bashing Spell | A spell a bash adds |
+| Apply Bashing Spell | A spell a bash adds (Disarming Bash's disarm) |
+| Set Boolean Graph Variable | The player's graphs (Block Runner, Quick Shot) |
 | Calculate My Critical Hit Chance, Calculate My Critical Hit Damage | A weapon's blow or arrow ([Combat](combat.md#critical-hits)) |
 | Mod Target Damage Resistance | The share of the blow the target's armor takes (the mace perks) |
 | Mod Spell Cost, Mod Spell Magnitude, Mod Spell Duration | A cast and its effects |
