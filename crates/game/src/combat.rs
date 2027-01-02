@@ -171,6 +171,7 @@ pub mod attacks;
 mod blast;
 pub mod comer;
 pub mod console_strike;
+mod critical;
 mod hull;
 pub use blast::WentOff;
 pub mod detection;
@@ -1303,6 +1304,8 @@ pub struct Blow {
     pub outcome: HitOutcome,
     /// What a sneak attack multiplied it by (1: not one).
     pub sneak: f32,
+    /// It was a critical hit (`combat/critical.rs`).
+    pub critical: bool,
     /// The weapon (`WEAP`) that struck; `None` for fists.
     pub source: Option<GlobalFormId>,
     /// What took a blocked hit: the raised shield (`ARMO`) or the
@@ -3089,13 +3092,31 @@ impl Combat {
                     a.send_event(out);
                     fighter.warned = false;
                 }
+                // Its package has the weapon out (an armed one's only; not
+                // on a seat, whose graph would not take the equip).
+                // TODO(unverified): fists and spells are left away, and the
+                // weapon goes away as after a fight once the package ends.
+                // An act (a `UseWeapon`) draws by its own order.
+                let held = (ai.actor(id).and_then(|a| a.package()))
+                    .is_some_and(|p| p.weapon_drawn && p.act.is_none())
+                    && gear.is_some_and(|g| g.weapon.is_some() || g.ranged.is_some());
+                if held
+                    && !fighter.drawn
+                    && matches!(fighter.phase, Phase::Calm | Phase::Sheathing)
+                    && ai.furniture.seat_of(id).is_none()
+                    && anim.as_deref().is_none_or(|a| !a.posed() && !a.busy())
+                {
+                    fighter.ranged = gear.is_some_and(|g| g.weapon.is_none());
+                    let anim = anim.as_deref_mut();
+                    Self::start_draw(fighter, id, gear, anim, &mut self.weapon_changes);
+                }
                 // For its seat, once the graph takes it: not mid-draw.
                 let now = seated
                     && anim.as_deref().is_none_or(|a| {
                         a.would_take("Unequip") || a.would_take("combatStanceStop")
                     });
                 if fighter.drawn
-                    && (fighter.calm > CALM_TIME || now)
+                    && (now || (!held && fighter.calm > CALM_TIME))
                     && fighter.phase == Phase::Ready
                 {
                     fighter.enter(Phase::Sheathing);
@@ -3169,33 +3190,7 @@ impl Combat {
                     if fighter.phase == Phase::Calm {
                         fighter.ranged = fighter.wants_ranged;
                     }
-                    fighter.swapping = false;
-                    fighter.enter(Phase::Drawing);
-                    let hands = gear
-                        .map(|g| g.graph_hands(fighter.ranged))
-                        .unwrap_or_default();
-                    match anim {
-                        // A creature: no weapon to draw, into its combat
-                        // stance.
-                        Some(a) if a.project().event("WeapEquip").is_none() => {
-                            a.send_event("combatStanceStart");
-                            fighter.drawn = true;
-                            self.weapon_changes
-                                .push((id, Some(u8::from(fighter.ranged))));
-                        }
-                        Some(a) => {
-                            a.set_variable("iRightHandType", f32::from(hands.right));
-                            a.set_variable("iLeftHandType", f32::from(hands.left));
-                            crate::player_graph::hold_weapon(a, Some(hands));
-                            a.send_event("WeapEquip");
-                            fighter.asked = true;
-                        }
-                        None => {
-                            fighter.drawn = true;
-                            self.weapon_changes
-                                .push((id, Some(u8::from(fighter.ranged))));
-                        }
-                    }
+                    Self::start_draw(fighter, id, gear, anim, &mut self.weapon_changes);
                     ai.set_combat(id, Some(Order::Face(facing)));
                     continue;
                 }
@@ -3937,6 +3932,41 @@ impl Combat {
     fn has_crossbow(gear: Option<&Gear>) -> bool {
         gear.and_then(|g| g.ranged.as_ref())
             .is_some_and(|w| w.info.animation_type == sky_world::actors::ANIM_CROSSBOW)
+    }
+
+    /// The weapon of `fighter.ranged` starts coming out.
+    fn start_draw(
+        fighter: &mut Fighter,
+        id: GlobalFormId,
+        gear: Option<&Gear>,
+        anim: Option<&mut Animator>,
+        changes: &mut Vec<(GlobalFormId, Option<u8>)>,
+    ) {
+        fighter.swapping = false;
+        fighter.enter(Phase::Drawing);
+        let hands = gear
+            .map(|g| g.graph_hands(fighter.ranged))
+            .unwrap_or_default();
+        match anim {
+            // A creature: no weapon to draw, into its combat
+            // stance.
+            Some(a) if a.project().event("WeapEquip").is_none() => {
+                a.send_event("combatStanceStart");
+                fighter.drawn = true;
+                changes.push((id, Some(u8::from(fighter.ranged))));
+            }
+            Some(a) => {
+                a.set_variable("iRightHandType", f32::from(hands.right));
+                a.set_variable("iLeftHandType", f32::from(hands.left));
+                crate::player_graph::hold_weapon(a, Some(hands));
+                a.send_event("WeapEquip");
+                fighter.asked = true;
+            }
+            None => {
+                fighter.drawn = true;
+                changes.push((id, Some(u8::from(fighter.ranged))));
+            }
+        }
     }
 
     /// The weapon in hand (`Some(true)`) or away once a draw or sheathe
@@ -4686,13 +4716,17 @@ impl Combat {
         }
     }
 
-    /// The player raises (or lowers) its block: with a shield or a melee
-    /// weapon, never with a bow in hand or bare fists. Returns whether it
-    /// blocks now.
+    /// The player raises (or lowers) its block: with a shield, a melee
+    /// weapon or a torch (UESP "Skyrim:Torch": one bashes, which takes a
+    /// raised block), never with a bow in hand or bare fists. Returns
+    /// whether it blocks now.
     pub fn player_block(&mut self, rt: &Runtime, on: bool) -> bool {
         let player = rt.player();
         let can = self.gear.get(&player).is_some_and(|g| {
-            g.ranged.is_none() && (g.weapon.is_some() || g.raised_shield(false).is_some())
+            g.ranged.is_none()
+                && (g.weapon.is_some()
+                    || g.raised_shield(false).is_some()
+                    || rt.equipped_item_type(player, HAND_LEFT) == 11)
         });
         self.player.blocking = on && can && !rt.is_dead(player) && !self.in_killmove(player);
         self.player.blocking
@@ -4922,7 +4956,6 @@ impl Combat {
         let info = self.attack_info(rt, attacker, swing, power);
         rt.set_attack_type(attacker, info.attack_type);
         let player = rt.player();
-        let armor = self.armor_of(rt, target);
         let difficulty = self.difficulty_mult(player, attacker, target);
         let mut total = 0.0;
         for &hand in swing.blows(power) {
@@ -4940,6 +4973,7 @@ impl Combat {
                     [Some(attacker), source],
                 )
                 .max(0.0);
+            let armor = self.armor_against(rt, attacker, target, source);
             total += raw * (1.0 - armor) * difficulty;
         }
         rt.set_attack_type(attacker, None);
@@ -5223,6 +5257,7 @@ impl Combat {
                 kind: BlowKind::Melee,
                 outcome: HitOutcome::Killed,
                 sneak: 1.0,
+                critical: false,
                 source: None,
                 blocked_with: None,
                 at: None,
@@ -5376,6 +5411,7 @@ impl Combat {
                 kind: s.kind,
                 outcome: HitOutcome::Ignored,
                 sneak: 1.0,
+                critical: false,
                 source: s.source,
                 blocked_with: None,
                 at: None,
@@ -5431,7 +5467,15 @@ impl Combat {
         if s.target != player {
             rt.set_blocking(s.target, s.blocking);
         }
-        let armor = self.armor_of(rt, s.target);
+        let weapon = matches!(s.kind, BlowKind::Melee | BlowKind::Shot);
+        let armor = if weapon {
+            self.armor_against(rt, s.attacker, s.target, s.source)
+        } else {
+            self.armor_of(rt, s.target)
+        };
+        let crit = weapon
+            .then(|| self.critical(rt, s.attacker, s.target, s.source))
+            .flatten();
         let block = if s.blocking {
             let share = self.block_share(rt, &s);
             rt.perk_value(s.target, ep::MOD_PERCENT_BLOCKED, share, [None, None])
@@ -5439,9 +5483,8 @@ impl Combat {
         } else {
             0.0
         };
-        let damage = raw
-            * sneak
-            * (1.0 - armor)
+        let bonus = crit.map_or(0.0, |c| c.damage);
+        let damage = (raw * sneak * (1.0 - armor) + bonus)
             * (1.0 - block)
             * self.difficulty_mult(player, s.attacker, s.target);
         let outcome = rt.hit(Hit {
@@ -5499,6 +5542,7 @@ impl Combat {
             kind: s.kind,
             outcome,
             sneak,
+            critical: crit.is_some() && outcome != HitOutcome::Ignored,
             source: s.source,
             blocked_with: if s.blocking {
                 self.blocked_with(s.target)
@@ -5520,9 +5564,16 @@ impl Combat {
         self.striking = crime.then_some(s.target);
         // What the weapon carries: its enchantment, a poison, and the
         // spells the attacker's perks put on a hit.
-        if outcome != HitOutcome::Ignored && matches!(s.kind, BlowKind::Melee | BlowKind::Shot) {
-            self.weapon_magic(rt, s.attacker, s.target, s.source, s.hand);
-            for spell in rt.perk_spells(s.attacker, ep::APPLY_COMBAT_HIT_SPELL, tabs) {
+        if outcome != HitOutcome::Ignored && s.kind != BlowKind::Spell {
+            let point = if s.kind == BlowKind::Bash {
+                ep::APPLY_BASHING_SPELL
+            } else {
+                self.weapon_magic(rt, s.attacker, s.target, s.source, s.hand);
+                ep::APPLY_COMBAT_HIT_SPELL
+            };
+            let mut spells = rt.perk_spells(s.attacker, point, tabs);
+            spells.extend(crit.and_then(|c| c.effect_for(outcome == HitOutcome::Killed)));
+            for spell in spells {
                 if let Some(item) = rt.magic_item(spell) {
                     self.touch(rt, s.attacker, s.target, &item, None, false);
                 }

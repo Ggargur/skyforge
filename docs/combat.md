@@ -31,7 +31,8 @@ a menu opens or the window loses the focus (a swing not thrown yet is
 dropped), and forgotten when a save loads.
 
 TODO(unverified): the left hand's own power attack with a weapon in each hand
-or in the left only is not done; a torch is not yet a thing the left hand holds; a button held
+or in the left only is not done; with a torch in the left hand the left button
+blocks ([Items](items.md#torches)), its bash does not set anyone alight (#516); a button held
 when a menu opens ends a draw by shooting it.
 
 There is no inventory menu yet. `--give EDID[:N]`, `--equip EDID` and
@@ -201,6 +202,27 @@ a load order that changes them changes the result. The bash range is 5% to
 Block raises a shield block as it does a weapon block (UESP "Skyrim:Block").
 How much is open: the data has 0.02 a point (`fBlockSkillMult`) and a cap of
 70% (`fBlockMax`), which are used here; that page has 0.015 and 85% (#127).
+
+## Critical hits
+
+A weapon's blow or arrow may be critical (`sky_game::combat::critical`) when
+the player deals it. Others never are, though the masters give many of them the
+perks: UESP "Skyrim:Riekling" says only the player can. Bashes, spells and
+fists are not.
+
+| | Rule |
+|---|---|
+| Chance, % | the `CritChance` actor value, through the perks' "Calculate My Critical Hit Chance" (Bladesman, Deep Wounds, Critical Shot: 10, 15, 20; Valdr's Lucky Dagger: 25), times the weapon's `CRDT` "% Mult". Each of these is a "Set Value" in the masters. The tree perks ask for a sword, a greatsword or a bow and the dagger's perk for the dagger itself, which is none of those, so no two of them meet on one weapon. No perk, no chance (CK wiki "Perk Entry Point", "Weapons"). 95 weapons of the masters have a "% Mult" of 0 and never crit, the iron sword among them |
+| Damage | the weapon's `CRDT` damage, through "Calculate My Critical Hit Damage" (x1.25, x1.5): an iron sword 3, a daedric war axe 7. Skill, tempering, power and sneak attacks add nothing to it (UESP "Skyrim:Damage") |
+| Armor | none taken off it (CK wiki "Weapons"; UESP's page says otherwise since its revision 3709830 of 2026-12-31) |
+| Effect | the `CRDT` spell on the target, with "On Death" only on a kill. No weapon of the masters has one |
+
+They are said on the HUD: `sCriticalStrike` ("Critical Strike on")
+and the target's name. No record of the masters names a sound or blood for a
+critical hit, and none is added.
+
+TODO(unverified): when the original says the message; that block and
+difficulty scale the extra damage.
 
 ## Stamina
 

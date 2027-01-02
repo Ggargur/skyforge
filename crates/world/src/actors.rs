@@ -375,6 +375,11 @@ pub struct WeaponInfo {
     pub flags: u16,
     /// `CRDT` critical damage.
     pub crit_damage: u16,
+    /// `CRDT` "% Mult": what the weapon multiplies the critical chance by.
+    pub crit_mult: f32,
+    /// `CRDT` effect (`SPEL`), and whether it is only for one killed.
+    pub crit_effect: Option<GlobalFormId>,
+    pub crit_on_death: bool,
     /// `DNAM` range, in units: how near and how far the AI uses a ranged
     /// weapon.
     pub range_min: f32,
@@ -493,6 +498,12 @@ pub trait ActorRecords {
     /// The winning record `id`, reduced; `None` when missing, of another
     /// type, or undecodable.
     fn form(&self, id: GlobalFormId) -> Option<Form>;
+
+    /// Whether `id` is a light that can be held (a torch: a `LIGH` with
+    /// "Can be carried").
+    fn carried_light(&self, _id: GlobalFormId) -> bool {
+        false
+    }
 
     /// The leveled item list `id` with its entries' counts; without a way
     /// to know them, one of each.
@@ -2209,6 +2220,9 @@ impl World<'_> {
                         stagger: st.stagger,
                         flags: st.flags,
                         crit_damage: w.crit.map_or(0, |c| c.damage),
+                        crit_mult: w.crit.map_or(0.0, |c| c.percent_mult),
+                        crit_effect: w.crit.and_then(|c| resolve(c.effect)),
+                        crit_on_death: w.crit.is_some_and(|c| c.flags & 1 != 0),
                         range_min: st.range_min,
                         range_max: st.range_max,
                         enchantment: w.enchantment.and_then(resolve),
@@ -2283,6 +2297,11 @@ fn decode<'a, V: RecordView<'a>>(body: &'a RecordBody<'_>) -> Option<V> {
 impl ActorRecords for World<'_> {
     fn form(&self, id: GlobalFormId) -> Option<Form> {
         self.reduce(id)
+    }
+
+    fn carried_light(&self, id: GlobalFormId) -> bool {
+        self.item_info(id)
+            .is_some_and(|i| i.kind == crate::items::ItemType::Light)
     }
 
     fn leveled_items(&self, id: GlobalFormId) -> Option<LeveledItems> {

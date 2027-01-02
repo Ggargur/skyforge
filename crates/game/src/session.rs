@@ -71,6 +71,7 @@ mod setup;
 mod sky;
 mod sleeping;
 mod talk;
+mod torch;
 mod traps;
 pub use talk::TALK_RANGE;
 mod travelling;
@@ -515,6 +516,8 @@ pub struct Session<A: AudioOut> {
     sneaking: bool,
     /// `sSneakHidden` and `sSneakDetected`, once the string tables are in.
     stealth_words: Option<[Arc<str>; 2]>,
+    /// `sCriticalStrike`, once the string tables are in.
+    critical_words: Option<Arc<str>>,
     /// First or third person (F, the mouse wheel), and the zoom
     /// ([`crate::view`]).
     view: crate::view::View,
@@ -922,6 +925,7 @@ impl<A: AudioOut> Session<A> {
             torch: false,
             sneaking: false,
             stealth_words: None,
+            critical_words: None,
             view: crate::view::View {
                 third_person: config.third_person,
                 zoom: crate::view::clamp_zoom(config.camera_zoom),
@@ -1308,6 +1312,7 @@ impl<A: AudioOut> Session<A> {
         frame_parts::time(Part::Animation, || {
             self.update_player_body((dt, real), paused, scene)
         });
+        self.update_torch(world_dt, scene);
         self.draw_splash(world_dt, scene);
         if self.turn.is_dead() {
             // The dead neither talk nor start to; the scripts waiting for

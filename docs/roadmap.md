@@ -79,22 +79,25 @@ Done:
 - Quests, stages, aliases (their items and packages), scenes and the story manager
 - Main quest mechanics: walk-through doors, force-greets, packages that shout, cast or use weapons, things that break
 - Word walls, claw doors, levers, gates, traps, explosions, burning oil
+- Bleak Falls Barrow from Farengar's errand to the Dragonstone, tried room by room by console; a learnt word's music (#288)
 - Movable statics that animate at a script's word, as the hall that falls in on Helgen's keep (#642)
 - The story manager's change of location, sent for the player (#514)
 - Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
 - Hadvar's side plays from the keep to Riverwood and to Alvor's errand to the Jarl; Ralof's to Gerdur's errand and into her house
+- The errand in Whiterun: the news from Helgen opens the gate, Irileth comes with her sword out and the Jarl hears of Riverwood (`MQ102` 110)
 - In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
 
 Open:
-- On from the errand to the Jarl to Whiterun (#288)
+- On from the Jarl's hearing: his orders, the reward and Farengar (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
 - Quest item and script rules, story manager events, alias filling (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)
+- Bleak Falls Barrow not walked in one run; its boss once slept on after a death reload, not reproduced (#288)
 
 ### Papyrus VM and natives
 
@@ -157,6 +160,7 @@ Done:
 - Fighters turn and face their foe; creatures use the attack that reaches; blows and arrows hit the world
 - Weapon skill adds far more to others' blows and arrows than to the player's, and the player's Sneak counts as 10 + 0.4 x skill, by the game's settings
 - A fight on sight asks for a free line to the enemy
+- The player's critical hits by the weapon and the perks; maces ignore armor, axes cause bleeding, bash perks cast their spell
 - People on chairs, beds and leaning get up before they draw, by the quick exit where there is one (#659)
 - The two of a killmove stay together
 - The camera paths film the melee killmoves the player does and those done on it, looking at the body with each shot's own angle, and in first person the view follows the camera bone; `killmove` in the console starts one
@@ -165,7 +169,8 @@ Done:
 
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
-- Crime edge cases (#306, #369); critical hits (#516); detection rules (#131, #493)
+- Crime edge cases (#306, #369); detection rules (#131, #493)
+- The sprinting power attack (Critical Charge), the power bash (Disarming Bash) and the torch bash's perk (#516)
 - The stamina bar's blink, the Steed Stone's armor weight, Block Runner, and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 - From Warmaidens' upper floor a fighter finds no way down to its foe (#659)
@@ -177,11 +182,12 @@ Done:
 - Barter and vendor lists, lockpicking, pickpocketing, books, item charge and improvement
 - Crafting at every bench (smithing, improving, alchemy, enchanting, soul trap)
 - Harvesting plants, nests, egg sacs and coin purses, with its look, theft and regrowth
+- The player holds a torch: flame, light, sound, and it burns down
 - Scripts give, take and count the very item a reference names
 
 Open:
 - Crafting menu 3D preview, smithing confirmations (#173, #264); book and barter follow-ups (#276, #278)
-- Torches, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
+- Torches in others' hands, the torch bash and setting alight, weapon racks, harvesting by followers and scripts (#516); lockpicking leftovers (#150)
 - Scripts on an item's base for copies that never lay in the world (#516)
 
 ### Magic

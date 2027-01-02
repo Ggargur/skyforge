@@ -330,7 +330,8 @@ Using an item:
   rules of [Combat](combat.md);
 - a one-handed weapon goes to the hand asked for, by the favourites menu's
   rules: the right one by E or the left button, the left one by the right
-  button. Its row is marked L, R or both. A torch is not held yet, and the
+  button. Its row is marked L, R or both;
+- a torch is held ([Torches](#torches)), its row marked L, and the
   marks of a follower's own things stay plain (TODO(unverified): what the
   original shows);
 - `EquipItem` on a potion or food from a script drinks or eats it;
@@ -350,6 +351,27 @@ stealing) above the player's.
 
 Opening a menu lists the inventories once: about 2.5 ms for the inventory
 menu and 4 ms for a container in the Bannered Mare, well inside a frame.
+
+## Torches
+
+A `LIGH` that can be carried is equipped like any other item, from the
+inventory, a container's own side, the favourites or a hotkey (either
+button). It goes in the left hand: a shield, the left hand's weapon or
+spell and a weapon held in both hands give way, and equipping one of those
+takes the torch out. `GetEquippedItemType(0)` answers 11 and `IsTorchOut` 1
+(CK wiki), and the player's graph is told hand type 11, so it plays the
+vanilla behaviors' torch pose (`tor_1hmpose`).
+
+It is in the hand while the weapons are out and not on furniture: its model
+with its flame on the skeleton's `SHIELD` node, the record's light
+(radius, colour, fade, flicker) at the model's `AttachLight` node, which
+also counts for how well the player is seen, and its `SNAM` sound. It burns
+the record's time (240 seconds for `Torch01`), starting over when equipped
+again (UESP "Skyrim:Torch"); burnt out, there is one fewer. The seconds
+burned are saved (`TRCH`). TODO(unverified): that a torch is put away with
+the weapons, that the seconds run only while it is in hand, that the next
+one of the stack stays in the hand, and any expiry message. Others do not
+hold torches yet.
 
 ## Scripts
 
@@ -719,7 +741,8 @@ skipped).
   ([Crafting](crafting.md)).
 - Book follow-ups: pictures in the middle of a wrapped paragraph and
   centred ones, the book texts Ruffle's HTML parser drops (#276).
-- Torches and scrolls from the menu.
+- Scrolls from the menu; torches in others' hands and the torch's bash and
+  fire (#516).
 - A picked-up reference goes back into the world only when that single
   item is dropped. When its items leave another way (moved to a container,
   removed by a script, eaten, dropped as part of a stack) the reference

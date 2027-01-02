@@ -567,6 +567,8 @@ fn full_save() -> SaveGame {
     };
     // `BRTH`
     rt.breath = 17.5;
+    // `TRCH`
+    rt.torch = 90.5;
     // `HARV`
     rt.harvested = vec![f(44)];
     // `ACTV`
@@ -724,6 +726,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"SUMN", 1, 11, 0x3c412e6e2de7ac05),
     (*b"TEAM", 1, 9, 0x555646742c80f66a),
     (*b"THIF", 1, 22, 0xc366afc658f44b1e),
+    (*b"TRCH", 1, 4, 0x4b2b5a7f9c204d3e),
     (*b"TRIG", 1, 15, 0xacadd049c2830aba),
 ];
 
@@ -1078,6 +1081,24 @@ fn a_hostile_breath_is_refused() {
     assert_eq!(with(0.0).expect("read").0.runtime.breath, 0.0);
     for held in [f32::NAN, f32::INFINITY, -1.0, 1e30] {
         assert!(with(held).is_err(), "{held}");
+    }
+}
+
+/// The torch's seconds come back, and a time no torch burns is refused.
+#[test]
+fn a_hostile_torch_is_refused() {
+    let with = |burned: f32| {
+        let mut save = full_save();
+        save.runtime.torch = burned;
+        read(&sky_save::write_without(
+            &save,
+            &PLUGINS,
+            &all_but(*b"TRCH"),
+        ))
+    };
+    assert_eq!(with(90.5).expect("read").0.runtime.torch, 90.5);
+    for burned in [f32::NAN, f32::INFINITY, -1.0, 1e30] {
+        assert!(with(burned).is_err(), "{burned}");
     }
 }
 

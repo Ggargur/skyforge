@@ -331,7 +331,7 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
             );
         } else if b.attacker == me {
             eprintln!(
-                "{:?} hits {:08x}: {:.1} damage ({:.1} before armor and block{}{}) -> {:?}",
+                "{:?} hits {:08x}: {:.1} damage ({:.1} before armor and block{}{}{}) -> {:?}",
                 b.kind,
                 b.target.local_id(),
                 b.damage,
@@ -342,6 +342,7 @@ pub fn player_turn(acts: Vec<Act>, f: &mut CombatFrame<'_, '_>) -> PlayerTurnOut
                 } else {
                     String::new()
                 },
+                if b.critical { ", critical" } else { "" },
                 b.outcome
             );
         }
@@ -569,7 +570,7 @@ fn hands_hold(f: &mut CombatFrame<'_, '_>) -> Held {
         dual: gear.is_some_and(|g| g.dual()),
         left_only: gear.is_some_and(|g| g.weapon.is_none() && g.left.is_some()),
         shield: gear.is_some_and(|g| g.shield().is_some()),
-        torch: false,
+        torch: f.rt.equipped_item_type(me, HAND_LEFT) == 11,
         casts_right,
         spell_left,
     }

@@ -2012,6 +2012,7 @@ impl Combat {
             kind: BlowKind::Spell,
             outcome,
             sneak: 1.0,
+            critical: false,
             source: None,
             blocked_with: None,
             at: None,
