@@ -722,7 +722,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"FLYR", 1, 45, 0xd299d9e21c355ed6),
     (*b"HARV", 1, 5, 0xc707cec7b25cf739),
     (*b"INVT", 3, 69, 0x99f110501b2dfc77),
-    (*b"MAGI", 1, 70, 0x09d1d0ff5a92f27b),
+    (*b"MAGI", 1, 96, 0xc0498df9d1cbc3c6),
     (*b"MARK", 1, 12, 0x61ed6889d003a949),
     (*b"NATV", 1, 25, 0x93fcc5154aa19ee2),
     (*b"OWNR", 1, 17, 0x7c478e397b8ea53e),
