@@ -27,7 +27,9 @@
 //! goes when let go; its magicka is taken then. A concentration spell
 //! goes on for as long as it is held and the magicka (taken by the
 //! second) lasts. A staff casts its enchantment the same way from its
-//! charge, and a scroll in the hand the same way, used up as it goes. A
+//! charge, and a scroll in the hand the same way: one is used up as its
+//! spell goes, or once as its stream starts, however long it is held (CK
+//! wiki "Scroll"). A
 //! weapon's enchantment lands with each of its hits, for its cost in
 //! charge × `1 − √(Enchanting / 200)` ([`enchanting_discount`], UESP
 //! "Skyrim:Enchanting Effects"; the player's: NPCs' weapons do not run
