@@ -1316,9 +1316,14 @@ impl Runtime {
     /// same clocks.
     pub fn advance_time(&mut self, real: Duration, menu_mode: bool, game_hours: f64) {
         // Scripts wait in real seconds (CK wiki "Wait - Utility"): Slow
-        // Time slows the world `real` is of, not them.
+        // Time slows the world `real` is of, not them. Under a menu that
+        // pauses `real` is not slowed.
         let mut st = lock(&self.shared);
-        let waited = real.div_f32(st.time_rate());
+        let waited = if menu_mode {
+            real
+        } else {
+            real.div_f32(st.time_rate())
+        };
         drop(st);
         self.vm.advance_time(waited, menu_mode, game_hours);
         st = lock(&self.shared);

@@ -118,6 +118,25 @@ fn a_placed_rune_goes_off_once_and_stays_gone() {
     assert_eq!(lying(&r), after, "the others lie again");
 }
 
+/// A save made elsewhere, loaded beside placed runes: they stay behind.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_load_into_another_cell_leaves_the_placed_runes_behind() {
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(60);
+    r.quicksave();
+    r.console("coc WarehouseTraps");
+    r.until("the placed runes", 60, |s, _| {
+        let ai = s.ai().expect("the AI");
+        ai.driver.combat.runes().count() > 0
+    });
+    r.quickload();
+    r.wait(60);
+    assert_eq!(lying(&r), 0);
+}
+
 fn sprung(r: &Headless, rune: u32) -> bool {
     let rt = r.session.runtime().expect("a runtime");
     rt.placed_rune(GlobalFormId::new(0, rune)).is_none()

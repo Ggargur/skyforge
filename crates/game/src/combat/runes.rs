@@ -114,8 +114,8 @@ pub(super) struct Runes {
 
 impl Runes {
     pub(super) fn clear(&mut self) {
-        // The placed ones stay with their cells, which are read anew or
-        // stay loaded: the runtime says which still lie.
+        // The placed ones go with their cells ([`Combat::set_placed_runes`]),
+        // which may be read before this.
         self.list.clear();
         self.loaded.clear();
     }

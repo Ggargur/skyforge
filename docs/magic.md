@@ -726,8 +726,8 @@ first word. Who runs on which clock:
 | Clock | What |
 |---|---|
 | The world's | Physics, ragdolls, arrows and spells in flight, NPCs' AI, animation and fights, magic effects' durations (potions too), game time |
-| The player's | Its movement, its graphs in both views, its swings, casts and powers |
-| Real seconds | Scripts' `Wait` and update registrations (CK wiki "Wait - Utility"), the Slow Time effect's own duration, the mouse |
+| The player's | Its movement, its graphs in both views, its swings, casts, shouts and powers |
+| Real seconds | Scripts' `Wait` and update registrations (CK wiki "Wait - Utility"), the Slow Time effect's own duration, the mouse, the menus that pause the game |
 
 The effect's loop (`VOCShoutFXSlowTimeActiveLPSD`) plays while it lasts and
 `...OutSD` as it ends; no other sound changes. The image space modifiers' blur

@@ -1550,7 +1550,7 @@ impl Combat {
         }
         let mine = dt * self.player_rate;
         self.player_spells(ai, scales, rt, player.1, collision, mine);
-        self.player_shout_tick(ai, scales, rt, player.1, collision, dt);
+        self.player_shout_tick(ai, scales, rt, player.1, collision, mine);
         self.npc_spells(ai, scales, rt, player, collision, dt);
         self.sync_dual(rt);
     }

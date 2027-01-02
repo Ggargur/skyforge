@@ -1262,11 +1262,16 @@ impl<A: AudioOut> Session<A> {
         if paused {
             self.killcam.drop_view();
         }
-        // Slow Time: the world's clock, and the player's own.
-        let (slow, pace) = self.time_pace();
+        // Slow Time: the world's clock, and the player's own. A menu that
+        // pauses (the map, a lock) runs at its usual speed.
+        let (mut slow, mut pace) = self.time_pace();
+        if paused {
+            (slow, pace) = (1.0, 1.0);
+        } else {
+            self.rig.set_world_rate(slow / pace);
+        }
         let dt = dt * self.killcam.rate() * slow;
         let mine = dt * pace / slow;
-        self.rig.set_world_rate(slow / pace);
         let work = Instant::now();
         if paused {
             self.play.jump = false;

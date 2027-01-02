@@ -2559,6 +2559,7 @@ impl AiDriver {
         let cells: Vec<GlobalFormId> = self.cells.keys().copied().collect();
         for cell in cells {
             self.drop_navmeshes(cell);
+            self.combat.set_placed_runes(cell, Vec::new());
             self.ai.furniture.remove_cell(cell);
             self.door_use.remove_cell(cell);
         }

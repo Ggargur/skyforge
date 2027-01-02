@@ -1060,9 +1060,6 @@ impl Rig {
         }
     }
 
-    /// Runs the physics for a frame of `dt` seconds. `space_ready` says
-    /// whether the cell under the player is loaded (the caller's streaming
-    /// knows). Returns the feet position to draw. Never blocks.
     /// How many of the world's seconds pass in one of the player's: below
     /// 1 under Slow Time, which slows the world more than the player.
     pub fn set_world_rate(&mut self, rate: f32) {
@@ -1071,8 +1068,16 @@ impl Rig {
         } else {
             1.0
         };
+        // At full rate the world keeps step with the player: a part left
+        // over would put every pose drawn from now on ahead by it.
+        if self.world_rate >= 1.0 {
+            self.world_owed = 0.0;
+        }
     }
 
+    /// Runs the physics for a frame of `dt` seconds. `space_ready` says
+    /// whether the cell under the player is loaded (the caller's streaming
+    /// knows). Returns the feet position to draw. Never blocks.
     pub fn frame(&mut self, input: &MoveInput, dt: f32, space_ready: bool) -> Vec3 {
         let t = Instant::now();
         self.world.update(INSERT_BUDGET);
@@ -1541,6 +1546,36 @@ mod tests {
                 still: false,
             },
         )
+    }
+
+    /// Slow Time ends between two of the world's steps: what falls is drawn
+    /// where it would be without it, not ahead by the part left over.
+    #[test]
+    fn nothing_is_left_over_of_a_slowed_world() {
+        let drawn = |slowed: bool| {
+            let mut rig = clutter_rig();
+            let mut scene = RecordingScene::default();
+            let (key, inst) = crate_at(2000.0);
+            PhysicsSink {
+                scene: &mut scene,
+                world: Some(&mut rig.world),
+            }
+            .add_references(vec![(key, inst)]);
+            assert!(rig.world.settle(Duration::from_secs(5)));
+            if slowed {
+                // Half a step owed, before anything moves.
+                rig.set_world_rate(0.5);
+                rig.frame(&MoveInput::default(), STEP, true);
+                rig.set_world_rate(1.0);
+            }
+            assert!(rig.world.activate(key));
+            for _ in 0..10 {
+                rig.frame(&MoveInput::default(), STEP, true);
+            }
+            rig.sync(&mut scene);
+            scene.moving[&key].1.w_axis.z
+        };
+        assert_eq!(drawn(true), drawn(false));
     }
 
     fn actor_at(dead: bool, x: f32) -> Instance {
