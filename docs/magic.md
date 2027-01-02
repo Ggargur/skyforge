@@ -523,8 +523,20 @@ An NPC that knows a rune counts it among its hostile spells and lays it at
 its foe's feet.
 
 Runes are saved (section `RUNE`) and left behind by a load door
-(TODO(unverified)). Not done: the runes placed in dungeons (`PGRE`), the
-Rune Master and Light Foot perks, and shouts setting them off.
+(TODO(unverified)).
+
+The runes placed in dungeons are `PGRE` references (44 in the masters, all
+frost, lightning or fire runes), read with their cell and drawn where they
+lie, by their own rotation. Their enable parents hold. They have no caster,
+so anyone sets one off (UESP "Skyrim:Traps",
+<https://en.uesp.net/wiki/Skyrim:Traps>: "contact of any kind"), as a spell
+flying into one does; those of the faction the reference is owned by (`XOWN`,
+on 5) pass (TODO(unverified)). It goes as the `PROJ`'s `EXPL`, once, and the
+save keeps it gone; whether a cell's reset lays it again is not known, here
+it does not (TODO(unverified)).
+
+Not done: the Rune Master and Light Foot perks; arrows and shouts set no rune
+off.
 
 ## Wards
 

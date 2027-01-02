@@ -132,7 +132,7 @@ pub use strings::{LString, StringTable, StringTables, StringsFile, StringsKind};
 pub use vmad::{FragmentKind, Vmad};
 pub use water::Watr;
 pub use weather::{Clmt, Spgd, Wthr};
-pub use world::{Achr, Cell, LightingTemplate, LockData, Refr};
+pub use world::{Achr, Cell, LightingTemplate, LockData, Refr, decode_projectile};
 
 use sky_esp::Subrecord;
 

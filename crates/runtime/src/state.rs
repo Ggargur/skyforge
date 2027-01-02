@@ -1267,6 +1267,8 @@ impl State {
         let loaded = self.world.with_record(id, |info, body| {
             let placed: Option<Placed<'_>> = match &info.signature.0 {
                 b"REFR" => Refr::decode(body, false).ok().map(|r| r.0),
+                // A placed projectile: a trap's rune.
+                b"PGRE" => sky_records::decode_projectile(body).ok(),
                 b"ACHR" => Achr::decode(body, false).ok().map(|a| a.0),
                 _ => return None,
             };

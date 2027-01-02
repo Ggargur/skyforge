@@ -170,6 +170,7 @@ fn records() -> CellReader {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     })
 }
@@ -234,6 +235,7 @@ fn records_with_floor() -> CellReader {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     })
 }
@@ -266,6 +268,7 @@ fn records_with_doors(delay: Duration) -> CellReader {
             doors,
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     })
 }
@@ -1193,6 +1196,7 @@ fn walking_to_the_door(floor: f32, radius: f32) -> Game {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     });
     let mut g = Game::build(21.99, reader, true, 1.0e6);
@@ -1382,6 +1386,7 @@ fn records_dead_innkeeper() -> CellReader {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     })
 }
@@ -1443,6 +1448,7 @@ fn records_armed() -> CellReader {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     })
 }
@@ -1979,6 +1985,7 @@ fn assaulted(night: bool) -> Game {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     });
     let world = sky_world::testutil::world_of(vec![
@@ -2208,6 +2215,7 @@ fn records_with_disabled(disabled: Vec<CellActor>) -> CellReader {
             doors: Vec::new(),
             furniture: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     })
 }
@@ -2820,6 +2828,7 @@ fn mounted_in_town() -> Game {
             disabled: Vec::new(),
             doors: Vec::new(),
             inner_doors: Vec::new(),
+            runes: Vec::new(),
         })
     });
     let mut g = Game::with(10.0, reader);
@@ -2895,6 +2904,7 @@ fn people_of(cell: GlobalFormId) -> CellAi {
         doors: Vec::new(),
         furniture: Vec::new(),
         inner_doors: Vec::new(),
+        runes: Vec::new(),
     }
 }
 

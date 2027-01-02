@@ -92,3 +92,38 @@ fn a_spawn_hazard_effect_leaves_its_hazard_at_the_caster() {
     let hazard = combat.hazards().next().expect("a hazard");
     assert!(hazard.at.distance(feet) < 64.0, "{:?} {feet:?}", hazard.at);
 }
+
+/// A trap rune a cell has placed (`PGRE`) lies there, goes off under the
+/// player and stays gone over a save.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_placed_rune_goes_off_once_and_stays_gone() {
+    let Some(mut r) = start(Place::Cell("WarehouseTraps"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(60);
+    let before = lying(&r);
+    assert!(before > 1, "no rune lies in the cell");
+    let health = health(&r);
+    r.console("player.moveto 73273");
+    r.wait(60);
+    let after = lying(&r);
+    assert!(after < before, "{before} {after}");
+    assert!(self::health(&r) < health, "the rune did no harm");
+    assert!(sprung(&r, 0x0007_3273), "not the rune under the player");
+    r.quicksave();
+    r.quickload();
+    r.wait(60);
+    assert!(sprung(&r, 0x0007_3273), "a sprung rune came back");
+    assert_eq!(lying(&r), after, "the others lie again");
+}
+
+fn sprung(r: &Headless, rune: u32) -> bool {
+    let rt = r.session.runtime().expect("a runtime");
+    rt.placed_rune(GlobalFormId::new(0, rune)).is_none()
+}
+
+fn health(r: &Headless) -> f32 {
+    let rt = r.session.runtime().expect("a runtime");
+    rt.actor_value(rt.player(), "Health").expect("health")
+}

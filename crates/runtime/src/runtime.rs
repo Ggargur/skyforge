@@ -103,6 +103,17 @@ pub struct RuntimeStats {
     pub setters_run: usize,
 }
 
+/// A rune placed in the game's records ([`Runtime::placed_rune`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlacedRune {
+    pub projectile: GlobalFormId,
+    pub position: [f32; 3],
+    /// Radians, as stored in `DATA`.
+    pub angle: [f32; 3],
+    /// `XOWN`: a faction or an actor's base.
+    pub owner: Option<GlobalFormId>,
+}
+
 /// What scripts changed on a reference, for callers (see
 /// [`Runtime::reference_info`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3103,6 +3114,35 @@ impl Runtime {
     /// Perks scripts gave an actor, in order.
     pub fn actor_perks(&self, actor: GlobalFormId) -> Vec<GlobalFormId> {
         lock(&self.shared).actor_perks(actor)
+    }
+
+    /// The rune a `PGRE` reference places: None once it went off, while it
+    /// is disabled, and for what is no placed projectile.
+    pub fn placed_rune(&self, id: GlobalFormId) -> Option<PlacedRune> {
+        let mut st = lock(&self.shared);
+        if st.is_disabled(id) {
+            return None;
+        }
+        let r = st.reference(id)?;
+        if r.signature != *b"PGRE" || r.destroyed {
+            return None;
+        }
+        Some(PlacedRune {
+            projectile: r.base?,
+            position: r.position,
+            angle: r.angle,
+            owner: r.owner,
+        })
+    }
+
+    /// The rune of `id` went off: kept as destroyed, which a save keeps.
+    /// TODO(unverified): whether a cell's reset lays it again; here not.
+    pub fn spring_rune(&mut self, id: GlobalFormId) {
+        if let Some(r) = lock(&self.shared).reference(id)
+            && r.signature == *b"PGRE"
+        {
+            r.destroyed = true;
+        }
     }
 
     /// What scripts changed on a reference; None when `id` is not one.

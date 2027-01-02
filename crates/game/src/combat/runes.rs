@@ -25,9 +25,17 @@
 //! An NPC that knows one casts it at its foe's feet
 //! ([`super::magic::SpellBook`]).
 //!
-//! Not done: the runes placed in dungeons (`PGRE` references), the Rune
-//! Master perk's range and the Light Foot perk.
+//! The runes placed in dungeons are `PGRE` references, read with their
+//! cell. They have no caster: anyone sets one off (UESP "Skyrim:Traps",
+//! <https://en.uesp.net/wiki/Skyrim:Traps>: "contact of any kind"), and so
+//! do spells; it goes as its explosion, which carries the enchantment, and
+//! is not laid again. Their enable parents hold. Those of its `XOWN`
+//! faction pass (TODO(unverified): what the original does with the owner).
+//!
+//! Not done: the Rune Master perk's range, the Light Foot perk; arrows
+//! and shouts set no rune off.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
@@ -40,6 +48,8 @@ use sky_save::RuneState;
 
 use super::blast::SetOff;
 use super::{Combat, hull};
+use crate::adapt::model_matrix;
+use sky_world::Transform;
 
 /// Runes lying at once: the oldest goes when one more comes.
 const MAX_RUNES: usize = sky_save::MAX_RUNES;
@@ -81,9 +91,22 @@ struct One {
     key: u64,
 }
 
+/// A `PGRE` of a loaded cell; what it is now is the runtime's, asked each
+/// frame.
+#[derive(Debug)]
+struct Fixed {
+    reference: GlobalFormId,
+    key: u64,
+    /// What it looked like at the last step, while it lay.
+    lies: Option<Lying>,
+    /// A spell flew into it.
+    shot: bool,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Runes {
     list: Vec<One>,
+    placed: HashMap<GlobalFormId, Vec<Fixed>>,
     made: u64,
     /// A loaded save's, until the player is in the space they lie in.
     loaded: Vec<RuneState>,
@@ -91,6 +114,8 @@ pub(super) struct Runes {
 
 impl Runes {
     pub(super) fn clear(&mut self) {
+        // The placed ones stay with their cells, which are read anew or
+        // stay loaded: the runtime says which still lie.
         self.list.clear();
         self.loaded.clear();
     }
@@ -108,6 +133,16 @@ impl Runes {
             key: self.made,
         });
     }
+}
+
+/// The explosion a rune of the projectile `base` goes off as, and what it
+/// shows and reaches.
+fn of_projectile(
+    rt: &Runtime,
+    base: GlobalFormId,
+) -> Option<Arc<sky_world::actors::ProjectileInfo>> {
+    rt.spell_projectile(base)
+        .filter(|p| p.lays_rune() && p.explosion.is_some())
 }
 
 /// The definition of the rune `item` lays, if it lays one.
@@ -187,9 +222,31 @@ impl Combat {
         });
     }
 
-    /// The runes lying now.
+    /// The `PGRE` references of the loaded `cell`; none when it goes.
+    pub(crate) fn set_placed_runes(&mut self, cell: GlobalFormId, refs: Vec<GlobalFormId>) {
+        self.runes.placed.remove(&cell);
+        let list: Vec<Fixed> = refs
+            .into_iter()
+            .map(|reference| {
+                self.runes.made += 1;
+                Fixed {
+                    reference,
+                    key: self.runes.made,
+                    lies: None,
+                    shot: false,
+                }
+            })
+            .collect();
+        if !list.is_empty() {
+            self.runes.placed.insert(cell, list);
+        }
+    }
+
+    /// The runes lying now, laid and placed.
     pub fn runes(&self) -> impl Iterator<Item = Lying> + '_ {
-        self.runes.list.iter().filter_map(|r| {
+        let placed = self.runes.placed.values().flatten();
+        let placed = placed.filter_map(|f| f.lies.clone());
+        let laid = self.runes.list.iter().filter_map(|r| {
             let normal = Vec3::from(r.state.normal).try_normalize()?;
             Some(Lying {
                 key: r.key,
@@ -199,7 +256,8 @@ impl Combat {
                 normal,
                 circle: r.def.as_ref()?.circle,
             })
-        })
+        });
+        laid.chain(placed)
     }
 
     /// What a save keeps of the runes.
@@ -273,6 +331,11 @@ impl Combat {
 
     /// A spell went from `from` to `to`: the runes it passed go off.
     pub(super) fn shoot_runes(&mut self, from: Vec3, to: Vec3) {
+        for f in self.runes.placed.values_mut().flatten() {
+            if let Some(l) = &f.lies {
+                f.shot |= off_segment(l.at, from, to) <= SHOT_RADIUS;
+            }
+        }
         let gone: Vec<u64> = (self.runes.list.iter())
             .filter(|r| {
                 let at = Vec3::from(r.state.at);
@@ -289,6 +352,9 @@ impl Combat {
 
     /// The runes this frame: those an enemy is near go off.
     pub(super) fn rune_step(&mut self, ai: &Ai, rt: &mut Runtime, player: (GlobalFormId, Vec3)) {
+        if !self.runes.placed.is_empty() {
+            self.placed_step(ai, rt, player);
+        }
         if self.runes.list.is_empty() {
             return;
         }
@@ -320,6 +386,63 @@ impl Combat {
         }
         if !gone.is_empty() {
             self.fire_runes(&gone);
+        }
+    }
+
+    /// The placed runes this frame: those met or shot go off.
+    fn placed_step(&mut self, ai: &Ai, rt: &mut Runtime, player: (GlobalFormId, Vec3)) {
+        let bodies = Self::bodies(ai, rt, player);
+        let mut blasts = Vec::new();
+        for f in self.runes.placed.values_mut().flatten() {
+            let shot = std::mem::take(&mut f.shot);
+            f.lies = None;
+            let Some(r) = rt.placed_rune(f.reference) else {
+                continue;
+            };
+            let Some(proj) = of_projectile(rt, r.projectile) else {
+                continue;
+            };
+            let at = Vec3::from(r.position);
+            let turn = Quat::from_mat4(&model_matrix(&Transform {
+                position: r.position,
+                rotation: r.angle,
+                scale: 1.0,
+            }));
+            let normal = turn * Vec3::Z;
+            let near = bodies.iter().any(|&(id, feet, ..)| {
+                hull::within(ai, id, feet, at, proj.proximity)
+                    && !rt.is_dead(id)
+                    && !rt.is_ghost(id)
+                    && !rt.magic_flags(id).ethereal
+                    && r.owner
+                        .is_none_or(|o| !rt.actor_factions(id).iter().any(|&(f, _)| f == o))
+            });
+            if (near || shot)
+                && let Some(expl) = proj.explosion
+            {
+                rt.spring_rune(f.reference);
+                blasts.push(SetOff {
+                    expl,
+                    at: at + normal,
+                    blame: None,
+                    spare: None,
+                    flown: true,
+                    draw: true,
+                    carries: None,
+                });
+                continue;
+            }
+            f.lies = Some(Lying {
+                key: f.key,
+                at,
+                turn,
+                model: proj.model.clone(),
+                normal,
+                circle: proj.decal,
+            });
+        }
+        for b in blasts {
+            self.spells.blasts.add(b);
         }
     }
 }
