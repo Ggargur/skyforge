@@ -519,6 +519,8 @@ impl Runtime {
             actors,
             // The console's, not saved: a load ends it.
             god: _,
+            // Not saved: a load closes the box.
+            choices: _,
             // Temporary references: not saved.
             blasts: _,
             // The game says it every frame.

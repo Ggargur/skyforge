@@ -161,11 +161,11 @@
 //!   order fits vanilla limits, else the plugin-local id.
 //! - `Utility.RandomInt`/`RandomFloat` use a seeded xorshift64*, so runs
 //!   are reproducible.
-//! - Update registrations are per script instance and clock: a new
-//!   `RegisterFor[Single]Update` from the same script replaces its previous
-//!   one, and the event goes to that script (and scripts extending it)
-//!   only. A registration made through a reference typed as a parent
-//!   script is keyed to the first attached script deriving from it.
+//! - Update registrations are per object (form, alias or effect) and
+//!   clock: a new `RegisterFor[Single]Update` from any of its scripts
+//!   replaces the previous one, and the event goes to all of them (CK wiki
+//!   "OnUpdate - Form"). TODO(unverified): that one script's registration
+//!   replaces another's and one's `UnregisterForUpdate` drops another's.
 //!   `RegisterForUpdate` with an interval of zero or less only
 //!   unregisters. Real-time updates count unpaused time; a repeating update fires at most once
 //!   per [`Runtime::update`] however much time passed. Events are sent at
@@ -383,9 +383,10 @@
 //!   unverified choice; public docs say a script on a reference alias
 //!   receives the events of the reference but not in which order. An
 //!   alias that was cleared or moved no longer gets them. Update events
-//!   are not forwarded: `OnUpdate` goes to the script instance that
-//!   registered, so an alias script's registration fires on that alias
-//!   script only and a reference script's on that reference script only.
+//!   are not forwarded: `OnUpdate` goes to every script of the object
+//!   that registered (a quest's own scripts for one its stage fragment
+//!   made), never from an alias to its reference or back (CK wiki
+//!   "RegisterForSingleUpdate - Form", "OnUpdate - Form").
 //! - `Keyword.SendStoryEvent` is logged as [`Message::StoryEvent`], sent to
 //!   the story manager ([`story`]) and returns false;
 //!   `SendStoryEventAndWait` does the same and returns whether a quest
@@ -394,7 +395,7 @@
 //!   host (see [`sight`]).
 //! - `RegisterForSleep`, `RegisterForTrackedStatsEvent` and
 //!   `AddInventoryEventFilter` are stored per script instance (the script
-//!   that made the call, like update registrations). The sleep events are
+//!   that made the call). The sleep events are
 //!   sent ([`Runtime::send_sleep_start`]), the tracked stats one never is.
 //!   Filters are kept once each.
 //! - `SetNoFavorAllowed` and `IgnoreFriendlyHits` are stored
@@ -416,9 +417,11 @@
 //!   global variable; quest text display globals are not modelled.
 
 mod activate_parents;
+pub use activate_choices::{Choice, ChoiceBox};
 pub use activate_parents::{MAX_DELAYED, check_left};
 pub use critters::{MAX_SCALE, check_scale};
 pub use deleting::MAX_DELETING;
+mod activate_choices;
 mod activation;
 pub mod actor_values;
 mod actors;

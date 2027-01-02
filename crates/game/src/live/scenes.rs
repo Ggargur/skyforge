@@ -114,6 +114,12 @@ impl LiveAi {
             let given = &k.scene.as_ref()?.given;
             (given.package.procedure == ProcedureKind::Travel).then_some(())?;
             let p = &given.package;
+            // One with a greeting or an act still to give is not done by
+            // being there (CK wiki "ForceGreet (Procedure)"): who is not
+            // running gives neither. At Kynesgrove the innkeeper, already
+            // on the road, would be told arrived while the cells load, and
+            // the scene would end before she spoke.
+            (p.greet.is_none() && p.act.is_none()).then_some(())?;
             rt.scene_package_passes(Some(given.quest), actor, p.id, &p.conditions)
                 .then_some(())?;
             let place = given.places.at(&given.package, given.package.location)?;
