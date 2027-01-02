@@ -173,7 +173,7 @@ pub fn first<'a>(
 ) -> Option<(GlobalFormId, f32)> {
     let dir = dir.try_normalize()?;
     let mut best: Option<(GlobalFormId, f32, Mat4)> = None;
-    let mut walls = Walls::default();
+    let mut wall = Wall::default();
     for c in candidates {
         if c.role == PickRole::Ignore {
             continue;
@@ -193,7 +193,7 @@ pub fn first<'a>(
                     best = Some((c.id, t, c.transform));
                 }
             } else {
-                walls.add(t, c.transform);
+                wall.add(t, c.transform);
             }
             continue;
         }
@@ -235,55 +235,49 @@ pub fn first<'a>(
             let Some((near, _)) = ray_box(origin, dir, &b) else {
                 continue;
             };
-            if near > reach || near > walls.other {
+            if near > reach || near > wall.t {
                 continue;
             }
             if let Some(t) = scene.ray_hit(c.model, &c.transform, origin, dir) {
-                walls.add(t, c.transform);
+                wall.add(t, c.transform);
             }
         }
     }
-    best.filter(|&(_, t, at)| !walls.hide(t, at))
+    best.filter(|&(_, t, at)| !wall.hides(t, at))
         .map(|(id, t, _)| (id, t))
 }
 
-/// The nearest static surfaces on the ray: the nearest of all, and the
-/// nearest of a static placed elsewhere than that one.
-struct Walls {
-    first: f32,
+/// The nearest static surface on the ray and where that static is placed.
+/// What else the ray meets behind it does not matter: it hides no more.
+struct Wall {
+    t: f32,
     at: Mat4,
-    other: f32,
 }
 
-impl Default for Walls {
+impl Default for Wall {
     fn default() -> Self {
         Self {
-            first: f32::INFINITY,
+            t: f32::INFINITY,
             at: Mat4::ZERO,
-            other: f32::INFINITY,
         }
     }
 }
 
-impl Walls {
+impl Wall {
     fn add(&mut self, t: f32, at: Mat4) {
-        if self.at.abs_diff_eq(at, 1e-3) {
-            self.first = self.first.min(t);
-        } else if t < self.first {
-            (self.other, self.first, self.at) = (self.first, t, at);
-        } else {
-            self.other = self.other.min(t);
+        if t < self.t {
+            *self = Self { t, at };
         }
     }
 
-    /// Whether they hide a reference placed at `at` and met at `t`.
-    fn hide(&self, t: f32, at: Mat4) -> bool {
-        let behind = |wall: f32| t > wall + OCCLUSION_TOLERANCE;
-        if self.at.abs_diff_eq(at, 1e-3) {
-            t > self.first + FRAME_DEPTH || behind(self.other)
+    /// Whether it hides a reference placed at `at` and met at `t`.
+    fn hides(&self, t: f32, at: Mat4) -> bool {
+        let depth = if self.at.abs_diff_eq(at, 1e-3) {
+            FRAME_DEPTH
         } else {
-            behind(self.first)
-        }
+            OCCLUSION_TOLERANCE
+        };
+        t > self.t + depth
     }
 }
 
@@ -414,15 +408,15 @@ mod tests {
             Some(1),
             "in its stone"
         );
-        // Another static in between still hides it.
+        // A static in front of the stone still hides it.
         let rays = Rays(HashMap::from([
             (1, Some(75.0)),
             (9, Some(57.0)),
-            (8, Some(60.0)),
+            (8, Some(30.0)),
         ]));
-        let mut wall = cand(8, false);
-        wall.transform = Mat4::from_translation(Vec3::new(60.0, 0.0, 0.0));
-        assert_eq!(pick(vec![plate, wall, stone], &rays), None);
+        let mut front = cand(8, false);
+        front.transform = Mat4::from_translation(Vec3::new(30.0, 0.0, 0.0));
+        assert_eq!(pick(vec![plate, front, stone], &rays), None);
         // From behind the stone it is deeper than its frame.
         let rays = Rays(HashMap::from([(1, Some(160.0)), (9, Some(57.0))]));
         assert_eq!(pick(vec![plate, stone], &rays), None);
