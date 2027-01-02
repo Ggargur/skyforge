@@ -142,6 +142,9 @@ pub fn world_state(
         bodies: collision.map(|c| c.body_states()).unwrap_or_default(),
         ragdolls,
         summons,
+        runes: ai
+            .map(|a| a.driver.combat.rune_states())
+            .unwrap_or_default(),
     }
 }
 
@@ -160,6 +163,7 @@ pub fn apply_world(
         ai.loaded(world.ai);
         ai.restore_flights(world.flights);
         ai.restore_summons(world.summons);
+        ai.driver.combat.restore_runes(world.runes);
     }
     if let Some(c) = collision {
         c.restore_bodies(world.bodies);
@@ -500,6 +504,11 @@ impl<S, L> Flow<S, L> {
     /// No trip is under way: one a load started arrived or was given up.
     pub fn load_trip_over(&mut self) {
         self.load_trip = false;
+    }
+
+    /// Whether the trip under way is one a load started.
+    pub fn on_load_trip(&self) -> bool {
+        self.load_trip
     }
 
     /// The player arrived somewhere through a door or a load's trip:

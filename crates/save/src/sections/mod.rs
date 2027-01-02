@@ -77,6 +77,7 @@ mod race_switch;
 mod ragdolls;
 mod resets;
 mod rides;
+mod runes;
 mod runtime;
 mod scene_idles;
 mod scenes;
@@ -187,6 +188,8 @@ pub(crate) const OPTIONAL: &[SavedSection] = &[
     section!(b"RGDL", 1, ragdolls),
     section!(b"RIDE", 1, rides),
     section!(b"RSET", 1, resets),
+    // The runes laid and not yet gone off.
+    section!(b"RUNE", 1, runes),
     section!(b"SCFX", 1, script_effects),
     section!(b"SCNE", 1, scenes),
     section!(b"SGHT", 1, sight),

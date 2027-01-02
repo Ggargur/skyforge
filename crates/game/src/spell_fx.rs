@@ -21,6 +21,8 @@ use sky_world::World;
 
 use crate::adapt::actor_key;
 use crate::combat::Combat;
+use crate::hit_effects::decal_transform;
+use crate::impacts::texture_decal;
 use crate::player_body::{PLAYER_KEY, VIEW_MODEL_KEY};
 use crate::sink::SceneSink;
 use crate::spell_art::{self, SpellArt};
@@ -33,6 +35,8 @@ const TAG_HIT: u64 = 0xA7;
 const TAG_EXPLOSION: u64 = 0xA8;
 const TAG_SCRIPT: u64 = 0xAB;
 const TAG_HAZARD: u64 = 0xAC;
+const TAG_RUNE: u64 = 0xAD;
+const TAG_CIRCLE: u64 = 0xAE;
 
 /// The effect key of `tag` for `a` and `b`.
 pub(crate) fn fx_key(tag: u64, a: u64, b: u64) -> u64 {
@@ -124,6 +128,8 @@ pub struct SpellFx {
     explosions: Vec<Explosion>,
     /// The effects of the hazards drawn now.
     hazards: HashSet<u64>,
+    /// The circles of the runes drawn now.
+    runes: HashSet<u64>,
     /// Spell missiles drawn as effects.
     missiles: HashSet<u64>,
     count: u64,
@@ -273,6 +279,7 @@ impl SpellFx {
         self.draw_hands(&mut f, rt, scene);
         self.draw_missiles(&f, scene);
         self.draw_hazards(f.combat, scene);
+        self.draw_runes(f.world, f.combat, scene);
         let impacts = f.combat.take_impacts();
         let hits = f.combat.take_spell_hits();
         for imp in impacts {
@@ -338,7 +345,7 @@ impl SpellFx {
         for e in self.explosions.drain(..) {
             scene.remove_effect(e.key, false);
         }
-        for k in self.hazards.drain() {
+        for k in self.hazards.drain().chain(self.runes.drain()) {
             scene.remove_effect(k, false);
         }
         for (key, slot) in self.membranes.drain() {
@@ -574,6 +581,35 @@ impl SpellFx {
             scene.remove_effect(*k, true);
         }
         self.hazards = standing;
+    }
+
+    /// The runes lying, gone with them: the `PROJ`'s model and, under it,
+    /// the circle its texture set draws on the surface.
+    fn draw_runes(&mut self, world: &World<'_>, combat: &Combat, scene: &mut dyn SceneSink) {
+        let mut lying = HashSet::new();
+        for r in combat.runes() {
+            let key = fx_key(TAG_RUNE, r.key, 0);
+            let circle = fx_key(TAG_CIRCLE, r.key, 0);
+            lying.extend([key, circle]);
+            if self.runes.contains(&key) {
+                continue;
+            }
+            if let Some(model) = &r.model {
+                let model = sky_world::normalize_model_path(model);
+                let m = Mat4::from_rotation_translation(r.turn, r.at);
+                scene.set_effect(key, &model, m, None);
+            }
+            if let Some(d) = r.circle.and_then(|t| texture_decal(world, t)) {
+                let model = sky_render::decal::decal_key(&d.diffuse, d.normal.as_deref());
+                let size = (d.data.max_width, d.data.max_height);
+                let m = decal_transform(r.at, r.normal, size, 0.0);
+                scene.set_effect(circle, &model, m, None);
+            }
+        }
+        for k in self.runes.difference(&lying) {
+            scene.remove_effect(*k, false);
+        }
+        self.runes = lying;
     }
 
     /// The hit art and membranes on those spells reached.
