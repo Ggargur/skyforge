@@ -466,6 +466,7 @@ impl<A: AudioOut> Session<A> {
         // The time played is the loaded save's.
         self.saves.played = l.info.play_seconds as f64;
         self.saves.settled = 0;
+        self.saves.applied = self.saves.applied.saturating_add(1);
         // A save that went in takes the place of the main menu's choice.
         self.menu_load = None;
         // A save of another space: the cells shown now are left behind,

@@ -1192,14 +1192,18 @@ fn furniture_functions() {
     m.furniture.get_mut(&g(ACTOR)).expect("seat").sitting = 4;
     assert!(eval(&mut m, a, &[c(159, GE, 3.0), c(159, 0xA0, 4.0)]));
     m.furniture.get_mut(&g(ACTOR)).expect("seat").quick = true;
-    assert!(eval(&mut m, a, &[c(631, EQ, 1.0), c(703, EQ, 1.0)]));
+    // In a hurry out, not in; and the other way about while sitting down.
+    assert!(eval(&mut m, a, &[c(631, EQ, 0.0), c(703, EQ, 1.0)]));
+    m.furniture.get_mut(&g(ACTOR)).expect("seat").sitting = 2;
+    assert!(eval(&mut m, a, &[c(631, EQ, 1.0), c(703, EQ, 0.0)]));
+    m.furniture.get_mut(&g(ACTOR)).expect("seat").sitting = 4;
     let mut e = Evaluator::new();
     e.set_strict(true);
     let conds = [
         c(613, EQ, 1.0).p1(1).build(),
         c(614, EQ, 1.0).p1(0x80000).build(),
         c(159, EQ, 4.0).build(),
-        c(631, EQ, 1.0).build(),
+        c(631, EQ, 0.0).build(),
         c(703, EQ, 1.0).build(),
     ];
     assert!(e.evaluate(&conds, subjects, &mut m));

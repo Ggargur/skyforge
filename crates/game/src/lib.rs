@@ -70,6 +70,7 @@ pub mod player_graph;
 pub mod progression_menus;
 pub mod quest_targets;
 pub mod recorder;
+pub mod replay;
 pub mod root_motion;
 pub mod routes;
 pub mod saves;

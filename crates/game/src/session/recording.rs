@@ -10,6 +10,7 @@ use sky_runtime::Runtime;
 
 use super::Session;
 use crate::audio::AudioOut;
+use crate::keys::Held;
 use crate::recorder::{self, Frame, Recorder};
 use crate::saves::{self, Shutter};
 use crate::travel::SpaceKey;
@@ -42,6 +43,11 @@ impl Recording {
     }
 }
 
+/// Whether the player has just come to `space`, seen last at `before`.
+fn arrived(before: Option<(SpaceKey, (i32, i32))>, space: SpaceKey) -> bool {
+    before.is_none_or(|p| p.0 != space)
+}
+
 impl Recording {
     /// A line for the trace, where the session is lent out in parts.
     pub(super) fn note(&mut self, line: String) {
@@ -57,6 +63,15 @@ impl<A: AudioOut> Session<A> {
             if let Some(r) = self.recording.as_mut() {
                 r.recorder.event(line);
             }
+        }
+    }
+
+    /// A console line run other than by the keys: for the trace, and for
+    /// a replay.
+    pub(super) fn record_console(&mut self, line: &str) {
+        if let Some(r) = self.recording.as_mut() {
+            r.recorder.event(format!("console {line}"));
+            r.recorder.console(line);
         }
     }
 
@@ -95,6 +110,9 @@ impl<A: AudioOut> Session<A> {
         let Some(r) = self.recording.as_mut() else {
             return;
         };
+        // Outside, the grid changes in a run or a fight, where a base save
+        // would be a hitch: only another space is an arrival.
+        let arrived = arrived(r.place, space);
         let moved = r.place.replace((space, grid)) != Some((space, grid));
         let menu_was = std::mem::replace(&mut r.menu, menu);
         let died = dead && !r.dead;
@@ -122,11 +140,12 @@ impl<A: AudioOut> Session<A> {
             hidden,
             waiting,
             input: input.clone(),
+            console: Vec::new(),
             view: [at.x, at.y, at.z, self.camera.yaw, self.camera.pitch],
             parts: None,
         });
         // An arrival hitches already: a base goes unnoticed there.
-        if r.recorder.wants_base(moved) {
+        if r.recorder.wants_base(arrived) {
             self.record_base();
         }
     }
@@ -184,7 +203,7 @@ impl<A: AudioOut> Session<A> {
             }
         }
         let third = u8::from(self.view.third_person);
-        let view = format!(
+        let mut view = format!(
             "third_person {third}\nzoom {}\nwalk {}\nauto_move {}\nsneak {}\ntorch {}\ncursor {} {}",
             self.view.zoom,
             u8::from(self.walk_toggle),
@@ -194,6 +213,22 @@ impl<A: AudioOut> Session<A> {
             self.cursor.0,
             self.cursor.1,
         );
+        // What no save holds, and the keys the game has down.
+        for (word, on) in [
+            ("tgm", self.play.god),
+            ("tcl", self.play.noclip),
+            ("tfc", self.play.free_camera.is_some()),
+        ] {
+            if on {
+                view.push_str(&format!("\n{word}"));
+            }
+        }
+        for held in self.binds.held() {
+            view.push_str(&match held {
+                Held::Key(code) => format!("\nheld K {code}"),
+                Held::Mouse(code) => format!("\nheld B {code}"),
+            });
+        }
         let played = self.saves.played as u64;
         let world = self.world.clone();
         let Some(r) = self.recording.as_mut() else {
@@ -263,5 +298,21 @@ impl<A: AudioOut> Session<A> {
         {
             let _ = self.report("");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sky_loadorder::GlobalFormId;
+
+    use super::*;
+
+    #[test]
+    fn only_another_space_is_an_arrival_and_not_a_grid_crossed_outside() {
+        let world = SpaceKey::Exterior(GlobalFormId(0x3C));
+        let inn = SpaceKey::Interior(GlobalFormId(1));
+        assert!(arrived(None, world));
+        assert!(!arrived(Some((world, (0, 0))), world));
+        assert!(arrived(Some((world, (0, 0))), inn));
     }
 }

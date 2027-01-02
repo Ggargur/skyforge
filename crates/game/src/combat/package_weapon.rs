@@ -220,7 +220,13 @@ impl Combat {
             .get(w.info.skill as usize)
             .and_then(|n| rt.actor_value(id, n))
             .unwrap_or(0.0);
-        let raw = archery::shot_damage(f32::from(w.info.damage), ammo.info.damage, skill, 1.0);
+        let raw = archery::shot_damage(
+            f32::from(w.info.damage),
+            ammo.info.damage,
+            skill,
+            1.0,
+            self.config.damage_range(false),
+        );
         let flight = Flight::of(ammo.projectile.as_ref());
         let aim = archery::aim(from, to, flight.speed, flight.gravity);
         let spread = if order.sure {

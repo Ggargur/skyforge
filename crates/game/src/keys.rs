@@ -18,7 +18,7 @@ use std::sync::Arc;
 use sky_render::MoveInput;
 use winit::keyboard::KeyCode;
 
-use crate::controls::{ControlMap, Device, GAMEPLAY, scan_code};
+use crate::controls::{ControlMap, Device, GAMEPLAY, key_of_scan, scan_code};
 
 /// What a press or release asks the viewer to do besides the movement
 /// flags.
@@ -201,6 +201,13 @@ pub enum Source {
     Mouse(u16),
 }
 
+/// A key (by its scan code) or mouse button that is down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Held {
+    Key(u16),
+    Mouse(u16),
+}
+
 /// The bindings, and what is down in the game.
 #[derive(Debug, Default)]
 pub struct Binds {
@@ -242,6 +249,20 @@ impl Binds {
         }
     }
 
+    /// The keys and buttons the game holds, in a fixed order.
+    pub fn held(&self) -> Vec<Held> {
+        let mut held: Vec<Held> = self
+            .down
+            .keys()
+            .filter_map(|&s| match s {
+                Source::Key(k) => scan_code(k).map(Held::Key),
+                Source::Mouse(b) => Some(Held::Mouse(b)),
+            })
+            .collect();
+        held.sort();
+        held
+    }
+
     /// Everything down lets go (a menu takes the input, the window loses
     /// the focus): what that asks of the game.
     pub fn release_all(&mut self) -> Vec<KeyAction> {
@@ -279,6 +300,21 @@ pub fn apply_key(
         }
     }
     apply(binds, input, Source::Key(code), pressed, repeat, walking)
+}
+
+/// Has `held` down as it was, with none of the one-shot actions its press
+/// asked for.
+pub fn hold(binds: &mut Binds, input: &mut MoveInput, held: Held, walking: bool) {
+    let source = match held {
+        Held::Key(code) => {
+            let Some(key) = key_of_scan(code) else { return };
+            binds.codes.insert(code);
+            Source::Key(key)
+        }
+        Held::Mouse(code) => Source::Mouse(code),
+    };
+    // As the system's repeat of a key that was never let go.
+    apply(binds, input, source, true, true, walking);
 }
 
 /// The same for a mouse button or a notch of the wheel.
@@ -402,5 +438,26 @@ fn apply(
         // The wheel is the host's ([`Session`](crate::session::Session)).
         Event::Zoom { .. } => KeyAction::None,
         Event::Viewer(a) => act(a),
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    #[test]
+    fn what_is_held_again_asks_for_nothing_and_is_listed_until_let_go() {
+        let (mut binds, mut input) = (Binds::default(), MoveInput::default());
+        let held = [Held::Key(17), Held::Mouse(0)];
+        for h in held {
+            hold(&mut binds, &mut input, h, true);
+        }
+        assert!(input.forward);
+        assert_eq!(binds.held(), held);
+        // No scan code, no key.
+        hold(&mut binds, &mut input, Held::Key(u16::MAX), true);
+        assert_eq!(binds.held(), held);
+        binds.release_all();
+        assert!(binds.held().is_empty());
     }
 }

@@ -176,8 +176,9 @@ documented), and a power attack is the dual power attack.
 
 | Quantity | Formula |
 |---|---|
-| Weapon damage | `base × (1 + skill/200)`, ×2 for a power attack |
-| Bow damage | `(bow + arrow) × (1 + Archery/200)`, × the draw |
+| Weapon damage | `base × S`, ×2 for a power attack |
+| Bow damage | `(bow + arrow) × S`, × the draw (`S` over Archery) |
+| `S`, the skill | `min + (max − min) × skill/100`: the player `1 + skill/200` (`fDamagePCSkillMin`/`Max`, 1.0/1.5), everybody else, followers and summons too, `1 + skill/50` (`fDamageSkillMin`/`Max`, 1.0/3.0) |
 | NPC armor rating | `ceil(rating × (1 + 1.5 × skill/100))` a piece |
 | Player armor rating | `ceil(rating × (1 + 0.4 × skill/100))` a piece |
 | Armor reduction | 0.12% per point of rating plus 3% per piece, capped at 80% |
@@ -292,8 +293,29 @@ An NPC's swing follows the player's rules (#305):
   told both until it puts the weapon away. Without it the graph went back to
   the unarmed standing state, which takes no `attackStart`. TODO(unverified):
   when the engine sets them.
-- An equip the graph does not take (getting up from a ragdoll or a seat) is
-  asked again, and its time starts once the actor is up.
+- An equip the graph does not take (getting up from a ragdoll) is asked
+  again, and its time starts once the actor is up.
+- Someone on furniture, or getting off it, is asked for no equip (nor a
+  creature for its combat stance) until up: the human graph takes
+  `WeapEquip` from a chair's state and then never takes the exit event
+  (seen in the game's graph). It only faces the foe, which makes the AI
+  leave the marker.
+- People who fight or flee leave by the quick exit the idle tree picks under
+  `IsExitingInteractionQuick` (chairs, beds; a wall or a counter has none).
+  TODO(unverified): that the original calls a fight a hurry, and whether
+  creatures leave their furniture so too (ours keep the plain exit). The
+  human graph is up before the chair's quick clip is over, so the actor is
+  put where the clip ends, not inside the chair. The tree picks the bed's
+  quick exit for coffins and altars too, but their states do not take it:
+  those leave by the plain one.
+- An exit that will not end (its event taken by nothing, or cut off by a
+  stagger) ends once the graph stands or has its weapon or hands up, 0.5 s
+  after it was asked for: the graph is not started over. TODO(unverified):
+  the time, and what the original does with such an exit.
+- A fight that ends with the weapon out puts it away at once when the
+  actor's seat or bed is waiting, and it walks back only once the clip that
+  puts it away is over (other actors keep it out for a while). One that is
+  still coming out comes out first. TODO(unverified): that the original does so.
 - A shout broken off (its foe gone) ends with `shoutStop`: a graph left
   inhaling takes no attack. One that goes gets its exhale, and the graphs end
   it themselves ([Magic](magic.md#shouts) has the events of each graph). One
@@ -1109,34 +1131,41 @@ out independently in the test. The actors' own perks count: the bandit's
 `crNerfDamage05` halves its weapon damage, and the guard's
 `CWGuardExtraDamageToPlayer` adds a quarter against the player.
 
+Others' pair is set by no master: it is the engine's default of the CK wiki's
+[Settings](https://ck.uesp.net/wiki/Category:Settings), and the 2% a point of
+[UESP, One-handed](https://en.uesp.net/wiki/Skyrim:One-handed). The bandit of
+Embershard (One-handed 25, iron, `crNerfDamage05`) takes 3, 4.5, 6, 9, 12 and
+18 health a blow from Novice to Legendary off a player without armor; a power
+attack twice that.
+
 | Hit | Raw | Dealt |
 |---|---|---|
-| Guard on bandit | 10 | 8.96 |
-| Bandit on guard | 4.5 | 3.50 |
-| Guard power attack | 20 | 17.91 |
-| Bandit on guard, blocked with a shield | 4.5 | 1.68 |
+| Guard on bandit | 16 | 14.33 |
+| Bandit on guard | 6 | 4.66 |
+| Guard power attack | 32 | 28.66 |
+| Bandit on guard, blocked with a shield | 6 | 2.24 |
 | Guard bash | 1.28 | 1.14 |
 | Player punch on bandit | 4 | 3.58 |
 | Player iron sword on bandit | 7.7 | 6.90 |
-| Bandit on player's iron shield | 4.5 | 2.10 |
-| Bandit power attack on player's iron shield | 9 | 5.66 |
+| Bandit on player's iron shield | 6 | 2.80 |
+| Bandit power attack on player's iron shield | 12 | 7.54 |
 | Player shield bash | 1.3 | 1.16 |
 | Player hunting bow and iron arrow, full draw | 16.13 | 14.44 |
-| Guard Imperial bow and steel arrow on player | 29.09 | 29.09 |
-| Bandit on player, Legendary | 4.5 | 13.5 |
-| Bandit power attack on player, Legendary | 9 | 27 |
+| Guard Imperial bow and steel arrow on player | 45.13 | 45.13 |
+| Bandit on player, Legendary | 6 | 18 |
+| Bandit power attack on player, Legendary | 12 | 36 |
 
 The player's arrow covers 3006 units in 0.82 s. The guard's graph plays
 `bow_drawlight`, `bow_idledrawn` and `bow_release`; its shield block plays
 `shd_blockidle` and its bash `shd_blockbash`. On Legendary the bandit kills
-the player in three blows and then leaves combat.
+the player (five blows in one run) and then leaves combat.
 
 All 54 `AMMO` and 236 `PROJ` records of the vanilla masters decode.
 
 The guard and the bandit fight by their combat styles. The guard's has
 offensive 0.5 and defensive 0.24, the bandit's offensive 0.32 and defensive
 0.11. Both circle (0.73) and fall back (0.42), and each style's tactics match
-its numbers. In a two-minute fight there were 35 blows, both ways, and one of
+its numbers. In one fight there were 17 blows, both ways, before one of
 them died.
 
 The bandit's sword on the guard (an `ActorTypeNPC`) picks from the vanilla
