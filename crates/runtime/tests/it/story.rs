@@ -57,6 +57,9 @@ const Q_GUILD: u32 = 0x0100_0D3A;
 /// Makes a reference, initially disabled.
 const Q_LETTER: u32 = 0x0100_0D3B;
 const S_ONE: u32 = 0x0100_0E00;
+/// A kill event quest: the victim and the killer.
+const Q_KILL: u32 = 0x0100_0D3C;
+const KILL_ROOT: u32 = 0x0100_0F03;
 const ROOT: u32 = 0x0100_0F00;
 /// A package with no interrupt flag.
 const MUTE_PACKAGE: u32 = 0x0100_0C01;
@@ -374,6 +377,15 @@ fn story_plugin(tree: &[Vec<u8>]) -> Vec<u8> {
     letter.extend(sub(b"ALCL", &u(0)));
     letter.extend(sub(b"ALED", &[]));
     quests.extend(quest(Q_LETTER, "Letter", &[letter]));
+    quests.extend(scripted_quest(
+        Q_KILL,
+        "Killed",
+        &["KillScript"],
+        &[
+            event_alias(0, "Victim", b"KILL", Some(b"R1"), &[]),
+            event_alias(1, "Killer", b"KILL", Some(b"R2"), &[]),
+        ],
+    ));
     f.extend(group(*b"QUST", 0, &quests));
     f.extend(group(*b"SCEN", 0, &scene(S_ONE, Q_ONE)));
 
@@ -446,6 +458,8 @@ fn fresh(tree: &[Vec<u8>]) -> Runtime {
     }
     let arrived = arrive_script();
     src.insert(arrived.name(), arrived.build());
+    let killed = kill_script();
+    src.insert(killed.name(), killed.build());
     let mut rt = Runtime::new(world, src, sky_papyrus::MemoryLog::default());
     rt.start_new_game().expect("startup");
     rt.run_ops(1_000_000);
@@ -1078,6 +1092,49 @@ fn arrive_script() -> Script {
     Script::new("ArriveScript")
         .extends("Quest")
         .func("", "OnStoryChangeLocation", f)
+}
+
+fn kill_script() -> Script {
+    let code = "Cast ::s c\nCast ::t d\nStrCat ::s ::s \" \" \nStrCat ::s ::s ::t\n\
+                CallStatic Debug Trace ::NoneVar ::s 0";
+    let f = sky_papyrus::testutil::Func::new("None")
+        .params(&[
+            ("a", "ObjectReference"),
+            ("b", "ObjectReference"),
+            ("l", "Location"),
+            ("c", "Int"),
+            ("d", "Int"),
+        ])
+        .locals(&[("::NoneVar", "None"), ("::s", "String"), ("::t", "String")])
+        .code(code);
+    Script::new("KillScript")
+        .extends("Quest")
+        .func("", "OnStoryKillActor", f)
+}
+
+#[test]
+fn a_death_is_told_with_who_died_and_who_killed() {
+    let tree = [
+        smen(KILL_ROOT, b"KILL"),
+        smqn(N0, KILL_ROOT, 0, &[], 0, 0, 0, &[(Q_KILL, 0.0)]),
+    ];
+    let mut rt = fresh(&tree);
+    let player = rt.player();
+    assert!(rt.kill(own(B), Some(player)));
+    rt.run_ops(1_000_000);
+    assert!(running(&rt, Q_KILL));
+    assert_eq!(rt.alias_ref(own(Q_KILL), 0), Some(own(B)));
+    assert_eq!(rt.alias_ref(own(Q_KILL), 1), Some(player));
+    let e = rt.quest_story_event(own(Q_KILL)).expect("the event");
+    assert_eq!((e.kind, e.refs), (*b"KILL", [Some(own(B)), Some(player)]));
+    let told = rt
+        .take_messages()
+        .into_iter()
+        .any(|m| matches!(m, sky_runtime::Message::Trace { text, .. } if text.trim() == "1 0"));
+    assert!(
+        told,
+        "OnStoryKillActor: a murder not reported, acquaintance"
+    );
 }
 
 fn arrive(flags: u32, quests: &[(u32, f32)]) -> Vec<Vec<u8>> {

@@ -71,6 +71,7 @@ impl<A: AudioOut> Session<A> {
                         self.camera.pitch = -0.3;
                     }
                     let mut session = CraftingSession::new(bench, keywords);
+                    session.at = target;
                     let t = Instant::now();
                     let view = session.view(&mut cx);
                     let lines = view.items.len();

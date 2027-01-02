@@ -82,6 +82,7 @@ Done:
 - Bleak Falls Barrow from Farengar's errand to the Dragonstone, tried room by room by console; a learnt word's music (#288)
 - Movable statics that animate at a script's word, as the hall that falls in on Helgen's keep (#642)
 - The story manager's change of location, sent for the player (#514)
+- The story manager hears of kills, assaults, crafting, levels, skills, items, casts, arrests and jail (#516)
 - Remarks of bystanders are theirs, not the player's, and not always the same person's (#659)
 - A quest's shut-down stage runs whenever it stops, and its registered updates end with it
 - Opening: a new game plays to Helgen's keep, by itself as far as the dragon's attack
@@ -93,7 +94,8 @@ Open:
 - On from the Jarl's hearing: his orders, the reward and Farengar (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules, story manager events, alias filling (#516)
+- Quest item and script rules, alias filling (#516)
+- Story events not sent yet (bodies found, hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
 - Changes of location of other actors; story manager quests that start but were not seen to play (#514)

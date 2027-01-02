@@ -825,6 +825,7 @@ impl Runtime {
                     self.send_event(actor, "OnRaceSwitchComplete", vec![]);
                 }
                 Command::Died { actor, killer } => {
+                    lock(&self.shared).story_killed(actor, killer);
                     let arg = self.activator_value(killer);
                     self.send_event(actor, "OnDying", vec![arg.clone()]);
                     self.send_event(actor, "OnDeath", vec![arg]);
@@ -1055,23 +1056,6 @@ impl Runtime {
             self.attach_scripts(alias_handle(i), Some(class), scripts, true);
         }
         self.tell_story(q);
-    }
-
-    /// `OnStoryChangeLocation` to the scripts of a quest a change of
-    /// location started (CK wiki "OnStoryChangeLocation - Quest").
-    /// TODO(unverified): where it comes among `OnInit` and the start-up
-    /// stage's fragments.
-    fn tell_story(&mut self, q: GlobalFormId) {
-        let Some(event) = lock(&self.shared).story.events.get(&q).cloned() else {
-            return;
-        };
-        if event.kind != crate::story::EVENT_CHANGE_LOCATION {
-            return;
-        }
-        let args = [event.refs[0], event.locations[0], event.locations[1]]
-            .map(|f| self.activator_value(f));
-        self.vm
-            .send_event(form_handle(q), "OnStoryChangeLocation", args.to_vec());
     }
 
     /// Take the results of finished fragments, stop quests whose last
