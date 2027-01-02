@@ -105,6 +105,8 @@ pub(super) struct GameInPlay {
     pub(super) noclip: bool,
     /// The console's free camera, while it is out (`console_camera`).
     pub(super) free_camera: Option<super::console_camera::FreeCamera>,
+    /// The torch burning in the player's hand (`torch.rs`).
+    pub(super) torch: super::torch::HeldTorch,
 }
 
 impl<A: AudioOut> Session<A> {
@@ -116,6 +118,8 @@ impl<A: AudioOut> Session<A> {
         self.drop_greeting();
         self.end_talk(scene);
         self.heads.clear(scene);
+        // The old game's torch is not in the loaded one's hand.
+        self.put_out_torch(scene);
         self.trap_contacts.clear();
         self.killcam.forget();
         // The dead player's body gets up with the game it lay in.
@@ -288,6 +292,7 @@ impl<A: AudioOut> Session<A> {
             travel_flag: _,
             act_target: _,
             stealth_words: _,
+            critical_words: _,
             sound_sliders: _,
             crime_texts: _,
             impacts: _,

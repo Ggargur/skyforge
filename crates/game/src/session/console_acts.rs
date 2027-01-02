@@ -315,7 +315,8 @@ impl<A: AudioOut> Session<A> {
 
     fn console_equip(&mut self, r: GlobalFormId, item: &str) -> Reply {
         self.actor(r)?;
-        let item = self.console_form(item, &[b"WEAP", b"ARMO", b"AMMO"], "item to wear")?;
+        let item =
+            self.console_form(item, &[b"WEAP", b"ARMO", b"AMMO", b"LIGH"], "item to wear")?;
         let (Some(ai), Some(sc)) = (self.ai.as_mut(), self.scripts.as_mut()) else {
             return Err("the actors are not running yet".into());
         };

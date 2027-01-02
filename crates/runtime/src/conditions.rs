@@ -28,6 +28,8 @@ pub(crate) const GAME_HOUR: u32 = 0x38;
 pub const CREATED_PLUGIN: u32 = 0x3FFF_FFFF;
 /// Longest parent-location chain followed (guards against cycles).
 const MAX_LOCATION_DEPTH: usize = 64;
+/// Skyrim.esm's `ActorTypeUndead` keyword (the master loads first).
+const ACTOR_TYPE_UNDEAD: u32 = 0x13796;
 
 /// A unique actor of a location (`LCUN`/`ACUN`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -693,6 +695,16 @@ impl Queries for StateQueries<'_> {
     }
     fn is_player_teammate(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_teammate(actor)
+    }
+    // CK wiki "IsUndead": a recently raised dead or `ActorTypeUndead`,
+    // and never the player. Nothing raises the dead here yet.
+    fn is_undead(&mut self, actor: GlobalFormId) -> Option<bool> {
+        if actor == self.st.player {
+            return Some(false);
+        }
+        self.st.npc_base(actor)?;
+        let undead = GlobalFormId::new(0, ACTOR_TYPE_UNDEAD);
+        Some(self.st.has_keyword(actor, undead))
     }
     fn is_in_favor_state(&mut self, actor: GlobalFormId) -> bool {
         self.st.is_doing_favor(actor)

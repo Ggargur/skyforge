@@ -280,6 +280,11 @@ pub trait Queries {
         let _ = actor;
         false
     }
+    /// `IsUndead`. None: not an actor, or unknown.
+    fn is_undead(&mut self, actor: GlobalFormId) -> Option<bool> {
+        let _ = actor;
+        None
+    }
     /// `IsInFavorState`.
     fn is_in_favor_state(&mut self, actor: GlobalFormId) -> bool {
         let _ = actor;
@@ -613,13 +618,13 @@ impl Subjects {
 /// The condition functions this crate evaluates, by index.
 pub const IMPLEMENTED: &[u16] = &[
     1, 5, 6, 14, 18, 32, 35, 45, 46, 47, 48, 49, 50, 56, 58, 59, 61, 62, 65, 67, 69, 70, 71, 72,
-    73, 74, 75, 77, 80, 84, 101, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159, 161,
-    182, 185, 214, 249, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 353, 354, 359,
-    360, 362, 365, 372, 375, 376, 391, 402, 403, 407, 426, 430, 448, 453, 454, 459, 491, 497, 499,
-    500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574,
-    576, 579, 580, 584, 590, 597, 605, 606, 610, 612, 613, 614, 627, 629, 630, 631, 635, 638, 639,
-    640, 641, 650, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703, 707,
-    713, 720, 721, 722, 724, 730, 734,
+    73, 74, 75, 77, 80, 84, 101, 102, 109, 116, 117, 125, 130, 131, 132, 136, 145, 149, 152, 159,
+    161, 182, 185, 214, 249, 255, 263, 264, 266, 277, 286, 288, 289, 300, 310, 313, 314, 353, 354,
+    359, 360, 362, 365, 372, 375, 376, 391, 402, 403, 407, 426, 430, 448, 453, 454, 459, 491, 497,
+    499, 500, 501, 503, 515, 516, 517, 518, 543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569,
+    574, 576, 579, 580, 584, 590, 597, 605, 606, 610, 612, 613, 614, 627, 629, 630, 631, 635, 638,
+    639, 640, 641, 650, 654, 655, 659, 660, 674, 675, 678, 682, 693, 696, 697, 698, 700, 701, 703,
+    707, 713, 715, 720, 721, 722, 724, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -1135,6 +1140,7 @@ fn function(
         // `GetLocationCleared`: the location is the parameter.
         250 => b(form(p1).is_some_and(|l| q.location_cleared(l))),
         453 => on_ref(q, &|q, s| b(q.is_player_teammate(s))),
+        715 => b(q.is_undead(on?)?),
         503 => match on {
             Some(s) => b(q.allows_world_interactions(s)?),
             None => 0.0,
@@ -1236,6 +1242,11 @@ fn function(
         629 => match (form(p1), p2) {
             (Some(quest), Param::String(name)) => q.quest_variable(quest, name).unwrap_or(0.0),
             _ => 0.0,
+        },
+        102 => match on {
+            // CK wiki "IsTorchOut": a carried light is equipped (type 11).
+            Some(s) => b(q.equipped_item_type(s, 0)? == 11.0),
+            None => 0.0,
         },
         597 => match on {
             Some(s) => q.equipped_item_type(s, number(p1))?,

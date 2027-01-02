@@ -81,8 +81,9 @@ fn weap_core_fields_and_unknown_kept() {
     crdt.extend([0, 0]);
     crdt.extend(f(1.5));
     crdt.extend([1, 0, 0, 0]);
+    crdt.extend(1u32.to_le_bytes()); // padding with data
     crdt.extend(0x77u32.to_le_bytes());
-    crdt.extend([0u8; 8]);
+    crdt.extend([0u8; 4]);
     let bytes = rec(
         b"WEAP",
         0x12EB7,
@@ -904,7 +905,9 @@ fn truncated_subrecord_data_never_panics() {
                 let bytes = rec(sig, 1, &[sub(&ssg, &full[..n])]);
                 let r = decode(&body(&bytes), false);
                 let old_layout = matches!((sig, &ssg), (b"CELL", b"XCLL") | (b"CELL", b"XCLC"))
-                    && matches!(n, 8 | 40 | 64);
+                    && matches!(n, 8 | 40 | 64)
+                    // LE's `CRDT`.
+                    || (sig, &ssg) == (b"WEAP", b"CRDT") && n == 16;
                 assert!(r.is_err() || old_layout, "{sig:?} {ssg:?} len {n}");
             }
             // And one byte too many is an error as well.

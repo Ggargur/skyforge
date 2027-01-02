@@ -292,6 +292,10 @@ impl<A: AudioOut> Session<A> {
         lighting.points = self
             .selector
             .select(&self.lighting.points, self.camera.position);
+        // First, so the renderer's limit of lights cannot drop it.
+        if let Some(light) = &self.play.torch.light {
+            lighting.points.insert(0, *light);
+        }
         self.light_time += f64::from(dt);
         for p in &mut lighting.points {
             if let Some(f) = p.flicker {
