@@ -669,6 +669,10 @@ impl Runtime {
             world: _,
             // The playtest recorder's, of this run alone.
             stages_set: _,
+            // Copied out of the VM again by the next refresh.
+            script_values: _,
+            // A cache of records, rebuilt on demand.
+            item_scripts: _,
         } = &mut *guard;
         let barter = barter.snapshot();
         let books = books.snapshot();
@@ -1471,6 +1475,7 @@ impl Runtime {
         // Off the frame, as on a new game.
         st.warm_magic();
         st.warm_story();
+        st.refresh_script_values(&self.vm);
         // Script objects of effects that are gone are dropped after the
         // usual while.
         let now = st.clock_real;

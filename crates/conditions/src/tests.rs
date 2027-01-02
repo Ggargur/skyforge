@@ -1813,3 +1813,26 @@ fn the_functions_of_package_branches_are_evaluated() {
     assert!(run(&mut m, value(1.0)));
     assert!(!run(&mut m, value(0.0)));
 }
+
+/// `DoesNotExist`, `GetIsObjectType`'s actor and
+/// `HasSameEditorLocAsRefAlias`: an empty alias, an actor, and two homes
+/// of one town.
+#[test]
+fn existence_class_and_a_shared_town() {
+    let (me, other, house, shop, town, kind) = (0x14, 0x20, 0x30, 0x31, 0x32, 0x40);
+    let mut m = Mock::default();
+    m.actors.insert(g(me));
+    m.aliases.insert(1, g(other));
+    m.editor.insert(g(me), g(house));
+    m.editor.insert(g(other), g(shop));
+    m.parents.insert(g(house), g(town));
+    m.parents.insert(g(shop), g(town));
+    m.keywords.insert((g(town), g(kind)));
+    let mut passes = |conds: &[C]| eval(&mut m, Some(me), conds);
+    // Run on the alias nothing fills.
+    assert!(passes(&[c(726, EQ, 1.0).run_on(5, 0, 2)]));
+    assert!(passes(&[c(726, EQ, 0.0)]));
+    assert!(passes(&[c(432, EQ, 1.0).p1(13)]));
+    assert!(passes(&[c(181, EQ, 0.0).p1(1)]), "not one place");
+    assert!(passes(&[c(181, EQ, 1.0).p1(1).p2(kind)]), "one town");
+}
