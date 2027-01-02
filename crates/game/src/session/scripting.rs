@@ -351,8 +351,6 @@ impl<A: AudioOut> Session<A> {
                     self.play.item_activation = Some((a.target, a.action));
                 }
                 DefaultAction::Locked { .. } => self.play.lock_activation = Some(a.target),
-                // A workbench: its crafting menu (its type and
-                // keywords pick the recipes).
                 // A forge, grindstone or table another is at opens no
                 // menu, with the game's own line for it.
                 DefaultAction::UseFurniture
@@ -371,6 +369,8 @@ impl<A: AudioOut> Session<A> {
                         ui.notify(&text);
                     }
                 }
+                // A workbench: its crafting menu (its type and
+                // keywords pick the recipes).
                 DefaultAction::UseFurniture => {
                     self.play.bench_activation = Some(a.target);
                     // A lever or chain he does not animate on: its

@@ -1133,6 +1133,31 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
     assert_eq!(hands, [(a.npc, None), (a.npc, Some(1))]);
 }
 
+/// A load lets go of everyone with the scene still showing them: whoever
+/// had a weapon out has it away in the loaded game.
+#[test]
+fn a_load_puts_away_the_weapons_of_the_game_left_behind() {
+    let w = world();
+    let gear = Gear {
+        weapon: Some(weapon(&w, SWORD)),
+        ..Gear::default()
+    };
+    let mut a = arena(gear, Vec3::new(1500.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.driver.combat.start(a.npc, player);
+    a.run(5.0, |a, _| {
+        a.driver.combat.fighter(a.npc).is_some_and(|f| f.drawn)
+    });
+    let told = |a: &mut Arena| -> Vec<Option<u8>> {
+        let changes = a.driver.take_weapon_changes();
+        changes.into_iter().map(|c| c.1).collect()
+    };
+    assert_eq!(told(&mut a), [Some(0)]);
+    a.driver.reset(Vec::new());
+    assert_eq!(told(&mut a), [None]);
+    assert!(told(&mut a).is_empty(), "told once");
+}
+
 /// A fighter runs at its foe and walks the last stretch of the way
 /// (`fCombatApproachTargetSlowdownDistance`).
 #[test]
