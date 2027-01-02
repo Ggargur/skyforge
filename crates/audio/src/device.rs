@@ -1,15 +1,16 @@
 //! Output to the default sound device through `cpal`. The stream lives on
 //! its own thread (it is not `Send` on every platform) until stopped; the
-//! mixer runs inside the device callback. A device that fails after it
-//! started (unplugged, the server went away) is dropped and the same mixer
-//! goes on in real time without output ([`crate::engine`]'s null output),
-//! so voices still finish.
+//! mixer runs inside the device callback. An underrun and the like leave
+//! the stream running and are passed over. A device that fails after it
+//! started (unplugged, the server went away) is dropped, the same mixer
+//! goes on in real time without output so that voices still finish, and
+//! the default device is opened again.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
@@ -18,6 +19,20 @@ use crate::engine::run_realtime;
 use crate::mixer::{Command, MixEvent, MixStats, Mixer, Source};
 
 type Opened = (Arc<AtomicBool>, JoinHandle<()>, u32);
+
+/// How long a lost device is left alone between two tries to open one.
+const REOPEN_EVERY: Duration = Duration::from_secs(1);
+
+/// Whether the stream goes on playing after an error of this kind, as
+/// cpal documents its [`cpal::ErrorKind`]s: a glitch, a route the host
+/// followed by itself, a refused real-time priority, a busy moment.
+fn harmless(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind as K;
+    matches!(
+        kind,
+        K::Xrun | K::DeviceChanged | K::RealtimeDenied | K::DeviceBusy
+    )
+}
 
 /// Device buffers up to this many frames mix without allocating.
 const PREALLOCATED_FRAMES: usize = 16384;
@@ -37,7 +52,7 @@ pub(crate) fn open(
         .name("audio-device".into())
         .spawn(move || {
             let failed = Arc::new(AtomicBool::new(false));
-            let (stream, out) = match build(rx, events, stats.clone(), trash, failed.clone()) {
+            let (stream, out) = match build(rx, events, stats.clone(), trash, &failed) {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
@@ -46,7 +61,16 @@ pub(crate) fn open(
             };
             let rate = out.lock().map_or(0, |o| o.mixer.sample_rate());
             let _ = ready_tx.send(Ok(rate));
-            watch(stream, out, &failed, &flag, &stats);
+            let reopen = |out: &Arc<Mutex<Out>>| reopen(out, &failed);
+            watch(
+                stream,
+                &out,
+                &failed,
+                &flag,
+                &stats,
+                REOPEN_EVERY,
+                reopen,
+            );
         })
         .map_err(|e| e.to_string());
     let thread = thread?;
@@ -63,30 +87,66 @@ pub(crate) fn open(
     }
 }
 
-/// Holds `stream` until `stop`; when the device reports an error, drops
-/// it and mixes on in real time without output.
+/// Holds `stream` until `stop`. When the device fails, drops it, mixes
+/// on in real time without output and asks `open` for a new stream `every`
+/// so often.
 pub(crate) fn watch<S>(
     stream: S,
-    out: Arc<Mutex<Out>>,
+    out: &Arc<Mutex<Out>>,
     failed: &AtomicBool,
     stop: &AtomicBool,
     stats: &MixStats,
+    every: Duration,
+    mut open: impl FnMut(&Arc<Mutex<Out>>) -> Result<S, String>,
 ) {
-    while !stop.load(Ordering::Relaxed) && !failed.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    drop(stream);
-    if stop.load(Ordering::Relaxed) {
-        return;
-    }
-    eprintln!("audio: the sound device failed; mixing on without output");
-    stats.device_lost.store(true, Ordering::Relaxed);
-    let rate = out.lock().map_or(48_000, |o| o.mixer.sample_rate());
-    run_realtime(rate, stop, |buf| {
-        if let Ok(mut o) = out.lock() {
-            o.mixer.render(buf);
+    let mut stream = stream;
+    loop {
+        while !stop.load(Ordering::Relaxed) && !failed.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(20));
         }
-    });
+        drop(stream);
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        eprintln!("audio: the sound device failed; mixing on until one opens");
+        stats.device_lost.store(true, Ordering::Relaxed);
+        let rate = out.lock().map_or(48_000, |o| o.mixer.sample_rate());
+        let mut opened = None;
+        let mut tried = Instant::now();
+        let done = || {
+            if stop.load(Ordering::Relaxed) {
+                return true;
+            }
+            if tried.elapsed() >= every {
+                // Cleared first: the new stream may fail at once.
+                failed.store(false, Ordering::Relaxed);
+                opened = open(out).ok();
+                tried = Instant::now();
+            }
+            opened.is_some()
+        };
+        run_realtime(rate, done, |buf| {
+            if let Ok(mut o) = out.lock() {
+                o.mixer.render(buf);
+            }
+        });
+        stream = match opened {
+            Some(s) => s,
+            None => return,
+        };
+        eprintln!("audio: a sound device is open again");
+        stats.device_lost.store(false, Ordering::Relaxed);
+    }
+}
+
+/// The default output device and the format it asks for.
+fn default_output() -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
+    let host = cpal::default_host();
+    let Some(device) = host.default_output_device() else {
+        return Err("no default output device".into());
+    };
+    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+    Ok((device, supported))
 }
 
 fn build(
@@ -94,13 +154,9 @@ fn build(
     events: Sender<MixEvent>,
     stats: Arc<MixStats>,
     trash: Sender<Source>,
-    failed: Arc<AtomicBool>,
+    failed: &Arc<AtomicBool>,
 ) -> Result<(cpal::Stream, Arc<Mutex<Out>>), String> {
-    let host = cpal::default_host();
-    let Some(device) = host.default_output_device() else {
-        return Err("no default output device".into());
-    };
-    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+    let (device, supported) = default_output()?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let rate = config.sample_rate;
@@ -109,24 +165,58 @@ fn build(
         Mixer::new(rate, rx, events, stats).with_trash(trash),
         channels,
     )));
+    let stream = start(&device, format, config, &out, failed)?;
+    Ok((stream, out))
+}
+
+/// A stream for the mixer that `out` holds already, on the default device
+/// of now: at the mixer's rate when the device takes it, else at its own.
+fn reopen(out: &Arc<Mutex<Out>>, failed: &Arc<AtomicBool>) -> Result<cpal::Stream, String> {
+    let (device, supported) = default_output()?;
+    let format = supported.sample_format();
+    let own: cpal::StreamConfig = supported.into();
+    let rate = {
+        let mut o = out.lock().map_err(|e| e.to_string())?;
+        o.channels = usize::from(own.channels).max(1);
+        o.mixer.sample_rate()
+    };
+    let mut kept = own;
+    kept.sample_rate = rate;
+    if let Ok(s) = start(&device, format, kept, out, failed) {
+        return Ok(s);
+    }
+    if let Ok(mut o) = out.lock() {
+        o.mixer.set_rate(own.sample_rate);
+    }
+    start(&device, format, own, out, failed)
+}
+
+fn start(
+    device: &cpal::Device,
+    format: cpal::SampleFormat,
+    config: cpal::StreamConfig,
+    out: &Arc<Mutex<Out>>,
+    failed: &Arc<AtomicBool>,
+) -> Result<cpal::Stream, String> {
     use cpal::SampleFormat as F;
+    let failed = failed.clone();
     let stream = match format {
-        F::F32 => stream::<f32>(&device, config, &out, failed),
-        F::F64 => stream::<f64>(&device, config, &out, failed),
-        F::I8 => stream::<i8>(&device, config, &out, failed),
-        F::I16 => stream::<i16>(&device, config, &out, failed),
-        F::I24 => stream::<cpal::I24>(&device, config, &out, failed),
-        F::I32 => stream::<i32>(&device, config, &out, failed),
-        F::I64 => stream::<i64>(&device, config, &out, failed),
-        F::U8 => stream::<u8>(&device, config, &out, failed),
-        F::U16 => stream::<u16>(&device, config, &out, failed),
-        F::U24 => stream::<cpal::U24>(&device, config, &out, failed),
-        F::U32 => stream::<u32>(&device, config, &out, failed),
-        F::U64 => stream::<u64>(&device, config, &out, failed),
+        F::F32 => stream::<f32>(device, config, out, failed),
+        F::F64 => stream::<f64>(device, config, out, failed),
+        F::I8 => stream::<i8>(device, config, out, failed),
+        F::I16 => stream::<i16>(device, config, out, failed),
+        F::I24 => stream::<cpal::I24>(device, config, out, failed),
+        F::I32 => stream::<i32>(device, config, out, failed),
+        F::I64 => stream::<i64>(device, config, out, failed),
+        F::U8 => stream::<u8>(device, config, out, failed),
+        F::U16 => stream::<u16>(device, config, out, failed),
+        F::U24 => stream::<cpal::U24>(device, config, out, failed),
+        F::U32 => stream::<u32>(device, config, out, failed),
+        F::U64 => stream::<u64>(device, config, out, failed),
         other => return Err(format!("unsupported device sample format {other:?}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok((stream, out))
+    Ok(stream)
 }
 
 /// A stream of samples `T`, converted from the mixer's `f32`.
@@ -151,8 +241,10 @@ where
                 }
             },
             move |e: cpal::Error| {
-                eprintln!("audio: device error: {e}");
-                failed.store(true, Ordering::Relaxed);
+                if !harmless(e.kind()) {
+                    eprintln!("audio: device error: {e}");
+                    failed.store(true, Ordering::Relaxed);
+                }
             },
             None,
         )
@@ -247,21 +339,48 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_device_mixes_on_so_voices_finish() {
+    fn an_underrun_does_not_lose_the_device() {
+        assert!(harmless(cpal::ErrorKind::Xrun));
+        assert!(!harmless(cpal::ErrorKind::DeviceNotAvailable));
+        assert!(!harmless(cpal::ErrorKind::StreamInvalidated));
+    }
+
+    #[test]
+    fn a_failed_device_mixes_on_and_is_opened_again() {
         let (o, tx, events, stats) = out(2);
         play(&tx, 50);
         let failed = AtomicBool::new(true);
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
-        let t = std::thread::spawn(move || watch((), o, &failed, &s, &stats));
+        let seen = stats.clone();
+        let (opens, opened) = channel();
+        let t = std::thread::spawn(move || {
+            let mut tries = 0;
+            let every = Duration::from_millis(100);
+            watch((), &o, &failed, &s, &stats, every, |_| {
+                tries += 1;
+                let _ = opens.send(());
+                if tries < 2 {
+                    Err("no device".into())
+                } else {
+                    Ok(())
+                }
+            });
+        });
         let end = Instant::now() + Duration::from_secs(5);
         let mut finished = false;
         while Instant::now() < end && !finished {
             finished = matches!(events.try_recv(), Ok(MixEvent::Finished(1)));
             std::thread::sleep(Duration::from_millis(5));
         }
+        let wait = Duration::from_secs(5);
+        opened.recv_timeout(wait).expect("a first try");
+        opened.recv_timeout(wait).expect("a second try");
+        std::thread::sleep(Duration::from_millis(100));
+        let lost = seen.device_lost.load(Ordering::Relaxed);
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
         assert!(finished, "the voice ended without a device");
+        assert!(!lost, "the second try opened one");
     }
 }

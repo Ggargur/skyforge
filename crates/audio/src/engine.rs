@@ -800,7 +800,7 @@ fn null_output(mut mixer: Mixer) -> Output {
         .name("audio-null".into())
         .spawn(move || {
             let rate = mixer.sample_rate();
-            run_realtime(rate, &flag, |buf| mixer.render(buf));
+            run_realtime(rate, || flag.load(Ordering::Relaxed), |buf| mixer.render(buf));
         })
         .expect("spawn audio null output");
     Output {
@@ -810,15 +810,19 @@ fn null_output(mut mixer: Mixer) -> Output {
 }
 
 /// Calls `render` with stereo buffers in real time at `rate` until
-/// `stop`: the null output, and a device's after it failed.
-pub(crate) fn run_realtime(rate: u32, stop: &AtomicBool, mut render: impl FnMut(&mut [f32])) {
+/// `done`: the null output, and a device's after it failed.
+pub(crate) fn run_realtime(
+    rate: u32,
+    mut done: impl FnMut() -> bool,
+    mut render: impl FnMut(&mut [f32]),
+) {
     let rate = f64::from(rate.max(1));
     let start = Instant::now();
     let mut mixed = 0u64;
     let most = (rate * 0.1) as u64;
     // Room for the largest catch-up block, so mixing never allocates.
     let mut buf = vec![0.0f32; most as usize * 2 + 2];
-    while !stop.load(Ordering::Relaxed) {
+    while !done() {
         let due = (start.elapsed().as_secs_f64() * rate) as u64;
         // Catch up in blocks of at most 10 ms (after a stall, at most
         // 100 ms is mixed; the rest is skipped).
