@@ -218,6 +218,13 @@ impl Combat {
             .map(|s| s.caster)
     }
 
+    /// Whether `id` was made for a summon, so that the summon list, not its
+    /// cell or its packages, brings it into the world. A raised corpse is
+    /// an actor of the world like any other.
+    pub(crate) fn made_summon(&self, id: GlobalFormId) -> bool {
+        self.summoned.iter().any(|s| s.creature == id && !s.raised)
+    }
+
     /// Time passes for the summoned: they go when their time is up, or
     /// their caster is dead, or a while after they die.
     pub(crate) fn age_summons(&mut self, rt: &Runtime, dt: f32) {

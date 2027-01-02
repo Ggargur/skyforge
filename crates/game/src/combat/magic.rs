@@ -2099,8 +2099,8 @@ impl Combat {
     }
 }
 
-/// How far off the world stops a spell going from `from`; what `object`
-/// casts is not stopped by the object, nor by what it is set into.
+/// The nearest corpse the aim from `from` along `dir` passes, within
+/// `range` and with no wall before it.
 fn corpse_along(
     rt: &Runtime,
     collision: Option<&CollisionWorld>,
@@ -2128,6 +2128,8 @@ fn corpse_along(
     best.map(|(_, id)| id)
 }
 
+/// How far off the world stops a spell going from `from`; what `object`
+/// casts is not stopped by the object, nor by what it is set into.
 fn wall_ahead(
     world: &CollisionWorld,
     object: Option<GlobalFormId>,

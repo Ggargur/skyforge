@@ -10,6 +10,7 @@ use super::common::Headless;
 use super::common::real::{Place, start};
 
 const REANIMATE_CORPSE: u32 = 0x0006_5BD7;
+const CONJURATION_DUAL_CASTING: u32 = 0x0001_53CE;
 const BANDIT: u32 = 0x0001_BCD8;
 
 fn raised(r: &Headless, who: GlobalFormId) -> bool {
@@ -45,8 +46,14 @@ fn a_raised_corpse_serves_across_a_load_and_ends_as_ash() {
     let lies = glam::Vec3::from(rt.position(bandit).expect("somewhere"));
     rt.set_actor_value(me, "Magicka", 1000.0);
     rt.add_spell(me, GlobalFormId::new(0, REANIMATE_CORPSE));
-    let spell = Some(GlobalFormId::new(0, REANIMATE_CORPSE));
-    assert!(rt.equip_spell(me, HAND_RIGHT, spell));
+    let spell = GlobalFormId::new(0, REANIMATE_CORPSE);
+    assert!(rt.equip_spell(me, HAND_RIGHT, Some(spell)));
+    // With both hands it lasts longer and reaches no higher level.
+    rt.add_perk(me, GlobalFormId::new(0, CONJURATION_DUAL_CASTING));
+    let one = rt.magic_item(spell).expect("read");
+    let both = rt.dual_cast_item(me, &one).expect("a dual cast");
+    assert_eq!(both.effects[0].magnitude, one.effects[0].magnitude);
+    assert!(both.effects[0].duration > one.effects[0].duration);
     r.face(lies + glam::Vec3::Z * 10.0);
     for act in [Act::Cast, Act::Release] {
         r.step(&Input {
@@ -71,6 +78,8 @@ fn a_raised_corpse_serves_across_a_load_and_ends_as_ash() {
     let rt = r.session.runtime_mut().expect("a runtime");
     assert!(!rt.is_dead(bandit));
     assert!(raised(&r, bandit), "still his after the load");
+    let ai = r.session.ai().expect("the AI");
+    assert!(ai.driver.ai.actor(bandit).is_some(), "and in the world");
 
     // Its minute is over.
     r.wait(60 * 65);

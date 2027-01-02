@@ -1629,8 +1629,12 @@ impl State {
         d.charge_time *= s.dual_time_mult;
         for e in &mut d.effects {
             let no_magnitude = e.def.flags & MGEF_NO_MAGNITUDE != 0 || !e.def.modifies();
-            // A mind spell's magnitude is the level it reaches.
-            if no_magnitude && !e.def.level_capped() {
+            // A mind spell's magnitude is the level it reaches; a
+            // reanimation lasts longer and reaches no higher (its `MGEF`s
+            // are flagged "Power Affects Duration", Banish and Command
+            // "Magnitude"; UESP "Skyrim:Magic Overview", dual-casting).
+            let longer = !e.def.level_capped() || e.def.archetype == archetype::REANIMATE;
+            if no_magnitude && longer {
                 e.duration = (e.duration as f32 * s.dual_effect_mult).min(u32::MAX as f32) as u32;
             } else {
                 e.magnitude *= s.dual_effect_mult;

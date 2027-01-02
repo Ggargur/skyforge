@@ -1225,7 +1225,7 @@ impl LiveAi {
         let mut m = self.driver.ai.memories();
         // A summon has no package to resume: the summon list says it
         // is one ([`LiveAi::summon_states`]).
-        m.retain(|a| self.driver.combat.summoner(a.reference).is_none());
+        m.retain(|a| !self.driver.combat.made_summon(a.reference));
         m
     }
 
@@ -2276,7 +2276,7 @@ impl LiveAi {
     fn ask_for(&mut self, world: &World<'_>, rt: &Runtime, id: GlobalFormId, base: GlobalFormId) {
         if self.known.contains_key(&id)
             || self.driver.ai.actor(id).is_some()
-            || self.driver.combat.summoner(id).is_some()
+            || self.driver.combat.made_summon(id)
             || self.restoring.iter().any(|(s, _)| s.creature.0 == id.0)
             || space_now(world, rt, id).is_none_or(|s| Some(s) != self.here)
         {

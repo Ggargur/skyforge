@@ -592,6 +592,9 @@ projectile).
   actor loses the effect.
 
 It does not follow its caster through a load door. NPCs' brains raise none.
+The Ritual Stone's power raises only the corpse aimed at, under the usual
+limit; the original raises every one around the caster, with no limit (UESP
+[Skyrim:The Ritual Stone](https://en.uesp.net/wiki/Skyrim:The_Ritual_Stone)).
 One that raises itself (the `dunReanimateSelf` skeletons) only wakes.
 
 **Banish** sends back a summoned creature, and **Command** gives one to its
