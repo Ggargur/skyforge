@@ -546,7 +546,7 @@ pub(crate) struct CrimeData {
     arresting: Option<GlobalFormId>,
     /// Who owns each interior asked about, unless public, as its record
     /// says.
-    cells: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    cells: HashMap<GlobalFormId, Option<(GlobalFormId, Option<i32>)>>,
     /// The cells scripts made public or private (`Cell.SetPublic`).
     publics: BTreeMap<GlobalFormId, bool>,
 }
@@ -869,16 +869,19 @@ impl State {
         // Membership is asked every time: the player joins and leaves.
         match owner {
             None => false,
-            Some(o) if o == self.player_base => false,
-            Some(o) if self.form_type(o) == "Faction" => {
-                self.faction_rank(self.player, o).is_none_or(|r| r < 0)
+            Some((o, _)) if o == self.player_base => false,
+            // CK wiki "Interior Data": the required rank is the least a member
+            // needs for the cell.
+            Some((o, rank)) if self.form_type(o) == "Faction" => {
+                let need = rank.unwrap_or(0).max(0);
+                self.faction_rank(self.player, o).is_none_or(|r| r < need)
             }
             Some(_) => true,
         }
     }
 
     /// Who owns interior `cell`, unless it is public. Read once a cell.
-    fn private_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
+    fn private_owner(&mut self, cell: GlobalFormId) -> Option<(GlobalFormId, Option<i32>)> {
         // What a script set stands for the record's public area flag.
         let set = self.crime.publics.get(&cell).copied();
         let world = self.world.clone();
@@ -895,7 +898,8 @@ impl State {
                 {
                     return None;
                 }
-                c.owner?.resolve(order, info.plugin).ok()
+                let owner = c.owner?.resolve(order, info.plugin).ok()?;
+                Some((owner, c.owner_rank))
             })
             .and_then(Result::ok)
             .flatten()
@@ -1372,15 +1376,28 @@ impl State {
                 if left_stolen == 0 {
                     continue;
                 }
-                // Everything goes, then what is not stolen comes back.
-                let kept = count - free;
-                let moved = self.transfer(me, to, form, have.saturating_sub(kept));
-                let back = moved.min(have - left_stolen);
-                if back > 0 {
-                    self.transfer(to, me, form, back);
-                    if was_worn {
-                        self.set_equipped(me, form, true);
-                    }
+                // Marks are on the stack, not on a copy: as many as are
+                // marked go, the plain copies first, and he keeps the
+                // improved ones. Unmarked for the move, which would
+                // else take the unmarked first, and marked again there.
+                let going = left_stolen.min(have.saturating_sub(count - free));
+                if let Some(inv) = self.inventories.by_holder.get_mut(&me) {
+                    inv.stolen.remove(&form);
+                }
+                let moved = self.transfer(me, to, form, going);
+                if let Some(inv) = self.inventories.by_holder.get_mut(&to) {
+                    let held = inv.items.get(&form).copied().unwrap_or(0);
+                    let s = inv.stolen.entry(form).or_insert(0);
+                    *s = s.saturating_add(moved).min(held);
+                }
+                let have = self.item_count(me, form);
+                if let Some(inv) = self.inventories.by_holder.get_mut(&me)
+                    && left_stolen > moved
+                {
+                    inv.stolen.insert(form, (left_stolen - moved).min(have));
+                }
+                if was_worn && have > 0 {
+                    self.set_equipped(me, form, true);
                 }
             }
         }

@@ -1880,6 +1880,20 @@ impl crate::Runtime {
         self.info_fragment(line, false);
     }
 
+    /// Whether the line `info`, asked for by `request`, is said again
+    /// after a load: a scene's action and a package's `Say` are saved as
+    /// not done, and what may be said twice is then said over, end
+    /// fragment and all.
+    pub fn said_again_after_load(&self, request: u32, info: GlobalFormId) -> bool {
+        let mut st = lock(&self.shared);
+        matches!(
+            st.dialogue.say_for.get(&request),
+            Some(SayFor::Scene | SayFor::Package)
+        ) && st
+            .info_def(info)
+            .is_some_and(|d| !d.has(INFO_SAY_ONCE) && d.reset_hours <= 0.0)
+    }
+
     /// What scripts asked actors to say (`ObjectReference.Say`) since the
     /// last call, as the responses chosen (their begin fragments run). The
     /// script that called `Say` waits until the host reports the request

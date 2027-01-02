@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -69,6 +70,8 @@ pub struct AssetCache<T: Send + Sync + 'static> {
     jobs: Option<Sender<String>>,
     done: Receiver<Loaded<T>>,
     workers: Vec<JoinHandle<()>>,
+    /// Set on drop, so that quitting waits only for the loads under way.
+    stop: Arc<AtomicBool>,
     pending: usize,
 }
 
@@ -82,12 +85,14 @@ impl<T: Send + Sync + 'static> AssetCache<T> {
         let (job_tx, job_rx) = channel::<String>();
         let (done_tx, done_rx) = channel::<Loaded<T>>();
         let job_rx = Arc::new(Mutex::new(job_rx));
+        let stop = Arc::new(AtomicBool::new(false));
         let loader = Arc::new(loader);
         let workers = (0..threads.max(1))
             .map(|_| {
                 let rx = Arc::clone(&job_rx);
                 let tx = done_tx.clone();
                 let loader = Arc::clone(&loader);
+                let stop = Arc::clone(&stop);
                 std::thread::spawn(move || {
                     loop {
                         let job = match rx.lock() {
@@ -95,6 +100,10 @@ impl<T: Send + Sync + 'static> AssetCache<T> {
                             Err(_) => return,
                         };
                         let Ok(path) = job else { return };
+                        // Dropped: what is still queued is not worth loading.
+                        if stop.load(Ordering::Relaxed) {
+                            return;
+                        }
                         let result = catch_unwind(AssertUnwindSafe(|| loader(&path)))
                             .unwrap_or_else(|p| {
                                 Err(format!("loader panicked: {}", panic_message(&*p)))
@@ -111,6 +120,7 @@ impl<T: Send + Sync + 'static> AssetCache<T> {
             jobs: Some(job_tx),
             done: done_rx,
             workers,
+            stop,
             pending: 0,
         }
     }
@@ -212,7 +222,8 @@ fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
 
 impl<T: Send + Sync + 'static> Drop for AssetCache<T> {
     fn drop(&mut self) {
-        // Closing the job channel ends every worker after its current job.
+        // Each worker ends after its current job, the queue left unread.
+        self.stop.store(true, Ordering::Relaxed);
         self.jobs = None;
         for w in self.workers.drain(..) {
             let _ = w.join();
@@ -223,10 +234,40 @@ impl<T: Send + Sync + 'static> Drop for AssetCache<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::sync_channel;
 
     const T: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn dropping_does_not_load_what_is_still_queued() {
+        let ran = Arc::new(AtomicUsize::new(0));
+        let (release, held) = sync_channel::<()>(0);
+        let held = Mutex::new(held);
+        let count = Arc::clone(&ran);
+        let mut c = AssetCache::new(1, move |_: &str| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = held.lock().unwrap().recv_timeout(T);
+            Ok(())
+        });
+        for i in 0..50 {
+            c.request(&format!("meshes/{i}.nif"));
+        }
+        while ran.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        // The first load is let go only once the drop has closed up.
+        let stop = Arc::clone(&c.stop);
+        let t = std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            drop(release);
+        });
+        drop(c);
+        t.join().unwrap();
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn request_is_pending_then_ready() {

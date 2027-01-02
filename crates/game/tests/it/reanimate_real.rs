@@ -3,6 +3,7 @@
 
 use sky_game::player::Act;
 use sky_game::session::Input;
+use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::magic::HAND_RIGHT;
 
@@ -80,6 +81,18 @@ fn a_raised_corpse_serves_across_a_load_and_ends_as_ash() {
     assert!(raised(&r, bandit), "still his after the load");
     let ai = r.session.ai().expect("the AI");
     assert!(ai.driver.ai.actor(bandit).is_some(), "and in the world");
+
+    // It comes through to another cell with him.
+    let name = "WhiterunDragonsreach";
+    r.console(&format!("coc {name}"));
+    let hall = r.session.world().interior_id(name).expect("the hall");
+    r.until(name, 180, |s, _| {
+        s.space() == SpaceKey::Interior(hall) && s.stands()
+    });
+    r.wait(240);
+    let ai = r.session.ai().expect("the AI");
+    let at = ai.driver.ai.actor(bandit).expect("with him").feet();
+    assert!(at.distance(r.feet()) < 600.0, "{at} from {}", r.feet());
 
     // Its minute is over.
     r.wait(60 * 65);

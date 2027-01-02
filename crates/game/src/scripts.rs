@@ -1873,6 +1873,12 @@ impl ScriptHost {
         true
     }
 
+    /// The `CELL` record `id` is listed under.
+    pub fn cell_of(&self, id: GlobalFormId) -> Option<GlobalFormId> {
+        let e = self.table.entries.get(&id)?;
+        self.table.cell_ids.get(&e.cell).copied()
+    }
+
     /// A visitor ([`ScriptHost::visit`]) left: its instance goes at the
     /// next frame and it gets the unload events. Nothing for a reference
     /// that is not visiting.
@@ -2466,6 +2472,7 @@ impl ScriptHost {
         }
         if by == rt.player() {
             rt.break_invisibility(by);
+            rt.end_ethereal(by);
         }
         let a = rt.activate(target, Some(by));
         self.stats.activations += 1;

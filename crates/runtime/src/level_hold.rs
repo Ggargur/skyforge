@@ -59,6 +59,11 @@ impl State {
             if let (Some(Some(r)), Some(roll)) = (self.refs.get_mut(&id), roll) {
                 r.base = roll.item;
                 r.item_count = Some(roll.count);
+                // What the record gives, too: not a change to save.
+                if let Some(base) = self.ref_baseline.get_mut(&id) {
+                    base.base = roll.item;
+                    base.item_count = Some(roll.count);
+                }
             }
         }
         // Read by a load at the levels of the game it replaces: again

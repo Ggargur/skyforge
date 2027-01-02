@@ -1283,10 +1283,10 @@ impl Scene {
             self.fx.placed.actors_dirty = true;
             let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
             self.motion.retain(|k, _| live.contains(k.as_str()));
-            self.weapons_drawn.retain(|k, _| live.contains(k.as_str()));
             // Their skeletons and behavior projects are dropped at the next
-            // update if no actor uses them by then (a death is a remove and
-            // an add in one frame: the rig stays).
+            // update if no actor uses them by then, and what they held
+            // drawn if they are not back (a death, or a script moving
+            // one, is a remove and an add in one frame: both stay).
             for r in &gone {
                 self.unused_rigs.push(r.skeleton.clone());
                 if let Some(a) = &r.animation {
@@ -1302,6 +1302,8 @@ impl Scene {
         if self.unused_rigs.is_empty() {
             return;
         }
+        let live: HashSet<&str> = self.actors.iter().map(|(k, _, _)| k.as_str()).collect();
+        self.weapons_drawn.retain(|k, _| live.contains(k.as_str()));
         let mut used: HashSet<&str> = HashSet::new();
         for (_, _, r) in &self.actors {
             used.insert(r.skeleton.as_str());
@@ -3312,9 +3314,16 @@ mod tests {
         scene.add_instances([actor("a")]);
         scene.forget_unused_rigs();
         assert!(loaded(&scene), "kept for the redrawn actor");
+        // Moved by a script with its weapon out: still out.
+        scene.set_actor_weapon_drawn("a", Some(0));
+        scene.retain_instances(|_, _| false);
+        scene.add_instances([actor("a")]);
+        scene.forget_unused_rigs();
+        assert_eq!(scene.actor_weapon_drawn("a"), Some(0));
         scene.retain_instances(|_, _| false);
         scene.forget_unused_rigs();
         assert!(!loaded(&scene), "forgotten");
+        assert_eq!(scene.actor_weapon_drawn("a"), None);
     }
 
     /// The actor the player's replaces stays until the new face map is up.

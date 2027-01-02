@@ -2306,13 +2306,13 @@ impl Combat {
         }
     }
 
-    /// Staggers a running actor, as a blow does.
     /// Who is owed a stagger at the next [`Combat::send_pending`].
     pub(crate) fn staggering(&self) -> impl Iterator<Item = GlobalFormId> + '_ {
         let owed = self.fighters.iter().filter(|(_, f)| f.stagger_owed);
         owed.map(|(id, _)| *id)
     }
 
+    /// Staggers a running actor, as a blow does.
     pub fn stagger_actor(&mut self, actor: GlobalFormId) {
         if actor == GlobalFormId::new(0, crate::player_body::PLAYER_REF) {
             self.stagger_player(actor, None);
@@ -2936,7 +2936,11 @@ impl Combat {
                         .flatten()
                 });
                 match law.and_then(|f| wanted.iter().find(|w| w.0 == f)) {
-                    Some(&(_, true)) => fighter.target = Some(player_id),
+                    // A calm guard leaves off though the arrest is
+                    // resisted (UESP "Skyrim:Crime": a strong enough
+                    // Calm stops the guards from attacking).
+                    Some(&(_, true)) if !spellbound.calmed => fighter.target = Some(player_id),
+                    Some(&(_, true)) => {}
                     Some(&(faction, false)) => {
                         fighter.target = None;
                         arresting = Some(faction);
@@ -5549,6 +5553,7 @@ impl Combat {
             self.config.damage_range(true),
         );
         rt.break_invisibility(player);
+        rt.end_ethereal(player);
         let left = rt.item_count(player, ammo.form);
         let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
         Ok(Shot {
@@ -5658,6 +5663,10 @@ impl Combat {
         let crime = s.attacker == player && s.target != player;
         if matches!(s.kind, BlowKind::Melee | BlowKind::Shot)
             && (rt.actor_value(s.target, "health")).is_some_and(|h| h > 0.0 && damage >= h)
+            // One the blow only brings down lives: its trap goes on once,
+            // with the rest of the weapon's magic.
+            && !rt.is_essential(s.target)
+            && !(rt.is_protected(s.target) && s.attacker != player)
         {
             self.striking = crime.then_some(s.target);
             self.trap_before_death(rt, s.attacker, s.target, s.source, s.hand);

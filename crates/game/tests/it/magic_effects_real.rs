@@ -3,6 +3,7 @@
 
 use sky_game::player::Act;
 use sky_game::session::Input;
+use sky_game::travel::SpaceKey;
 use sky_loadorder::GlobalFormId;
 use sky_runtime::magic::{HAND_LEFT, HAND_RIGHT};
 
@@ -196,6 +197,36 @@ fn invisibility_hides_across_a_load_until_a_swing() {
     act(&mut r, Act::Attack, 90);
     act(&mut r, Act::Attack, 30);
     assert!(!flags(&mut r).0, "shown by the swing");
+}
+
+#[test]
+#[ignore = "needs the game data"]
+fn a_summon_comes_to_another_cell_with_the_player() {
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(60);
+    r.console("tgm");
+    let feet = r.feet();
+    r.face(feet + glam::Vec3::new(200.0, 0.0, 0.0));
+    // The Flame Atronach.
+    cast(&mut r, 0x0002_04C3, HAND_RIGHT);
+    let first = |r: &Headless| {
+        let ai = r.session.ai().expect("the AI");
+        let s = ai.driver.combat.summons().first()?;
+        Some((s.creature, ai.driver.ai.actor(s.creature)?.feet()))
+    };
+    let (creature, _) = first(&r).expect("an atronach");
+    let name = "WhiterunDragonsreach";
+    r.console(&format!("coc {name}"));
+    let hall = r.session.world().interior_id(name).expect("the hall");
+    r.until(name, 180, |s, _| {
+        s.space() == SpaceKey::Interior(hall) && s.stands()
+    });
+    r.wait(240);
+    let (after, at) = first(&r).expect("still run");
+    assert_eq!(after, creature);
+    assert!(at.distance(r.feet()) < 600.0, "{at} from {}", r.feet());
 }
 
 #[test]

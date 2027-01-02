@@ -295,7 +295,7 @@ impl State {
             return None;
         }
         let cell = self.parent_cell(r)?;
-        self.cell_owner(cell).map(|o| (o, None))
+        self.cell_owner(cell)
     }
 
     /// A script gives the reference `r` to `owner` (an `NPC_` or a
@@ -310,8 +310,8 @@ impl State {
         s.owner_set = true;
     }
 
-    /// `XOWN` of `cell`, read once.
-    fn cell_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
+    /// `XOWN` of `cell` with its `XRNK`, read once.
+    fn cell_owner(&mut self, cell: GlobalFormId) -> Option<(GlobalFormId, Option<i32>)> {
         if let Some(o) = self.inventories.cell_owners.get(&cell) {
             return *o;
         }
@@ -323,11 +323,12 @@ impl State {
                     return None;
                 }
                 let c = sky_records::Cell::decode(body, info.localized).ok()?;
-                c.owner?.resolve(order, info.plugin).ok()
+                let owner = c.owner?.resolve(order, info.plugin).ok()?;
+                Some((owner, c.owner_rank))
             })
             .and_then(Result::ok)
             .flatten()
-            .filter(|o| *o != GlobalFormId::NULL);
+            .filter(|o| o.0 != GlobalFormId::NULL);
         if self.inventories.cell_owners.len() < MAX_HOLDERS {
             self.inventories.cell_owners.insert(cell, owner);
         }
@@ -767,7 +768,14 @@ impl State {
         form: GlobalFormId,
         count: u32,
     ) -> u32 {
+        let marked = |s: &Self| {
+            let inv = s.inventories.by_holder.get(&to);
+            inv.and_then(|i| i.stolen.get(&form).copied()).unwrap_or(0)
+        };
+        let before = marked(self);
         let moved = self.transfer(from, to, form, count);
+        // Those marked already came with their marks.
+        let bare = moved.saturating_sub(marked(self).saturating_sub(before));
         if moved > 0 && to == self.player {
             self.increment_stat("Items Stolen", i32::try_from(moved).unwrap_or(i32::MAX));
         }
@@ -776,7 +784,7 @@ impl State {
         {
             let have = inv.items.get(&form).copied().unwrap_or(0);
             let s = inv.stolen.entry(form).or_insert(0);
-            *s = s.saturating_add(moved).min(have);
+            *s = s.saturating_add(bare).min(have);
         }
         moved
     }

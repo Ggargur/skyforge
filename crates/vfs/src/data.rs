@@ -57,6 +57,15 @@ pub fn parse_ini_archives(text: &str) -> Option<Vec<String>> {
     Some(lists.into_iter().flatten().flatten().collect())
 }
 
+/// The text of an ini file. One that is not UTF-8 was written in the
+/// system's 8-bit code page by an older editor (an accent in a comment):
+/// its bytes are read as Latin-1, so that nothing is refused.
+pub fn read_ini(path: &std::path::Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect()))
+}
+
 /// Vanilla archive names in mount order: the INI's lists when `ini_text`
 /// has them, else [`DEFAULT_ARCHIVES`].
 pub fn vanilla_archive_names(ini_text: Option<&str>) -> Vec<String> {

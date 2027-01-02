@@ -242,6 +242,7 @@ impl<A: AudioOut> Session<A> {
             clock: _,
             launch_time_scale: _,
             sky: _,
+            sky_left: _,
             weather_view: _,
             camera: _,
             covered: _,

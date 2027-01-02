@@ -500,6 +500,22 @@ impl Sky {
         }
     }
 
+    /// Shown again at `clock` after a time away: no thunder or half-made
+    /// fade is left over.
+    pub fn resume(&mut self, clock: SkyClock) {
+        self.clock = clock;
+        self.frozen = None;
+        self.lightning = Lightning {
+            rng: self.lightning.rng,
+            ..Lightning::default()
+        };
+    }
+
+    /// The editor id of the weather on screen.
+    pub fn shown_edid(&self) -> &str {
+        self.edid(self.shown.current)
+    }
+
     /// Makes `weather` (its textures resident) available to show.
     pub fn add_weather(&mut self, weather: Weather, precipitation: Option<Precipitation>) {
         if let Some(id) = weather.id {

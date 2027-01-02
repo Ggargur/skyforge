@@ -141,6 +141,7 @@ impl State {
         if abilities {
             self.ensure_abilities(id);
         }
+        self.put_worn_again(id);
     }
 }
 
