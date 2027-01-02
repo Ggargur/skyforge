@@ -323,10 +323,10 @@ impl State {
 
     /// The shout `word` is a word of: no script adds the player's shouts
     /// (the word walls and `MQ104` only teach and unlock words), yet a
-    /// word unlocked can be shouted (UESP "Skyrim:Dragon Shouts"). Of the
-    /// words the game teaches only `WordKrii` is in more than one `SHOU`,
-    /// Marked for Death's being the first in load order before those of
-    /// Dawnguard's dragons. TODO(unverified): how the original picks it.
+    /// word unlocked can be shouted (UESP "Skyrim:Dragon Shouts"). The
+    /// three words of Marked for Death are also in shouts of Dawnguard's
+    /// dragons, its own `SHOU` coming first in load order.
+    /// TODO(unverified): how the original picks it.
     fn shout_of_word(&mut self, word: GlobalFormId) -> Option<GlobalFormId> {
         let mut ids = self.world.ids_with_signature(*b"SHOU");
         ids.sort_unstable();
