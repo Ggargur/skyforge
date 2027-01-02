@@ -716,6 +716,9 @@ impl Runtime {
             dead: _,
             regions: _,
             created,
+            ref_index: _,
+            scan_all: _,
+            candidates_tried: _,
         } = lookups;
         let crate::sound::Sounds {
             next_instance,

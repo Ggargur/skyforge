@@ -2826,6 +2826,36 @@ fn a_travel_goes_after_a_reference_that_has_moved() {
     assert_eq!(end(&events), 0, "{events:?}");
 }
 
+/// One on his way to furniture he was told to use (an `Activate`) sits,
+/// even as the travel's own reference walks off.
+#[test]
+fn a_travel_that_has_moved_does_not_take_a_walk_to_furniture_back() {
+    use sky_ai::furniture::{Furniture, Marker, MarkerUse, Side};
+    let nav = floor_nav();
+    let chair = Vec3::new(500.0, 1500.0, 0.0);
+    let mut host = bar_host();
+    let mut ai = walker(travel_to(BAR));
+    ai.furniture.set_cell(
+        gid(0x10),
+        vec![Furniture {
+            reference: gid(0x300),
+            markers: vec![Marker::new(chair, 0.0, MarkerUse::Sit, Side::Front)],
+            bedroll: false,
+            perch: false,
+            keywords: Vec::new(),
+            wait: 0.0,
+        }],
+    );
+    noon_events(&mut ai, &nav, &mut host, 60);
+    let who = ai.actors()[0].reference;
+    assert!(ai.use_furniture(who, gid(0x300)));
+    noon_events(&mut ai, &nav, &mut host, 60);
+    host.refs.insert(gid(BAR), Vec3::new(2400.0, 400.0, 0.0));
+    noon_events(&mut ai, &nav, &mut host, 1200);
+    let seat = ai.actors()[0].using().map(|s| s.furniture);
+    assert_eq!(seat, Some(gid(0x300)), "{:?}", ai.actors()[0].feet());
+}
+
 #[test]
 fn a_fight_on_the_way_does_not_end_a_travel() {
     use sky_ai::Order;

@@ -1154,3 +1154,34 @@ fn a_caller_that_goes_on_is_not_woken_by_its_old_latent_call_and_a_result_stays(
     assert_eq!(vm.end_runs(&[a].into_iter().collect()), 0);
     assert!(vm.take_result(done).is_some());
 }
+
+#[test]
+fn slow_natives_are_kept_only_while_asked_for_and_few() {
+    let s = Script::new("Caller").func(
+        "",
+        "Run",
+        method(&[note("a"), note("b")].join("\n")).global(),
+    );
+    let (mut vm, _log) = vm_with(&[recorder(), s]);
+    install_recorder(&mut vm);
+    let run = |vm: &mut Vm| {
+        vm.call_static("Caller", "Run", vec![]).expect("call");
+        vm.run_ops(1000);
+    };
+    run(&mut vm);
+    assert!(vm.take_slow_natives().is_empty(), "off at the start");
+    // Every call is that slow.
+    vm.time_natives(Some(Duration::ZERO));
+    run(&mut vm);
+    let kept = vm.take_slow_natives();
+    let names: Vec<&str> = kept.iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(names, ["Rec.Note", "Rec.Note"]);
+    assert!(vm.take_slow_natives().is_empty(), "taken once");
+    for _ in 0..40 {
+        run(&mut vm);
+    }
+    assert_eq!(vm.take_slow_natives().len(), sky_papyrus::SLOW_NATIVES_KEPT);
+    vm.time_natives(Some(Duration::from_secs(60)));
+    run(&mut vm);
+    assert!(vm.take_slow_natives().is_empty(), "none that slow");
+}

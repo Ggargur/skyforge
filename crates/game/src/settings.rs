@@ -256,6 +256,11 @@ impl Settings {
         v.or_else(default).unwrap_or(1.0)
     }
 
+    /// Whether `key` is one [`Settings::listing`] names.
+    pub fn is_option(key: &str) -> bool {
+        OPTIONS.iter().any(|o| o.0 == key)
+    }
+
     /// Every option and its value, a line each.
     pub fn listing(&self) -> String {
         (OPTIONS.iter())

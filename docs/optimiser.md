@@ -28,9 +28,15 @@ original. Closeness is PSNR, measured per mip.
 |---|---|---|
 | `--bc1-psnr` | 36 dB | Minimum for BC1 results |
 | `--bc7-psnr` | 40 dB | Minimum for BC7 results |
-| `--data-psnr` | 45 dB | Minimum for non-colour maps (`_n`, `_msn`, `_s`, ...) |
+| `--data-psnr` | 45 dB | Minimum for non-colour maps (`_n`, `_msn`, `_s`, ..., and any suffix not known to be colour) |
 | `--alpha-psnr` | 45 dB | Minimum for the alpha channel alone |
 | `--alpha-threshold` | 128 | Alpha-test threshold that cutout textures must not cross |
+| `--soft-cutout-band` | 48 | How far from the threshold an alpha still counts as a cutout's soft edge |
+| `--soft-cutout-fraction` | 0.01 | Share of such texels that makes a mostly binary alpha a cutout |
+
+A name without a suffix, with a number for one, or with `_d`, `_diffuse`,
+`_diff`, `_albedo`, `_col` or `_color` is a colour map. Only those may become
+BC1. Any other suffix counts as data.
 
 A texture that fails the gate is left as it is. `--report` writes the
 decision for every file.
@@ -47,4 +53,5 @@ decision for every file.
 
 ## Not done
 
-Tuning the cutout detection and the suffix list (#11).
+The cutout detection and the suffix list are not checked against popular
+texture mods.

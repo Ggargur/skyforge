@@ -1178,6 +1178,16 @@ impl Runtime {
         self.run(u64::MAX, Some((start, budget)))
     }
 
+    /// [`Vm::time_natives`].
+    pub fn time_natives(&mut self, over: Option<Duration>) {
+        self.vm.time_natives(over);
+    }
+
+    /// [`Vm::take_slow_natives`].
+    pub fn take_slow_natives(&mut self) -> Vec<(String, Duration)> {
+        self.vm.take_slow_natives()
+    }
+
     /// Run scripts for up to `max_ops` instructions (deterministic).
     pub fn run_ops(&mut self, max_ops: u64) -> UpdateStats {
         self.run(max_ops, None)
@@ -3223,6 +3233,18 @@ impl Runtime {
     /// often each was evaluated (such a condition passes).
     pub fn unknown_condition_functions(&self) -> BTreeMap<String, usize> {
         lock(&self.shared).evaluator.unknown_functions().clone()
+    }
+
+    /// How many alias candidates have had their match conditions run.
+    pub fn alias_candidates_tried(&self) -> u64 {
+        lock(&self.shared).lookups.candidates_tried
+    }
+
+    /// For tests that compare: alias fills look at every candidate, as
+    /// without the index (`alias_index.rs`).
+    #[doc(hidden)]
+    pub fn scan_every_alias_candidate(&mut self) {
+        lock(&self.shared).lookups.scan_all = true;
     }
 
     /// Quests that refused to start because a non-optional alias could not

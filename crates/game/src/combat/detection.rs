@@ -36,6 +36,18 @@
 //! host gives ([`DEFAULT_LIGHT`]; the original measures the light on the
 //! actor), are this build's reading.
 //!
+//! The player's Sneak counts as `fPlayerDetectionSneakBase +
+//! fPlayerDetectionSneakMult × Sneak` (Skyrim.esm: 10 and 0.4, the CK
+//! wiki's "Category:Settings" the same), so 50 at Sneak 100. Others
+//! detect with `fSneakPerceptionSkillMin`..`fSneakPerceptionSkillMax`
+//! over their Sneak (CK "Category:Detection").
+//! TODO(unverified): no page says how the two player settings are used;
+//! base plus multiplier is read from their names. Nor the order: here
+//! the actor value (Fortify effects in it) goes through them, and the
+//! perks ("Mod Detection Sneak Skill") come after. The order matters:
+//! the masters' Stealth perks add points (20 to 40) here rather than
+//! multiply.
+//!
 //! Sneak attacks: a hit by a sneaking player on someone who has not
 //! detected it is multiplied (UESP "Sneak": one-handed 3, two-handed 2,
 //! bows 2, fists 2; `fCombatSneak*Mult`), then by the attacker's perks
@@ -96,6 +108,8 @@ pub struct DetectionSettings {
     pub alert_mod: f32,
     /// `fSneakPerceptionSkillMin`, `fSneakPerceptionSkillMax`.
     pub perception: (f32, f32),
+    /// `fPlayerDetectionSneakBase`, `fPlayerDetectionSneakMult`.
+    pub player_sneak: (f32, f32),
     /// `fDetectionViewCone`, in radians (the whole cone).
     pub view_cone: f32,
     /// `fCombatSneak1HSwordMult` (and dagger, axe, mace: one value in
@@ -129,6 +143,7 @@ impl Default for DetectionSettings {
             weight_mult: 0.5,
             alert_mod: 0.0,
             perception: (0.0, 100.0),
+            player_sneak: (10.0, 0.4),
             view_cone: 190f32.to_radians(),
             one_hand: 3.0,
             two_hand: 2.0,
@@ -170,6 +185,8 @@ impl DetectionSettings {
                 "fCombatSneakBowMult",
                 "fCombatSneakCrossbowMult",
                 "fCombatSneakHandMult",
+                "fPlayerDetectionSneakBase",
+                "fPlayerDetectionSneakMult",
             ],
         );
         let v: Vec<Option<f32>> = raw
@@ -204,7 +221,19 @@ impl DetectionSettings {
             bow: pos(21, d.bow),
             crossbow: pos(22, d.crossbow),
             hand: pos(23, d.hand),
+            player_sneak: (any(24, d.player_sneak.0), pos(25, d.player_sneak.1)),
         }
+    }
+
+    /// What the player's Sneak `skill` counts as in detection, before
+    /// its perks (see the module docs).
+    pub fn player_skill(&self, skill: f32) -> f32 {
+        let (base, mult) = self.player_sneak;
+        let counts = base + mult * skill;
+        if counts.is_nan() {
+            return 0.0;
+        }
+        counts.clamp(0.0, 1e6)
     }
 
     /// How far anything is noticed.
@@ -238,7 +267,8 @@ pub struct Sneaker {
     /// The light on it, 0 (dark) to 100 and above (daylight), after its
     /// perks.
     pub light: f32,
-    /// Its Sneak skill, after its perks.
+    /// Its Sneak as detection counts it
+    /// ([`DetectionSettings::player_skill`]), after its perks.
     pub skill: f32,
     /// The weight of what it wears.
     pub weight: f32,
@@ -693,6 +723,21 @@ mod tests {
             assert_eq!(meter(bad, -1.0), 0.0, "{bad}");
         }
         assert_eq!(meter(-15.0, f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn the_players_sneak_counts_as_a_base_and_a_share() {
+        let set = DetectionSettings::default();
+        assert_eq!(set.player_skill(0.0), 10.0);
+        assert_eq!(set.player_skill(15.0), 16.0);
+        assert_eq!(set.player_skill(100.0), 50.0);
+        assert_eq!(set.player_skill(-100.0), 0.0);
+        assert_eq!(set.player_skill(f32::NAN), 0.0);
+        let odd = DetectionSettings {
+            player_sneak: (0.0, 1e38),
+            ..set
+        };
+        assert_eq!(odd.player_skill(1e30), 1e6);
     }
 
     #[test]

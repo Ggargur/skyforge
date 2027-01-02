@@ -77,6 +77,7 @@ use sky_game::keys::{Binds, KeyAction, apply_key};
 use sky_game::load;
 use sky_game::lod::ViewDistances;
 use sky_game::main_menu::{Choice, LOGO, MainMenuScreen, logo_camera};
+use sky_game::replay::Replay;
 use sky_game::scripted::{Script, ScriptedInput};
 use sky_game::session::{
     ActTarget, FrameView, Input, Key, Pointer, PointerButton, SavesConfig, Session, SessionConfig,
@@ -505,6 +506,15 @@ struct Args {
     /// `report` then write nothing (docs/testing.md, "Playtest reports").
     #[arg(long)]
     no_record: bool,
+    /// Play a playtest report again, from its `base.skysave` and recorded
+    /// input, saying when it leaves the recorded path (`skyforge-ctl
+    /// replay` passes this with the report's flags). Saves and settings go
+    /// to a folder of its own, and nothing is recorded.
+    #[arg(long)]
+    replay: Option<PathBuf>,
+    /// Put the player back on the recorded path when a replay leaves it.
+    #[arg(long, requires = "replay")]
+    replay_correct: bool,
 }
 
 /// The viewer's flags for a report, with no folder of this machine: of a
@@ -523,6 +533,23 @@ fn flags_for_a_report() -> String {
         })
         .collect();
     format!("flags {}", flags.join(" "))
+}
+
+/// The frame's time step and the player's input: a replay's while one
+/// plays, else `live`.
+fn played(
+    replay: &mut Option<Replay>,
+    session: &mut Session<Engine>,
+    dt: f32,
+    live: Input,
+) -> (f32, Input) {
+    match replay.as_mut().filter(|r| !r.done()) {
+        Some(r) => {
+            let step = r.drive(session);
+            (step.dt, step.input)
+        }
+        None => (dt, live),
+    }
 }
 
 /// The frame to be drawn ahead of the compositor.
@@ -920,6 +947,8 @@ struct App {
     input: Input,
     /// The test flags, playing the player into the session.
     scripted: ScriptedInput,
+    /// `--replay`: the report played instead of the player's input.
+    replay: Option<Replay>,
     /// Frames counted here while there is no session (booting, `--mesh`);
     /// the session continues the count from it, and then owns it.
     window_frames: u64,
@@ -1408,10 +1437,15 @@ impl App {
         let gfx = self.gfx.as_mut()?;
         let view = match (&mut self.game, self.scene.as_mut()) {
             (Game::Playing(s), Some(scene)) => {
-                let mut input = std::mem::take(&mut self.input);
+                let live = std::mem::take(&mut self.input);
+                let (dt, mut input) = played(&mut self.replay, s, dt, live);
                 input.merge(self.scripted.drive(s));
                 input.merge(asked);
-                s.step(dt, &input, scene, &mut gfx.renderer)
+                let v = s.step(dt, &input, scene, &mut gfx.renderer);
+                if let Some(r) = self.replay.as_mut() {
+                    r.check(s);
+                }
+                v
             }
             (Game::Meshes(m), _) => {
                 let input = std::mem::take(&mut self.input);
@@ -1480,10 +1514,14 @@ impl App {
         let mut leave = false;
         let (eye, anim) = match (&mut self.game, self.scene.as_mut()) {
             (Game::Playing(s), Some(scene)) => {
-                let mut input = std::mem::take(&mut self.input);
+                let live = std::mem::take(&mut self.input);
+                let (dt, mut input) = played(&mut self.replay, s, dt, live);
                 input.merge(self.scripted.drive(s));
                 input.merge(asked);
                 let v = s.step_hidden(dt, &input, scene, &mut gfx.renderer);
+                if let Some(r) = self.replay.as_mut() {
+                    r.check(s);
+                }
                 (quit, leave) = (v.quit, v.main_menu);
                 (v.eye, v.anim_time)
             }
@@ -1497,6 +1535,8 @@ impl App {
         if let Some(scene) = self.scene.as_mut() {
             scene.set_animation_view(Some(eye));
             scene.set_animation_time(anim);
+            // Nobody sees a hitch.
+            scene.set_take_time(None);
             scene.update(&mut gfx.renderer, UPLOAD_BUDGET);
         }
         // A session counted the hidden frame in `step_hidden`.
@@ -2080,6 +2120,26 @@ fn main() -> Result<()> {
         args.worldspace = Some("Tamriel".to_owned());
     }
     let started = Instant::now();
+    let replay = args
+        .replay
+        .as_deref()
+        .map(|folder| Replay::open(folder, args.replay_correct))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    // A replay's saves and settings are not the player's.
+    let replay_dir = replay
+        .is_some()
+        .then(|| std::env::temp_dir().join(format!("skyforge-replay-{}", std::process::id())));
+    if let Some(dir) = &replay_dir {
+        // New: not one somebody else left there.
+        std::fs::create_dir(dir).with_context(|| format!("making {}", dir.display()))?;
+        args.save_dir = Some(dir.join("saves"));
+        args.preferences = Some(dir.join("preferences.txt"));
+        args.no_record = true;
+        if args.cell.is_none() && args.worldspace.is_none() {
+            args.worldspace = Some("Tamriel".to_owned());
+        }
+    }
     // A launcher instance: its merged view replaces `--data`.
     let resolved = args
         .instance
@@ -2337,11 +2397,17 @@ fn main() -> Result<()> {
             .filter(|_| !args.screenshot_at.is_empty())
             .map(|p| (args.screenshot_at.clone(), p)),
         socket,
+        replay,
         error: None,
     };
     event_loop.run_app(&mut app)?;
     if let Game::Playing(s) = &mut app.game {
         s.exit_report(|a| a.report());
+    }
+    if let Some(dir) = replay_dir {
+        // The session writes its last saves as it goes.
+        drop(app.game);
+        let _ = std::fs::remove_dir_all(dir);
     }
     match app.error {
         Some(e) => Err(e),

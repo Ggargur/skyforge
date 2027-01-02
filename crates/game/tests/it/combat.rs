@@ -683,7 +683,7 @@ fn the_players_armor_counts_its_skill_for_less() {
     let blows = a.run(30.0, |_, b| !b.is_empty());
     let b = blows.first().expect("the innkeeper hit");
     // Iron sword 7 at the innkeeper's One-handed 30.
-    let raw = 7.0 * (1.0 + 30.0 / 200.0) * if b.power { 2.0 } else { 1.0 };
+    let raw = 7.0 * (1.0 + 30.0 / 50.0) * if b.power { 2.0 } else { 1.0 };
     close(b.raw, raw);
     let armor = armor_share(&[CUIRASS_WORN, SHIELD_WORN], 35.0, true);
     // ceil(25 × 1.14) + ceil(20 × 1.14) = 29 + 23 points and two pieces.
@@ -740,7 +740,7 @@ fn difficulty_scales_what_the_player_deals_and_takes_and_nothing_else() {
         close(a.av(a.npc, "Health"), 500.0 - 7.7 * by);
         let blows = a.run(30.0, |_, b| !b.is_empty());
         let taken = blows.first().expect("the innkeeper hit back");
-        let raw = 7.0 * 1.15 * if taken.power { 2.0 } else { 1.0 };
+        let raw = 7.0 * 1.6 * if taken.power { 2.0 } else { 1.0 };
         close(taken.raw, raw);
         close(taken.damage, raw * to);
     }
@@ -773,7 +773,7 @@ fn a_raised_shield_takes_its_share_from_the_front_only() {
     assert!(blows.len() >= 3);
     for b in &blows {
         assert!(b.blocked, "{b:?}");
-        let raw = 7.0 * 1.15 * if b.power { 2.0 } else { 1.0 };
+        let raw = 7.0 * 1.6 * if b.power { 2.0 } else { 1.0 };
         let share = 0.522 * if b.power { 0.66 } else { 1.0 };
         close(b.raw, raw);
         close(b.damage, raw * (1.0 - armor) * (1.0 - share));
@@ -784,7 +784,7 @@ fn a_raised_shield_takes_its_share_from_the_front_only() {
     assert!(a.driver.combat.player.blocking, "still held");
     let blows = a.run(40.0, |_, b| !b.is_empty());
     let b = blows.first().expect("a hit");
-    let raw = 7.0 * 1.15 * if b.power { 2.0 } else { 1.0 };
+    let raw = 7.0 * 1.6 * if b.power { 2.0 } else { 1.0 };
     let share = 0.3252 * if b.power { 0.66 } else { 1.0 };
     assert!(b.blocked);
     close(b.damage, raw * (1.0 - share));
@@ -1102,8 +1102,8 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
         (BlowKind::Shot, a.npc, player)
     );
     // Long bow 6 + iron arrow 8 at its Archery 40, at full draw.
-    close(b.raw, 14.0 * 1.2);
-    close(b.damage, 14.0 * 1.2);
+    close(b.raw, 14.0 * 1.8);
+    close(b.damage, 14.0 * 1.8);
     // It drew for the bow's full draw time (2.06 s) at least.
     assert!(aimed as f32 * DT >= 2.06 - 2.0 * DT, "{aimed} frames");
     // The arrow that hit the player is in its inventory.
@@ -1121,7 +1121,7 @@ fn an_npc_shoots_from_afar_and_takes_its_sword_up_close() {
         .iter()
         .find(|b| b.kind == BlowKind::Melee)
         .expect("a swing");
-    close(b.raw, 7.0 * 1.15 * if b.power { 2.0 } else { 1.0 });
+    close(b.raw, 7.0 * 1.6 * if b.power { 2.0 } else { 1.0 });
     assert!(!a.driver.combat.fighter(a.npc).expect("fighter").ranged);
     // And far again: the bow.
     a.player = Vec3::new(0.0, 0.0, 0.0);

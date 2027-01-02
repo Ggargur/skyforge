@@ -585,7 +585,8 @@ pub struct FurnitureUse {
     /// getting out. `GetSitting` reads it on sit and lean markers,
     /// `GetSleeping` on beds (animation type 2); the other reads 0.
     pub sitting: i32,
-    /// Getting in or out at once, with no enter or exit clip.
+    /// Getting in or out at once or in a hurry; `sitting` says which of
+    /// the two is under way.
     pub quick: bool,
 }
 
@@ -920,8 +921,10 @@ fn function(
                 49 | 159 => 0.0,
                 613 => b(u.anim_type != 0 && i32::from(u.anim_type) == number(p1)),
                 614 => b(u.entry_type != 0 && u.entry_type as i32 == number(p1)),
-                // Entering or exiting quickly: the one under way.
-                _ => b(u.quick),
+                // In or out at once: whichever is under way (4 is
+                // getting out).
+                631 => b(u.quick && u.sitting != 4),
+                _ => b(u.quick && u.sitting == 4),
             }
         }
         46 => on_ref(q, &|q, s| b(q.is_dead(s))),

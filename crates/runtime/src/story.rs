@@ -398,10 +398,8 @@ impl State {
         self.story_tree();
         self.social_settings();
         // An alias may ask every placed reference: a new game has read
-        // them all by now, a loaded one has not.
-        for &r in self.persistent_refs().iter() {
-            self.reference(r);
-        }
+        // them all by now, a loaded one has not. The index reads each.
+        self.ref_index();
         self.warm_actor_factions();
     }
 
