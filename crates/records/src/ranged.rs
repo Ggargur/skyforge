@@ -98,6 +98,8 @@ pub const PROJ_EXPLOSION: u16 = 0x02;
 pub const PROJ_MISSILE: u16 = 0x01;
 /// `PROJ` type: an arrow or bolt.
 pub const PROJ_ARROW: u16 = 0x40;
+/// PROJ `DATA` flag: it explodes by its alternate trigger.
+pub const PROJ_ALT_TRIGGER: u16 = 4;
 
 /// The fields of PROJ `DATA` flight needs (the rest stays in the raw
 /// payload). The data is 92 bytes in the vanilla files; a shorter form
@@ -129,6 +131,9 @@ pub struct ProjectileData {
     pub sound: FormRef,
     /// A cone's spread (offset 68).
     pub cone_spread: f32,
+    /// With the alternate trigger: how near a target must be for the
+    /// explosion (offset 28; CK wiki "Projectile"). 0 without it.
+    pub proximity: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -173,6 +178,12 @@ impl<'a> RecordView<'a> for Proj<'a> {
                     let cone_spread = d
                         .get(68..72)
                         .map_or(0.0, |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                    let proximity = match d.get(28..32) {
+                        Some(b) if flags & PROJ_ALT_TRIGGER != 0 => {
+                            f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                        }
+                        _ => 0.0,
+                    };
                     let mut after = |skip: usize| -> f32 {
                         if c.skip(skip).is_err() {
                             return 0.0;
@@ -202,6 +213,7 @@ impl<'a> RecordView<'a> for Proj<'a> {
                         explosion,
                         sound,
                         cone_spread,
+                        proximity,
                     });
                 }
                 _ => return Ok(false),

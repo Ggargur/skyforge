@@ -164,6 +164,7 @@ mod recorder;
 mod recorder_real;
 mod regard_real;
 mod restrained_real;
+mod runes_real;
 mod sandbox_sleep_real;
 mod saves;
 mod saves_real;

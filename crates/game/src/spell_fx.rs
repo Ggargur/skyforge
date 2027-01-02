@@ -33,6 +33,7 @@ const TAG_HIT: u64 = 0xA7;
 const TAG_EXPLOSION: u64 = 0xA8;
 const TAG_SCRIPT: u64 = 0xAB;
 const TAG_HAZARD: u64 = 0xAC;
+const TAG_RUNE: u64 = 0xAD;
 
 /// The effect key of `tag` for `a` and `b`.
 pub(crate) fn fx_key(tag: u64, a: u64, b: u64) -> u64 {
@@ -124,6 +125,8 @@ pub struct SpellFx {
     explosions: Vec<Explosion>,
     /// The effects of the hazards drawn now.
     hazards: HashSet<u64>,
+    /// The circles of the runes drawn now.
+    runes: HashSet<u64>,
     /// Spell missiles drawn as effects.
     missiles: HashSet<u64>,
     count: u64,
@@ -273,6 +276,7 @@ impl SpellFx {
         self.draw_hands(&mut f, rt, scene);
         self.draw_missiles(&f, scene);
         self.draw_hazards(f.combat, scene);
+        self.draw_runes(f.combat, scene);
         let impacts = f.combat.take_impacts();
         let hits = f.combat.take_spell_hits();
         for imp in impacts {
@@ -338,7 +342,7 @@ impl SpellFx {
         for e in self.explosions.drain(..) {
             scene.remove_effect(e.key, false);
         }
-        for k in self.hazards.drain() {
+        for k in self.hazards.drain().chain(self.runes.drain()) {
             scene.remove_effect(k, false);
         }
         for (key, slot) in self.membranes.drain() {
@@ -574,6 +578,27 @@ impl SpellFx {
             scene.remove_effect(*k, true);
         }
         self.hazards = standing;
+    }
+
+    /// The circles of the runes lying, gone with them.
+    fn draw_runes(&mut self, combat: &Combat, scene: &mut dyn SceneSink) {
+        let mut lying = HashSet::new();
+        for r in combat.runes() {
+            let Some(model) = &r.model else {
+                continue;
+            };
+            let key = fx_key(TAG_RUNE, r.key, 0);
+            lying.insert(key);
+            if !self.runes.contains(&key) {
+                let model = sky_world::normalize_model_path(model);
+                let m = Mat4::from_rotation_translation(r.turn, r.at);
+                scene.set_effect(key, &model, m, None);
+            }
+        }
+        for k in self.runes.difference(&lying) {
+            scene.remove_effect(*k, false);
+        }
+        self.runes = lying;
     }
 
     /// The hit art and membranes on those spells reached.

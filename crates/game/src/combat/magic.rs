@@ -160,6 +160,8 @@ pub enum NoCast {
     NoCharge,
     /// Let go before it was charged.
     TooSoon,
+    /// A rune with no surface within the spell's range.
+    NoSurface,
     NotCasting,
 }
 
@@ -929,6 +931,13 @@ impl Combat {
         if c.held < c.item.charge_time {
             return Err(NoCast::TooSoon);
         }
+        // A rune needs a surface within the spell's range: else nothing is
+        // cast or paid (UESP "Skyrim:Fire Rune": the crosshair says so).
+        if super::runes::is_rune(rt, &c.item)
+            && super::runes::surface(collision, &c.item, from, dir).is_none()
+        {
+            return Err(NoCast::NoSurface);
+        }
         if rt.magic_flags(player).paralyzed {
             return Err(NoCast::Paralyzed);
         }
@@ -1681,6 +1690,21 @@ impl Combat {
         d: Delivery<'_>,
     ) {
         let item = d.item;
+        // A rune lies where its caster looks, or at the feet of the one it
+        // is meant for, and does nothing yet.
+        if super::runes::is_rune(rt, item) {
+            let dir = match d.aim.and_then(|t| Self::spot_of(ai, scales, player, t)) {
+                Some(s) => s.feet - d.from,
+                None => d.dir,
+            };
+            if !item.makes_invisible() {
+                rt.break_invisibility(d.caster);
+            }
+            if let Some(spot) = super::runes::surface(collision, item, d.from, dir) {
+                self.lay_rune(d.caster, item, spot);
+            }
+            return;
+        }
         // `IsDualCasting` holds while a dual cast goes out; the frame's
         // end ([`Combat::sync_dual`]) ends it for a caster not still
         // holding one.
@@ -1810,6 +1834,7 @@ impl Combat {
                 let (hit, at) = Self::first_along(
                     ai, rt, player, collision, d.from, d.dir, range, d.caster, object,
                 );
+                self.shoot_runes(d.from, at);
                 // What breaks on the way takes the spell too.
                 for thing in super::objects::Things::of(rt, collision).touched(d.from, at) {
                     self.spell_on_thing(rt, thing, d.caster, item);
@@ -1849,6 +1874,9 @@ impl Combat {
                 at,
                 item: Arc::clone(d.item),
             });
+        }
+        if d.seconds.is_none() && d.item.delivery == delivery::AIMED {
+            self.shoot_runes(d.from, at);
         }
         if d.seconds.is_none() {
             // Off what it met, as a shot's: its sight starts in the open.
@@ -1899,6 +1927,7 @@ impl Combat {
             spare: Some(d.caster),
             flown: rt.is_living_kind(d.caster),
             draw: false,
+            carries: None,
         });
     }
 

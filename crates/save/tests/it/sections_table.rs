@@ -120,6 +120,13 @@ fn world_state() -> sky_save::WorldState {
             caster: gid(BOSS),
             left: 31.5,
         }],
+        runes: vec![sky_save::RuneState {
+            caster: gid(BOSS),
+            spell: gid(LEVER),
+            dual: true,
+            at: [1.0, 2.0, 3.0],
+            normal: [0.0, 0.0, 1.0],
+        }],
     }
 }
 
@@ -758,6 +765,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"RGDL", 1, 60, 0xd772bef4349378de),
     (*b"RIDE", 1, 8, 0x858a978c09449802),
     (*b"RSET", 1, 42, 0xca02decd94e4f5f9),
+    (*b"RUNE", 1, 33, 0xf1f85e0c40a63b3a),
     (*b"RUNT", 1, 60, 0xbc495fdae247ff28),
     (*b"SCFX", 1, 21, 0x46d22876e5a10084),
     (*b"SCNE", 1, 19, 0x6ac279df6b75bbb0),

@@ -142,6 +142,7 @@ pub fn world_state(
         bodies: collision.map(|c| c.body_states()).unwrap_or_default(),
         ragdolls,
         summons,
+        runes: ai.map(|a| a.driver.combat.rune_states()).unwrap_or_default(),
     }
 }
 
@@ -160,6 +161,7 @@ pub fn apply_world(
         ai.loaded(world.ai);
         ai.restore_flights(world.flights);
         ai.restore_summons(world.summons);
+        ai.driver.combat.restore_runes(&world.runes);
     }
     if let Some(c) = collision {
         c.restore_bodies(world.bodies);

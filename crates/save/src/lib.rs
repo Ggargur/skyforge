@@ -232,6 +232,23 @@ pub struct WorldState {
     pub ragdolls: Vec<sky_physics::RagdollState>,
     /// The creatures summoned and at their casters' side (`SUMN`).
     pub summons: Vec<SummonState>,
+    /// The runes laid and not yet gone off (`RUNE`).
+    pub runes: Vec<RuneState>,
+}
+
+/// Runes kept at most (what the game keeps at once).
+pub const MAX_RUNES: usize = 32;
+
+/// A rune that lies: one a caster.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RuneState {
+    pub caster: GlobalFormId,
+    pub spell: GlobalFormId,
+    /// Laid by a dual cast.
+    pub dual: bool,
+    pub at: [f32; 3],
+    /// Of the surface it lies on.
+    pub normal: [f32; 3],
 }
 
 /// Summons kept at most (what the game keeps at once).
