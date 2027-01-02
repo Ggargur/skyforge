@@ -556,10 +556,10 @@ impl Spells {
         }
         let magicka = rt.actor_value(id, "magicka").unwrap_or(0.0);
         book.offensive.iter().any(|(item, purse)| {
-                (matches!(purse, Purse::Free) || magicka >= cost_of(rt, id, item, *purse))
-                    && dist <= reach_of_spell(rt, item) * 0.9
-                    && damage_of(item) * book.magic > weapon_score
-            })
+            (matches!(purse, Purse::Free) || magicka >= cost_of(rt, id, item, *purse))
+                && dist <= reach_of_spell(rt, item) * 0.9
+                && damage_of(item) * book.magic > weapon_score
+        })
     }
 
     /// `id`'s combat style changed: its book, which holds the style's

@@ -113,7 +113,10 @@ impl Graphed {
 
 /// Puts `hands` in `a`'s graph in place of `was`.
 pub(super) fn ready_hands(a: &mut Animator, was: Hands, hands: Hands) {
-    for c in equip(Some(was), hands).into_iter().chain(drawn_state(Some(hands))) {
+    for c in equip(Some(was), hands)
+        .into_iter()
+        .chain(drawn_state(Some(hands)))
+    {
         match c {
             crate::player_graph::Cmd::Event(e) => {
                 a.send_event(e);

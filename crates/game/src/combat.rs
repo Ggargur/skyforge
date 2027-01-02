@@ -200,9 +200,9 @@ pub use attacks::Swing;
 use attacks::angle_between;
 pub(crate) use magic::RELEASE_EVENT;
 pub use magic::{
-    CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown,
-    MAX_SPELL_RANGE, NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS,
-    SpellBook, TOUCH_REACH,
+    CLOAK_EVERY, CastReport, DEFAULT_SPELL_RANGE, HEAL_BELOW, Knockdown, MAX_SPELL_RANGE,
+    NPC_CAST_TIME, NPC_STREAM, NoCast, PUSH_SPEED, RAGDOLL_PUSH, STREAM_RADIUS, SpellBook,
+    TOUCH_REACH,
 };
 pub use style::{Move, Tactics};
 
