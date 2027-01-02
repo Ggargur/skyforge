@@ -25,9 +25,6 @@ const NOT_SENT: &[&str] = &[
     "onplayerbowshot",
     "onstorycrimegold",
     "ontrackedstatsevent",
-    "ontranslationalmostcomplete",
-    "ontranslationcomplete",
-    "ontranslationfailed",
     "onwardhit",
 ];
 
