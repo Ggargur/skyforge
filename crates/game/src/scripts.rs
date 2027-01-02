@@ -112,6 +112,7 @@ use sky_world::{CellSpace, DoorLink, Transform, World, normalize_model_path};
 
 use crate::adapt::{CellRef, Draw, angle_of, is_actor_draw, model_matrix};
 use crate::bench_use::BenchCall;
+use crate::frame_parts::noted;
 use crate::names::Names;
 use crate::objects::{ObjectGraphs, ObjectModel};
 use crate::pick::{self, CollisionRays, NoCollision, PickRole};
@@ -1907,12 +1908,12 @@ impl ScriptHost {
         let t0 = Instant::now();
         let mut report = FrameReport::default();
         if self.runtime.is_some() {
-            self.sync_runtime(input);
-            report.refs_processed = self.run_jobs();
+            noted("script clock", 0, || self.sync_runtime(input));
+            report.refs_processed = noted("script cell work", 0, || self.run_jobs());
             if let Some(rt) = self.runtime.as_mut() {
-                report.ops = rt.update(self.cfg.vm_budget).ops;
+                report.ops = noted("script VM", 0, || rt.update(self.cfg.vm_budget).ops);
             }
-            self.apply_changes();
+            noted("script changes", 0, || self.apply_changes());
         }
         // What moves in the world stands still in a menu.
         let world_dt = if self.menu_mode {
@@ -1927,7 +1928,7 @@ impl ScriptHost {
         if let Some(rt) = self.runtime.as_mut() {
             self.table.step_objects(rt, world_dt.as_secs_f32());
         }
-        self.table.flush(scene);
+        noted("script flush", 0, || self.table.flush(scene));
         self.table.step_doors(scene, world_dt.as_secs_f32());
         report.jobs_pending = self.jobs.len();
         report.elapsed = t0.elapsed();

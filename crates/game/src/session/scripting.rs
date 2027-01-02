@@ -364,6 +364,7 @@ impl<A: AudioOut> Session<A> {
             && let Some(names) = &self.names
         {
             self.prompt_view = Some((view.0, view.1, view.2, Instant::now()));
+            let started = Instant::now();
             let order = favor::aimed(&sc.host, limits, aim, scene, &self.rig.world);
             let target = match order {
                 Some(favor::Aimed::Place(_)) => None,
@@ -377,6 +378,7 @@ impl<A: AudioOut> Session<A> {
                     names,
                 ),
             };
+            crate::frame_parts::note("crosshair prompt", started.elapsed(), 0);
             let target_id = target.as_ref().map(|p| p.target);
             let prompt = match order {
                 Some(favor::Aimed::Place(_)) => Some(names.wait_here_text(&self.world).to_owned()),

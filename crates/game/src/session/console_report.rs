@@ -105,8 +105,26 @@ impl<A: AudioOut> Session<A> {
     }
 
     /// `frames [n]`: what the last `n` frames cost ([`frame_parts`]).
-    pub(super) fn console_frames(&self, n: Option<&str>) -> Result<String, String> {
-        let n = match n {
+    /// `frames parts [on|off]` keeps and says the finer record.
+    pub(super) fn console_frames(&self, args: &[String]) -> Result<String, String> {
+        if args
+            .first()
+            .is_some_and(|a| a.eq_ignore_ascii_case("parts"))
+        {
+            return match args.get(1).map(|a| a.to_ascii_lowercase()).as_deref() {
+                None => frame_parts::watched().ok_or_else(|| "off: frames parts on".into()),
+                Some("on") => {
+                    frame_parts::watch(true);
+                    Ok("slow frames are counted and logged".into())
+                }
+                Some("off") => {
+                    frame_parts::watch(false);
+                    Ok("off".into())
+                }
+                Some(other) => Err(format!("on or off, not {other}")),
+            };
+        }
+        let n = match args.first() {
             Some(word) => word
                 .parse::<usize>()
                 .ok()

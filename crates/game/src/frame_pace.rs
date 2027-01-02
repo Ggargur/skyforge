@@ -6,8 +6,8 @@
 //! before the next refresh makes the frame cost two. So when frames are
 //! that heavy, the next one is drawn right after a present and its picture
 //! is kept until the callback comes, which by then it mostly has: nothing
-//! is presented that main's loop would not present, so a hidden window
-//! cannot block the frame thread in the swap chain.
+//! is presented before the compositor asks, so a hidden window cannot block
+//! the frame thread in the swap chain.
 //!
 //! A light frame is not drawn ahead: its picture would wait a whole refresh,
 //! and be that much older on screen.
@@ -15,9 +15,8 @@
 use std::time::Duration;
 
 /// A frame whose work takes this much of a refresh or more is heavy: the
-/// compositor needs the rest of the refresh to put the picture up (ours:
-/// on KWin, 15 ms of sleep added to a cell's frame cost two refreshes of
-/// 16.7 ms).
+/// compositor needs the rest of the refresh to put the picture up (ours,
+/// from timings on a test compositor).
 const HEAVY: f64 = 0.8;
 /// A heavy frame's successors count as heavy down to this, so that work
 /// about the limit does not change between the two ways each frame.

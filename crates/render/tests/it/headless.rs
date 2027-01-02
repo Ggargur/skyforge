@@ -752,3 +752,31 @@ fn a_prefetch_and_distant_land_stream_into_an_idle_scene() {
     scene.add_lod(1, lod_wearing(&vfs, &arches));
     until(&mut scene, &mut renderer, &|_, r| r.has_texture(STONE));
 }
+
+/// With no time to spend, an update still takes one model and one texture
+/// in, so that what waits moves on; the rest waits for the next.
+#[test]
+#[ignore = "needs a GPU and SKYRIM_DATA"]
+fn a_scene_short_of_time_takes_in_one_model_and_one_texture_an_update() {
+    let gpu = pollster::block_on(Gpu::headless()).expect("gpu");
+    let mut renderer = Renderer::new(&gpu, Offscreen::FORMAT, ShadingSpace::default());
+    let mut scene = Scene::new(vanilla_vfs(), 4);
+    scene.set_take_time(Some(Duration::ZERO));
+    let pine = pine_path();
+    scene.add_instances([barrel_at(0.0), Instance::new(&pine, Mat4::IDENTITY)]);
+    for _ in 0..300 {
+        let before = scene.stats();
+        // Long enough for all that was asked for to be loaded.
+        std::thread::sleep(Duration::from_millis(100));
+        scene.update(&mut renderer, usize::MAX);
+        let after = scene.stats();
+        assert!(after.models_resident <= before.models_resident + 1);
+        assert!(after.textures_resident <= before.textures_resident + 1);
+        if after.models_pending + after.textures_pending == 0 {
+            break;
+        }
+    }
+    let s = scene.stats();
+    assert_eq!((s.models_resident, s.models_failed), (2, 0), "{s:?}");
+    assert!(s.textures_resident > 2 && s.textures_pending == 0, "{s:?}");
+}

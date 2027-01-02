@@ -294,7 +294,8 @@ then the next frame is drawn right after a present and its picture kept for the 
 (`crates/game/src/frame_pace.rs`). The frame rate then follows the work; work of between 70 % of a refresh and the
 whole of it is shown a refresh later than it could be if the compositor would still have taken it in time. Where the
 compositor does not say which screen the window is on, the rate all screens share counts, and with screens of different
-rates nothing is drawn ahead. `--no-vsync` draws nothing ahead, and on Wayland is still held to the frame callbacks.
+rates nothing is drawn ahead. Only the frame thread's work counts: a frame that is heavy on the GPU alone is not
+drawn ahead. `--no-vsync` draws nothing ahead, and on Wayland is still held to the frame callbacks.
 
 To time a change, build both binaries, run with `--no-vsync` on X11 (`WAYLAND_DISPLAY=`), close any box that
 pauses the game (in a new exterior game the Survival box comes up once the scripts are running, at no fixed frame: repeat

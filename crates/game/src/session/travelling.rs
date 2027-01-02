@@ -272,6 +272,10 @@ impl<A: AudioOut> Session<A> {
     /// load on workers and swap in whole groups, so nothing pops open),
     /// hidden under the cells drawn at full detail.
     pub(super) fn update_lod(&mut self, scene: &mut dyn SceneSink) {
+        crate::frame_parts::noted("distant land", 0, || self.stream_lod(scene));
+    }
+
+    fn stream_lod(&mut self, scene: &mut dyn SceneSink) {
         let (travel, world, vfs) = (&self.travel, &self.world, &self.vfs);
         let lod = &mut self.lod;
         // The world map takes the stream over: its worldspace's LOD, from

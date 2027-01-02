@@ -702,6 +702,9 @@ struct Placed {
 /// nothing says one is due ([`Scene::residency_due_now`]).
 const RESIDENCY_TURN: u64 = 32;
 
+/// A step of an update: its name, its time and how many things it took in.
+pub type Lap = (&'static str, Duration, usize);
+
 /// Placed instances plus the streaming state of their assets.
 pub struct Scene {
     models: AssetCache<LoadedModel>,
@@ -743,6 +746,12 @@ pub struct Scene {
     /// are kept, as an actor's head's are.
     awaited_heads: HashSet<String>,
     ready_textures: VecDeque<String>,
+    /// The time an update may spend taking models and textures in
+    /// ([`Scene::set_take_time`]).
+    take_time: Option<Duration>,
+    /// What each step of the last update took, while asked for
+    /// ([`Scene::set_timed`]).
+    laps: Option<Vec<Lap>>,
     lru: Lru<Res>,
     budget: u64,
     /// Something changed since the assets were last looked over that may
@@ -928,6 +937,8 @@ impl Scene {
             ready_models: VecDeque::new(),
             awaited_heads: HashSet::new(),
             ready_textures: VecDeque::new(),
+            laps: None,
+            take_time: None,
             lru: Lru::default(),
             budget: DEFAULT_GPU_BUDGET,
             frame: 0,
@@ -2200,10 +2211,44 @@ impl Scene {
         self.moving.len()
     }
 
+    /// How long each [`Scene::update`] may spend taking ready models and
+    /// textures into the GPU; `None` (the default) takes every ready model
+    /// and the textures its byte budget allows. With a time, models get
+    /// half of it, and each update takes one model and one texture at
+    /// least, so what waits always moves on.
+    pub fn set_take_time(&mut self, time: Option<Duration>) {
+        self.take_time = time;
+    }
+
+    /// Keeps what each step of [`Scene::update`] takes, or no longer.
+    pub fn set_timed(&mut self, on: bool) {
+        self.laps = on.then(Vec::new);
+    }
+
+    /// The steps of the last update, while timed.
+    pub fn laps(&self) -> &[Lap] {
+        self.laps.as_deref().unwrap_or_default()
+    }
+
+    /// Ends the step `name` of an update, which took in `count` things.
+    fn lap(&mut self, at: &mut Option<Instant>, name: &'static str, count: usize) {
+        if let Some(at) = at {
+            let now = Instant::now();
+            if let Some(laps) = &mut self.laps {
+                laps.push((name, now - *at, count));
+            }
+            *at = now;
+        }
+    }
+
     /// Uploads finished assets (spending at most about `upload_budget`
     /// bytes of texture data), then evicts least-recently-used assets over
     /// the GPU budget. Returns the number of assets made resident.
     pub fn update(&mut self, r: &mut Renderer, upload_budget: usize) -> usize {
+        let mut at = self.laps.is_some().then(Instant::now);
+        if let Some(laps) = &mut self.laps {
+            laps.clear();
+        }
         self.frame += 1;
         self.decode_bc
             .store(!r.bc_supported, std::sync::atomic::Ordering::Relaxed);
@@ -2219,9 +2264,18 @@ impl Scene {
             || !self.ready_textures.is_empty()
             || self.models.pending() + self.textures.pending() > 0
             || self.stats.drawn_pending + self.stats.prefetch_pending > 0;
+        self.lap(&mut at, "arrivals", 0);
         let mut uploaded = 0;
-        // Meshes are small: upload all that are ready.
-        while let Some(key) = self.ready_models.pop_front() {
+        // What a time is set for is taken in the order it was asked for,
+        // nearest cells first; the rest waits for the next updates.
+        let taking = self.take_time.map(|t| (Instant::now(), t));
+        let late = |share: u32| taking.is_some_and(|(from, t)| from.elapsed() >= t / share);
+        let mut models_taken = 0;
+        while models_taken == 0 || !late(2) {
+            let Some(key) = self.ready_models.pop_front() else {
+                break;
+            };
+            models_taken += 1;
             if let Some(loaded) = self.models.take(&key) {
                 self.picks.insert(key.clone(), Arc::clone(&loaded.pick));
                 self.make_resident(r, &key, &loaded.model);
@@ -2232,9 +2286,13 @@ impl Scene {
                 self.failures.push((key, e.to_string()));
             }
         }
+        self.lap(&mut at, "models", uploaded);
+        let models = uploaded;
         let mut spent = 0usize;
         let mut touched = Vec::new();
-        while spent < upload_budget {
+        let mut textures_taken = 0;
+        while spent < upload_budget && (textures_taken == 0 || !late(1)) {
+            textures_taken += 1;
             let Some(key) = self.ready_textures.pop_front() else {
                 break;
             };
@@ -2263,26 +2321,34 @@ impl Scene {
             self.waiters.take(&key);
             touched.extend(self.users.get(&key).into_iter().flatten().copied());
         }
+        self.lap(&mut at, "textures", uploaded - models);
+        let materials = touched.len();
         r.refresh_materials(touched);
+        self.lap(&mut at, "materials", materials);
         let look = self.residency_due_now(loading);
         self.update_terrain(r, look);
         self.update_water(r, look);
         self.update_lod(r, look);
         self.update_grass(r);
+        self.lap(&mut at, "land, water, LOD, grass", 0);
         if look {
             self.stats.residency_passes += 1;
             self.touch_and_restream(r);
         }
+        self.lap(&mut at, "walk", usize::from(look));
         self.evict(r);
+        self.lap(&mut at, "evictions", 0);
         if self.actors_dirty || self.variants_dirty {
             self.sync_variants(r);
             self.variants_dirty = false;
         }
+        self.lap(&mut at, "variants", 0);
         self.update_faces(r);
         if self.actors_dirty {
             self.rebuild_actors();
         }
         self.fade_actors(r);
+        self.lap(&mut at, "faces, actors", 0);
         match self.posed_at {
             None => self.pose_actors(r, true),
             Some(t)
@@ -2294,11 +2360,13 @@ impl Scene {
             }
             Some(_) => {}
         }
+        self.lap(&mut at, "posing", 0);
         self.update_effects(r);
         self.stats.models_pending = self.models.pending() + self.ready_models.len();
         self.stats.textures_pending = self.textures.pending() + self.ready_textures.len();
         self.stats.gpu_bytes = self.lru.total();
         self.stats.prefetch_pending = self.prefetch_pending(r);
+        self.lap(&mut at, "effects, counts", 0);
         uploaded
     }
 
