@@ -154,14 +154,13 @@ impl<A: AudioOut> Session<A> {
         if let Some(r) = self.play.released.take() {
             self.release_from_jail(r);
         }
+        // A move asked while a trip loads waits for its end.
+        if self.travel.is_waiting() {
+            return;
+        }
         let Some((t, pressed)) = self.play.teleport.take() else {
             return;
         };
-        let travel = &mut self.travel;
-        if travel.is_waiting() {
-            eprintln!("door: still going through another door");
-            return;
-        }
         // A seat faces where the trip puts the player, not where it left,
         // and a camera shake stays behind.
         if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
