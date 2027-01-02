@@ -41,7 +41,7 @@ pub struct Choice {
     flags: u16,
     fragment: u16,
     spell: Option<GlobalFormId>,
-    /// Its conditions ask `HasBeenEaten`: taking it eats the body.
+    /// Run at once by a perk that asks `HasBeenEaten`: it eats the body.
     eats: bool,
 }
 
@@ -243,7 +243,7 @@ impl crate::state::State {
                     flags: *flags,
                     fragment: *fragment,
                     spell: *spell,
-                    eats: perk.feeds(),
+                    eats: flags & RUN_IMMEDIATELY != 0 && perk.feeds(),
                 });
             }
         }

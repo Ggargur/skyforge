@@ -41,10 +41,12 @@ pub struct RaceSwitch {
     /// `Game.SetBeastForm`: a werewolf or vampire lord, as the menus and
     /// activation see it.
     pub beast: bool,
-    /// The bodies fed on (`HasBeenEaten`), the oldest first. TODO
-    /// (unverified): that the original marks one as the feeding's choice is
-    /// taken; here it is the effects that ask `HasBeenEaten` themselves
-    /// (`PlayerWerewolfFeed`, and `DA11CannibalismPerk` if its own does).
+    /// The bodies fed on (`HasBeenEaten`), the oldest first.
+    /// TODO(unverified): when the original marks one. Here it is as a
+    /// choice runs at once from a perk that asks `HasBeenEaten`
+    /// (`PlayerWerewolfFeed`). A choice picked from a box marks none:
+    /// `DA04BloodHarvestPerk`'s blood is no feeding, and nothing tells it
+    /// from `DA11Cannibalism`'s and `VampireFeed`'s, which are left.
     pub eaten: Vec<GlobalFormId>,
 }
 
