@@ -943,7 +943,7 @@ pub fn ways_toward(world: &World<'_>, space: SpaceKey, graph: &mut SpaceGraph) -
     explore(world, graph, [space], usize::MAX);
     let mut d: Vec<(SpaceKey, u8)> = graph
         .depths(space)
-        .into_iter()
+        .iter()
         .filter(|(s, _)| *s != space)
         .collect();
     d.sort_by_key(|(s, n)| (*n, format!("{s:?}")));

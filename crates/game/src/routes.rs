@@ -24,6 +24,7 @@
 //! one cell, and the nearer one can let out in the wrong half.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use glam::Vec3;
 use sky_loadorder::GlobalFormId;
@@ -65,6 +66,41 @@ pub struct Leg {
     pub door: bool,
 }
 
+/// How many doors each known space is from a place's space
+/// ([`SpaceGraph::depths`]). Kept as a byte a space: a way is wanted for
+/// a hundred places and more, each over hundreds of spaces, and a map of
+/// its own for each took 10 to 15 ms of one frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Depths {
+    index: Arc<HashMap<SpaceKey, u32>>,
+    of: Vec<u8>,
+}
+
+/// [`Depths`]' byte for a space the search did not reach.
+const FAR: u8 = u8::MAX;
+
+impl Depths {
+    /// The doors from `space`; None past [`MAX_HOPS`] or unknown.
+    pub fn get(&self, space: SpaceKey) -> Option<u8> {
+        let i = *self.index.get(&space)? as usize;
+        self.of.get(i).copied().filter(|&d| d != FAR)
+    }
+
+    /// The spaces reached, with their depths.
+    pub fn iter(&self) -> impl Iterator<Item = (SpaceKey, u8)> + '_ {
+        self.index.keys().filter_map(|&s| Some((s, self.get(s)?)))
+    }
+}
+
+impl<const N: usize> From<[(SpaceKey, u8); N]> for Depths {
+    fn from(of: [(SpaceKey, u8); N]) -> Depths {
+        Depths {
+            index: Arc::new(of.iter().zip(0..).map(|(&(s, _), i)| (s, i)).collect()),
+            of: of.iter().map(|&(_, d)| d).collect(),
+        }
+    }
+}
+
 /// The known load doors. See the module docs.
 #[derive(Debug, Clone, Default)]
 pub struct SpaceGraph {
@@ -73,8 +109,11 @@ pub struct SpaceGraph {
     into: HashMap<SpaceKey, Vec<(SpaceKey, Door)>>,
     /// The spaces one door from each (either way): what the searches
     /// walk (a worldspace has thousands of doors but few neighbours
-    /// that differ).
-    next: HashMap<SpaceKey, HashSet<SpaceKey>>,
+    /// that differ), as indices into `index`.
+    next: Vec<HashSet<u32>>,
+    /// Every space a door leads from or to, numbered as it was met.
+    index: Arc<HashMap<SpaceKey, u32>>,
+    spaces: Vec<SpaceKey>,
     version: u64,
 }
 
@@ -109,11 +148,32 @@ impl SpaceGraph {
         }
         for d in &doors {
             self.into.entry(d.to).or_default().push((space, *d));
-            self.next.entry(space).or_default().insert(d.to);
-            self.next.entry(d.to).or_default().insert(space);
+            let (from, to) = (self.number(space), self.number(d.to));
+            self.next[from as usize].insert(to);
+            self.next[to as usize].insert(from);
         }
         self.own.insert(space, doors);
         self.version += 1;
+    }
+
+    fn number(&mut self, space: SpaceKey) -> u32 {
+        if let Some(&i) = self.index.get(&space) {
+            return i;
+        }
+        let i = self.spaces.len() as u32;
+        // Cloned when depths still hold it: once a new space.
+        Arc::make_mut(&mut self.index).insert(space, i);
+        self.spaces.push(space);
+        self.next.push(HashSet::new());
+        i
+    }
+
+    /// The spaces one door from `space`.
+    fn neighbours(&self, space: SpaceKey) -> impl Iterator<Item = SpaceKey> + '_ {
+        let of = self.index.get(&space).map(|&i| &self.next[i as usize]);
+        of.into_iter()
+            .flatten()
+            .map(|&i| self.spaces[i as usize])
     }
 
     /// The ways out of `space`: its own doors, and the partners of the
@@ -180,7 +240,7 @@ impl SpaceGraph {
             if s == to_space || hops >= MAX_HOPS {
                 continue;
             }
-            for &t in self.next.get(&s).into_iter().flatten() {
+            for t in self.neighbours(s) {
                 if seen.insert(t) {
                     prev.insert(t, s);
                     queue.push_back((t, hops + 1));
@@ -225,22 +285,30 @@ impl SpaceGraph {
 
     /// How many doors each known space is from `target` (itself 0), up to
     /// [`MAX_HOPS`].
-    pub fn depths(&self, target: SpaceKey) -> HashMap<SpaceKey, u8> {
-        let mut out = HashMap::from([(target, 0u8)]);
-        let mut queue = VecDeque::from([target]);
+    pub fn depths(&self, target: SpaceKey) -> Depths {
+        let Some(&start) = self.index.get(&target) else {
+            // A place no known door touches: 0 doors from itself.
+            return Depths::from([(target, 0)]);
+        };
+        let mut of = vec![FAR; self.spaces.len()];
+        of[start as usize] = 0;
+        let mut queue = VecDeque::from([start]);
         while let Some(s) = queue.pop_front() {
-            let d = out[&s];
+            let d = of[s as usize];
             if usize::from(d) >= MAX_HOPS {
                 continue;
             }
-            for &t in self.next.get(&s).into_iter().flatten() {
-                if let std::collections::hash_map::Entry::Vacant(v) = out.entry(t) {
-                    v.insert(d + 1);
+            for &t in &self.next[s as usize] {
+                if of[t as usize] == FAR {
+                    of[t as usize] = d + 1;
                     queue.push_back(t);
                 }
             }
         }
-        out
+        Depths {
+            index: self.index.clone(),
+            of,
+        }
     }
 }
 
@@ -479,10 +547,14 @@ mod tests {
     #[test]
     fn depths_count_doors_from_the_place_through_worldspaces() {
         let d = graph().depths(int(3));
-        assert_eq!(d[&int(3)], 0);
-        assert_eq!(d[&ext(20)], 1);
-        assert_eq!(d[&ext(10)], 2);
-        assert_eq!(d[&int(1)], 3);
-        assert_eq!(d[&int(2)], 3);
+        assert_eq!(d.get(int(3)), Some(0));
+        assert_eq!(d.get(ext(20)), Some(1));
+        assert_eq!(d.get(ext(10)), Some(2));
+        assert_eq!(d.get(int(1)), Some(3));
+        assert_eq!(d.get(int(2)), Some(3));
+        // A space no door touches is 0 doors from itself alone.
+        let alone = graph().depths(int(999));
+        assert_eq!(alone.get(int(999)), Some(0));
+        assert_eq!(alone.get(int(3)), None);
     }
 }
