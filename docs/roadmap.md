@@ -93,12 +93,15 @@ Done:
 - In Dragonsreach the Jarl's reward and Farengar's errand play, from a start set by the console (#288)
 - `MQ104` plays from the Jarl's hall to the dragon's soul and the first shout, from a start set by the console; the walk to the tower was not watched (#288)
 - `MQ104` ends and `MQ105` plays up High Hrothgar's trials to the horn's objective, from a start set by the console; the etched tablets can be read (#288)
+- From the tomb of Ustengrav through the Riverwood inn and Kynesgrove's dragon to `MQ201`'s errand, from starts set by the console (#288)
 
 Open:
 - The Greybeards stay in the courtyard after the trials: a patrol does not lead through a load door (#288)
+- The horn's return to High Hrothgar and the ceremony are not played (#288)
 - In Helgen's keep Ralof may lose to the archers by the water without end when the player does not fight (#288)
 - Main quest after Helgen: package procedures, events and natives still missing (#514)
-- Quest item and script rules: perk activation choices, OnHit on objects, deferred kill, line of sight in conditions (#516)
+- Quest item and script rules: deferred kill, `SetRace` for actors, line of sight in conditions (#516)
+- Feeding and eating bodies play no animation, and no body counts as eaten (#516)
 - Story events not sent yet (hellos) (#516)
 - `SetStage` does not wait for the stage's fragments to run (#516)
 - Restarted quests and run-twice leftovers (#368, #503)
@@ -113,6 +116,8 @@ Done:
 - What a script places has its scripts at once; `Delete` takes away what was made in game
 - Critters appear, fly and swim, and can be caught
 - `TranslateTo`, `SplineTranslateTo` and `StopTranslation`, saved, with their events
+- Perks add their choices to an activation (#516, #131)
+- `OnHit` and `OnMagicEffectApply` for objects that do not break (#516)
 
 Open:
 - Remaining natives, fill types, fragments, condition functions (#47, #55, #274, #448); VM review follow-ups (#45)
@@ -214,11 +219,12 @@ Done:
 - Invisibility and muffle against detection
 - Banishing and commanding summoned creatures
 - The player's cast animations in both views; a spell's area spares its caster; the hand beside a spell strikes
+- NPCs' and creatures' casts are played by their graphs; casters choose wards, conjurations, cloaks, healing and range by records and style
 
 Open:
 - Get-up pose matcher, creatures' get-up (#236); detect life and other effects (#129)
 - Magic menu follow-ups (#313); runes and the other hazards (#516)
-- NPC casters' cast animation (#329), ritual spells' animation, explosions scripts place around their caster (#602)
+- NPCs' staff casts' animation (#516), ritual spells' animation, explosions scripts place around their caster (#602)
 
 ### Progression
 

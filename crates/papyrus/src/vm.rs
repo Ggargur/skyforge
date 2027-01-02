@@ -1051,6 +1051,24 @@ impl Vm {
         self.queue_event(handle, Some(c), name, args)
     }
 
+    /// Whether a script on `handle` handles event `name` itself, in any
+    /// state: the empty events the game's base scripts declare
+    /// (`ObjectReference.OnHit` and the like) do not count.
+    pub fn handles_event(&self, handle: Handle, name: &str) -> bool {
+        const BASE: [&str; 4] = ["form", "objectreference", "alias", "referencealias"];
+        let Some(e) = self.objects.get(&handle) else {
+            return false;
+        };
+        let key = lower(name);
+        e.instances.iter().any(|&i| {
+            self.instances[i].chain.iter().any(|&c| {
+                let class = &self.classes[c];
+                let base = BASE.iter().any(|b| class.name.eq_ignore_ascii_case(b));
+                !base && class.states.values().any(|m| m.contains_key(&key))
+            })
+        })
+    }
+
     fn queue_event(
         &mut self,
         handle: Handle,

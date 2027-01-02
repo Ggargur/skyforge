@@ -8,8 +8,10 @@
 //! an oil pool, a marker) is met by no weapon and no arrow, as UESP
 //! "Skyrim:Traps" has the gas lit by flame. Its object bounds are not
 //! asked: nearly half the placed ore veins have none, and a web sticks out
-//! of its own. Only the loaded things that can still be damaged are looked
-//! at, so clutter costs a swing nothing. With an actor in reach, a swing
+//! of its own. Only the loaded things that can still be damaged, and those
+//! whose own or alias scripts handle `OnHit` or `OnMagicEffectApply`
+//! (activators, statics, doors), are looked at, so clutter costs a swing
+//! nothing. With an actor in reach, a swing
 //! meets a thing only where its collision stands between the two.
 //! An arrow that meets a thing whose next stage ignores outside damage
 //! hits it (`OnHit`) and stops there.
