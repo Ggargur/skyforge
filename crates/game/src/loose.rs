@@ -18,8 +18,8 @@ use crate::adapt::{CellRef, Draw};
 use crate::pick::PickRole;
 
 /// The potion a brewed potion or poison lies there as: the player's have
-/// no record, so no model. TODO(unverified): which model the original
-/// gives them.
+/// no record, so no model and no sounds. TODO(unverified): which the
+/// original gives them.
 const BREWED_AS: &str = "RestoreHealth01";
 
 /// The bases that are no object to stand in the world: an explosion goes
@@ -45,14 +45,21 @@ fn brewed_as(rt: &Runtime) -> Option<GlobalFormId> {
     id
 }
 
+/// The record that stands for the item `form`: itself, the base of one
+/// enchanted at play, a potion for a brewed one.
+pub(crate) fn record_of(rt: &Runtime, form: GlobalFormId) -> GlobalFormId {
+    let record = rt.base_item(form);
+    if rt.created_potion(record).is_some() {
+        return brewed_as(rt).unwrap_or(record);
+    }
+    record
+}
+
 /// `item` as a reference of the cell it lies in, where the runtime has it.
 pub(crate) fn cell_ref(rt: &Runtime, item: &LooseItem) -> CellRef {
     let world = rt.world();
     // An item enchanted at play lies there as its base.
-    let mut record = rt.base_item(item.base);
-    if rt.created_potion(record).is_some() {
-        record = brewed_as(rt).unwrap_or(record);
-    }
+    let record = record_of(rt, item.base);
     let placement = rt.placement(item.id);
     let transform = placement.map(|p| sky_world::Transform {
         position: p.position,

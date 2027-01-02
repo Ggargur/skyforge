@@ -68,6 +68,8 @@ const FAR_FIRE_REF: u32 = 0xA02;
 const DISABLED_FIRE_REF: u32 = 0xA03;
 const DOOR: u32 = 0x190;
 const CHEST: u32 = 0x191;
+const LEVER: u32 = 0x192;
+const HUMMING_DOOR: u32 = 0x193;
 
 fn gid(local: u32) -> GlobalFormId {
     GlobalFormId::new(0, local)
@@ -607,14 +609,14 @@ fn plugin() -> Vec<u8> {
     .concat();
     f.extend(group(*b"REGN", 0, &regions));
     let sounds = |sig: &[u8; 4], id, open: &[u8; 4], close: &[u8; 4]| {
-        let subs = [
-            sub(open, &u32s(&[FIRE_SOUN])),
-            sub(close, &u32s(&[STEP_SOUN])),
-        ];
+        let subs = [sub(open, &u32s(&[BIRDS])), sub(close, &u32s(&[STEP_SOUN]))];
         rec(sig, id, "Thing", &subs)
     };
     f.extend(sounds(b"DOOR", DOOR, b"SNAM", b"ANAM"));
     f.extend(sounds(b"CONT", CHEST, b"SNAM", b"QNAM"));
+    f.extend(sounds(b"ACTI", LEVER, b"VNAM", b"ZZZZ"));
+    let loops = [sub(b"SNAM", &u32s(&[FIRE_SOUN]))];
+    f.extend(rec(b"DOOR", HUMMING_DOOR, "Hums", &loops));
     let mut xprm = f32s(&[200.0, 100.0, 100.0, 1.0, 1.0, 1.0, 1.0]);
     xprm.extend(u32s(&[1]));
     let room_refs = [
@@ -1176,6 +1178,16 @@ fn doors_and_containers_are_heard_once_their_records_are_read() {
     a.forget_game();
     a.show_container(None);
     assert!(heard(&mut a).is_empty());
+    // An activator's, as it is activated.
+    a.play_object(gid(LEVER), Act::Activate, at);
+    assert_eq!(heard(&mut a), open);
+    // Out of earshot is not started, nor a looping sound of a thing, which
+    // nothing would stop: read or not yet.
+    for _ in 0..2 {
+        a.play_object(gid(DOOR), Act::Open, Vec3::new(90_000.0, 0.0, 0.0));
+        a.play_object(gid(HUMMING_DOOR), Act::Open, at);
+        assert!(heard(&mut a).is_empty());
+    }
     // A record with no such sounds, and more asks than are kept.
     for _ in 0..100 {
         a.play_object(gid(ROOM_SPACE), Act::Open, at);

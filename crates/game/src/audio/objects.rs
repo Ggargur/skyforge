@@ -1,4 +1,5 @@
-//! The sounds of things: a door or a container opening and closing.
+//! The sounds of things: a door or a container opening and closing, an
+//! activator activated (`ACTI` `VNAM`: CK wiki "Activator").
 //!
 //! `DOOR` `SNAM`/`ANAM` and `CONT` `SNAM`/`QNAM` are the open and close
 //! sounds (UESP "Skyrim Mod:Mod File Format/DOOR" and "/CONT"; xEdit
@@ -35,6 +36,7 @@ pub struct BaseSounds {
     pub draw: Vec<GlobalFormId>,
     pub sheathe: Vec<GlobalFormId>,
     pub swing: Vec<GlobalFormId>,
+    pub activate: Vec<GlobalFormId>,
 }
 
 /// The `SOUN`s and `SNDR`s by lowercase editor id, built at the first
@@ -54,8 +56,8 @@ fn text(data: &[u8]) -> String {
     String::from_utf8_lossy(&data[..end]).into_owned()
 }
 
-/// The sounds of the `DOOR`, `CONT` or `WEAP` record `base`; none for
-/// another.
+/// The sounds of the `DOOR`, `CONT`, `ACTI` or `WEAP` record `base`; none
+/// for another.
 pub fn read_base_sounds(
     world: &World<'_>,
     vfs: Option<&Vfs>,
@@ -77,19 +79,24 @@ pub fn read_base_sounds(
                 (form(b"SNAM"), form(b"QNAM"), also)
             }
             // A weapon's: equip, unequip and attack fail.
-            b"WEAP" => return Some(Err([form(b"NAM9"), form(b"NAM8"), form(b"TNAM")])),
+            b"WEAP" => {
+                let [draw, sheathe, swing] = [b"NAM9", b"NAM8", b"TNAM"].map(form);
+                return Some(Err([draw, sheathe, swing, None]));
+            }
+            b"ACTI" => return Some(Err([None, None, None, form(b"VNAM")])),
             _ => return None,
         };
         Some(Ok((open, close, also, field(body, b"MODL").map(text))))
     });
     let (open, close, also, model) = match read.and_then(Result::ok).flatten() {
         Some(Ok(sounds)) => sounds,
-        Some(Err(weapon)) => {
-            let [draw, sheathe, swing] = weapon.map(|s| s.into_iter().collect());
+        Some(Err(one_each)) => {
+            let [draw, sheathe, swing, activate] = one_each.map(|s| s.into_iter().collect());
             return BaseSounds {
                 draw,
                 sheathe,
                 swing,
+                activate,
                 ..BaseSounds::default()
             };
         }
@@ -175,6 +182,7 @@ pub enum Act {
     Draw,
     Sheathe,
     Swing,
+    Activate,
 }
 
 impl BaseSounds {
@@ -184,6 +192,7 @@ impl BaseSounds {
             Act::Draw => &self.draw,
             Act::Sheathe => &self.sheathe,
             Act::Swing => &self.swing,
+            Act::Activate => &self.activate,
             Act::Close => &self.close,
         }
     }
@@ -194,8 +203,9 @@ impl BaseSounds {
 pub struct Objects {
     /// By base (`None`: being read). Records': kept over loads.
     pub known: HashMap<GlobalFormId, Option<Arc<BaseSounds>>>,
-    /// Asked before the base was read: with the seconds waited.
-    pub waiting: Vec<(GlobalFormId, Act, Vec3, f32)>,
+    /// Asked before the base was read: with its place (none: a menu's) and
+    /// the seconds waited.
+    pub waiting: Vec<(GlobalFormId, Act, Option<Vec3>, f32)>,
     /// The container whose menu is up, its base and its place.
     pub container: Option<(GlobalFormId, GlobalFormId, Vec3)>,
 }
