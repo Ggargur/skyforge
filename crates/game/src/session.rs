@@ -43,6 +43,7 @@ mod console_report;
 pub(crate) mod console_screen;
 mod controls;
 mod crafting;
+mod disarm;
 mod fast_travel;
 mod favor;
 mod furniture;
@@ -1320,6 +1321,13 @@ impl<A: AudioOut> Session<A> {
             self.update_favor(dt);
             self.update_greetings(dt);
             self.update_ai(dt, scene);
+            self.update_disarms(dt);
+            // The perks' graph booleans (Block Runner's).
+            let rt = self.scripts.as_ref().and_then(|s| s.host.runtime());
+            if let (Some(ai), Some(rt)) = (self.ai.as_mut(), rt) {
+                ai.driver
+                    .set_perk_booleans(&rt.perk_graph_booleans(rt.player()));
+            }
             self.unseat_for_killmove();
             self.update_heads(dt, scene);
             self.update_traps(world_dt);

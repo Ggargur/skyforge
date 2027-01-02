@@ -988,6 +988,8 @@ pub struct Fighter {
     wants_ranged: bool,
     /// Putting one weapon away to draw the other.
     swapping: bool,
+    /// The right hand's type its graph was last told with a weapon drawn.
+    told_hand: Option<u8>,
     /// Seconds it holds its draw before loosing.
     hold: f32,
     /// Its graph has yet to start the draw: how often it was asked. The
@@ -1145,6 +1147,7 @@ impl Fighter {
             spell_hands: None,
             wants_ranged: false,
             swapping: false,
+            told_hand: None,
             hold: 0.0,
             nocking: None,
             sense_in: look_in,
@@ -1886,6 +1889,11 @@ pub struct Combat {
     player_paired: Vec<String>,
     /// Those killed by a decapitating killmove or clip, for the host.
     decapitated: Vec<GlobalFormId>,
+    /// Actors a Disarm effect reached, for the session to disarm.
+    pub(crate) disarms: Vec<GlobalFormId>,
+    /// The disarmed NPCs that may take their weapon up again: the actor,
+    /// the fallen reference and the seconds since (`session/disarm.rs`).
+    pub(crate) grabs: Vec<(GlobalFormId, GlobalFormId, f32)>,
     /// NPCs whose hands the runtime is yet to be told of
     /// ([`Runtime::set_held`]: `GetEquippedItemType` reads them).
     held_owed: Vec<GlobalFormId>,
@@ -1919,6 +1927,8 @@ const MAX_LEFT: usize = 4096;
 
 /// Blows kept at most until taken.
 const MAX_BLOWS: usize = 256;
+/// Disarms kept at once.
+pub(crate) const MAX_DISARMS: usize = 64;
 
 impl Combat {
     pub fn new(config: CombatConfig) -> Combat {
@@ -1955,6 +1965,8 @@ impl Combat {
             player_held: None,
             player_paired: Vec::new(),
             decapitated: Vec::new(),
+            disarms: Vec::new(),
+            grabs: Vec::new(),
             summoned: Vec::new(),
             dismissed: Vec::new(),
             released: Vec::new(),
@@ -2103,6 +2115,7 @@ impl Combat {
         self.spells.forget(actor);
         self.tactics.remove(&actor);
         self.race_attacks.remove(&actor);
+        self.grabs.retain(|g| g.0 != actor);
         if self.killmoves.iter().any(|k| k.attacker == actor) {
             self.player_held = None;
         }
@@ -2116,6 +2129,8 @@ impl Combat {
     pub(crate) fn forget_departed(&mut self) {
         self.left.clear();
         self.held_owed.clear();
+        self.disarms.clear();
+        self.grabs.clear();
     }
 
     /// Whether `actor` swings an attack that keeps its heading and takes
@@ -2417,7 +2432,7 @@ impl Combat {
 
     /// Whether `id` fights with its bow now: an NPC by its fighter, the
     /// player whenever it has one equipped.
-    fn shooting(&self, id: GlobalFormId) -> bool {
+    pub(crate) fn shooting(&self, id: GlobalFormId) -> bool {
         match self.fighters.get(&id) {
             Some(f) => f.ranged,
             None => self.gear.get(&id).is_some_and(|g| g.ranged.is_some()),
@@ -2479,6 +2494,8 @@ impl Combat {
         self.player_held = None;
         self.player_paired.clear();
         self.decapitated.clear();
+        self.disarms.clear();
+        self.grabs.clear();
         self.blows.clear();
         self.world_blows.clear();
         self.drop_player_stagger();
@@ -3538,6 +3555,7 @@ impl Combat {
                 {
                     fighter.spell_hands = None;
                     cast_graph::ready_hands(a, was, hands);
+                    fighter.told_hand = Some(hands.right);
                     self.weapon_changes
                         .push((id, Some(u8::from(fighter.ranged))));
                     // The graph takes no attack while the weapon comes
@@ -3553,8 +3571,12 @@ impl Combat {
                 // Nothing to swing, shoot or bash at from the air.
                 continue;
             }
-            // The other weapon: this one goes away first.
-            if fighter.drawn && fighter.wants_ranged != fighter.ranged {
+            // The other weapon, or what it has in hand is of another type
+            // than its graph plays (disarmed): this one goes away first.
+            let other = fighter.told_hand.is_some_and(|told| {
+                gear.is_none_or(|g| g.graph_hands(fighter.ranged).right != told)
+            });
+            if fighter.drawn && (other || fighter.wants_ranged != fighter.ranged) {
                 fighter.swapping = true;
                 fighter.enter(Phase::Sheathing);
                 match anim {
@@ -4173,6 +4195,7 @@ impl Combat {
                 crate::player_graph::hold_weapon(a, Some(hands));
                 a.send_event("WeapEquip");
                 fighter.asked = true;
+                fighter.told_hand = Some(hands.right);
             }
             None => {
                 fighter.drawn = true;
@@ -4720,6 +4743,12 @@ impl Combat {
             .fighters
             .get(&attacker)
             .and_then(|f| f.attack_event.clone())
+            // The player's out of a sprint ([`Combat::sprint_attack`]).
+            .or_else(|| {
+                let s = self.player.swing.as_ref();
+                let s = s.filter(|_| attacker == rt.player())?;
+                s.sprint.map(str::to_owned)
+            })
             .unwrap_or_else(|| swing.event(power).to_owned());
         attacks::attack_info(&list, &event, power)
     }

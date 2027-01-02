@@ -645,6 +645,28 @@ impl State {
         out
     }
 
+    /// The behavior graph booleans `owner`'s perks set ("Set Boolean
+    /// Graph Variable": `bPerkShieldCharge` of Block Runner,
+    /// `bPerkQuickdraw` of Quick Shot).
+    pub fn perk_graph_booleans(&mut self, owner: GlobalFormId) -> Vec<String> {
+        use sky_records::perk::entry_point::SET_BOOLEAN_GRAPH_VARIABLE as EP;
+        let index = self.perk_index(owner);
+        let start = index.partition_point(|e| e.entry_point < EP);
+        let mut out = Vec::new();
+        for e in index[start..].iter().take_while(|e| e.entry_point == EP) {
+            if let PerkEffectDef::Entry {
+                value: EntryValue::Text(name),
+                tabs: conds,
+                ..
+            } = &e.perk.effects[e.effect]
+                && self.perk_tabs_pass(owner, EP, conds, [None; 2], None)
+            {
+                out.push(name.clone());
+            }
+        }
+        out
+    }
+
     /// A number in `0..1` from the runtime's generator.
     pub(crate) fn random_fraction(&mut self) -> f32 {
         self.random_unit()

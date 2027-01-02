@@ -2089,6 +2089,13 @@ impl AiDriver {
         self.view_graph.as_ref()
     }
 
+    /// [`PlayerGraph::set_perk_booleans`] on both graphs.
+    pub fn set_perk_booleans(&mut self, names: &[String]) {
+        for g in self.player_graphs() {
+            g.set_perk_booleans(names);
+        }
+    }
+
     /// The player's graphs: its own, then the view model's.
     fn player_graphs(&mut self) -> impl Iterator<Item = &mut PlayerGraph> {
         self.player.iter_mut().chain(self.view_graph.iter_mut())
@@ -3565,7 +3572,9 @@ impl AiDriver {
         let Some(s) = self.combat.player_swinging() else {
             return;
         };
-        let act = if s.bash && s.power {
+        let act = if let Some(event) = s.sprint {
+            PlayerAct::SprintAttack(event)
+        } else if s.bash && s.power {
             PlayerAct::PowerBash
         } else if s.bash {
             PlayerAct::Bash

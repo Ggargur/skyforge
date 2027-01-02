@@ -2140,6 +2140,11 @@ impl Runtime {
         lock(&self.shared).tick_magic(dt)
     }
 
+    /// Whether `weapon` in `actor`'s hands is a spell's.
+    pub fn is_bound_weapon(&self, actor: GlobalFormId, weapon: GlobalFormId) -> bool {
+        lock(&self.shared).is_bound_weapon(actor, weapon)
+    }
+
     /// How fast the world's clock runs: below 1 under Slow Time.
     pub fn time_rate(&self) -> f32 {
         lock(&self.shared).time_rate()
@@ -2497,6 +2502,11 @@ impl Runtime {
         lock(&self.shared).random_fraction()
     }
 
+    /// `State::perk_graph_booleans`.
+    pub fn perk_graph_booleans(&self, owner: GlobalFormId) -> Vec<String> {
+        lock(&self.shared).perk_graph_booleans(owner)
+    }
+
     /// The spells `owner`'s perks apply at an entry point ("Apply Combat
     /// Hit Spell"...).
     pub fn perk_spells(
@@ -2514,6 +2524,15 @@ impl Runtime {
     /// and scripts read it back (`IsSneaking`, `GetDetected`...).
     pub fn set_sneaking(&mut self, actor: GlobalFormId, on: bool) {
         lock(&self.shared).set_sneaking(actor, on)
+    }
+
+    /// The game says whether the player sprints (`State::set_sprinting`).
+    pub fn set_sprinting(&mut self, on: bool) {
+        lock(&self.shared).set_sprinting(on)
+    }
+
+    pub fn is_sprinting(&self, actor: GlobalFormId) -> bool {
+        lock(&self.shared).is_sprinting(actor)
     }
 
     /// The game says whether the player swims (`IsSwimming`).

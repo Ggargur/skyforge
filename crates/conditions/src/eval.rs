@@ -512,6 +512,10 @@ pub trait Queries {
     fn should_attack_kill(&mut self, attacker: GlobalFormId, target: GlobalFormId) -> Option<bool> {
         None
     }
+    /// `IsSprinting`.
+    fn is_sprinting(&mut self, actor: GlobalFormId) -> Option<bool> {
+        None
+    }
     /// `IsAttackType`: the attack the actor makes is of this type (its
     /// attack data's keyword).
     fn is_attack_type(&mut self, actor: GlobalFormId, keyword: GlobalFormId) -> Option<bool> {
@@ -679,10 +683,10 @@ pub const IMPLEMENTED: &[u16] = &[
     149, 152, 159, 161, 181, 182, 185, 214, 223, 226, 249, 250, 255, 258, 259, 263, 264, 266, 274,
     277, 286, 288, 289, 300, 310, 313, 314, 353, 354, 359, 360, 362, 365, 372, 375, 376, 391, 402,
     403, 407, 426, 430, 432, 448, 453, 454, 459, 491, 497, 499, 500, 501, 503, 515, 516, 517, 518,
-    543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 569, 574, 576, 579, 580, 584, 590, 597, 601,
-    605, 606, 610, 612, 613, 614, 616, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 651, 654,
-    655, 659, 660, 674, 675, 678, 681, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715, 718,
-    720, 721, 722, 724, 726, 730, 734,
+    543, 550, 555, 560, 561, 562, 563, 565, 566, 567, 568, 569, 574, 576, 579, 580, 584, 590, 597,
+    601, 605, 606, 610, 612, 613, 614, 616, 627, 629, 630, 631, 635, 638, 639, 640, 641, 650, 651,
+    654, 655, 659, 660, 674, 675, 678, 681, 682, 693, 696, 697, 698, 700, 701, 703, 707, 713, 715,
+    718, 720, 721, 722, 724, 726, 730, 734,
 ];
 
 /// Evaluates condition lists and counts the functions it does not know.
@@ -1100,6 +1104,10 @@ fn function(
         // Drawing a weapon is not modelled apart from fighting.
         263 => on_ref(q, &|q, s| b(q.in_combat(s))),
         286 => on_ref(q, &|q, s| b(q.is_sneaking(s))),
+        568 => match on {
+            Some(s) => b(q.is_sprinting(s)?),
+            None => 0.0,
+        },
         // GetPos: the axis is its letter.
         6 => {
             let axis = usize::try_from(number(p1).checked_sub(i32::from(b'X'))?).ok()?;

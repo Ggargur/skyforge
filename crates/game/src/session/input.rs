@@ -596,6 +596,9 @@ impl<A: AudioOut> Session<A> {
         let free = self.play.free_camera.is_some();
         if self.rig.mode() == Mode::Fly {
             self.play.sprinting = false;
+            if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+                rt.set_sprinting(false);
+            }
             if !free {
                 self.camera.update(&self.input, dt);
             }
@@ -689,7 +692,12 @@ impl<A: AudioOut> Session<A> {
         let eye = at + Vec3::Z * EYE_HEIGHT;
         let went = (eye - self.camera.position).truncate().length();
         self.camera.position = eye;
-        if let Some(weight) = sprint.filter(|_| went > SPRINT_GOES * dt) {
+        let goes = went > SPRINT_GOES * dt;
+        // `IsSprinting` is of a sprint that gets somewhere.
+        if let Some(rt) = self.scripts.as_mut().and_then(|s| s.host.runtime_mut()) {
+            rt.set_sprinting(sprint.is_some() && goes);
+        }
+        if let Some(weight) = sprint.filter(|_| goes) {
             self.pay_sprint(weight, dt);
         }
         self.update_swimming();

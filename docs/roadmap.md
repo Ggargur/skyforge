@@ -181,6 +181,9 @@ Done:
 - A fight on sight asks for a free line to the enemy
 - The player's critical hits by the weapon and the perks; maces ignore armor, axes cause bleeding, bash perks cast their spell
 - A race's attacks put their spells on whoever they hit: diseases and poisons; the power bash
+- The player's attacks out of a sprint, with Critical Charge and Great Critical Charge
+- Disarm, by the shout and the Disarming Bash: the weapon falls, and its owner takes another
+- Block Runner and other perks' graph booleans; Shield Charge's ability and sprint bash
 - People on chairs, beds and leaning get up before they draw, by the quick exit where there is one (#659)
 - A fighter finds the way between floors whose navmeshes only touch (#659)
 - A walk waits for navmesh still being read, as after a load (#459)
@@ -192,8 +195,8 @@ Done:
 Open:
 - Guards opening the cell door, jail details (#263); blood follow-ups (#351)
 - Crime edge cases (#306, #369); detection rules (#131, #493)
-- The sprinting power attack (Critical Charge); Disarming Bash's disarm (#516)
-- The stamina bar's blink, Block Runner, and poise from armor when staggered (#516)
+- A disarmed NPC does not walk back for its weapon; Shield Charge's knocking down is not checked in play (#516)
+- The stamina bar's blink and poise from armor when staggered (#516)
 - Ranged, magic, dragon and creature killing blows are not filmed; the death has no slow motion (#642)
 - A killmove's victim placed beside a narrow stair still keeps the killer's height (#659)
 

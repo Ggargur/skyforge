@@ -1483,6 +1483,11 @@ impl Combat {
                     }
                 }
                 MagicEvent::Banish { target } => self.banish(target),
+                MagicEvent::Disarm { target } => {
+                    if self.disarms.len() < super::MAX_DISARMS {
+                        self.disarms.push(target);
+                    }
+                }
                 MagicEvent::Command {
                     target,
                     caster,

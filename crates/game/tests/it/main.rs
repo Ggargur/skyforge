@@ -35,6 +35,7 @@ mod claw_doors_real;
 mod collision_vs_render;
 mod combat;
 mod combat_real;
+mod combat_rules_real;
 mod comer_real;
 mod common;
 mod console;

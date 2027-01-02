@@ -398,6 +398,7 @@ impl EffectDef {
                 | archetype::REANIMATE
                 | archetype::BANISH
                 | archetype::COMMAND_SUMMONED
+                | archetype::DISARM
         )
     }
 }
@@ -739,6 +740,8 @@ pub enum MagicEvent {
         corpse: GlobalFormId,
         limit: usize,
     },
+    /// A disarm effect reached `target`: its drawn weapon falls.
+    Disarm { target: GlobalFormId },
     /// A banishing reached `target`: a summoned one goes.
     Banish { target: GlobalFormId },
     /// A command effect reached `target`: a summoned one is `caster`'s.
@@ -2485,6 +2488,9 @@ impl State {
                         caster: c.caster,
                         magnitude,
                     }),
+                    archetype::DISARM => {
+                        self.magic_event(MagicEvent::Disarm { target: c.target });
+                    }
                     archetype::BANISH => {
                         self.magic_event(MagicEvent::Banish { target: c.target });
                     }

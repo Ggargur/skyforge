@@ -43,6 +43,12 @@ use super::{
 };
 use crate::player_graph::PlayerGraph;
 
+/// `CriticalCharge`, `GreatCriticalCharge` and `ShieldCharge`
+/// (Skyrim.esm).
+const CRITICAL_CHARGE: u32 = 0x0c_b406;
+const GREAT_CRITICAL_CHARGE: u32 = 0x0c_b407;
+const SHIELD_CHARGE: u32 = 0x05_8f6a;
+
 /// Events of a graph are heard from this far into a swing (seconds at
 /// the weapon's speed): the last swing's `attackStop` is raised again an
 /// update later, and no attack's first event of ours comes this soon.
@@ -81,6 +87,9 @@ pub struct PlayerSwing {
     pub swing: Swing,
     pub power: bool,
     pub bash: bool,
+    /// The event of an attack made out of a sprint
+    /// (`Combat::sprint_attack`).
+    pub sprint: Option<&'static str>,
     /// The first hit frame passed.
     pub hit: bool,
     blows: Blows,
@@ -292,10 +301,12 @@ impl Combat {
             }
         }
         let speed = self.swing_speeds(rt, player)[swing.speed_of()];
+        let sprint = self.sprint_attack(rt, swing, power, bash);
         self.player.swing = Some(PlayerSwing {
             swing,
             power,
             bash,
+            sprint,
             hit: false,
             blows: Blows::default(),
             timer: 0.0,
@@ -309,6 +320,55 @@ impl Combat {
             next: None,
         });
         Press::Started
+    }
+
+    /// The attack the sprinting player makes with `swing`: the event of
+    /// the sprint attack idles whose conditions hold (`IDLE`
+    /// `AttackRightForwardSprinting_1hand` and `_2hand`,
+    /// `AttackRightPowerForwardSprinting`, `...2HW...`, `...2HM...`,
+    /// `AttackPowerLeftHandForwardSprinting`). One-handed weapons ask
+    /// `CriticalCharge`, two-handed ones `GreatCriticalCharge`. The
+    /// left hand's plain one has no event in the last plugin that has
+    /// it (`Dragonborn.esm`), and the dual one is the werewolf's.
+    fn sprint_attack(
+        &self,
+        rt: &mut Runtime,
+        swing: Swing,
+        power: bool,
+        bash: bool,
+    ) -> Option<&'static str> {
+        let player = rt.player();
+        if !rt.is_sprinting(player) || self.player.sneaking {
+            return None;
+        }
+        let perk = |rt: &Runtime, id| rt.has_perk(player, GlobalFormId::new(0, id));
+        let one = |rt: &Runtime| perk(rt, CRITICAL_CHARGE);
+        // `BlockBashSprint`: a bash out of a sprint behind a raised
+        // shield, with `ShieldCharge`.
+        if bash {
+            let shield = rt.equipped_item_type(player, HAND_LEFT) == 10;
+            return (shield && perk(rt, SHIELD_CHARGE)).then_some("BlockBashSprint");
+        }
+        match swing {
+            Swing::Right => match rt.equipped_item_type(player, HAND_RIGHT) {
+                1..=4 if one(rt) => Some(if power {
+                    "attackPowerStart_Sprint"
+                } else {
+                    "attackStartSprint"
+                }),
+                t @ 5..=6 if perk(rt, GREAT_CRITICAL_CHARGE) => Some(match (power, t) {
+                    (false, _) => "attackStartSprint",
+                    (true, 5) => "attackPowerStart_2HMSprint",
+                    (true, _) => "attackPowerStart_2HWSprint",
+                }),
+                _ => None,
+            },
+            Swing::Left if power && one(rt) => {
+                matches!(rt.equipped_item_type(player, HAND_LEFT), 1..=4)
+                    .then_some("attackPowerStart_SprintLeftHand")
+            }
+            _ => None,
+        }
     }
 
     /// What of the player's swing has not landed hits now.
@@ -398,7 +458,14 @@ impl Combat {
             return Some(blow);
         }
         let blocking = self.blocks(ai, scales, (player, feet), target, feet);
-        self.hit_with(rt, player, target, (swing, power, hands), blocking)
+        // The sprint may have ended since the press; its attack's perks
+        // ask `IsSprinting` of the blow.
+        let sprinting = rt.is_sprinting(player);
+        let sprint = self.player.swing.as_ref().and_then(|s| s.sprint);
+        rt.set_sprinting(sprinting || sprint.is_some());
+        let blow = self.hit_with(rt, player, target, (swing, power, hands), blocking);
+        rt.set_sprinting(sprinting);
+        blow
     }
 
     /// The player's swing goes on `dt` seconds: it hits, hears the combo

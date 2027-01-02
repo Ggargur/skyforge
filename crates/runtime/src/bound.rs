@@ -146,6 +146,12 @@ impl State {
         self.magic.bound.push(b);
     }
 
+    /// Whether `weapon` in `actor`'s hands is a spell's.
+    pub fn is_bound_weapon(&self, actor: GlobalFormId, weapon: GlobalFormId) -> bool {
+        let mut bound = self.magic.bound.iter();
+        bound.any(|b| b.actor == actor && b.weapon == weapon)
+    }
+
     /// A bound bow's arrow: nobody picks it up or finds it on a body
     /// (UESP "Skyrim:Bound Weapon").
     pub fn is_bound_arrow(&mut self, ammo: GlobalFormId) -> bool {

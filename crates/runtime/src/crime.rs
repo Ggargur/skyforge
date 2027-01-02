@@ -529,6 +529,8 @@ pub(crate) struct CrimeData {
     jail_destination: Option<GlobalFormId>,
     /// Who sneaks and who blocks, as the game last said.
     sneaking: HashSet<GlobalFormId>,
+    /// The player sprints.
+    sprinting: bool,
     blocking: HashSet<GlobalFormId>,
     /// The type (an attack data's keyword) of the attack each actor
     /// makes, as the game last said.
@@ -583,6 +585,7 @@ impl CrimeData {
             reported_murders: _,
             // The game says them again every frame.
             sneaking: _,
+            sprinting: _,
             blocking: _,
             attacks: _,
             sleeping: _,
@@ -629,6 +632,7 @@ impl State {
         c.sentence = None;
         c.jail_destination = None;
         c.sneaking.clear();
+        c.sprinting = false;
         c.blocking.clear();
         c.attacks.clear();
         c.detects.clear();
@@ -1686,6 +1690,16 @@ impl State {
     pub fn furniture_use(&self, actor: GlobalFormId) -> Option<sky_conditions::FurnitureUse> {
         let users = self.crime.furniture.as_ref()?;
         Some(users.get(&actor).copied().unwrap_or_default())
+    }
+
+    /// The game says whether the player sprints (`IsSprinting`).
+    pub fn set_sprinting(&mut self, on: bool) {
+        self.crime.sprinting = on;
+    }
+
+    /// Whether `actor` sprints. The port makes no NPC sprint.
+    pub fn is_sprinting(&self, actor: GlobalFormId) -> bool {
+        self.crime.sprinting && actor == self.player
     }
 
     /// The game says whether `actor` holds a block.
