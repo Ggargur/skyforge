@@ -423,3 +423,30 @@ fn the_quick_exit_ends_without_a_jump() {
         last = at;
     }
 }
+
+/// The player's killmove on Warmaidens' stairs: the victim is set on the
+/// step the pair puts it over, not left at the player's height.
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_killmove_on_stairs_puts_the_victim_on_its_step() {
+    let Some(mut r) = warmaidens() else { return };
+    r.console("set gamehour to 10");
+    let rt = r.session.runtime().expect("runtime");
+    let at = rt.position(ULFBERTH).expect("placed");
+    let to = |x: f32, y: f32, z: f32| {
+        let (x, y, z) = (x - at[0], y - at[1], z - at[2]);
+        format!("player.moveto d15b0 {x} {y} {z}")
+    };
+    // Half way down the stairs; he is taken from up them.
+    let line = to(-345.0, -150.0, 220.0);
+    r.console(&line);
+    r.wait(2 * SECOND);
+    let me = r.session.runtime().expect("runtime").player();
+    let mine = r.session.runtime().expect("runtime").position(me).expect("placed")[2];
+    let said = r.console("player.killmove d15b0");
+    r.wait(10);
+    let theirs = feet(&r, ULFBERTH);
+    eprintln!("{said}; player at {mine:.0}, victim at {theirs}");
+    let rise = theirs.z - mine;
+    assert!((16.0..=70.0).contains(&rise), "{rise} over the player");
+}

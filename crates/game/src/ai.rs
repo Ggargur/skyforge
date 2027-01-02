@@ -2696,7 +2696,7 @@ impl AiDriver {
                 &self.scales,
                 rt,
                 f.player,
-                collision.as_deref(),
+                (collision.as_deref(), &self.nav),
                 f.dt,
             );
             self.combat.package_acts(
