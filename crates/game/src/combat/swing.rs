@@ -255,6 +255,7 @@ impl Combat {
         };
         let cost = rt.spend_stamina(player, full);
         rt.break_invisibility(player);
+        rt.end_ethereal(player);
         if !bash {
             let reach = self.swing_reach(rt, player, swing);
             let target = Self::player_target(ai, rt, feet, yaw, reach);

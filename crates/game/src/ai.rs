@@ -1765,6 +1765,9 @@ pub struct AiDriver {
     scales: HashMap<GlobalFormId, f32>,
     /// Each actor's draw key ([`actor_key`]), made once.
     keys: HashMap<GlobalFormId, String>,
+    /// Those let go of with a weapon out and not run since: run again,
+    /// they have it away ([`AiDriver::take_weapon_changes`]).
+    let_go_armed: HashSet<GlobalFormId>,
     /// The behavior graphs of the actors that have one.
     animators: HashMap<GlobalFormId, Animator>,
     /// The actors whose graphs had them hold something when last
@@ -1885,6 +1888,7 @@ impl AiDriver {
             read: HashMap::new(),
             scales: HashMap::new(),
             keys: HashMap::new(),
+            let_go_armed: HashSet::new(),
             animators: HashMap::new(),
             holding: Vec::new(),
             anim_models: None,
@@ -2591,6 +2595,9 @@ impl AiDriver {
         self.ai.remove(reference);
         self.scales.remove(&reference);
         self.keys.remove(&reference);
+        if self.combat.fighter(reference).is_some_and(|f| f.drawn) {
+            self.let_go_armed.insert(reference);
+        }
         self.animators.remove(&reference);
         self.sitting.remove(&reference);
         self.seats_told.gone(reference);
@@ -3445,11 +3452,25 @@ impl AiDriver {
     /// Weapons drawn or put away since the last call, by draw key: the
     /// weapon now in hand (0 melee, 1 ranged), or none.
     pub fn take_weapon_changes(&mut self) -> Vec<(&str, Option<u8>)> {
+        // The scene keeps the weapon of one drawn again in hand: it is
+        // told once that one runs, so a corpse or one thrown down, which
+        // does not, keeps what it held.
+        let keys = &self.keys;
+        let mut out = Vec::new();
+        self.let_go_armed.retain(|r| match keys.get(r) {
+            Some(key) => {
+                out.push((key.as_str(), None));
+                false
+            }
+            None => true,
+        });
         let changes = self.combat.take_weapon_changes();
-        changes
-            .into_iter()
-            .filter_map(|(r, hand)| Some((self.keys.get(&r)?.as_str(), hand)))
-            .collect()
+        out.extend(
+            changes
+                .into_iter()
+                .filter_map(|(r, hand)| Some((keys.get(&r)?.as_str(), hand))),
+        );
+        out
     }
 
     /// The player bashes whoever stands in front of it (see

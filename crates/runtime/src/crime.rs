@@ -546,7 +546,7 @@ pub(crate) struct CrimeData {
     arresting: Option<GlobalFormId>,
     /// Who owns each interior asked about, unless public, as its record
     /// says.
-    cells: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    cells: HashMap<GlobalFormId, Option<(GlobalFormId, Option<i32>)>>,
     /// The cells scripts made public or private (`Cell.SetPublic`).
     publics: BTreeMap<GlobalFormId, bool>,
 }
@@ -869,16 +869,19 @@ impl State {
         // Membership is asked every time: the player joins and leaves.
         match owner {
             None => false,
-            Some(o) if o == self.player_base => false,
-            Some(o) if self.form_type(o) == "Faction" => {
-                self.faction_rank(self.player, o).is_none_or(|r| r < 0)
+            Some((o, _)) if o == self.player_base => false,
+            // CK wiki "Interior Data": the required rank is the least a member
+            // needs for the cell.
+            Some((o, rank)) if self.form_type(o) == "Faction" => {
+                let need = rank.unwrap_or(0).max(0);
+                self.faction_rank(self.player, o).is_none_or(|r| r < need)
             }
             Some(_) => true,
         }
     }
 
     /// Who owns interior `cell`, unless it is public. Read once a cell.
-    fn private_owner(&mut self, cell: GlobalFormId) -> Option<GlobalFormId> {
+    fn private_owner(&mut self, cell: GlobalFormId) -> Option<(GlobalFormId, Option<i32>)> {
         // What a script set stands for the record's public area flag.
         let set = self.crime.publics.get(&cell).copied();
         let world = self.world.clone();
@@ -895,7 +898,8 @@ impl State {
                 {
                     return None;
                 }
-                c.owner?.resolve(order, info.plugin).ok()
+                let owner = c.owner?.resolve(order, info.plugin).ok()?;
+                Some((owner, c.owner_rank))
             })
             .and_then(Result::ok)
             .flatten()

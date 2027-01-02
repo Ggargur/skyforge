@@ -307,13 +307,13 @@ impl Reverb {
         }
     }
 
-    /// Whether anything can be heard (parameters set, or a tail fading).
     /// What was last set, unless it is fading out.
     #[cfg(feature = "device")]
     pub(crate) fn params(&self) -> Option<ReverbParams> {
         self.params.filter(|_| !self.fading_out)
     }
 
+    /// Whether anything can be heard (parameters set, or a tail fading).
     pub fn is_active(&self) -> bool {
         self.params.is_some()
     }

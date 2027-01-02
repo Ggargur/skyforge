@@ -171,7 +171,7 @@ impl Resolved {
     pub fn ini_text(&self) -> Result<Option<String>> {
         self.ini
             .as_ref()
-            .map(|p| std::fs::read_to_string(p).map_err(io(p)))
+            .map(|p| sky_vfs::read_ini(p).map_err(io(p)))
             .transpose()
     }
 

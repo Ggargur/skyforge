@@ -304,6 +304,9 @@ impl SpellBook {
 pub(super) struct Spells {
     /// The player's hands (left, right).
     player: [Option<PlayerCast>; 2],
+    /// A scroll read by a stream that ended without its key, by hand: if
+    /// it was the last, the next tick takes it out of the hand.
+    spent_scrolls: [Option<Purse>; 2],
     npc: HashMap<GlobalFormId, NpcCast>,
     books: HashMap<GlobalFormId, Arc<SpellBook>>,
     /// The enchantments of weapons, by weapon: the item and the charge
@@ -709,7 +712,11 @@ impl Combat {
     /// The player stops charging or keeping up its spells (a killmove
     /// holds it): nothing is cast or shouted.
     pub(crate) fn drop_player_casts(&mut self) {
-        self.spells.player = [None, None];
+        for hand in [HAND_LEFT, HAND_RIGHT] {
+            if let Some(c) = self.spells.player[hand].take() {
+                self.spells.spent_scrolls[hand] = c.told.then_some(c.purse);
+            }
+        }
         self.spells.player_shout = None;
         self.spells.player_dash = None;
         self.break_player_power();
@@ -972,10 +979,18 @@ impl Combat {
         collision: Option<&CollisionWorld>,
         dt: f32,
     ) {
+        let player = rt.player();
+        for purse in self
+            .spells
+            .spent_scrolls
+            .iter_mut()
+            .filter_map(Option::take)
+        {
+            drop_spent_scroll(rt, player, purse);
+        }
         if self.spells.player.iter().all(Option::is_none) {
             return;
         }
-        let player = rt.player();
         if rt.is_dead(player) || rt.magic_flags(player).paralyzed {
             self.end_player_cast(player, HAND_LEFT);
             self.end_player_cast(player, HAND_RIGHT);
@@ -1086,7 +1101,8 @@ impl Combat {
     /// The player's cast in `hand` ends without its key: its graph is
     /// told, as the key will not be taken for that hand any more.
     pub(super) fn end_player_cast(&mut self, player: GlobalFormId, hand: usize) {
-        if self.spells.player[hand].take().is_some() {
+        if let Some(c) = self.spells.player[hand].take() {
+            self.spells.spent_scrolls[hand] = c.told.then_some(c.purse);
             self.spells.owe(player, RELEASE_EVENT[hand]);
         }
     }
@@ -1676,6 +1692,9 @@ impl Combat {
         let object = (!rt.is_living_kind(d.caster)).then_some(d.caster);
         if !item.makes_invisible() {
             rt.break_invisibility(d.caster);
+        }
+        if d.caster == rt.player() && item.hostile() {
+            rt.end_ethereal(d.caster);
         }
         let reanimates = |e: &ItemEffect| e.def.archetype == archetype::REANIMATE;
         if item.delivery != delivery::SELF && item.effects.iter().any(reanimates) {

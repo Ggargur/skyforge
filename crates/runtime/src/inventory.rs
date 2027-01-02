@@ -277,7 +277,7 @@ pub(crate) struct Inventories {
     /// not in its inventory); not saved: the game says it again.
     pub(crate) gear_hands: HashMap<GlobalFormId, [Option<GlobalFormId>; 2]>,
     /// Cells' owners, read once; not saved.
-    pub(crate) cell_owners: HashMap<GlobalFormId, Option<GlobalFormId>>,
+    pub(crate) cell_owners: HashMap<GlobalFormId, Option<(GlobalFormId, Option<i32>)>>,
 }
 
 /// A revision no inventory of this process has had (never 0, a fresh

@@ -2472,6 +2472,7 @@ impl ScriptHost {
         }
         if by == rt.player() {
             rt.break_invisibility(by);
+            rt.end_ethereal(by);
         }
         let a = if by == rt.player() {
             rt.activate_by_player(target)
