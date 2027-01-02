@@ -1036,6 +1036,28 @@ fn one_ethereal_takes_no_swing_and_no_hostile_spell() {
     assert_eq!(a.rt.actor_value(a.npc, "Health"), Some(health));
 }
 
+/// UESP "Skyrim:Become Ethereal": fighting ends the shout.
+#[test]
+fn attacking_ends_become_ethereal() {
+    let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));
+    let player = a.rt.player();
+    a.tick();
+    a.give_and_equip(TRAP_SWORD);
+    let item = a.rt.magic_item(id(ETHEREAL)).expect("a spell");
+    a.rt.apply_magic(Cast {
+        item: &item,
+        target: player,
+        caster: None,
+        seconds: None,
+        splash: false,
+    });
+    assert!(a.rt.magic_flags(player).ethereal);
+    a.driver
+        .player_attack(&mut a.rt, a.player, 0.0, false)
+        .expect("in reach");
+    assert!(!a.rt.magic_flags(player).ethereal);
+}
+
 #[test]
 fn a_soul_trap_weapon_traps_by_its_own_killing_blow() {
     let mut a = arena(bare, Vec3::new(100.0, 0.0, 0.0));

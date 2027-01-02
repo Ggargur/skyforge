@@ -2415,6 +2415,7 @@ impl ScriptHost {
         }
         if by == rt.player() {
             rt.break_invisibility(by);
+            rt.end_ethereal(by);
         }
         let a = rt.activate(target, Some(by));
         self.stats.activations += 1;

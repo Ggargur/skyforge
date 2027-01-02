@@ -5503,6 +5503,7 @@ impl Combat {
             self.config.damage_range(true),
         );
         rt.break_invisibility(player);
+        rt.end_ethereal(player);
         let left = rt.item_count(player, ammo.form);
         let speed = self.arrows.launch(player, bow, ammo, from, dir, power, raw);
         Ok(Shot {

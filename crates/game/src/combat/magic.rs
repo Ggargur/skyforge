@@ -1677,6 +1677,9 @@ impl Combat {
         if !item.makes_invisible() {
             rt.break_invisibility(d.caster);
         }
+        if d.caster == rt.player() && item.hostile() {
+            rt.end_ethereal(d.caster);
+        }
         let reanimates = |e: &ItemEffect| e.def.archetype == archetype::REANIMATE;
         if item.delivery != delivery::SELF && item.effects.iter().any(reanimates) {
             let along = d.dir.normalize_or(Vec3::X);
