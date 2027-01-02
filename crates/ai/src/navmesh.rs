@@ -101,9 +101,10 @@ const SEAM_OFF: f32 = 2.0;
 const SEAM_STEP: f32 = 8.0;
 /// The shortest stretch two edges must share: wider than an actor's radius.
 const SEAM_MIN: f32 = 32.0;
-/// Most pairs of edges compared as one mesh is added, and most seams of one
-/// triangle: hostile data gets fewer seams, not a long frame.
-const MAX_SEAM_TESTS: usize = 200_000;
+/// Most triangles looked up and pairs of edges compared as one mesh is
+/// added, and most seams of one triangle: hostile data gets fewer seams, not
+/// a long frame.
+const MAX_SEAM_TESTS: usize = 1 << 21;
 const MAX_SEAMS: usize = 8;
 
 /// A way out of a triangle along part of its edge `a`-`b`.
@@ -597,8 +598,14 @@ impl NavWorld {
                 let mut near: Vec<TriRef> = Vec::new();
                 for x in x0..=x1 {
                     for y in y0..=y1 {
-                        let list = self.grid.get(&(x, y)).into_iter().flatten();
-                        near.extend(list.filter(|n| n.slot != slot).take(MAX_SEAM_TESTS));
+                        let Some(list) = self.grid.get(&(x, y)) else {
+                            continue;
+                        };
+                        tests += list.len();
+                        if tests > MAX_SEAM_TESTS {
+                            break 'mesh;
+                        }
+                        near.extend(list.iter().filter(|n| n.slot != slot));
                     }
                 }
                 near.sort_unstable();
