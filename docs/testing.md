@@ -280,12 +280,16 @@ console's `report` writes a folder in `reports`, beside the saves' folder:
 `skyforge-ctl report <folder>` prints it: words, place, the last minute by the
 second, the slowest frames, stages and activations. It needs no game.
 
+A load after a death sets the play up to it apart: a report made later also
+has it, in a folder `death` with the same files, which `replay` plays like any
+report. Only the last death's is kept.
+
 A base save is the snapshot any save takes, so it holds its frame: 30 to
 110 ms measured (the whole cost of the recorder; a frame without one takes
 microseconds). So after the first, one that is due waits until the player has
 done nothing for a second or has just arrived in another cell or worldspace
-(a grid cell crossed outside is no arrival), at most five minutes
-after the last. None is taken while a menu, a talk, a load or a trip is under
+(a grid cell crossed outside is no arrival). It waits out a fight, and stops
+waiting for stillness fifteen minutes after the last. None is taken while a menu, a talk, a load or a trip is under
 way, or while saving is forbidden. The first of a run or after a load is taken
 as soon as it can be.
 

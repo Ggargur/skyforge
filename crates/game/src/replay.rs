@@ -273,6 +273,7 @@ impl Replay {
         }
         let Some(l) = self.lines.get(self.at) else {
             self.finish();
+            s.replay_over();
             return Step::idle();
         };
         if waiting && !l.waiting {
@@ -360,6 +361,7 @@ impl Replay {
         }
         if self.at >= self.lines.len() {
             self.finish();
+            s.replay_over();
         }
     }
 
