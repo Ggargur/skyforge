@@ -1280,6 +1280,12 @@ impl Combat {
                     corpse,
                     limit,
                 } => self.raised(corpse, caster, limit),
+                MagicEvent::Banish { target } => self.banish(target),
+                MagicEvent::Command {
+                    target,
+                    caster,
+                    limit,
+                } => self.command(target, caster, limit),
                 MagicEvent::WardBroken { target } => self.ward_broken(rt, target),
                 MagicEvent::WardHit { .. } => {}
             }

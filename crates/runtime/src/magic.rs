@@ -71,6 +71,8 @@
 //!   arc and not the half on each side; the direction is where the caster
 //!   stands, not the path of a projectile or the middle of a blast.
 //! - **Reanimate**: on a corpse only, see [`crate::reanimate`].
+//! - **Banish**, **Command Summoned**: events for the game, which knows
+//!   the summons; the level cap applies.
 //! - **Stagger**: [`MagicEvent::Stagger`] with its magnitude and caster.
 //! - **Script** and every other archetype: nothing here but the
 //!   scripts.
@@ -383,6 +385,8 @@ impl EffectDef {
                 | archetype::TURN_UNDEAD
                 | archetype::RALLY
                 | archetype::REANIMATE
+                | archetype::BANISH
+                | archetype::COMMAND_SUMMONED
         )
     }
 }
@@ -707,6 +711,14 @@ pub enum MagicEvent {
     Raised {
         caster: GlobalFormId,
         corpse: GlobalFormId,
+        limit: usize,
+    },
+    /// A banishing reached `target`: a summoned one goes.
+    Banish { target: GlobalFormId },
+    /// A command effect reached `target`: a summoned one is `caster`'s.
+    Command {
+        target: GlobalFormId,
+        caster: GlobalFormId,
         limit: usize,
     },
     /// `target`'s ward took more than it had left and broke.
@@ -1061,7 +1073,7 @@ impl State {
                 }
                 if def.archetype == archetype::REANIMATE
                     && *target != self.player
-                    && let Some(caster) = e.caster
+                    && let Some(caster) = e.caster.filter(|c| c != target)
                 {
                     let effect = e.id;
                     let raised = Raised { effect, caster };
@@ -2348,12 +2360,14 @@ impl State {
                 // The effects after this one are on the living.
                 dead = false;
                 self.raise(c.target, caster, self.magic.next_id);
-                let limit = self.summon_limit(caster, c.item.id);
-                self.magic_event(MagicEvent::Raised {
-                    caster,
-                    corpse: c.target,
-                    limit,
-                });
+                if caster != c.target {
+                    let limit = self.summon_limit(caster, c.item.id);
+                    self.magic_event(MagicEvent::Raised {
+                        caster,
+                        corpse: c.target,
+                        limit,
+                    });
+                }
             }
             if fresh && def.archetype == archetype::INVISIBILITY {
                 self.magic.unseen.insert(self.magic.next_id, c.target);
@@ -2387,6 +2401,19 @@ impl State {
                         caster: c.caster,
                         magnitude,
                     }),
+                    archetype::BANISH => {
+                        self.magic_event(MagicEvent::Banish { target: c.target });
+                    }
+                    archetype::COMMAND_SUMMONED => {
+                        if let Some(caster) = c.caster {
+                            let limit = self.summon_limit(caster, c.item.id);
+                            self.magic_event(MagicEvent::Command {
+                                target: c.target,
+                                caster,
+                                limit,
+                            });
+                        }
+                    }
                     archetype::SUMMON_CREATURE => {
                         if let (Some(caster), Some(creature)) = (c.caster, def.associated) {
                             let limit = self.summon_limit(caster, c.item.id);

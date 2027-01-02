@@ -104,6 +104,36 @@ impl Combat {
         }
     }
 
+    /// A banishing reached `target`: a summoned creature goes, one that
+    /// lives in the world stays (UESP "Skyrim:Banish",
+    /// <https://en.uesp.net/wiki/Skyrim:Banish>).
+    pub(super) fn banish(&mut self, target: GlobalFormId) {
+        if self
+            .summoned
+            .iter()
+            .any(|s| s.creature == target && !s.raised)
+        {
+            self.dismiss(target);
+        }
+    }
+
+    /// `caster` takes the summoned `target` for its own, for the time the
+    /// summon has left (UESP "Skyrim:Command Daedra",
+    /// <https://en.uesp.net/wiki/Skyrim:Command_Daedra>).
+    /// TODO(unverified): what the command's own duration ends.
+    pub(super) fn command(&mut self, target: GlobalFormId, caster: GlobalFormId, limit: usize) {
+        let mine = |s: &Summoned| s.creature == target && !s.raised && s.caster != caster;
+        if !self.summoned.iter().any(mine) {
+            return;
+        }
+        self.make_room(caster, limit);
+        if let Some(s) = self.summoned.iter_mut().find(|s| s.creature == target) {
+            s.caster = caster;
+        }
+        // Whom it fought for its old master is not its foe now.
+        self.fighters.remove(&target);
+    }
+
     /// A reanimation raised `corpse` for `caster`, who keeps `limit`.
     pub(super) fn raised(&mut self, corpse: GlobalFormId, caster: GlobalFormId, limit: usize) {
         self.summoned.retain(|s| s.creature != corpse);

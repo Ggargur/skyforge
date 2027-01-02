@@ -37,7 +37,12 @@ impl State {
 
     /// The Reanimate effect `effect` of `caster` went on the corpse `id`.
     pub(crate) fn raise(&mut self, id: GlobalFormId, caster: GlobalFormId, effect: u32) {
-        self.magic.raised.insert(id, Raised { effect, caster });
+        // One that raises itself (`dunReanimateSelf`, on skeletons) only
+        // wakes: nobody's summon, and it does not die with the effect.
+        // TODO(unverified): that the original keeps it up.
+        if id != caster {
+            self.magic.raised.insert(id, Raised { effect, caster });
+        }
         self.resurrect(id);
     }
 

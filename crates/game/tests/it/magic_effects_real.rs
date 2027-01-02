@@ -197,3 +197,27 @@ fn invisibility_hides_across_a_load_until_a_swing() {
     act(&mut r, Act::Attack, 30);
     assert!(!flags(&mut r).0, "shown by the swing");
 }
+
+#[test]
+#[ignore = "needs the game data"]
+fn banish_daedra_sends_a_summoned_atronach_back() {
+    const CONJURE_FLAME_ATRONACH: u32 = 0x0002_04C3;
+    const BANISH_DAEDRA: u32 = 0x0006_D22C;
+    let Some(mut r) = start(Place::Cell("QASmoke"), |c| c.fly = false) else {
+        return;
+    };
+    r.wait(60);
+    r.console("tgm");
+    let feet = r.feet();
+    r.face(feet + glam::Vec3::new(200.0, 0.0, 0.0));
+    cast(&mut r, CONJURE_FLAME_ATRONACH, HAND_RIGHT);
+    let summon = |r: &Headless| {
+        let ai = r.session.ai().expect("the AI");
+        let first = ai.driver.combat.summons().first().map(|s| s.creature);
+        first.and_then(|c| ai.driver.ai.actor(c).map(|a| (c, a.feet())))
+    };
+    let (_, at) = summon(&r).expect("an atronach");
+    r.face(at + glam::Vec3::Z * 60.0);
+    cast(&mut r, BANISH_DAEDRA, HAND_RIGHT);
+    assert!(summon(&r).is_none(), "sent back");
+}
