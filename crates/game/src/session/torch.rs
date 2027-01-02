@@ -350,8 +350,14 @@ impl<A: AudioOut> Session<A> {
             if !b.equipped {
                 out.insert(id, b.base);
             }
-            ai.driver
-                .hold_torch(id, Some((drawn, b.told != Some(drawn))));
+            if !ai
+                .driver
+                .hold_torch(id, Some((drawn, b.told != Some(drawn))))
+            {
+                out.remove(&id);
+                b.flame.out(scene, self.audio.as_mut());
+                continue;
+            }
             b.told = Some(drawn);
             let hand = scene
                 .actor_node_world(&actor_key(id), HAND_NODE)

@@ -2136,6 +2136,18 @@ impl Combat {
         }
     }
 
+    /// What `actor`'s left hand goes back to once it holds no torch.
+    pub fn left_hand(&self, actor: GlobalFormId) -> u8 {
+        let Some(gear) = self.gear.get(&actor) else {
+            return 0;
+        };
+        match self.fighters.get(&actor) {
+            Some(f) if f.phase != Phase::Calm => gear.graph_hands(f.ranged).left,
+            _ if gear.shield().is_some() => crate::player_graph::HAND_SHIELD,
+            _ => 0,
+        }
+    }
+
     /// Actors fighting now.
     pub fn fighting(&self) -> usize {
         self.fighters
