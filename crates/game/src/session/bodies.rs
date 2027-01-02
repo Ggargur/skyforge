@@ -7,6 +7,7 @@
 //! corpse, how long they search and where (all the numbers here).
 
 use glam::{Vec2, Vec3};
+use sky_ai::Activity;
 use sky_loadorder::GlobalFormId;
 use sky_physics::CollisionWorld;
 use sky_runtime::Runtime;
@@ -72,6 +73,8 @@ pub(super) fn update(
                 && Some(n.actor) != killer
                 && n.mood == Mood::Calm
                 && !rt.is_dead(n.actor)
+                // A sleeper sees nothing.
+                && a.activity() != Some(Activity::Sleeping)
                 && rt.distance(n.actor, body).is_some_and(|d| d <= SEEN)
                 && to.truncate().normalize_or_zero().dot(Vec2::new(cos, sin)) >= cone
                 && Looked::actor(at, 40.0).seen_from(
@@ -83,7 +86,10 @@ pub(super) fn update(
         let Some(finder) = finder.map(|n| n.actor) else {
             continue;
         };
-        if rt.body_found(finder, body) && !rt.is_player_teammate(finder) {
+        // A scene's actor and a follower stay at what they do.
+        let free = driver.ai.scene_package(finder).is_none() && !rt.is_player_teammate(finder);
+        if rt.body_found(finder, body) && free {
+            searches.retain(|s| s.actor != finder);
             searches.push(Search {
                 actor: finder,
                 at,
