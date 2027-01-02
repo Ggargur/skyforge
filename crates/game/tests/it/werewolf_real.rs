@@ -23,10 +23,7 @@ fn the_player_turns_werewolf_and_back() {
         return;
     };
     r.wait(60);
-    for line in [
-        "player.additem 00012e49 1",
-        "player.equipitem 00012e49",
-    ] {
+    for line in ["player.additem 00012e49 1", "player.equipitem 00012e49"] {
         eprintln!("{line}: {}", r.console(line));
     }
     r.wait(60);
@@ -57,7 +54,11 @@ fn the_player_turns_werewolf_and_back() {
     let mut fed = false;
     for _ in 0..60 {
         r.wait(2);
-        let g = r.session.ai().and_then(|a| a.driver.player_graph()).expect("graph");
+        let g = r
+            .session
+            .ai()
+            .and_then(|a| a.driver.player_graph())
+            .expect("graph");
         fed |= g.animator().states().iter().any(|s| s == "WWFeeding");
     }
     assert!(fed, "no feeding animation");

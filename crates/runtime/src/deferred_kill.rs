@@ -99,10 +99,8 @@ fn end(st: &mut State, c: &NativeCall<'_>) -> Result<Value, String> {
     Ok(Value::None)
 }
 
-pub(crate) const NATIVES: [(&str, &str); 2] = [
-    ("Actor", "StartDeferredKill"),
-    ("Actor", "EndDeferredKill"),
-];
+pub(crate) const NATIVES: [(&str, &str); 2] =
+    [("Actor", "StartDeferredKill"), ("Actor", "EndDeferredKill")];
 
 pub(crate) fn function(class: &str, name: &str) -> Option<Native> {
     Some(match (class, name) {
