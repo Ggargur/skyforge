@@ -3503,3 +3503,26 @@ fn the_way_to_one_moved_to_another_space_is_by_where_it_is_now() {
     assert!(rt.set_reference_location(door, [0.0; 3], [0.0; 3], gid(fx::CELLAR)));
     assert_eq!(ask(&h), (None, false));
 }
+
+/// A body in a cell its record does not place it in is still there.
+#[test]
+fn a_body_that_lies_away_from_its_cell_is_there_to_be_seen() {
+    let mut g = Game::new(12.0);
+    g.until(|g| g.running());
+    g.move_to(fx::TOWN_INN_DOOR, 2000.0);
+    g.script("Kill", vec![Value::None]);
+    let lies = g.position();
+    g.go_to_town();
+    g.until(|g| g.shown());
+    for _ in 0..10 {
+        g.frame();
+    }
+    assert!(!g.running(), "the dead do not run");
+    assert_eq!(g.position(), lies);
+    // And once more, after the cell was away.
+    g.go_to_inn();
+    g.frame();
+    assert!(!g.shown());
+    g.go_to_town();
+    g.until(|g| g.shown());
+}
