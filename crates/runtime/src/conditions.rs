@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use sky_conditions::{Cond, Persuasion, Queries, Subjects};
 use sky_loadorder::GlobalFormId;
-use sky_papyrus::{Value, Vm};
+use sky_papyrus::Vm;
 use sky_records::package::interrupt;
 use sky_records::quest::{
     ALIAS_ALLOW_DEAD, ALIAS_ALLOW_DESTROYED, ALIAS_ALLOW_DISABLED, ALIAS_ALLOW_RESERVED,
@@ -162,7 +162,8 @@ fn needed_factions(conditions: &[Cond]) -> Option<Vec<GlobalFormId>> {
 }
 
 /// Condition queries answered from the state, for conditions of `quest`.
-/// With a VM, `GetVMQuestVariable` reads the quest's script variables.
+/// With a VM, `GetVMQuestVariable` reads the quest's script variables;
+/// without, what [`crate::script_values`] last copied out of it.
 pub(crate) struct StateQueries<'a> {
     pub st: &'a mut State,
     pub quest: GlobalFormId,
@@ -369,17 +370,13 @@ impl Queries for StateQueries<'_> {
         self.st.quests.get(&quest).is_some_and(|q| q.completed)
     }
     fn quest_variable(&mut self, quest: GlobalFormId, name: &str) -> Option<f32> {
-        let vm = self.vm?;
+        let Some(vm) = self.vm else {
+            return self.st.script_values.get(quest, name);
+        };
         let def = self.st.quest_def(quest)?;
         def.scripts.iter().find_map(|s| {
             vm.get_variable(form_handle(quest), &s.name, name)
-                .map(|v| match v {
-                    Value::Int(i) => i as f32,
-                    Value::Float(f) => f,
-                    Value::Bool(b) => f32::from(u8::from(b)),
-                    Value::Object(_) => 1.0,
-                    _ => 0.0,
-                })
+                .map(crate::script_values::number)
         })
     }
     fn alias_ref(&mut self, alias: i32) -> Option<GlobalFormId> {
@@ -732,13 +729,7 @@ impl Queries for StateQueries<'_> {
     }
     fn script_variable(&mut self, reference: GlobalFormId, name: &str) -> Option<f32> {
         let v = self.vm?.get_variable_on(form_handle(reference), name)?;
-        Some(match v {
-            Value::Int(i) => i as f32,
-            Value::Float(f) => f,
-            Value::Bool(b) => f32::from(u8::from(b)),
-            Value::Object(_) => 1.0,
-            _ => 0.0,
-        })
+        Some(crate::script_values::number(v))
     }
     fn speech_would_succeed(&mut self, actor: GlobalFormId, how: Persuasion) -> Option<bool> {
         Some(match how {

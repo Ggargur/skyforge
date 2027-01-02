@@ -326,6 +326,7 @@ impl Runtime {
         st.warm_dialogue();
         st.warm_scenes();
         st.warm_story();
+        st.refresh_script_values(&self.vm);
         st.warm_ambient();
         st.warm_magic();
         report.unfilled_aliases = st.unfilled_aliases;
@@ -1228,6 +1229,7 @@ impl Runtime {
         for (handle, script, event) in due {
             self.vm.send_event_to(handle, &script, event, vec![]);
         }
+        lock(&self.shared).refresh_script_values(&self.vm);
         let waited = lock(&self.shared).due_activations();
         for d in waited {
             let (child, by) = (d.child, Some(d.parent));
@@ -1271,7 +1273,10 @@ impl Runtime {
             }
         }
         // What scripts asked for, with their variables now to hand.
-        lock(&self.shared).start_waiting_scenes(&self.vm);
+        let mut st = lock(&self.shared);
+        st.refresh_script_values(&self.vm);
+        st.start_waiting_scenes(&self.vm);
+        drop(st);
         total
     }
 

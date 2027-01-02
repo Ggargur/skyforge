@@ -495,6 +495,8 @@ pub(crate) struct State {
     pub(crate) speech: crate::speech::SpeechData,
     /// What the player made and learned crafting (`crafting.rs`).
     pub(crate) crafting: crate::crafting::CraftingData,
+    /// Script variables for conditions without a VM.
+    pub(crate) script_values: crate::script_values::ScriptValues,
     /// The books the player has read (`books.rs`).
     pub(crate) books: crate::books::BooksData,
     /// What scripts took from the player (`player_controls.rs`).
@@ -629,6 +631,7 @@ impl State {
             pickpocket: Default::default(),
             speech: Default::default(),
             crafting: Default::default(),
+            script_values: Default::default(),
             books: Default::default(),
             controls: Default::default(),
             imads: Default::default(),

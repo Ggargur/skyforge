@@ -133,7 +133,9 @@
 //! - Conditions use `sky-conditions`; functions it does not evaluate pass
 //!   and are counted ([`Runtime::unknown_condition_functions`]).
 //!   `GetVMQuestVariable` reads 0 when the variable cannot be read (the
-//!   quest's script is not attached yet). A reference's current location
+//!   quest's script is not attached yet); where no VM is to hand (perks,
+//!   spells, story nodes) it reads the value copied out around the script
+//!   run (`script_values.rs`). A reference's current location
 //!   is that of the cell it is in now (`GetCurrentLocation` too, and the
 //!   reference alias location fill); `Location.IsChild` is a strict
 //!   descendant test. `GetIsChild` is the race `DATA` flag `0x4`,
@@ -492,7 +494,8 @@ pub mod said_by;
 pub mod scene_idles;
 pub mod scenes;
 pub mod script_effects;
-pub mod scripts;
+pub mod script_values;
+mod scripts;
 pub mod shouts;
 pub mod sight;
 pub mod smithing;
