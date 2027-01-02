@@ -1,12 +1,16 @@
 //! Torches in others' hands, and what a torch does to others. Needs
 //! SKYRIM_DATA.
 
+use glam::Vec3;
 use sky_game::audio::fake::FakeAudio;
-use sky_game::session::Session;
+use sky_game::combat::Difficulty;
+use sky_game::session::{Input, Pointer, PointerButton, Session};
 use sky_loadorder::GlobalFormId;
 use sky_runtime::magic::HAND_LEFT;
+use winit::keyboard::KeyCode;
 
 use crate::common::real::{Place, start};
+use crate::traps_real::Walker;
 
 const TORCH: GlobalFormId = GlobalFormId(0x0001_D4EC);
 
@@ -60,4 +64,44 @@ fn one_who_carries_a_torch_takes_it_out_at_night_and_puts_it_away() {
     assert_ne!(rt.equipped_item_type(who, HAND_LEFT), 11);
     let playing = clips(&r.session, who);
     assert!(!playing.iter().any(|c| c.contains("/tor_")), "{playing:?}");
+}
+
+/// `TrapOilPool01` at the north end of the row of `BleakFallsBarrow01`.
+const POOL: GlobalFormId = GlobalFormId(0x0009_B0E6);
+
+#[test]
+#[ignore = "needs SKYRIM_DATA"]
+fn a_torch_bash_lights_the_oil() {
+    let start = Vec3::new(7320.0, -8000.0, -2540.0);
+    let Some(mut w) = Walker::cell("BleakFallsBarrow01", start, 270.0, 60, Difficulty::Adept)
+    else {
+        return;
+    };
+    w.r.console("player.additem 1d4ec 1");
+    w.r.console("player.equipitem 1d4ec");
+    w.r.tap(KeyCode::KeyR);
+    w.r.wait(150);
+    w.run(1.0);
+    let stage = |w: &Walker| {
+        let rt = w.r.session.runtime().expect("runtime");
+        rt.destruction_stage(POOL)
+    };
+    assert_eq!(stage(&w), -1);
+    // The player's `TorchBashPerk` puts `TorchBashFireSpell` on a bash
+    // while the torch is out.
+    let rt = w.r.session.runtime().expect("runtime");
+    let bash = sky_records::perk::entry_point::APPLY_BASHING_SPELL;
+    let spells = rt.perk_spells(rt.player(), bash, [None, None]);
+    assert!(spells.contains(&GlobalFormId(0x000F_EAAB)), "{spells:?}");
+    // Block, then attack: a bash.
+    let button = |button, pressed| Input {
+        pointer: vec![Pointer::Button { button, pressed }],
+        ..Input::default()
+    };
+    w.r.step(&button(PointerButton::Right, true));
+    w.run(0.5);
+    w.r.step(&button(PointerButton::Left, true));
+    w.r.step(&button(PointerButton::Left, false));
+    w.run(2.0);
+    assert!(stage(&w) >= 0, "the oil burns: {}", stage(&w));
 }
