@@ -72,7 +72,11 @@ fn critical_charge_gives_the_attacks_out_of_a_sprint() {
     assert_eq!(event, None, "no perk yet");
     add_perk(&mut r, 0x000c_b406);
     for (act, want, state) in [
-        (Act::Power, "attackPowerStart_Sprint", "AttackPowerForwardSprint"),
+        (
+            Act::Power,
+            "attackPowerStart_Sprint",
+            "AttackPowerForwardSprint",
+        ),
         (Act::Attack, "attackStartSprint", "AttackForwardSprint"),
     ] {
         let (event, raised) = sprinting(&mut r, act);

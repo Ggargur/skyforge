@@ -29,8 +29,8 @@ impl<A: AudioOut> Session<A> {
         for target in std::mem::take(&mut combat.disarms) {
             self.disarm(target);
         }
-        let Some((ai, rt)) = (self.ai.as_mut())
-            .zip(self.scripts.as_mut().and_then(|s| s.host.runtime_mut()))
+        let Some((ai, rt)) =
+            (self.ai.as_mut()).zip(self.scripts.as_mut().and_then(|s| s.host.runtime_mut()))
         else {
             return;
         };
