@@ -2008,7 +2008,7 @@ fn the_player_shouts_unrelenting_force_and_conjures_a_flame_atronach() {
     for w in &uf.words {
         assert!(f.rt.unlock_word(w.word.expect("a word of power")));
     }
-    assert!(f.rt.add_shout(me, uf.id));
+    assert!(f.rt.actor_shouts(me).contains(&uf.id), "had with the words");
     assert!(f.rt.equip_shout(me, uf.id));
     // The player stands 300 units from the bandit, on its level.
     let feet = |f: &Fight| f.driver.ai.actor(bandit).expect("bandit").feet();
@@ -3059,7 +3059,7 @@ fn a_block_or_a_shout_ends_the_player_s_swing() {
     }
     let shout = f.rt.find_shout("UnrelentingForceShout").expect("SHOU");
     assert!(f.rt.unlock_word(shout.words[0].word.expect("a word")));
-    assert!(f.rt.add_shout(me, shout.id));
+    assert!(f.rt.actor_shouts(me).contains(&shout.id), "had with the word");
     assert!(f.rt.equip_shout(me, shout.id));
     let drawn = Hands { right: 6, left: 0 };
     let (blows, lasted) = interrupted(&mut f, drawn, false, 0.1, |f| {
