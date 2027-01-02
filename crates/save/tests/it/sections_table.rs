@@ -591,6 +591,9 @@ fn full_save() -> SaveGame {
     };
     // `BRTH`
     rt.breath = 17.5;
+    // `DELE`
+    rt.deleting = vec![f(45)];
+    rt.scales = vec![(f(46), 0.5)];
     // `TRCH`
     rt.torch = 90.5;
     // `HARV`
@@ -715,6 +718,7 @@ const PINS: &[([u8; 4], u64, usize, u64)] = &[
     (*b"CRFT", 1, 100, 0x41834ead0cdd3646),
     (*b"CRIM", 1, 81, 0x0c4f07421bc6929e),
     (*b"CTRL", 1, 59, 0x22051d88f5759658),
+    (*b"DELE", 1, 14, 0x7e581804c3348fd9),
     (*b"DLOG", 1, 46, 0xcfdd0840772559e1),
     (*b"DSTR", 1, 18, 0x906a436446ecb03e),
     (*b"FAVS", 1, 11, 0x20b5feeb858f3e13),

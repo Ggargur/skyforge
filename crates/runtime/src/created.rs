@@ -126,6 +126,13 @@ impl Runtime {
         let h = form_handle(id);
         self.attached.remove(&h);
         lock(&self.shared).forget_reference(id);
+        self.scriptless.remove(&id);
+        // Its scripts go once what they were just told has run.
+        if self.vm.has_scripts(h) {
+            lock(&self.shared).want_deleted(id);
+        } else {
+            self.vm.remove_object(h);
+        }
         true
     }
 }
@@ -231,6 +238,7 @@ impl State {
         while self.blasts.len() > MAX_BLASTS {
             if let Some((old, _)) = self.blasts.pop_front() {
                 self.forget_reference(old);
+                self.want_deleted(old);
             }
         }
     }
@@ -251,6 +259,7 @@ impl State {
                 && self.aliases_holding(id).is_empty();
             if unseen {
                 self.forget_reference(id);
+                self.want_deleted(id);
             }
         }
     }
@@ -269,6 +278,8 @@ impl State {
         self.in_flight.remove(&id);
         self.types.remove(&id);
         self.temporary.remove(&id);
+        self.deleting.remove(&id);
+        self.scales.remove(&id);
         self.blasts.retain(|b| b.0 != id);
         self.loaded_refs.remove(&id);
         self.cell_load_due.remove(&id);
@@ -278,6 +289,7 @@ impl State {
         self.timers.retain(|t| t.handle != h);
         self.forms.registrations.retain(|r| r.0 != h);
         self.sight.forget(id);
+        self.anim.drop_owner(h);
         self.forms.inventory_filters.retain(|k, _| k.0 != h);
         let a = &mut self.actors;
         a.states.remove(&id);
@@ -371,6 +383,8 @@ impl RuntimeSnapshot {
         let out = |id: &GlobalFormId| gone.contains(id);
         let handles: HashSet<_> = gone.iter().map(|&id| form_handle(id)).collect();
         self.attached.retain(|(h, _)| !handles.contains(h));
+        self.deleting.retain(|a| !out(a));
+        self.scales.retain(|(a, _)| !out(a));
         self.refs.retain(|r| !out(&r.id));
         self.wrecks.retain(|w| !out(&w.0));
         self.causes.retain(|(a, b)| !out(a) && !out(b));

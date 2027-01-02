@@ -222,7 +222,8 @@ fn scripts() -> Vec<Script> {
                 "SetPosition",
                 nat("None", &[f, ("g", "Float"), ("h", "Float")]),
             )
-            .func("", "MoveTo", nat("None", &[("t", "ObjectReference")])),
+            .func("", "MoveTo", nat("None", &[("t", "ObjectReference")]))
+            .func("", "SetScale", nat("None", &[f])),
         Script::new("Actor").extends("ObjectReference"),
         Script::new("Debug").func(
             "",
@@ -1176,6 +1177,34 @@ fn a_save_of_another_space_does_not_load_the_cells_shown_now() {
     host.cell_unloaded(CellKey::Interior);
     settle(&mut host, &mut scene);
     assert_eq!(log.summary().errors, 0, "{:?}", log.summary());
+}
+
+/// A critter's script sizes it a while after the host first had it.
+#[test]
+fn a_made_thing_is_shown_at_the_scale_a_script_gives_it_later() {
+    use sky_world::testutil as fx;
+    let mut src = MemorySource::default();
+    for s in scripts() {
+        src.insert(s.name(), s.build());
+    }
+    let world = fx::doors_world().expect("world");
+    let mut rt = Runtime::new(world, src, GameLog::new(None).expect("log"));
+    let me = rt.player();
+    let made = rt.place_at(gid(fx::BOTTLE_BASE), me, 1).expect("placed");
+    let inn = gid(fx::INN);
+    rt.set_reference_location(made, [0.0; 3], [0.0; 3], inn);
+    let mut host = ScriptHost::new(HostConfig::default());
+    let mut scene = RecordingScene::default();
+    host.set_runtime(rt);
+    host.cell_loaded_in(CellKey::Interior, Some(inn), Vec::new());
+    settle(&mut host, &mut scene);
+    let size = |host: &ScriptHost| host.shown_transform(made).map(|m| m.x_axis.length());
+    assert_eq!(size(&host), Some(1.0));
+    let object = sky_papyrus::ObjRef::new(sky_runtime::form_handle(made), "ObjectReference");
+    let rt = host.runtime_mut().expect("runtime");
+    (rt.vm_mut()).call_method(object, "SetScale", vec![sky_papyrus::Value::Float(0.5)]);
+    settle(&mut host, &mut scene);
+    assert_eq!(size(&host), Some(0.5));
 }
 
 /// Something made at play goes with the cell it lies in: when its old cell

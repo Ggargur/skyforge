@@ -473,6 +473,17 @@ pub(crate) struct State {
     /// References flipped by Enable/Disable that the runtime has not yet
     /// looked at for `OnLoad`/`OnUnload`.
     pub(crate) flipped: Vec<GlobalFormId>,
+    /// References a script just made, waiting for their scripts: taken
+    /// before the script goes on, so never saved.
+    pub(crate) made: Vec<GlobalFormId>,
+    /// Deleted references something still holds (`deleting.rs`).
+    pub(crate) deleting: BTreeSet<GlobalFormId>,
+    /// What `SetScale` gave references made in game (`critters.rs`).
+    pub(crate) scales: BTreeMap<GlobalFormId, f32>,
+    /// The placed objects of the cells searched, with their bases.
+    pub(crate) cell_bases: HashMap<GlobalFormId, crate::critters::CellBases>,
+    /// One joined, or a second passed: look at them again.
+    pub(crate) sweep_due: bool,
     /// The sky's weather (`weather.rs`).
     pub(crate) weather: crate::weather::WeatherData,
     /// What the player carries and wears, and what the game gave other
@@ -625,6 +636,11 @@ impl State {
             reset_events: BTreeSet::new(),
             three_d: HashSet::new(),
             flipped: Vec::new(),
+            made: Vec::new(),
+            deleting: BTreeSet::new(),
+            sweep_due: false,
+            scales: BTreeMap::new(),
+            cell_bases: HashMap::new(),
             inventories: Default::default(),
             magic: Default::default(),
             ragdoll: Default::default(),

@@ -48,6 +48,7 @@ mod crafting_real;
 mod created_real;
 mod creature_attacks_real;
 mod creatures_real;
+mod critters_real;
 #[cfg(unix)]
 mod ctl;
 mod culling_real;
