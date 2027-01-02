@@ -593,6 +593,24 @@ projectile).
 
 It does not follow its caster through a load door. NPCs' brains raise none.
 
+## Invisibility and muffle
+
+Under an Invisibility effect the player is not seen, only heard: standing
+still past arm's length nothing of him is noticed, moving his footsteps
+count as before (UESP
+[Skyrim:Invisibility (effect)](https://en.uesp.net/wiki/Skyrim:Invisibility_(effect))).
+It ends on an activation, a swing or a shot, any cast that is not
+invisibility, and another potion (the same page). The player's body and
+arms are drawn faint and other actors not at all (TODO(unverified): the
+original draws a shimmer). Nothing new is saved: the effect is the state.
+
+Muffle's `MovementNoiseMult` takes that share of the worn weight out of
+the noise (UESP
+[Skyrim:Muffle (effect)](https://en.uesp.net/wiki/Skyrim:Muffle_(effect))).
+
+Detection is of the player only, so an invisible actor is still fought by
+others as if seen.
+
 ## Enchanted weapons, staves and poisons
 
 A weapon's enchantment lands with each of its hits. The player's weapon pays
